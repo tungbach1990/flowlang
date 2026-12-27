@@ -1,0 +1,62 @@
+// `option<string>`, `option<enum>`, `error` là giá trị: đọc xong vẫn dùng lại được, kể cả field của
+// tham số được mượn. Trước đây `flow check` sạch rồi rustc báo E0382/E0507.
+
+enum C {
+    A,
+    B(n: int),
+}
+
+record S {
+    o: option<string>,
+}
+
+fn field_twice(s: S) -> string {
+    let n = s.o
+    if let x = s.o {
+        if let y = n {
+            return x + y
+        }
+    }
+    return ""
+}
+
+fn enum_twice(o: option<C>) -> int {
+    let a = o
+    let b = o
+    var total = 0
+    if let x = a {
+        total += match x {
+            C.A => 1,
+            C.B(n) => n,
+        }
+    }
+    if let y = b {
+        total += 10
+    }
+    return total
+}
+
+let o: option<string> = some("ab")
+let a = o
+let b = o
+if let x = a {
+    print(x)
+}
+if let y = b {
+    print(y)
+}
+if let z = o {
+    print(z)
+}
+
+let s = S { o: some("cd") }
+print(field_twice(s) + field_twice(s))
+print(enum_twice(some(C.B(5))))
+
+try {
+    print(int("không phải số"))
+} catch e {
+    let first = e
+    let second = e
+    print(first.code == second.code)
+}

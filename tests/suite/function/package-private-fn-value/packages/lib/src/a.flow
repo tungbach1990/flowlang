@@ -1,0 +1,7 @@
+fn secret(x: int) -> int {
+    return x + 1
+}
+
+pub fn ok_fn(x: int) -> int {
+    return secret(x)
+}

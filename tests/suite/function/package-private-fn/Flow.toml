@@ -1,0 +1,6 @@
+[project]
+name = "package-private-fn"
+version = "0.1.0"
+
+[dependencies]
+lib = "packages/lib"

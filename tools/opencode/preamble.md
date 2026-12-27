@@ -1,0 +1,2 @@
+Bạn đang làm việc trong repo Flow (ngôn ngữ do AI viết, compiler self-host trong compiler-v3/ bằng chính Flow; runtime Rust trong crates/). Thư mục hiện tại là git worktree riêng. Đọc AGENTS.md trước. Viết docs/ghi chú bằng tiếng Việt.
+QUY TẮC QUAN TRỌNG: CHỈ SỬA FILE. KHÔNG chạy cargo, flow-tools, selfhost, test hay bất kỳ lệnh build nào (người điều phối sẽ chạy gate). Chỉ được dùng lệnh đọc (grep/cat/ls). Không commit. Không sửa tiêu chí test. Cuối cùng in danh sách file đã sửa và tóm tắt ngắn.

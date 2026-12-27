@@ -1,0 +1,14 @@
+// expect: E2003
+// flowc: E2003
+//
+// Record chứa field opaque không PartialEq: record cũng không so sánh bằng được.
+
+record Wrapper {
+    p: ProcessResult,
+}
+
+fn same(a: Wrapper, b: Wrapper) -> bool {
+    return a == b
+}
+
+print("ok")

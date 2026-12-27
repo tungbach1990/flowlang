@@ -1,0 +1,15 @@
+# web-chat-client — sổ chat trên wasm: canvas + localStorage + worker.
+[project]
+name = "web-chat-client"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"web.canvas" = true
+"thread.spawn" = true
+
+[runtime]
+max_workers = 2
+
+[limits]
+max_delete_entries = 10

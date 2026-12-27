@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// Chỉ số float cũng không hợp lệ (trước đây build vẫn ra do ép kiểu ngầm).
+
+let xs = [1, 2]
+let y = xs[1.0]
+print(str(y))

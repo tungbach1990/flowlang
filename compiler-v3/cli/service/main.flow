@@ -1,0 +1,18 @@
+// Job định kỳ: ghi báo cáo theo ngày vào out/.
+//
+// Chạy trên server: `flow build --release src/main.flow --out bin/__NAME__`
+// rồi cài deploy/__NAME__.service (xem README.md).
+use fs
+use json
+
+job report every 5m {
+    let now = now()
+    let dir = path.join(["out", time.format(now, "%Y-%m-%d")])
+    fs.mkdir(dir, parents: true)?
+    let file = path.join([dir, "report.json"])
+    let payload = json.parse("{\"ok\": true}")?
+    fs.write_text(file, json.stringify(payload), overwrite: true)?
+    log.info("đã ghi " + file)
+}
+
+print("service started — job report chạy mỗi 5 phút")

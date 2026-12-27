@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// map.get clone value nên map<string, WsConn> cần WsConn Clone (rustc E0599).
+
+fn get(m: map<string, WsConn>) -> option<WsConn> {
+    return map.get(m, "k")
+}
+
+print("ok")

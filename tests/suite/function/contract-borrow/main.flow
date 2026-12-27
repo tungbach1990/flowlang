@@ -1,0 +1,58 @@
+// Thêm contract không đổi luật move: hàm chỉ đọc tham số thì vẫn mượn, nơi gọi dùng lại được biến.
+record Don {
+    ma: string,
+    gia: list<int>,
+}
+
+fn dem(xs: list<int>, k: int) -> int
+    requires k >= 0
+    ensures result >= 0 && result <= len(xs)
+{
+    var n = 0
+    for x in xs {
+        if x > k {
+            n += 1
+        }
+    }
+    return n
+}
+
+// `ensures` không nhắc tới tham số.
+fn tong(don: Don) -> int
+    ensures result >= 0
+{
+    var t = 0
+    for g in don.gia {
+        t += g
+    }
+    return t
+}
+
+// Hàm có contract gọi hàm có contract.
+fn gap_doi(xs: list<int>) -> int
+    ensures result % 2 == 0
+{
+    return dem(xs, 0) * 2
+}
+
+// Thân hàm giữ luôn tham số: `ensures` vẫn đọc được giá trị lúc vào hàm.
+fn them(xs: list<int>, x: int) -> list<int>
+    ensures len(result) == len(xs) + 1
+{
+    var out = xs
+    list.push(out, x)
+    return out
+}
+
+let xs = [1, 5, 9]
+var i = 0
+while i < 3 {
+    print(dem(xs, i * 4))
+    i += 1
+}
+print(gap_doi(clone(xs)))
+let don = Don { ma: "a", gia: [2, 3] }
+print(tong(don))
+print(tong(don))
+print(don.ma)
+print(len(them(xs, 7)))

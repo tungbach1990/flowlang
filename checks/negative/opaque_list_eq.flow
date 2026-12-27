@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// list<ProcessResult> không PartialEq vì phần tử không PartialEq.
+
+fn same(xs: list<ProcessResult>) -> bool {
+    return xs == xs
+}
+
+print("ok")

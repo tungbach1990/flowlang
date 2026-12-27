@@ -1,0 +1,11 @@
+// expect: E2006
+// flowc: E2006
+//
+// Record trùng tên primitive Rust (`i64`) che primitive mà codegen phát cho `int`.
+
+record i64 {
+    x: int,
+}
+
+let p = i64 { x: 1 }
+print(str(p.x))

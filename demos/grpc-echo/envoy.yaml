@@ -1,0 +1,62 @@
+# Envoy làm cầu HTTP/2 + trailer → HTTP/1.1 cho client gRPC native (grpcurl, tonic, Go…).
+#
+#   client gRPC  --HTTP/2-->  Envoy :50051  --HTTP/1.1-->  Flow :18932
+#
+# Chạy:
+#   flow run demos/grpc-echo/main.flow
+#   envoy -c demos/grpc-echo/envoy.yaml
+#   grpcurl -plaintext -d '{"x":"41"}' 127.0.0.1:50051 demo.EchoService/Ping
+#
+# Vì sao cần: Flow không nói HTTP/2 (specs/grpc.md §1). Filter
+# `grpc_http1_reverse_bridge` đổi khung gRPC thành request HTTP/1.1 thường và đọc
+# `grpc-status`/`grpc-message` từ **header** phản hồi của Flow.
+static_resources:
+  listeners:
+    - name: grpc_in
+      address:
+        socket_address: { address: 127.0.0.1, port_value: 50051 }
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                codec_type: HTTP2
+                stat_prefix: grpc_bridge
+                route_config:
+                  name: local
+                  virtual_hosts:
+                    - name: flow
+                      domains: ["*"]
+                      routes:
+                        - match: { prefix: "/" }
+                          route:
+                            cluster: flow_http1
+                            timeout: 10s
+                http_filters:
+                  # Đổi client HTTP/2+gRPC thành HTTP/1.1; giữ `Content-Type: application/grpc`
+                  # và trả lại `grpc-status` cho client.
+                  - name: envoy.filters.http.grpc_http1_reverse_bridge
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.grpc_http1_reverse_bridge.v3.FilterConfig
+                      content_type: application/grpc
+                      withhold_grpc_headers: false
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+  clusters:
+    - name: flow_http1
+      connect_timeout: 2s
+      type: STATIC
+      lb_policy: ROUND_ROBIN
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          explicit_http_config:
+            http_protocol_options: {}
+      load_assignment:
+        cluster_name: flow_http1
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: 127.0.0.1, port_value: 18932 }

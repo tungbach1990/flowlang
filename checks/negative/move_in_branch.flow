@@ -1,0 +1,9 @@
+// expect: E2004
+// flowc: E2004
+
+let xs = [1, 2]
+if len(xs) > 0 {
+    let ys = xs
+    print(str(len(ys)))
+}
+print(str(len(xs)))

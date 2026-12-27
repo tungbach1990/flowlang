@@ -1,0 +1,16 @@
+// `int`/`float` của `datetime` và `duration` là mili giây, không lỗi nên dùng được trong hàm không trả `result`.
+fn sau_2020(ngay: datetime) -> bool {
+    return int(ngay) > 1577836800000
+}
+
+fn mili(d: duration) -> int {
+    return int(d)
+}
+
+fn giay(d: duration) -> float {
+    return float(d) / 1000.0
+}
+
+print(sau_2020(now()))
+print(mili(2s))
+print(giay(1500ms))

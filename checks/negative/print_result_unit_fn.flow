@@ -1,0 +1,15 @@
+// expect: E2003
+// flowc: E2003
+//
+// Đối số result trong hàm unit (print(str(work()))) không có đường trả lỗi.
+
+fn work() -> result<int, error> {
+    return ok(1)
+}
+
+fn f() {
+    print(str(work()))
+}
+
+f()
+print("ok")

@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// Record chứa field không PartialEq/Clone: derive của record sẽ hỏng (rustc E0277/E0369/E0599).
+
+record Wrapper {
+    p: ProcessResult,
+}
+
+print("ok")

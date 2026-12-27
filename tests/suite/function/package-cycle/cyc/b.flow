@@ -1,0 +1,5 @@
+use cyc.a
+
+fn g() -> int {
+    return 1
+}

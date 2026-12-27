@@ -1,0 +1,33 @@
+// 23 — gui_form.flow: form + vòng sự kiện, kiểu AutoIt nhưng không cần HTML.
+//
+// Chạy: flow run examples/gui_form.flow --gui
+// Build: flow build examples/gui_form.flow --gui --out target/gui_form.exe
+//
+// Test tự động chỉ build: form thật cần người bấm.
+
+use gui
+
+let win = gui.window("Flow GUI — form", width: 420, height: 220)?
+let caption = gui.label(win, "caption", "Tên của bạn:")?
+let name = gui.input(win, "name", "")?
+let hello = gui.button(win, "hello", "Chào")?
+let status = gui.label(win, "status", "sẵn sàng")?
+gui.show(win)?
+
+while true {
+    let event = gui.next_event(win)?
+    if event.kind == "close" {
+        break
+    }
+    if event.kind == "click" && event.id == "hello" {
+        let who = gui.text(name)?
+        if len(who) == 0 {
+            gui.set_text(status, "chưa nhập tên")?
+        } else {
+            gui.set_text(status, "Xin chào " + who)?
+        }
+    }
+}
+
+gui.close(win)?
+print("đã đóng form")

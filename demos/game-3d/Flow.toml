@@ -1,0 +1,11 @@
+[project]
+name = "game-3d"
+version = "0.1.0"
+src = "."
+
+[runtime]
+timeout = "60s"
+
+[permissions]
+"web.canvas" = true
+"web.gpu" = true

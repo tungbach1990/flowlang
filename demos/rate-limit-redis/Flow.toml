@@ -1,0 +1,8 @@
+[project]
+name = "rate-limit-redis"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"db.redis" = ["localhost:6379", "127.0.0.1:6379"]
+"env.read" = true

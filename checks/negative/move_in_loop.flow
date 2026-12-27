@@ -1,0 +1,9 @@
+// expect: E2004
+// flowc: E2004
+
+let xs = [1]
+var i = 0
+while i < 2 {
+    let ys = xs
+    i += 1
+}

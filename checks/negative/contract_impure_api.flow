@@ -1,0 +1,7 @@
+// expect: E2024
+fn f(x: int) -> int
+    requires now_ms() > 0
+{
+    return x
+}
+print(f(1))

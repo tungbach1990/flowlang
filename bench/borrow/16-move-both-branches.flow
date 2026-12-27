@@ -1,0 +1,13 @@
+fn take(a: list<int>) -> int {
+    return len(a)
+}
+
+var xs = [1]
+if len(xs) > 0 {
+    let a = take(xs)
+    print(str(a))
+} else {
+    let b = take(xs)
+    print(str(b))
+}
+print(str(len(xs)))

@@ -1,0 +1,5 @@
+[project]
+name = "pg-connect-after-ready"
+
+[permissions]
+"db.postgres" = ["localhost:5432"]

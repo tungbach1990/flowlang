@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// Kiểu không tồn tại trong field của record: trước đây check sạch, rustc báo E0412.
+
+record R {
+    x: NoSuchType,
+}
+
+print("ok")

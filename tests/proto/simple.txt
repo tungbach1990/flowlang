@@ -1,0 +1,7 @@
+syntax proto3
+package demo.v1
+message Ping
+  field 1 text string
+service PingService
+  rpc Ping Ping -> Ping
+

@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// `?` trên `option` — codegen không unwrap được, Rust báo `Option<i64>` không có `Display`. Lô dò 14 ca `?` + đổi kiểu (2026-12-14) tìm ra; cả hai từng `check` sạch mà
+// `build` hỏng — đúng bất biến check ⇒ build (docs/review20261213.md §2.1).
+
+var m: map<string, int> = {}
+map.insert(m, "a", 1)
+let v = map.get(m, "a")?
+print(str(v))

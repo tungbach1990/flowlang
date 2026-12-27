@@ -1,0 +1,8 @@
+// expect: E1001
+fn f(x: int) -> int
+    ensures result > 0
+    requires x > 0
+{
+    return x
+}
+print(f(1))

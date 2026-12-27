@@ -1,0 +1,22 @@
+use web
+
+record Game {
+    x: float,
+    frames: int,
+}
+
+// `web.loop` nhận state vào, trả state ra; không có biến global.
+fn frame(game: Game, dt: float) -> result<Game, error> {
+    var g = game
+    g.x += 120.0 * dt
+    g.frames += 1
+    web.clear("#101018")?
+    if g.frames >= 3 {
+        print("frame " + str(g.frames) + " x=" + str(g.x) + " size=" + str(web.width()) + "x" + str(web.height()) + " key=" + str(web.key("ArrowRight")) + " mouse=" + str(web.mouse_down()))
+    }
+    return ok(g)
+}
+
+print("start " + str(web.width()) + "x" + str(web.height()))
+web.loop(Game { x: 0.0, frames: 0 }, frame)?
+print("loop đã bắt đầu")

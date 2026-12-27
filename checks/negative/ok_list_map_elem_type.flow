@@ -1,0 +1,12 @@
+// expect: ok
+// flowc: ok
+//
+// Suy luận kiểu phần tử của list.map (string) và map.get (option<string>) phải đúng.
+
+let xs = list.map([1], x => "s")
+let y: string = xs[0]
+let m: map<string, string> = {"a": "v"}
+if let v = map.get(m, "a") {
+    let z: string = v
+    print(y + z)
+}

@@ -1,0 +1,41 @@
+# Snapshot bootstrap của `flowc` — Rust do chính compiler Flow sinh ra, check-in vào git.
+#
+# Đây là **seed mới**: từ một checkout sạch, chỉ cần Rust toolchain (không cần binary Flow
+# nào có sẵn) là build được `flowc` đầu tiên, rồi `flowc` đó build lại chính nó từ
+# `compiler-v3/**`. Cách làm giống `boot/` của OCaml. Gate: `flow-tools bootstrap-check`.
+#
+# KHÔNG sửa tay `main.rs`. Nâng snapshot = sinh lại bằng `flowc` hiện hành và commit cùng
+# thay đổi source compiler (xem `docs/bootstrap.md`).
+
+[package]
+name = "flowc-bootstrap"
+version = "0.3.2"
+edition = "2021"
+publish = false
+
+# Snapshot không thuộc workspace của repo: nó là chương trình sinh ra, không phải crate
+# phát triển. Khai báo workspace rỗng để cargo không kéo nó vào workspace cha.
+[workspace]
+
+[[bin]]
+name = "flowc-bootstrap"
+path = "main.rs"
+
+[dependencies]
+# Tập feature của flow-core/flow-std dưới đây là **đúng tập mà Rust sinh ra cần**
+# (compiler-v3 feature detection theo AST: async/cron/time/alloc-stats/arc-strings cho flow-core;
+# http/desktop/gui/vision/obs/async/arc-strings cho flow-std). Đổi luật feature thì phải sinh lại
+# manifest này.
+flow-core = { path = "../../crates/flow-core", features = ["async", "cron", "time", "arc-strings"] }
+flow-std = { path = "../../crates/flow-std", features = [
+    "http",
+    "desktop",
+    "gui",
+    "vision",
+    "obs",
+    "async",
+    "arc-strings",
+] }
+
+[profile.dev]
+overflow-checks = true

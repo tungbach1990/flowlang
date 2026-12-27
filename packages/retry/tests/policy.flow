@@ -1,0 +1,6 @@
+use retry.policy
+
+print(policy.should_retry(0, 3))
+print(policy.should_retry(3, 3))
+print(policy.is_transient("request timed out after 5s"))
+print(policy.is_transient("HTTP 404 not found"))

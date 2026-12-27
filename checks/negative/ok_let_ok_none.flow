@@ -1,0 +1,7 @@
+// expect: ok
+// flowc: ok
+//
+// Gán vào biến có kiểu thì ok(none()) vẫn hợp lệ (không bị chặn nhầm).
+
+let x = ok(none())
+print("ok")

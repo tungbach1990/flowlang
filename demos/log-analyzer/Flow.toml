@@ -1,0 +1,12 @@
+# log-analyzer — đọc log và ghi báo cáo JSON trong target/demo-log.
+[project]
+name = "log-analyzer"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"fs.read" = ["**"]
+"fs.write" = ["target/demo-log/**"]
+
+[limits]
+max_delete_entries = 10

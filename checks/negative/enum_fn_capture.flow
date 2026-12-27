@@ -1,0 +1,12 @@
+// expect: E2003
+// flowc: E2003
+//
+// Lambda capture làm field enum kiểu fn(...): closure không coerce (rustc E0308).
+
+enum E {
+    F(f: fn(int) -> int),
+}
+
+let y = 10
+let e = E.F(x => x + y)
+print("ok")

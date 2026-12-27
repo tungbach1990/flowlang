@@ -1,0 +1,889 @@
+// Giải quyết ranh giới package: `pub`, `mod.Type`, `mod.Enum.Variant` (specs/packages.md §2, §4c).
+//
+// Chạy trong `load_project` giữa `collect` và `finalize`, trên AST chưa đổi tên hàm:
+// - Kiểm khai báo `pub` trong app (E2019), trùng kiểu giữa hai file cùng package/app (E2006),
+//   và `pub` để lộ kiểu không `pub` của chính package (E2019).
+// - Đổi tên kiểu của package sang `<Type>__<pkg>` và kiểm quyền truy cập qua ranh giới.
+// - Kiểm gọi hàm qua ranh giới package (`pub`, thiếu hàm, thiếu `use`, gọi tên đã mangle).
+
+use compiler.ast
+use compiler.registry_data
+
+record Resolved {
+    entry: Program,
+    units: list<Unit>,
+    /// Hàm không `pub` của package: tên đã mangle → package. `load.rewrite_fn_paths` dùng để chặn dùng như giá trị.
+    hidden: map<string, string>,
+}
+
+record TypeInfo {
+    module_name: string,
+    package: string,
+    file: string,
+    line: int,
+    column: int,
+    is_pub: bool,
+    is_enum: bool,
+}
+
+record Tables {
+    /// `<package>/<Type>` → thông tin khai báo.
+    pkg_types: map<string, TypeInfo>,
+    /// `<module_name>/<Type>` → thông tin khai báo (chỉ unit).
+    mod_types: map<string, TypeInfo>,
+    /// `<module_name>` → danh sách tên kiểu `pub` (đã sắp).
+    mod_pub_types: map<string, list<string>>,
+    /// `<module_name>/<fn>` → `is_pub` (chỉ unit).
+    mod_fns: map<string, bool>,
+    /// `<module_name>` → danh sách tên hàm `pub` (đã sắp).
+    mod_pub_fns: map<string, list<string>>,
+    /// `<module_name>__<fn>` → true (mọi hàm của unit).
+    unit_mangled_fns: map<string, bool>,
+    /// `<package>/<alias>` → `link.path` (mọi link đã thấy theo package).
+    pkg_link_paths: map<string, string>,
+    /// `<Type>` → `use_path` của kiểu `pub` thuộc unit có `package != ""` (gợi ý ở app).
+    other_pkg_pub_types: map<string, string>,
+    builtin_types: map<string, bool>,
+    builtin_modules: map<string, bool>,
+    has_packages: bool,
+}
+
+record ProgCtx {
+    pkg: string,
+    /// `""` cho entry (không gắn `(trong ...)`), `unit.file` cho unit.
+    err_file: string,
+    links: list<UseLink>,
+    links_by_name: map<string, UseLink>,
+    local_fns: map<string, bool>,
+}
+
+record TyStep {
+    ty: string,
+    cache: map<string, string>,
+}
+
+record ExprStep {
+    expr: Expr,
+    cache: map<string, string>,
+}
+
+record StmtStep {
+    stmt: Stmt,
+    cache: map<string, string>,
+}
+
+/// Gắn file nguồn cho lỗi của module; cùng định dạng `with_file` của checker (CLI tách lại từ đuôi này).
+fn in_file(file: string, message: string) -> string {
+    if file == "" || str.contains(clone(message), " (trong ") {
+        return message
+    }
+    return message + " (trong " + file + ")"
+}
+
+fn err_at(file: string, line: int, column: int, msg: string) -> string {
+    return in_file(clone(file), msg + " tại dòng " + str(line) + ":" + str(column))
+}
+
+fn mangle_type(pkg: string, name: string) -> string {
+    if pkg == "" {
+        return name
+    }
+    return name + "__" + pkg
+}
+
+fn is_ty_char(ch: string) -> bool {
+    if (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") {
+        return true
+    }
+    return ch == "_" || ch == "."
+}
+
+fn last_segment(dotted: string) -> string {
+    let parts = str.split(clone(dotted), ".")
+    if len(parts) == 0 {
+        return dotted
+    }
+    return clone(parts[len(parts) - 1])
+}
+
+fn first_n(borrow items: list<string>, limit: int) -> list<string> {
+    var out: list<string> = []
+    var i = 0
+    while i < len(items) && i < limit {
+        list.push(out, clone(items[i]))
+        i += 1
+    }
+    return out
+}
+
+fn make_name_set(borrow items: list<string>) -> map<string, bool> {
+    var out: map<string, bool> = {}
+    for item in items {
+        map.insert(out, clone(item), true)
+    }
+    return out
+}
+
+fn build_builtin_types() -> map<string, bool> {
+    var out: map<string, bool> = {}
+    let prims = ["int", "float", "bool", "string", "duration", "datetime", "unit", "bytes", "error", "unknown", "list", "map", "option", "result", "fn"]
+    for name in prims {
+        map.insert(out, name, true)
+    }
+    for item in registry_data.types() {
+        map.insert(out, item.name, true)
+    }
+    return out
+}
+
+fn build_builtin_modules() -> map<string, bool> {
+    var out: map<string, bool> = {}
+    for name in registry_data.modules() {
+        map.insert(out, name, true)
+    }
+    let extra = ["list", "map", "str", "bytes", "time"]
+    for name in extra {
+        map.insert(out, name, true)
+    }
+    return out
+}
+
+/// Kiểm `pub` trong app (`package == ""`): báo tại dòng khai báo đầu tiên có `pub`.
+fn check_no_pub_in_app(borrow program: Program, err_file: string) -> result<unit, error> {
+    if len(program.pub_fns) == 0 && len(program.pub_types) == 0 {
+        return ok(())
+    }
+    let pub_types = make_name_set(program.pub_types)
+    for decl in program.records {
+        if map.get(pub_types, clone(decl.name)) != none() {
+            return err(err_at(err_file, decl.line, decl.column, "E2019: `pub` chỉ dùng trong package — bỏ `pub` ở '" + decl.name + "'"))
+        }
+    }
+    for decl in program.enums {
+        if map.get(pub_types, clone(decl.name)) != none() {
+            return err(err_at(err_file, decl.line, decl.column, "E2019: `pub` chỉ dùng trong package — bỏ `pub` ở '" + decl.name + "'"))
+        }
+    }
+    let pub_fns = make_name_set(program.pub_fns)
+    for decl in program.fns {
+        if map.get(pub_fns, clone(decl.name)) != none() {
+            return err(err_at(err_file, decl.line, decl.column, "E2019: `pub` chỉ dùng trong package — bỏ `pub` ở '" + decl.name + "'"))
+        }
+    }
+    return ok(())
+}
+
+/// Kiểm một chuỗi kiểu trong khai báo `pub` có nhắc tới kiểu không `pub` của chính package không.
+fn check_pub_ty_leak(borrow pkg_types: map<string, TypeInfo>, pkg: string, err_file: string, owner: string, ty: string, line: int, column: int) -> result<unit, error> {
+    if ty == "" {
+        return ok(())
+    }
+    let n = len(ty)
+    var i = 0
+    while i < n {
+        if let ch = str.char_at(clone(ty), i) {
+            if is_ty_char(clone(ch)) {
+                var tok = ch
+                i += 1
+                while i < n {
+                    if let c2 = str.char_at(clone(ty), i) {
+                        if is_ty_char(clone(c2)) {
+                            tok = tok + c2
+                            i += 1
+                        } else {
+                            break
+                        }
+                    } else {
+                        break
+                    }
+                }
+                if !str.contains(clone(tok), ".") {
+                    if let info = map.get(pkg_types, pkg + "/" + clone(tok)) {
+                        if !info.is_pub {
+                            return err(err_at(err_file, line, column, "E2019: '" + owner + "' có `pub` nhưng dùng kiểu '" + tok + "' không `pub` — thêm `pub` cho '" + tok + "'"))
+                        }
+                    }
+                }
+                continue
+            }
+        }
+        i += 1
+    }
+    return ok(())
+}
+
+/// Trong package: `pub fn`, `pub record`, `pub enum` không được để lộ kiểu không `pub` của chính package.
+fn check_pub_leaks(borrow program: Program, borrow pkg_types: map<string, TypeInfo>, pkg: string, err_file: string) -> result<unit, error> {
+    if pkg == "" {
+        return ok(())
+    }
+    let pub_types = make_name_set(program.pub_types)
+    for decl in program.records {
+        if map.get(pub_types, clone(decl.name)) != none() {
+            for field in decl.fields {
+                check_pub_ty_leak(pkg_types, clone(pkg), clone(err_file), clone(decl.name), clone(field.ty), decl.line, decl.column)?
+            }
+        }
+    }
+    for decl in program.enums {
+        if map.get(pub_types, clone(decl.name)) != none() {
+            for variant in decl.variants {
+                for field in variant.fields {
+                    check_pub_ty_leak(pkg_types, clone(pkg), clone(err_file), clone(decl.name), clone(field.ty), decl.line, decl.column)?
+                }
+            }
+        }
+    }
+    let pub_fns = make_name_set(program.pub_fns)
+    for decl in program.fns {
+        if map.get(pub_fns, clone(decl.name)) != none() {
+            for param in decl.params {
+                check_pub_ty_leak(pkg_types, clone(pkg), clone(err_file), clone(decl.name), clone(param.ty), decl.line, decl.column)?
+            }
+            check_pub_ty_leak(pkg_types, clone(pkg), clone(err_file), clone(decl.name), clone(decl.ret), decl.line, decl.column)?
+        }
+    }
+    return ok(())
+}
+
+/// Tìm một module trong `links` (khác package `pkg`) có khai báo kiểu `pub` tên `name`; trả tên gọi module hoặc `""`.
+fn find_link_pub_type(borrow links: list<UseLink>, pkg: string, name: string, borrow mod_types: map<string, TypeInfo>) -> string {
+    for link in links {
+        if link.package != pkg {
+            if let info = map.get(mod_types, link.target + "/" + clone(name)) {
+                if info.is_pub {
+                    return clone(link.name)
+                }
+            }
+        }
+    }
+    return ""
+}
+
+/// Luật cho tên kiểu có dấu chấm `m.T` (dùng cho cả kiểu, `RecordLit`, `m.E.V`, `Pattern.Variant`).
+fn resolve_dotted_type(borrow tables: Tables, borrow pctx: ProgCtx, name: string, line: int, column: int) -> result<string, error> {
+    let parts = str.split(clone(name), ".")
+    if len(parts) != 2 {
+        return err(err_at(pctx.err_file, line, column, "E2003: kiểu '" + name + "' không tồn tại"))
+    }
+    let mod_alias = clone(parts[0])
+    let ty_name = clone(parts[1])
+    if let link = map.get(pctx.links_by_name, clone(mod_alias)) {
+        if link.package == pctx.pkg {
+            var scope = "package"
+            if pctx.pkg == "" {
+                scope = "app"
+            }
+            return err(err_at(pctx.err_file, line, column, "E2019: '" + name + "' cùng " + scope + ": viết tên trần '" + ty_name + "'"))
+        }
+        if let info = map.get(tables.mod_types, link.target + "/" + clone(ty_name)) {
+            if !info.is_pub {
+                return err(err_at(pctx.err_file, line, column, "E2019: kiểu '" + ty_name + "' của package '" + link.package + "' không `pub` nên không dùng được từ ngoài"))
+            }
+            return ok(mangle_type(link.package, ty_name))
+        }
+        var msg = "E2003: module '" + link.path + "' không có kiểu '" + ty_name + "'"
+        if let pub_list = map.get(tables.mod_pub_types, clone(link.target)) {
+            if len(pub_list) > 0 {
+                msg = msg + "; có: " + str.join(pub_list, ", ")
+            }
+        }
+        return err(err_at(pctx.err_file, line, column, msg))
+    }
+    return err(err_at(pctx.err_file, line, column, "E2003: kiểu '" + name + "': file này chưa `use` module '" + mod_alias + "'"))
+}
+
+/// Luật cho một tên kiểu đơn lẻ (`m.T` hoặc `T`).
+fn resolve_type_atom(borrow tables: Tables, borrow pctx: ProgCtx, name: string, line: int, column: int) -> result<string, error> {
+    if str.contains(clone(name), ".") {
+        return resolve_dotted_type(tables, pctx, name, line, column)
+    }
+    if map.get(tables.pkg_types, pctx.pkg + "/" + clone(name)) != none() {
+        return ok(mangle_type(pctx.pkg, name))
+    }
+    if map.get(tables.builtin_types, clone(name)) != none() {
+        return ok(name)
+    }
+    if tables.has_packages {
+        let from_link = find_link_pub_type(pctx.links, clone(pctx.pkg), clone(name), tables.mod_types)
+        if str.contains(clone(name), "__") || pctx.pkg != "" {
+            var msg = "E2003: kiểu '" + name + "' không tồn tại"
+            if from_link != "" {
+                msg = msg + " — viết '" + from_link + "." + name + "'"
+            }
+            return err(err_at(pctx.err_file, line, column, msg))
+        }
+        // `pctx.pkg == ""` (app)
+        if from_link != "" {
+            return err(err_at(pctx.err_file, line, column, "E2003: kiểu '" + name + "' không tồn tại — viết '" + from_link + "." + name + "'"))
+        }
+        if let use_path = map.get(tables.other_pkg_pub_types, clone(name)) {
+            let mod_short = last_segment(clone(use_path))
+            return err(err_at(pctx.err_file, line, column, "E2003: kiểu '" + name + "' không tồn tại — thêm `use " + use_path + "` rồi viết '" + mod_short + "." + name + "'"))
+        }
+    }
+    return ok(name)
+}
+
+/// Đổi tên kiểu trong chuỗi kiểu, có cache theo chương trình.
+fn rewrite_ty(borrow tables: Tables, borrow pctx: ProgCtx, ty: string, line: int, column: int, cache: map<string, string>) -> result<TyStep, error> {
+    if ty == "" {
+        return ok(TyStep { ty: "", cache: cache })
+    }
+    // Chương trình không có package và không có tên chấm: đầu ra giữ nguyên không tốn quét.
+    if !tables.has_packages && !str.contains(clone(ty), ".") {
+        return ok(TyStep { ty: ty, cache: cache })
+    }
+    if let cached = map.get(cache, clone(ty)) {
+        return ok(TyStep { ty: cached, cache: cache })
+    }
+    let n = len(ty)
+    var out = ""
+    var i = 0
+    while i < n {
+        if let ch = str.char_at(clone(ty), i) {
+            if is_ty_char(clone(ch)) {
+                var tok = ch
+                i += 1
+                while i < n {
+                    if let c2 = str.char_at(clone(ty), i) {
+                        if is_ty_char(clone(c2)) {
+                            tok = tok + c2
+                            i += 1
+                        } else {
+                            break
+                        }
+                    } else {
+                        break
+                    }
+                }
+                let rewritten = resolve_type_atom(tables, pctx, tok, line, column)?
+                out = out + rewritten
+                continue
+            }
+            out = out + ch
+        }
+        i += 1
+    }
+    var next_cache = cache
+    map.insert(next_cache, ty, clone(out))
+    return ok(TyStep { ty: out, cache: next_cache })
+}
+
+/// `Node.Num` viết trần trong khi enum thuộc package khác: chỉ cách viết đúng.
+fn check_bare_enum(borrow tables: Tables, borrow pctx: ProgCtx, enum_name: string, variant: string, line: int, column: int) -> result<unit, error> {
+    if !tables.has_packages || enum_name < "A" || enum_name >= "[" {
+        return ok(())
+    }
+    if map.get(tables.pkg_types, pctx.pkg + "/" + clone(enum_name)) != none() {
+        return ok(())
+    }
+    let from_link = find_link_pub_type(pctx.links, clone(pctx.pkg), clone(enum_name), tables.mod_types)
+    if from_link == "" {
+        return ok(())
+    }
+    return err(err_at(pctx.err_file, line, column, "E2003: kiểu '" + enum_name + "' không tồn tại — viết '" + from_link + "." + enum_name + "." + variant + "'"))
+}
+
+fn resolve_call(borrow tables: Tables, borrow pctx: ProgCtx, callee: list<string>, args: list<Arg>, line: int, column: int, cache: map<string, string>) -> result<ExprStep, error> {
+    let n = len(callee)
+    if n == 3 {
+        let mod_alias = clone(callee[0])
+        let enum_name = clone(callee[1])
+        let variant = clone(callee[2])
+        if let link = map.get(pctx.links_by_name, clone(mod_alias)) {
+            if let info = map.get(tables.mod_types, link.target + "/" + clone(enum_name)) {
+                if info.is_enum {
+                    let mangled = resolve_dotted_type(tables, pctx, mod_alias + "." + enum_name, line, column)?
+                    return ok(ExprStep { expr: Expr { kind: ExprKind.Call([mangled, variant], args), line: line, column: column }, cache: cache })
+                }
+            }
+        }
+        return ok(ExprStep { expr: Expr { kind: ExprKind.Call(callee, args), line: line, column: column }, cache: cache })
+    }
+    if n == 2 {
+        let first = clone(callee[0])
+        let second = clone(callee[1])
+        if pctx.pkg != "" {
+            if let info = map.get(tables.pkg_types, pctx.pkg + "/" + clone(first)) {
+                if info.is_enum {
+                    return ok(ExprStep { expr: Expr { kind: ExprKind.Call([mangle_type(pctx.pkg, first), second], args), line: line, column: column }, cache: cache })
+                }
+            }
+        }
+        if let link = map.get(pctx.links_by_name, clone(first)) {
+            if link.package != pctx.pkg {
+                if let is_pub = map.get(tables.mod_fns, link.target + "/" + clone(second)) {
+                    if !is_pub {
+                        return err(err_at(pctx.err_file, line, column, "E2019: hàm '" + first + "." + second + "' của package '" + link.package + "' không `pub` nên không gọi được từ ngoài"))
+                    }
+                    return ok(ExprStep { expr: Expr { kind: ExprKind.Call(callee, args), line: line, column: column }, cache: cache })
+                }
+                var msg = "E2001: module '" + link.path + "' không có hàm '" + second + "'"
+                if let pub_list = map.get(tables.mod_pub_fns, clone(link.target)) {
+                    if len(pub_list) > 0 {
+                        msg = msg + "; có: " + str.join(first_n(pub_list, 8), ", ")
+                    }
+                }
+                return err(err_at(pctx.err_file, line, column, msg))
+            }
+            return ok(ExprStep { expr: Expr { kind: ExprKind.Call(callee, args), line: line, column: column }, cache: cache })
+        }
+        check_bare_enum(tables, pctx, clone(first), clone(second), line, column)?
+        if map.get(tables.builtin_modules, clone(first)) == none() {
+            if let path = map.get(tables.pkg_link_paths, pctx.pkg + "/" + clone(first)) {
+                return err(err_at(pctx.err_file, line, column, "E2001: file này chưa `use` module '" + first + "' — thêm `use " + path + "`"))
+            }
+        }
+        return ok(ExprStep { expr: Expr { kind: ExprKind.Call(callee, args), line: line, column: column }, cache: cache })
+    }
+    if n == 1 {
+        let name = clone(callee[0])
+        if str.contains(clone(name), "__") {
+            if map.get(pctx.local_fns, clone(name)) == none() && map.get(tables.unit_mangled_fns, clone(name)) != none() {
+                return err(err_at(pctx.err_file, line, column, "E2001: hàm không tồn tại: '" + name + "' — gọi hàm module bằng `mod.ten(...)`"))
+            }
+        }
+    }
+    return ok(ExprStep { expr: Expr { kind: ExprKind.Call(callee, args), line: line, column: column }, cache: cache })
+}
+
+fn resolve_path(borrow tables: Tables, borrow pctx: ProgCtx, parts: list<string>, line: int, column: int, cache: map<string, string>) -> result<ExprStep, error> {
+    let n = len(parts)
+    if n == 3 {
+        let mod_alias = clone(parts[0])
+        let enum_name = clone(parts[1])
+        let variant = clone(parts[2])
+        if let link = map.get(pctx.links_by_name, clone(mod_alias)) {
+            if let info = map.get(tables.mod_types, link.target + "/" + clone(enum_name)) {
+                if info.is_enum {
+                    let mangled = resolve_dotted_type(tables, pctx, mod_alias + "." + enum_name, line, column)?
+                    return ok(ExprStep { expr: Expr { kind: ExprKind.Path([mangled, variant]), line: line, column: column }, cache: cache })
+                }
+            }
+        }
+        return ok(ExprStep { expr: Expr { kind: ExprKind.Path(parts), line: line, column: column }, cache: cache })
+    }
+    if n == 2 {
+        let first = clone(parts[0])
+        let second = clone(parts[1])
+        if pctx.pkg != "" {
+            if let info = map.get(tables.pkg_types, pctx.pkg + "/" + clone(first)) {
+                if info.is_enum {
+                    return ok(ExprStep { expr: Expr { kind: ExprKind.Path([mangle_type(pctx.pkg, first), second]), line: line, column: column }, cache: cache })
+                }
+            }
+        }
+        check_bare_enum(tables, pctx, clone(first), clone(second), line, column)?
+        return ok(ExprStep { expr: Expr { kind: ExprKind.Path(parts), line: line, column: column }, cache: cache })
+    }
+    if n == 1 {
+        let name = clone(parts[0])
+        if str.contains(clone(name), "__") {
+            if map.get(pctx.local_fns, clone(name)) == none() && map.get(tables.unit_mangled_fns, clone(name)) != none() {
+                return err(err_at(pctx.err_file, line, column, "E2001: hàm không tồn tại: '" + name + "' — gọi hàm module bằng `mod.ten(...)`"))
+            }
+        }
+    }
+    return ok(ExprStep { expr: Expr { kind: ExprKind.Path(parts), line: line, column: column }, cache: cache })
+}
+
+fn resolve_record_lit(borrow tables: Tables, borrow pctx: ProgCtx, name: string, fields: list<Init>, line: int, column: int, cache: map<string, string>) -> result<ExprStep, error> {
+    let step = rewrite_ty(tables, pctx, name, line, column, cache)?
+    return ok(ExprStep { expr: Expr { kind: ExprKind.RecordLit(step.ty, fields), line: line, column: column }, cache: step.cache })
+}
+
+fn resolve_variant_pattern(borrow tables: Tables, borrow pctx: ProgCtx, enum_name: string, variant: string, bindings: list<string>, line: int, column: int) -> result<Pattern, error> {
+    if enum_name == "" {
+        return ok(Pattern.Variant("", variant, bindings))
+    }
+    if str.contains(clone(enum_name), ".") {
+        let mangled = resolve_dotted_type(tables, pctx, enum_name, line, column)?
+        return ok(Pattern.Variant(mangled, variant, bindings))
+    }
+    if pctx.pkg != "" && map.get(tables.pkg_types, pctx.pkg + "/" + clone(enum_name)) != none() {
+        return ok(Pattern.Variant(mangle_type(pctx.pkg, enum_name), variant, bindings))
+    }
+    check_bare_enum(tables, pctx, clone(enum_name), clone(variant), line, column)?
+    return ok(Pattern.Variant(enum_name, variant, bindings))
+}
+
+fn resolve_pattern(borrow tables: Tables, borrow pctx: ProgCtx, pattern: Pattern, line: int, column: int) -> result<Pattern, error> {
+    return match pattern {
+        Pattern.Variant(enum_name, variant, bindings) => resolve_variant_pattern(tables, pctx, enum_name, variant, bindings, line, column),
+        _ => ok(pattern),
+    }
+}
+
+fn resolve_match(borrow tables: Tables, borrow pctx: ProgCtx, scrutinee: int, arms: list<Arm>, line: int, column: int, cache: map<string, string>) -> result<ExprStep, error> {
+    var out_arms: list<Arm> = []
+    for arm in arms {
+        let pat = resolve_pattern(tables, pctx, arm.pattern, line, column)?
+        list.push(out_arms, Arm { pattern: pat, body: arm.body })
+    }
+    return ok(ExprStep { expr: Expr { kind: ExprKind.Match(scrutinee, out_arms), line: line, column: column }, cache: cache })
+}
+
+fn resolve_expr(borrow tables: Tables, borrow pctx: ProgCtx, expr: Expr, cache: map<string, string>) -> result<ExprStep, error> {
+    return match expr.kind {
+        ExprKind.Call(callee, args) => resolve_call(tables, pctx, callee, args, expr.line, expr.column, cache),
+        ExprKind.Path(parts) => resolve_path(tables, pctx, parts, expr.line, expr.column, cache),
+        ExprKind.RecordLit(name, fields) => resolve_record_lit(tables, pctx, name, fields, expr.line, expr.column, cache),
+        ExprKind.Match(scrutinee, arms) => resolve_match(tables, pctx, scrutinee, arms, expr.line, expr.column, cache),
+        _ => ok(ExprStep { expr: expr, cache: cache }),
+    }
+}
+
+fn resolve_let(borrow tables: Tables, borrow pctx: ProgCtx, mutable: bool, name: string, ty: string, value: int, line: int, column: int, cache: map<string, string>) -> result<StmtStep, error> {
+    if ty == "" {
+        return ok(StmtStep { stmt: Stmt { kind: StmtKind.Let(mutable, name, "", value), line: line, column: column }, cache: cache })
+    }
+    let step = rewrite_ty(tables, pctx, ty, line, column, cache)?
+    return ok(StmtStep { stmt: Stmt { kind: StmtKind.Let(mutable, name, step.ty, value), line: line, column: column }, cache: step.cache })
+}
+
+fn resolve_stmt(borrow tables: Tables, borrow pctx: ProgCtx, stmt: Stmt, cache: map<string, string>) -> result<StmtStep, error> {
+    return match stmt.kind {
+        StmtKind.Let(mutable, name, ty, value) => resolve_let(tables, pctx, mutable, name, ty, value, stmt.line, stmt.column, cache),
+        _ => ok(StmtStep { stmt: stmt, cache: cache }),
+    }
+}
+
+fn resolve_program(borrow tables: Tables, program: Program, pkg: string, err_file: string, links: list<UseLink>) -> result<Program, error> {
+    check_pub_leaks(program, tables.pkg_types, clone(pkg), clone(err_file))?
+    var links_by_name: map<string, UseLink> = {}
+    for link in clone(links) {
+        map.insert(links_by_name, clone(link.name), link)
+    }
+    var local_fns: map<string, bool> = {}
+    for decl in program.fns {
+        map.insert(local_fns, clone(decl.name), true)
+    }
+    let pctx = ProgCtx {
+        pkg: clone(pkg),
+        err_file: clone(err_file),
+        links: links,
+        links_by_name: links_by_name,
+        local_fns: local_fns,
+    }
+    var cache: map<string, string> = {}
+
+    var records: list<RecordDecl> = []
+    for decl in program.records {
+        var fields: list<Field> = []
+        for field in decl.fields {
+            let step = rewrite_ty(tables, pctx, field.ty, decl.line, decl.column, cache)?
+            cache = step.cache
+            list.push(fields, Field { name: field.name, ty: step.ty })
+        }
+        list.push(records, RecordDecl {
+                name: mangle_type(clone(pkg), decl.name),
+                fields: fields,
+                line: decl.line,
+                column: decl.column,
+            })
+    }
+
+    var enums: list<EnumDecl> = []
+    for decl in program.enums {
+        var variants: list<Variant> = []
+        for variant in decl.variants {
+            var fields: list<Field> = []
+            for field in variant.fields {
+                let step = rewrite_ty(tables, pctx, field.ty, decl.line, decl.column, cache)?
+                cache = step.cache
+                list.push(fields, Field { name: field.name, ty: step.ty })
+            }
+            list.push(variants, Variant { name: variant.name, fields: fields })
+        }
+        list.push(enums, EnumDecl {
+                name: mangle_type(clone(pkg), decl.name),
+                variants: variants,
+                line: decl.line,
+                column: decl.column,
+            })
+    }
+
+    var fns: list<FnDecl> = []
+    for decl in program.fns {
+        var params: list<Param> = []
+        for param in decl.params {
+            let step = rewrite_ty(tables, pctx, param.ty, decl.line, decl.column, cache)?
+            cache = step.cache
+            list.push(params, Param {
+                    name: param.name,
+                    ty: step.ty,
+                    ref_mut: param.ref_mut,
+                    borrow: param.borrow,
+                })
+        }
+        let ret_step = rewrite_ty(tables, pctx, decl.ret, decl.line, decl.column, cache)?
+        cache = ret_step.cache
+        list.push(fns, FnDecl {
+                name: decl.name,
+                params: params,
+                ret: ret_step.ty,
+                body: decl.body,
+                annotations: decl.annotations,
+                contracts: decl.contracts,
+                body_fn: decl.body_fn,
+                line: decl.line,
+                column: decl.column,
+            })
+    }
+
+    var exprs: list<Expr> = []
+    for expr in program.exprs {
+        let step = resolve_expr(tables, pctx, expr, cache)?
+        cache = step.cache
+        list.push(exprs, step.expr)
+    }
+
+    var stmt_nodes: list<Stmt> = []
+    for stmt in program.stmt_nodes {
+        let step = resolve_stmt(tables, pctx, stmt, cache)?
+        cache = step.cache
+        list.push(stmt_nodes, step.stmt)
+    }
+
+    return ok(Program {
+            uses: program.uses,
+            enums: enums,
+            records: records,
+            fns: fns,
+            pub_fns: program.pub_fns,
+            pub_types: program.pub_types,
+            jobs: program.jobs,
+            has_async: program.has_async,
+            services: program.services,
+            exprs: exprs,
+            stmt_nodes: stmt_nodes,
+            stmts: program.stmts,
+        })
+}
+
+fn register_program_types(
+    borrow program: Program,
+    pkg: string,
+    module_name: string,
+    decl_file: string,
+    err_file: string,
+    pkg_types: map<string, TypeInfo>,
+    mod_types: map<string, TypeInfo>,
+    mod_pub_types: map<string, list<string>>,
+) -> result<TypeRegOut, error> {
+    var out_pkg = pkg_types
+    var out_mod = mod_types
+    var out_pub = mod_pub_types
+    let pub_set = make_name_set(program.pub_types)
+    var pub_list: list<string> = []
+
+    for decl in program.records {
+        let is_pub = map.get(pub_set, clone(decl.name)) != none()
+        let key = pkg + "/" + clone(decl.name)
+        if let prev = map.get(out_pkg, clone(key)) {
+            if prev.file != decl_file {
+                return err(err_at(err_file, decl.line, decl.column, "E2006: kiểu '" + decl.name + "' được khai báo ở cả " + prev.file + " và " + decl_file + " — đổi tên một bên"))
+            }
+        } else {
+            map.insert(out_pkg, key, TypeInfo {
+                    module_name: clone(module_name),
+                    package: clone(pkg),
+                    file: clone(decl_file),
+                    line: decl.line,
+                    column: decl.column,
+                    is_pub: is_pub,
+                    is_enum: false,
+                })
+        }
+        if module_name != "" {
+            let mkey = module_name + "/" + clone(decl.name)
+            if map.get(out_mod, clone(mkey)) == none() {
+                map.insert(out_mod, mkey, TypeInfo {
+                        module_name: clone(module_name),
+                        package: clone(pkg),
+                        file: clone(decl_file),
+                        line: decl.line,
+                        column: decl.column,
+                        is_pub: is_pub,
+                        is_enum: false,
+                    })
+            }
+            if is_pub {
+                list.push(pub_list, clone(decl.name))
+            }
+        }
+    }
+
+    for decl in program.enums {
+        let is_pub = map.get(pub_set, clone(decl.name)) != none()
+        let key = pkg + "/" + clone(decl.name)
+        if let prev = map.get(out_pkg, clone(key)) {
+            if prev.file != decl_file {
+                return err(err_at(err_file, decl.line, decl.column, "E2006: kiểu '" + decl.name + "' được khai báo ở cả " + prev.file + " và " + decl_file + " — đổi tên một bên"))
+            }
+        } else {
+            map.insert(out_pkg, key, TypeInfo {
+                    module_name: clone(module_name),
+                    package: clone(pkg),
+                    file: clone(decl_file),
+                    line: decl.line,
+                    column: decl.column,
+                    is_pub: is_pub,
+                    is_enum: true,
+                })
+        }
+        if module_name != "" {
+            let mkey = module_name + "/" + clone(decl.name)
+            if map.get(out_mod, clone(mkey)) == none() {
+                map.insert(out_mod, mkey, TypeInfo {
+                        module_name: clone(module_name),
+                        package: clone(pkg),
+                        file: clone(decl_file),
+                        line: decl.line,
+                        column: decl.column,
+                        is_pub: is_pub,
+                        is_enum: true,
+                    })
+            }
+            if is_pub {
+                list.push(pub_list, clone(decl.name))
+            }
+        }
+    }
+
+    if module_name != "" {
+        list.sort(pub_list)
+        map.insert(out_pub, module_name, pub_list)
+    }
+    return ok(TypeRegOut { pkg_types: out_pkg, mod_types: out_mod, mod_pub_types: out_pub })
+}
+
+record TypeRegOut {
+    pkg_types: map<string, TypeInfo>,
+    mod_types: map<string, TypeInfo>,
+    mod_pub_types: map<string, list<string>>,
+}
+
+fn resolve(entry: Program, entry_pkg: string, entry_links: list<UseLink>, entry_file: string, units: list<Unit>) -> result<Resolved, error> {
+    if entry_pkg == "" {
+        check_no_pub_in_app(entry, "")?
+    }
+    var has_packages = entry_pkg != ""
+    for unit in units {
+        if unit.package == "" {
+            check_no_pub_in_app(unit.program, clone(unit.file))?
+        } else {
+            has_packages = true
+        }
+    }
+
+    // Dựng bảng đường dẫn `use` cho từng unit đích và link theo package.
+    var target_paths: map<string, string> = {}
+    var pkg_link_paths: map<string, string> = {}
+    for link in entry_links {
+        if map.get(target_paths, clone(link.target)) == none() {
+            map.insert(target_paths, clone(link.target), clone(link.path))
+        }
+        let pkey = entry_pkg + "/" + clone(link.name)
+        if map.get(pkg_link_paths, clone(pkey)) == none() {
+            map.insert(pkg_link_paths, pkey, clone(link.path))
+        }
+    }
+    for unit in units {
+        for link in unit.links {
+            if map.get(target_paths, clone(link.target)) == none() {
+                map.insert(target_paths, clone(link.target), clone(link.path))
+            }
+            let pkey = unit.package + "/" + clone(link.name)
+            if map.get(pkg_link_paths, clone(pkey)) == none() {
+                map.insert(pkg_link_paths, pkey, clone(link.path))
+            }
+        }
+    }
+
+    // Dựng bảng kiểu (kiểm trùng kiểu giữa hai file khác nhau của cùng package/app).
+    var pkg_types: map<string, TypeInfo> = {}
+    var mod_types: map<string, TypeInfo> = {}
+    var mod_pub_types: map<string, list<string>> = {}
+    let entry_reg = register_program_types(entry, clone(entry_pkg), "", clone(entry_file), "", pkg_types, mod_types, mod_pub_types)?
+    pkg_types = entry_reg.pkg_types
+    mod_types = entry_reg.mod_types
+    mod_pub_types = entry_reg.mod_pub_types
+
+    var mod_fns: map<string, bool> = {}
+    var mod_pub_fns: map<string, list<string>> = {}
+    var unit_mangled_fns: map<string, bool> = {}
+    var hidden: map<string, string> = {}
+    var other_pkg_pub_types: map<string, string> = {}
+
+    for unit in units {
+        let ureg = register_program_types(unit.program, clone(unit.package), clone(unit.module_name), clone(unit.file), clone(unit.file), pkg_types, mod_types, mod_pub_types)?
+        pkg_types = ureg.pkg_types
+        mod_types = ureg.mod_types
+        mod_pub_types = ureg.mod_pub_types
+
+        let pub_fn_set = make_name_set(unit.program.pub_fns)
+        var pub_fn_list: list<string> = []
+        for decl in unit.program.fns {
+            let is_pub = map.get(pub_fn_set, clone(decl.name)) != none()
+            map.insert(mod_fns, unit.module_name + "/" + clone(decl.name), is_pub)
+            let mangled = unit.module_name + "__" + clone(decl.name)
+            map.insert(unit_mangled_fns, clone(mangled), true)
+            if is_pub {
+                list.push(pub_fn_list, clone(decl.name))
+            } else if unit.package != "" {
+                map.insert(hidden, mangled, clone(unit.package))
+            }
+        }
+        list.sort(pub_fn_list)
+        map.insert(mod_pub_fns, clone(unit.module_name), pub_fn_list)
+
+        if unit.package != "" {
+            var use_path = unit.package + "." + unit.module_name
+            if let found_path = map.get(target_paths, clone(unit.module_name)) {
+                use_path = found_path
+            }
+            if let pub_types_list = map.get(mod_pub_types, clone(unit.module_name)) {
+                for tname in pub_types_list {
+                    if map.get(other_pkg_pub_types, clone(tname)) == none() {
+                        map.insert(other_pkg_pub_types, tname, clone(use_path))
+                    }
+                }
+            }
+        }
+    }
+
+    let tables = Tables {
+        pkg_types: pkg_types,
+        mod_types: mod_types,
+        mod_pub_types: mod_pub_types,
+        mod_fns: mod_fns,
+        mod_pub_fns: mod_pub_fns,
+        unit_mangled_fns: unit_mangled_fns,
+        pkg_link_paths: pkg_link_paths,
+        other_pkg_pub_types: other_pkg_pub_types,
+        builtin_types: build_builtin_types(),
+        builtin_modules: build_builtin_modules(),
+        has_packages: has_packages,
+    }
+
+    let resolved_entry = resolve_program(tables, entry, clone(entry_pkg), "", entry_links)?
+    var resolved_units: list<Unit> = []
+    for unit in units {
+        let resolved_prog = resolve_program(tables, unit.program, clone(unit.package), clone(unit.file), clone(unit.links))?
+        list.push(resolved_units, Unit {
+                module_name: unit.module_name,
+                program: resolved_prog,
+                package: unit.package,
+                file: unit.file,
+                links: unit.links,
+            })
+    }
+
+    return ok(Resolved {
+            entry: resolved_entry,
+            units: resolved_units,
+            hidden: hidden,
+        })
+}

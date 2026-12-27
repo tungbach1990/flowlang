@@ -1,0 +1,16 @@
+// expect: E2003
+// flowc: E2003
+//
+// `let x = work()` tự unwrap result bằng ? — không có đường trả lỗi trong hàm unit.
+
+fn work() -> result<int, error> {
+    return ok(1)
+}
+
+fn f() {
+    let x = work()
+    print(str(x))
+}
+
+f()
+print("ok")

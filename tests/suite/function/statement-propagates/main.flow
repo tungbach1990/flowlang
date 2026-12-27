@@ -1,0 +1,23 @@
+// Bỏ `?` ở câu lệnh: hàm người dùng và API vượt quyền (E3002) đều phải propagate,
+// không được chạy dòng kế tiếp.
+use fs
+
+fn boom() -> result<unit, error> {
+    return err("boom")
+}
+
+try {
+    boom()
+    print("SAU boom — khong duoc in")
+} catch e {
+    print("boom: " + e.code)
+}
+
+try {
+    fs.write_text("target/suite/blocked/x.txt", "x", overwrite: true)
+    print("SAU write — khong duoc in")
+} catch e {
+    print("write: " + e.code)
+}
+
+print("xong")

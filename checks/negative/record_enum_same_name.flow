@@ -1,0 +1,14 @@
+// expect: E2006
+// flowc: E2006
+//
+// Record và enum cùng tên: kiểu là toàn cục sau khi merge nên tên phải duy nhất.
+
+record X {
+    v: int,
+}
+
+enum X {
+    A,
+}
+
+print("ok")

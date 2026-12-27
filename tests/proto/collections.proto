@@ -1,0 +1,13 @@
+syntax = "proto3";
+package demo;
+
+message Item {
+  int64 id = 1;
+}
+
+message Cart {
+  map<string, int64> counts = 1;
+  Item owner = 2;
+  repeated Item items = 3;
+  optional string note = 4;
+}

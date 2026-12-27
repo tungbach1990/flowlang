@@ -1,0 +1,15 @@
+// 05 — loops.flow: for trên list, cộng dồn
+// v0.1 không có range literal; đếm bằng while hoặc lặp trên list.
+
+let fruits = ["táo", "cam", "ổi"]
+
+for fruit in fruits {
+    print(fruit)
+}
+
+var total = 0
+for n in [1, 2, 3, 4] {
+    total += n
+}
+
+print("tổng = " + str(total))

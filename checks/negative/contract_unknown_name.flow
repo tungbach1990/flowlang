@@ -1,0 +1,7 @@
+// expect: E2001
+fn f(x: int) -> int
+    requires y > 0
+{
+    return x
+}
+print(f(1))

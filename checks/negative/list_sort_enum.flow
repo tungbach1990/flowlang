@@ -1,0 +1,12 @@
+// expect: E2003
+// flowc: E2003
+//
+// list.sort trên enum: enum không derive Ord.
+
+enum Tag {
+    A,
+    B,
+}
+
+let xs = list.sort([Tag.B, Tag.A])
+print("ok")

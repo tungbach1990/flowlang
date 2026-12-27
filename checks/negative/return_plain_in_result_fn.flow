@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// Hàm trả result phải `return ok(x)`: trước đây check sạch rồi rustc báo E0308.
+
+fn g() -> result<int, error> {
+    let b = 1
+    return b
+}
+
+print(g())

@@ -1,0 +1,8 @@
+fn make() -> result<list<int>, error> {
+    return ok([1, 2])
+}
+
+let r: result<list<int>, error> = make()
+let v = r?
+print(str(len(v)))
+print(str(len(r?)))

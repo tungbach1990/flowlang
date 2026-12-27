@@ -1,0 +1,15 @@
+// expect: E2003
+// flowc: E2003
+//
+// Enum có variant chứa opaque không PartialEq: enum cũng không so sánh bằng được.
+
+enum Wrapper {
+    A(p: ProcessResult),
+    B,
+}
+
+fn same(a: Wrapper, b: Wrapper) -> bool {
+    return a == b
+}
+
+print("ok")

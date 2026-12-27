@@ -1,0 +1,21 @@
+// 18 — job.flow: every (vòng lặp trong tiến trình) và job định kỳ
+//
+// `job` chỉ chạy khi dùng `flow run`; `flow run --job health` chạy đúng một lần.
+// cron là 5 field, múi giờ UTC.
+
+use http
+use log
+
+every 100ms {
+    log.debug("tick")
+    break
+}
+
+job health every 30s {
+    let r = http.get("https://example.com/health", timeout: 2s)?
+    log.info("status = " + str(r.status))
+}
+
+job nightly cron "0 2 * * *" {
+    log.info("chạy lúc 02:00 UTC")
+}

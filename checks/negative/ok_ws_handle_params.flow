@@ -1,0 +1,46 @@
+// expect: ok
+// flowc: ok
+//
+// `WsConn` truyền theo giá trị, `borrow` và `inout`; handler `@x.ws` cũng nhận được `borrow`.
+
+service chat {
+    address "127.0.0.1:18099"
+    docs false
+    threads 2
+}
+
+fn greet(conn: WsConn, name: string) -> result<unit, error> {
+    conn.send("hi " + name)?
+    return ok(())
+}
+
+fn hold(conn: WsConn) -> int {
+    return 1
+}
+
+fn again(inout conn: WsConn) -> result<unit, error> {
+    conn.send("x")?
+    return ok(())
+}
+
+@chat.ws("/a")
+fn a(conn: WsConn) -> result<unit, error> {
+    var c2 = conn
+    again(inout c2)?
+    greet(c2, "b")?
+    return ok(())
+}
+
+@chat.ws("/b")
+fn b(conn: WsConn) -> result<unit, error> {
+    print(str(hold(conn)))
+    return ok(())
+}
+
+@chat.ws("/c")
+fn c(borrow conn: WsConn) -> result<unit, error> {
+    print("c")
+    return ok(())
+}
+
+print("ok")

@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// HOF cần lambda tại chỗ; trước 0.7.0 check sạch rồi build hỏng (E4001).
+
+fn lon(x: int) -> bool {
+    return x > 1
+}
+
+print(len(list.filter([1, 2], lon)))

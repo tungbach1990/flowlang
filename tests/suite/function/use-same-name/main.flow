@@ -1,0 +1,4 @@
+use x.text
+use y.text
+
+print(text.name())

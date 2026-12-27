@@ -1,0 +1,13 @@
+// IR V2: text deterministic cho program nhỏ.
+
+use compiler.ast
+use compiler.tok
+use compiler.lexer
+use compiler.parser
+use compiler.ir
+
+let source = "use fs\nrecord P { x: int }\nfn f(p: P) -> int {\n    return p.x\n}\njob tick every 500ms {\n    print(\"x\")\n}\nlet a = 1\n"
+
+let tokens = lexer.tokenize(source)?
+let program = parser.parse_program(tokens)?
+print(ir.text(program))

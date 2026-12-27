@@ -1,0 +1,21 @@
+// Lỗi lexer: ký tự lạ và string chưa đóng — in mã + message, không panic.
+
+use compiler.ast
+use compiler.tok
+use compiler.lexer
+
+try {
+    let bad = lexer.tokenize("let x = $")?
+    print(str(len(bad)))
+} catch e {
+    // Message đã mở đầu bằng mã ổn định (`tok.diag`), nên chỉ in message — in thêm `e.code`
+    // (luôn là E4001 của `err()`) chỉ làm nhiễu.
+    print(e.message)
+}
+
+try {
+    let bad = lexer.tokenize("let s = \"abc")?
+    print(str(len(bad)))
+} catch e {
+    print(e.message)
+}

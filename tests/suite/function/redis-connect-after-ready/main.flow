@@ -1,0 +1,12 @@
+// Kiểm redis.connect sau lifecycle.ready() phải trả E4010.
+use redis
+use lifecycle
+
+lifecycle.ready()?
+
+try {
+    redis.connect("redis://localhost:6379", name: "late")?
+    print("sai: lẽ ra phải lỗi")
+} catch e {
+    print(e.code)
+}

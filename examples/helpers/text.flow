@@ -1,0 +1,22 @@
+// Module người dùng — file examples/helpers/text.flow
+// Dùng qua: use helpers.text  →  gọi text.shout(...)
+
+fn shout(s: string) -> string {
+    return s + "!"
+}
+
+fn join(items: list<string>, separator: string) -> string {
+    var out = ""
+    var first = true
+
+    for item in items {
+        if first {
+            out = item
+            first = false
+        } else {
+            out = out + separator + item
+        }
+    }
+
+    return out
+}

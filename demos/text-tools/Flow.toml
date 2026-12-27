@@ -1,0 +1,8 @@
+# text-tools — công cụ dòng lệnh xử lý chuỗi, băm, mã hoá và rút số (không cần quyền).
+[project]
+name = "text-tools"
+version = "0.1.0"
+src = "."
+
+[runtime]
+timeout = "30s"

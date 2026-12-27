@@ -1,0 +1,99 @@
+# Danh mục capability chuẩn của Flow v0.1.
+# Không thêm capability mới ở bất kỳ file registry nào trước khi thêm ở đây.
+
+[[capability]]
+id = "fs.read"
+kind = "scoped"
+description = "Đọc file/thư mục trong các glob được cấp"
+
+[[capability]]
+id = "fs.write"
+kind = "scoped"
+description = "Tạo/ghi/append file trong các glob được cấp"
+
+[[capability]]
+id = "fs.delete"
+kind = "scoped"
+description = "Xóa file/thư mục trong các glob được cấp"
+
+[[capability]]
+id = "process.spawn"
+kind = "boolean"
+description = "Chạy tiến trình con và đọc stdout/stderr"
+
+[[capability]]
+id = "network.http"
+kind = "scoped"
+description = "Gọi HTTP tới các host:port được cấp"
+
+# Mở cổng TCP để nhận kết nối vào (http.serve và cổng giám sát). Scope dạng
+# "host:port"; chỉ cho phép bind địa chỉ nằm trong danh sách, kiểm cả lúc build
+# (địa chỉ tĩnh) và lúc chạy. Đây không phải cơ chế xác thực người truy cập.
+[[capability]]
+id = "net.listen"
+kind = "scoped"
+description = "Mở cổng TCP nhận kết nối tới host:port được cấp"
+
+[[capability]]
+id = "env.read"
+kind = "boolean"
+description = "Đọc biến môi trường"
+
+[[capability]]
+id = "window.manage"
+kind = "boolean"
+description = "Liệt kê, tìm, đặt tiêu điểm cửa sổ"
+
+[[capability]]
+id = "input.mouse"
+kind = "boolean"
+description = "Di chuyển và click chuột"
+
+[[capability]]
+id = "input.keyboard"
+kind = "boolean"
+description = "Gõ phím và nhập text"
+
+[[capability]]
+id = "screen.capture"
+kind = "boolean"
+description = "Chụp màn hình hoặc nội dung cửa sổ"
+
+# Chỉ áp cho giao diện của chính tiến trình Flow (module `gui`). Không cấp
+# quyền điều khiển ứng dụng khác — việc đó là window.manage/input.*.
+[[capability]]
+id = "ui.show"
+kind = "boolean"
+description = "Hiện hộp thoại và cửa sổ giao diện của chính chương trình"
+
+[[capability]]
+id = "clipboard.read"
+kind = "boolean"
+description = "Đọc nội dung clipboard của máy"
+
+[[capability]]
+id = "clipboard.write"
+kind = "boolean"
+description = "Ghi nội dung vào clipboard của máy"
+[[capability]]
+id = "thread.spawn"
+kind = "boolean"
+description = "Chạy việc trên worker (Web Worker trên wasm)"
+[[capability]]
+id = "web.canvas"
+kind = "boolean"
+description = "Vẽ lên canvas của trang và đọc phím/chuột"
+[[capability]]
+id = "web.gpu"
+kind = "boolean"
+description = "Vẽ 3D bằng WebGL2 trên canvas của trang (chỉ wasm)"
+
+[[capability]]
+id = "db.postgres"
+kind = "scoped"
+description = "Kết nối PostgreSQL tới host:port được cấp (glob như network.http, kiểm trước DNS)"
+
+[[capability]]
+id = "db.redis"
+kind = "scoped"
+description = "Kết nối Redis tới host:port được cấp (glob như network.http, kiểm trước DNS)"

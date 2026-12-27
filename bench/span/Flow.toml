@@ -1,0 +1,7 @@
+[project]
+name = "span"
+version = "0.1.0"
+src = "."
+
+[runtime]
+timeout = "180s"

@@ -1,0 +1,10 @@
+// expect: E2005
+// flowc: E2005
+//
+// match bool với hai nhánh `true` (thiếu false): trước đây check sạch, rustc E0004.
+
+let x = match true {
+    true => 1,
+    true => 2,
+}
+print(str(x))

@@ -1,0 +1,6 @@
+// expect: E2003
+// flowc: E2003
+//
+// float(list): trước đây check sạch, rustc E0605.
+
+print(str(float([1])))

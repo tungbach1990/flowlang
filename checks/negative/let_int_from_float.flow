@@ -1,0 +1,7 @@
+// expect: E2003
+// flowc: E2003
+//
+// Không ép ngầm float → int khi khai báo biến; rustc E0308.
+
+let x: int = 1.0
+print(str(x))

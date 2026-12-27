@@ -1,0 +1,17 @@
+enum Shape {
+    Circle(r: int),
+    Square(side: int),
+    Empty,
+}
+
+fn area(shape: Shape) -> int {
+    return match shape {
+        Shape.Circle(r) => r * r,
+        Shape.Square(s) => s * s,
+        Shape.Empty => 0,
+    }
+}
+
+print(str(area(Shape.Circle(2))))
+print(str(area(Shape.Square(3))))
+print(str(area(Shape.Empty)))

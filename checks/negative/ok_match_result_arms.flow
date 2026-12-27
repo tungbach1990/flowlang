@@ -1,0 +1,17 @@
+// expect: ok
+// flowc: ok
+//
+// Mọi nhánh match cùng trả result: vẫn hợp lệ (return match ...).
+
+fn work() -> result<int, error> {
+    return ok(1)
+}
+
+fn f() -> result<int, error> {
+    return match true {
+        true => work(),
+        false => work(),
+    }
+}
+
+print("ok")

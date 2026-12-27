@@ -1,0 +1,6 @@
+[project]
+name = "package-transitive"
+version = "0.1.0"
+
+[dependencies]
+b = "packages/b"

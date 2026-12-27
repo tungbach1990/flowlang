@@ -1,0 +1,7 @@
+// expect: E2003
+// flowc: E2003
+//
+// Trộn int/float trong value của map cũng không build được.
+
+let m = {"a": 1, "b": 1.0}
+print("ok")

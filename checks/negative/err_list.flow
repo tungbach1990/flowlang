@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// err(message) cần string; trước đây check sạch rồi rustc E0277.
+
+fn bad() -> result<int, error> {
+    return err([1])
+}
+
+print("ok")

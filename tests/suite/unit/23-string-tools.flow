@@ -1,0 +1,32 @@
+let sample = "đường phố"
+let up = str.upper(sample)
+print(up)
+print(str.lower(up))
+
+print(str(str.starts_with(sample, "đường")))
+print(str(str.starts_with(sample, "Đường")))
+print(str(str.ends_with(sample, "phố")))
+print(str(str.ends_with(sample, "PHỐ")))
+
+if let pos = str.index_of("Đường", "ờ") {
+    print(str(pos))
+} else {
+    print("không thấy")
+}
+
+if let missing = str.index_of("Đường", "x") {
+    print(str(missing))
+} else {
+    print("không thấy")
+}
+
+let parts = str.lines("một\r\nhai\r\nba\n")
+print(str.join(parts, "|"))
+
+print("[" + str.repeat("ab", 0) + "]")
+print(str.repeat("ab", 3))
+
+let raw = "xin chào & a=b"
+let enc = str.url_encode(raw)
+print(enc)
+print(str.url_decode(enc))

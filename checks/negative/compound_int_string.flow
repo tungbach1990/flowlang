@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// `+=` vào int với string: trước đây check sạch rồi rustc E0277.
+
+var x = 1
+x += "a"
+print(str(x))

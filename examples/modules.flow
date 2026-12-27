@@ -1,0 +1,6 @@
+// 12 — modules.flow: module nhiều file (examples/helpers/text.flow)
+
+use helpers.text
+
+print(text.shout("xin chào"))
+print(text.join(["a", "b", "c"], ", "))

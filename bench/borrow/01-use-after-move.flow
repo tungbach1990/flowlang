@@ -1,0 +1,8 @@
+fn take(a: list<int>) -> int {
+    return len(a)
+}
+
+var xs = [1, 2]
+let n = take(xs)
+print(str(n))
+print(str(len(xs)))

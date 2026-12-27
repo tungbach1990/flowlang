@@ -1,0 +1,7 @@
+// expect: E2003
+// flowc: E2003
+//
+// Lambda trong list<fn(...)> trả sai kiểu: kiểm theo annotation phần tử (rustc E0308).
+
+let fs: list<fn(int) -> int> = [x => "a"]
+print(str(len(fs)))

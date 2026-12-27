@@ -1,0 +1,18 @@
+// expect: ok
+// flowc: ok
+//
+// `fail(...)` là diverging nên dùng được thay `return` ở hàm trả giá trị (kể cả if hai nhánh).
+
+fn f() -> int {
+    fail("x")
+}
+
+fn g(c: bool) -> int {
+    if c {
+        fail("a")
+    } else {
+        fail("b")
+    }
+}
+
+print("ok")

@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// list.sort trả list<int>; ép phần tử sang string phải bị chặn.
+
+let xs = list.sort([1, 2])
+let y: string = xs[0]
+print(y)

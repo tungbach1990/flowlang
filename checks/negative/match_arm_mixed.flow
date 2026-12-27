@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// Các nhánh match phải cùng kiểu; trước đây check sạch rồi rustc E0308.
+
+let x = match 1 {
+    1 => 1,
+    _ => "a",
+}
+print(str(x))

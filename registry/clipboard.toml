@@ -1,0 +1,29 @@
+# Module clipboard — đọc/ghi clipboard của máy. Backend theo nền (specs/platform.md).
+
+module = "clipboard"
+crate = "flow_std"
+version = "1.0.0"
+
+[[api]]
+id = "clipboard.get"
+rust = "flow_std::clipboard::get"
+description = "Đọc nội dung text của clipboard"
+capabilities = ["clipboard.read"]
+destructive = false
+params = []
+returns = "result<string, error>"
+errors = ["E4001"]
+dispatch = "registry"
+
+[[api]]
+id = "clipboard.put"
+rust = "flow_std::clipboard::put"
+description = "Ghi text vào clipboard"
+capabilities = ["clipboard.write"]
+destructive = false
+params = [
+  { name = "text", type = "string", pass = "ref" },
+]
+returns = "result<unit, error>"
+errors = ["E4001"]
+dispatch = "registry"

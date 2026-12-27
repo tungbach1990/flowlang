@@ -1,0 +1,13 @@
+// Truyền một record vào tham số **owned** là move; dùng lại là E2004 (specs/types.md §4).
+record Crate {
+    n: int,
+}
+
+fn take(b: Crate) -> Crate {
+    return b
+}
+
+let item = Crate { n: 1 }
+let kept = take(item)
+print(str(kept.n))
+print(str(take(item).n))

@@ -1,0 +1,8 @@
+use redis
+
+try {
+    redis.set("k", "v", ttl: 30s, conn: "chua-connect")?
+    print("sai: lẽ ra phải lỗi")
+} catch e {
+    print(e.code)
+}

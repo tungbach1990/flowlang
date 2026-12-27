@@ -1,0 +1,6 @@
+// expect: E2003
+// flowc: E2003
+//
+// `str`/`print` không in được closure; trước đây check sạch rồi rustc E0277.
+
+print(str(x => x + 1))

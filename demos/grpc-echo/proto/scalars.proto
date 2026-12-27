@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package demo.v1;
+
+// Tên message không được trùng kiểu dựng sẵn của engine (Point là kiểu của ision),
+// nên dùng tên riêng. Mọi field đều scalar/string nên codegen sinh được encode/decode.
+message Sample {
+  int64 x = 1;
+  int64 y = 2;
+  double weight = 3;
+  bool visible = 4;
+  string label = 5;
+  sint32 delta = 6;
+}

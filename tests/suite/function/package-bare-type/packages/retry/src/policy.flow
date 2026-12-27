@@ -1,0 +1,7 @@
+pub record Plan {
+    times: int,
+}
+
+pub fn default_plan() -> Plan {
+    return Plan { times: 3 }
+}

@@ -1,0 +1,7 @@
+// expect: E2024
+fn f(x: int)
+    ensures result > x
+{
+    print(x)
+}
+f(1)

@@ -1,0 +1,10 @@
+// expect: E2001
+// flowc: E2001
+//
+// Job có scope riêng, không thấy biến top-level (codegen dựng env rỗng).
+
+let x = 1
+job tick every 5s {
+    print(str(x))
+}
+print("ok")

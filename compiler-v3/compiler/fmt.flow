@@ -1,0 +1,222 @@
+// `flow fmt` — chuẩn hoá thụt lề và khoảng trắng cuối dòng, viết bằng Flow.
+//
+// Bản port 1-1 của `crates/flow-compiler/src/fmt.rs` (giữ đúng hành vi để `flowc fmt` ra
+// cùng kết quả với `flow fmt` của seed):
+// - chỉ đổi **thụt lề** (4 space theo độ sâu ngoặc) và bỏ khoảng trắng cuối dòng;
+// - **không** đổi khoảng trắng giữa token, không reflow, không đụng string nhiều dòng;
+// - bỏ qua `//` comment khi đếm ngoặc (comment chứa `{` không làm lệch cấp).
+//
+// Vì parser của Flow bỏ comment, printer từ AST sẽ **xoá comment** — nên cách đúng là
+// reindent trên text như bản Rust.
+
+record ScanState {
+    depth: int,
+    bracket: int,
+    in_string: bool,
+    escaped: bool,
+    /// Dòng vừa quét có mở `{` ở ngoài mọi ngoặc (hết phần chữ ký hàm).
+    opened: bool,
+}
+
+/// Định dạng lại nguồn. Không đổi token nào.
+fn format(source: string) -> string {
+    var out = ""
+    var state = ScanState { depth: 0, bracket: 0, in_string: false, escaped: false, opened: false }
+    // Đang ở chữ ký hàm chưa gặp `{`; `in_clause`: đã qua dòng `requires`/`ensures` đầu tiên.
+    var in_header = false
+    var in_clause = false
+
+    for raw in str.split(source, "\n") {
+        var line = clone(raw)
+        if ends_with(clone(line), "\r") {
+            line = cut(clone(line), 0, len(line) - 1)
+        }
+
+        if state.in_string {
+            // Dòng nằm trong string nhiều dòng: giữ nguyên từng ký tự.
+            out = out + line + "\n"
+            state = scan(clone(line), state)
+            continue
+        }
+
+        let content = trim_end(clone(line))
+        if len(str.trim(clone(content))) == 0 {
+            out = out + "\n"
+            continue
+        }
+
+        let body = trim_start(clone(content))
+        // `}` đóng block; `]`/`)` đóng list/call đang mở — dòng đóng lùi một cấp.
+        var level = state.depth + state.bracket
+        if starts_with(clone(body), "}") {
+            level = state.depth - 1 + state.bracket
+        } else if starts_with(clone(body), "]") || starts_with(clone(body), ")") {
+            level = state.depth + state.bracket - 1
+        }
+        if level < 0 {
+            level = 0
+        }
+        if state.depth == 0 && state.bracket == 0 && (starts_with(clone(body), "fn ") || starts_with(clone(body), "pub fn ")) {
+            in_header = true
+            in_clause = false
+        }
+        if in_header {
+            if state.bracket == 0 && is_clause(clone(body)) {
+                in_clause = true
+                level += 1
+            } else if in_clause && starts_with(clone(body), "//") {
+                level += 1
+            } else if in_clause && !starts_with(clone(body), "{") {
+                // Điều kiện dài viết tiếp ở dòng sau.
+                level += 2
+            }
+        }
+        var pad = ""
+        var step = 0
+        while step < level {
+            pad = pad + "    "
+            step += 1
+        }
+        out = out + pad + body + "\n"
+        state = scan(clone(body), state)
+        if state.opened {
+            in_header = false
+        }
+    }
+
+    // Đúng một newline ở cuối file, không có dòng trắng thừa.
+    while ends_with(clone(out), "\n\n") {
+        out = cut(clone(out), 0, len(out) - 1)
+    }
+    if !ends_with(clone(out), "\n") {
+        out = out + "\n"
+    }
+    return out
+}
+
+/// Cập nhật độ sâu ngoặc và trạng thái string sau một dòng, bỏ qua `//` comment.
+fn scan(line: string, state: ScanState) -> ScanState {
+    var next = ScanState {
+        depth: state.depth,
+        bracket: state.bracket,
+        in_string: state.in_string,
+        escaped: state.escaped,
+        opened: false,
+    }
+    let chars = str.chars(clone(line))
+    var index = 0
+    while index < len(chars) {
+        let ch = clone(chars[index])
+        if next.in_string {
+            if next.escaped {
+                next.escaped = false
+            } else if ch == "\\" {
+                next.escaped = true
+            } else if ch == "\"" {
+                next.in_string = false
+            }
+            index += 1
+            continue
+        }
+        if ch == "\"" {
+            next.in_string = true
+        } else if ch == "/" {
+            var following = ""
+            if index + 1 < len(chars) {
+                following = clone(chars[index + 1])
+            }
+            if following == "/" {
+                return next
+            }
+        } else if ch == "{" {
+            if next.depth == 0 && next.bracket == 0 {
+                next.opened = true
+            }
+            next.depth += 1
+        } else if ch == "}" {
+            next.depth -= 1
+            if next.depth < 0 {
+                next.depth = 0
+            }
+        } else if ch == "[" || ch == "(" {
+            next.bracket += 1
+        } else if ch == "]" || ch == ")" {
+            next.bracket -= 1
+            if next.bracket < 0 {
+                next.bracket = 0
+            }
+        }
+        index += 1
+    }
+    return next
+}
+
+/// Dòng bắt đầu một điều kiện contract (`requires`/`ensures` là từ khoá theo ngữ cảnh).
+fn is_clause(body: string) -> bool {
+    for word in ["requires", "ensures"] {
+        for after in [" ", "(", "!"] {
+            if starts_with(clone(body), word + after) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+fn cut(text: string, from: int, to: int) -> string {
+    if from < 0 || to < from || to > len(text) {
+        return ""
+    }
+    var part = ""
+    try {
+        part = str.substring(clone(text), from, to)?
+    } catch e {
+        part = ""
+    }
+    return part
+}
+
+fn trim_end(text: string) -> string {
+    var end = len(text)
+    while end > 0 {
+        let last = str.char_at(clone(text), end - 1)
+        if let ch = last {
+            if ch == " " || ch == "\n" || ch == "\r" || ch == "\t" {
+                end -= 1
+            } else {
+                return cut(clone(text), 0, end)
+            }
+        } else {
+            return text
+        }
+    }
+    return ""
+}
+
+fn trim_start(text: string) -> string {
+    let chars = str.chars(clone(text))
+    var start = 0
+    while start < len(chars) {
+        let ch = clone(chars[start])
+        if ch == " " || ch == "\n" || ch == "\r" || ch == "\t" {
+            start += 1
+        } else {
+            return cut(clone(text), start, len(text))
+        }
+    }
+    return ""
+}
+
+fn starts_with(text: string, prefix: string) -> bool {
+    if len(text) < len(prefix) {
+        return false
+    }
+    return cut(clone(text), 0, len(prefix)) == prefix
+}
+
+fn ends_with(text: string, suffix: string) -> bool {
+    if len(text) < len(suffix) {
+        return false
+    }
+    return cut(clone(text), len(text) - len(suffix), len(text)) == suffix
+}

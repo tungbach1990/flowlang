@@ -1,0 +1,12 @@
+// expect: ok
+// flowc: ok
+//
+// Phép bit trên `int` (quyết định 5, 2026-12-14): `& | ^ << >>`; dịch bám chặt hơn `+`
+// (`1 << 2 + 1` = 8, không phải 5).
+
+let and_v = 5 & 3
+let or_v = 5 | 2
+let xor_v = 5 ^ 1
+let shl = 1 << 2 + 1
+let shr = 32 >> 2
+print(str(and_v) + " " + str(or_v) + " " + str(xor_v) + " " + str(shl) + " " + str(shr))

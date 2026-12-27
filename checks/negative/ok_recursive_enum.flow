@@ -1,0 +1,20 @@
+// expect: ok
+// flowc: ok
+//
+// Enum đệ quy (quyết định 2, 2026-12-14): field trỏ về chính enum được codegen bọc `Box` —
+// khai báo, dựng `Tree.Node(...)` và `match` mở hộp (`let l = *l;`) đều phải chạy.
+
+enum Tree {
+    Leaf,
+    Node(left: Tree, right: Tree),
+}
+
+fn size(t: Tree) -> int {
+    return match t {
+        Tree.Leaf => 0,
+        Tree.Node(l, r) => 1 + size(l) + size(r),
+    }
+}
+
+let t = Tree.Node(Tree.Node(Tree.Leaf, Tree.Leaf), Tree.Leaf)
+print(str(size(t)))

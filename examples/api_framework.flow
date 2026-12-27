@@ -1,0 +1,39 @@
+// 33 — api_framework.flow: API server kiểu FastAPI (service + annotation) + WebSocket.
+//
+// Build-only trong e2e (bind cổng). Dùng cho golden/differential seed-vs-V2.
+
+record User {
+    id: int,
+    name: string,
+}
+
+service app1 {
+    address "127.0.0.1:8080"
+    docs true
+    threads 2
+}
+
+@app1.get("/users/{id}")
+fn get_user(id: int) -> result<string, error> {
+    return ok("user " + str(id))
+}
+
+@app1.get("/search")
+fn search(q: string, limit: int) -> result<string, error> {
+    return ok(q + ":" + str(limit))
+}
+
+@app1.get("/profile/{id}")
+fn profile(id: int) -> result<User, error> {
+    return ok(User { id: id, name: "an" })
+}
+
+@app1.post("/users")
+fn create_user(user: User) -> result<string, error> {
+    return ok(user.name + ":" + str(user.id))
+}
+
+@app1.ws("/chat")
+fn chat(conn: WsConn) -> result<unit, error> {
+    return ok(())
+}

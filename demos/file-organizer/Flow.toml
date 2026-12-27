@@ -1,0 +1,12 @@
+# file-organizer — phân loại file; cần đọc/ghi trong target và thư mục nguồn truyền vào.
+[project]
+name = "file-organizer"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"fs.read" = ["**"]
+"fs.write" = ["target/demo-organizer/**"]
+
+[limits]
+max_delete_entries = 10

@@ -1,0 +1,26 @@
+// 24 — api_service.flow: HTTP API thật + job chạy song song.
+//
+// Build: flow build examples/api_service.flow --out target/api_service
+// Chạy:  target/api_service   (mặc định 127.0.0.1:8080)
+//
+// `hello` là handler: hàm top-level, không capture, chữ ký cố định.
+// Job `tick` chỉ bắt đầu sau khi runtime ready, tức sau khi `serve` đã đăng ký.
+
+use http
+use log
+
+fn hello(req: HttpRequest) -> result<HttpResponse, error> {
+    let body = "{\"path\":\"" + req.path + "\",\"method\":\"" + req.method + "\"}"
+    return http.response(status: 200, body: body)
+}
+
+fn health(req: HttpRequest) -> result<HttpResponse, error> {
+    return http.response(status: 200, body: "{\"ok\":true}")
+}
+
+job tick every 5s {
+    log.info("tick từ job scheduler")
+}
+
+http.serve(address: "127.0.0.1:8080", handler: hello, threads: 2, name: "api")?
+print("api đã đăng ký trên 127.0.0.1:8080")

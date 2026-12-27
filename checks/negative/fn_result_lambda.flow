@@ -1,0 +1,7 @@
+// expect: E2003
+// flowc: E2003
+//
+// Lambda gán vào fn(int)->int nhưng trả result: closure trả Result, không khớp fn.
+
+let f: fn(int) -> int = x => ok(x)
+print(str(f(1)))

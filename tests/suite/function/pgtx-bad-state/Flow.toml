@@ -1,0 +1,5 @@
+[project]
+name = "pgtx-bad-state"
+
+[permissions]
+"db.postgres" = ["localhost:5432"]

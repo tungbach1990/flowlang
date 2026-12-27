@@ -1,0 +1,9 @@
+// expect: E2004
+// flowc: E2004
+//
+// map.insert move giá trị; dùng ys sau khi insert là E2004.
+
+var m: map<string, list<int>> = {}
+let ys = [1, 2]
+map.insert(m, "k", ys)
+print(str(len(ys)))

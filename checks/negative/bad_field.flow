@@ -1,0 +1,6 @@
+// expect: E2009
+// flowc: E2009
+
+record P { x: int }
+let p = P { x: 1 }
+print(str(p.y))

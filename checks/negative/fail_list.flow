@@ -1,0 +1,6 @@
+// expect: E2003
+// flowc: E2003
+//
+// fail(message) cần string; trước đây check sạch rồi rustc E0277.
+
+fail([1])

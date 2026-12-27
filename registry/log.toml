@@ -1,0 +1,50 @@
+# Module log — ghi ra stderr dạng JSON line. Không cần capability.
+# Mức log điều khiển bằng biến môi trường FLOW_LOG (debug|info|warn|error).
+
+module = "log"
+crate = "flow_core"
+version = "1.0.0"
+
+[[api]]
+id = "log.debug"
+rust = "flow_core::log::debug"
+description = "Log mức debug"
+capabilities = []
+params = [
+  { name = "message", type = "string", coerce = "printable" },
+  { name = "fields", type = "map<string, string>", required = false },
+]
+returns = "unit"
+
+[[api]]
+id = "log.info"
+rust = "flow_core::log::info"
+description = "Log mức info"
+capabilities = []
+params = [
+  { name = "message", type = "string", coerce = "printable" },
+  { name = "fields", type = "map<string, string>", required = false },
+]
+returns = "unit"
+
+[[api]]
+id = "log.warn"
+rust = "flow_core::log::warn"
+description = "Log mức warn"
+capabilities = []
+params = [
+  { name = "message", type = "string", coerce = "printable" },
+  { name = "fields", type = "map<string, string>", required = false },
+]
+returns = "unit"
+
+[[api]]
+id = "log.error"
+rust = "flow_core::log::error"
+description = "Log mức error"
+capabilities = []
+params = [
+  { name = "message", type = "string", coerce = "printable" },
+  { name = "fields", type = "map<string, string>", required = false },
+]
+returns = "unit"

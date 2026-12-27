@@ -1,0 +1,11 @@
+# game-web — game nhỏ trên wasm (canvas + vòng lặp frame).
+[project]
+name = "game-web"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"web.canvas" = true
+
+[limits]
+max_delete_entries = 10

@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// Chỉ số list phải là int; `xs["a"]` trước đây check sạch rồi rustc báo E0605.
+
+let xs = [1, 2]
+let y = xs["a"]
+print(str(y))

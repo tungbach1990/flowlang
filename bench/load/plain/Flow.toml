@@ -1,0 +1,10 @@
+[project]
+name = "api-plain"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"net.listen" = ["127.0.0.1:8080"]
+
+[runtime]
+shutdown_timeout = "5s"

@@ -1,0 +1,17 @@
+var counts: map<string, int> = {}
+map.insert(counts, "b", 2)
+map.insert(counts, "a", 1)
+map.insert(counts, "b", 3)
+print(str(map.len(counts)))
+for key in map.keys(counts) {
+    print(key)
+}
+if let v = map.get(counts, "b") {
+    print(str(v))
+}
+if let v = map.get(counts, "zz") {
+    print(str(v))
+} else {
+    print("khong co")
+}
+print(str(len(map.keys(counts))))

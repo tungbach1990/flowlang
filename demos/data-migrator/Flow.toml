@@ -1,0 +1,12 @@
+# data-migrator — đọc/ghi JSON trong target/demo-migrate.
+[project]
+name = "data-migrator"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"fs.read" = ["**"]
+"fs.write" = ["target/demo-migrate/**"]
+
+[limits]
+max_delete_entries = 10

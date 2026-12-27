@@ -1,0 +1,14 @@
+// expect: E2003
+// flowc: E2003
+//
+// Hai field cùng bind một tên: rustc báo E0416 (identifier bound more than once).
+
+enum E {
+    A(x: int, y: int),
+}
+
+let e = E.A(1, 2)
+let n = match e {
+    E.A(z, z) => z,
+}
+print(str(n))

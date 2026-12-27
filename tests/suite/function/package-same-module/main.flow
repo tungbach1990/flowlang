@@ -1,0 +1,5 @@
+use pa.a
+use pb.b
+
+print(a.show())
+print(b.show())

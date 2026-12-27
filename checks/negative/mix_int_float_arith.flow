@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// cộng `int` với `float` — Rust không tự đổi kiểu (`cannot add f64 to i64`). Lô dò 14 ca `?` + đổi kiểu (2026-12-14) tìm ra; cả hai từng `check` sạch mà
+// `build` hỏng — đúng bất biến check ⇒ build (docs/review20261213.md §2.1).
+
+let x = int(2.9)? + float(2)?
+print(str(x))

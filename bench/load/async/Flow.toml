@@ -1,0 +1,10 @@
+[project]
+name = "load-api-async"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"net.listen" = ["127.0.0.1:8082"]
+
+[runtime]
+max_concurrency = 64

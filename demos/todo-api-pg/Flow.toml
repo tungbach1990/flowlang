@@ -1,0 +1,8 @@
+[project]
+name = "todo-api-pg"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"db.postgres" = ["localhost:5432", "127.0.0.1:5432"]
+"env.read" = true

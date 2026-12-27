@@ -1,0 +1,86 @@
+// Token của compiler V3 — giữ nguyên bộ token của V2 để codegen/golden không đổi.
+//
+// V3 tách token khỏi AST: `tok.flow` chỉ mô tả token, `ast.flow` mô tả cây.
+
+enum TokenKind {
+    Ident,
+    Int,
+    Float,
+    Str,
+    Duration,
+    KwUse,
+    KwService,
+    At,
+    KwFn,
+    KwJob,
+    KwEnum,
+    KwRecord,
+    KwIf,
+    KwElse,
+    KwFor,
+    KwIn,
+    KwWhile,
+    KwEvery,
+    KwParallel,
+    KwLimit,
+    KwTry,
+    KwCatch,
+    KwReturn,
+    KwBreak,
+    KwContinue,
+    KwMatch,
+    KwLet,
+    KwVar,
+    KwInout,
+    KwCron,
+    KwTrue,
+    KwFalse,
+    LParen,
+    RParen,
+    LBrace,
+    RBrace,
+    LBracket,
+    RBracket,
+    Comma,
+    Colon,
+    Dot,
+    Question,
+    Arrow,
+    FatArrow,
+    Eq,
+    EqEq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    AndAnd,
+    OrOr,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    PlusEq,
+    MinusEq,
+    Not,
+    Amp,
+    Pipe,
+    Caret,
+    Eof,
+}
+
+record Token {
+    kind: TokenKind,
+    text: string,
+    line: int,
+    column: int,
+}
+
+/// Chẩn đoán parse: mã ổn định (`specs/errors.md` E1xxx) + vị trí "tại dòng L:C".
+///
+/// Kiểu `error` không có field riêng cho vị trí, nên message là hợp đồng: `flowc check --json`
+/// tách lại mã/vị trí từ đây (`error_code`/`error_pos` ở `cli/main.flow`).
+fn diag(code: string, what: string, line: int, column: int) -> string {
+    return code + ": " + what + " tại dòng " + str(line) + ":" + str(column)
+}

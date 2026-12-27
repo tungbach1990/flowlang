@@ -1,0 +1,90 @@
+// AST dump: parser V2 nhận đủ khai báo + statement + biểu thức.
+// Chỉ in hình dạng (kind/tên/số lượng), không in toàn bộ cây.
+
+use compiler.ast
+use compiler.tok
+use compiler.lexer
+use compiler.parser
+
+fn stmt_name(kind: StmtKind) -> string {
+    return match kind {
+        StmtKind.Let(_, _, _, _) => "Let",
+        StmtKind.Assign(_, _, _) => "Assign",
+        StmtKind.If(_, _, _) => "If",
+        StmtKind.IfLet(_, _, _, _) => "IfLet",
+        StmtKind.While(_, _) => "While",
+        StmtKind.For(_, _, _) => "For",
+        StmtKind.Every(_, _) => "Every",
+        StmtKind.Parallel(_, _, _, _) => "Parallel",
+        StmtKind.Try(_, _, _) => "Try",
+        StmtKind.Return(_) => "Return",
+        StmtKind.Break => "Break",
+        StmtKind.Continue => "Continue",
+        StmtKind.ExprStmt(_) => "ExprStmt",
+    }
+}
+
+fn expr_name(kind: ExprKind) -> string {
+    return match kind {
+        ExprKind.IntLit(_) => "Int",
+        ExprKind.FloatLit(_) => "Float",
+        ExprKind.StrLit(_) => "Str",
+        ExprKind.BoolLit(_) => "Bool",
+        ExprKind.DurationLit(_) => "Duration",
+        ExprKind.UnitLit => "Unit",
+        ExprKind.Path(_) => "Path",
+        ExprKind.Binary(_, _, _) => "Binary",
+        ExprKind.Unary(_, _) => "Unary",
+        ExprKind.Call(_, _) => "Call",
+        ExprKind.ListLit(_) => "List",
+        ExprKind.MapLit(_, _) => "Map",
+        ExprKind.RecordLit(_, _) => "Record",
+        ExprKind.Field(_, _) => "Field",
+        ExprKind.Index(_, _) => "Index",
+        ExprKind.Lambda(_, _) => "Lambda",
+        ExprKind.TryExpr(_) => "TryExpr",
+        ExprKind.Match(_, _) => "Match",
+    }
+}
+
+let source = "enum Shape {\n    Circle(r: float),\n    Square,\n}\n\nrecord Point {\n    x: int,\n}\n\nfn area(r: float) -> float {\n    if r > 0.0 {\n        return 3.14 * r * r\n    }\n    return 0.0\n}\n\njob tick every 500ms {\n    print(\"tick\")\n}\n\nlet p = Point { x: 1 }\nfor n in [1, 2] {\n    print(str(n))\n}\nparallel n in [1, 2] limit 2 {\n    print(str(n))\n}\ntry {\n    print(\"ok\")\n} catch e {\n    print(e.message)\n}\n"
+
+let tokens = lexer.tokenize(source)?
+let program = parser.parse_program(tokens)?
+
+print("uses=" + str(len(program.uses)))
+print("enums=" + str(len(program.enums)))
+for decl in program.enums {
+    var variant_text = ""
+    for variant in decl.variants {
+        variant_text = variant_text + variant.name + ":" + str(len(variant.fields)) + " "
+    }
+    print("enum " + decl.name + " variants=" + str(len(decl.variants)) + " " + variant_text)
+}
+print("records=" + str(len(program.records)))
+for decl in program.records {
+    var field_text = ""
+    for field in decl.fields {
+        field_text = field_text + field.name + ":" + field.ty + " "
+    }
+    print("record " + decl.name + " fields=" + str(len(decl.fields)) + " " + field_text)
+}
+print("fns=" + str(len(program.fns)))
+for decl in program.fns {
+    print("fn " + decl.name + " ret=" + decl.ret + " params=" + str(len(decl.params)))
+    for id in decl.body {
+        print("  stmt " + stmt_name(program.stmt_nodes[id].kind))
+    }
+}
+print("jobs=" + str(len(program.jobs)))
+for decl in program.jobs {
+    print("job " + decl.name + " " + decl.schedule + " " + decl.interval_text)
+}
+print("stmts=" + str(len(program.stmts)))
+for id in program.stmts {
+    print("stmt " + stmt_name(program.stmt_nodes[id].kind))
+}
+
+// Thêm một biểu thức để chắc chắn arena giữ đúng node.
+let e = program.exprs[0]
+print("expr0 " + expr_name(e.kind))

@@ -1,0 +1,9 @@
+// expect: E2003
+// flowc: E2003
+//
+// match trên some(none()): trước đây check sạch, rustc E0282.
+
+match some(none()) {
+    _ => print("x"),
+}
+print("ok")

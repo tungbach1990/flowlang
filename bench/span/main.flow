@@ -1,0 +1,75 @@
+// Đo chi phí instrumentation **khi collector tắt** (đường chạy thật của mọi chương trình).
+//
+// P3.6 (docs/toiuu.md §2.1) cần biết mỗi lời gọi API tốn thêm bao nhiêu so với cùng khối lượng việc
+// làm bằng cú pháp thuần. Với collector tắt, `obs::begin()` trả `None` ngay — đây là con số quyết
+// định có phải tối ưu span hay không.
+//
+//   flow build bench/span/main.flow --release --out span && ./span
+
+use math
+use core
+
+record V {
+    x: float,
+    y: float,
+    z: float,
+}
+
+/// Chạy `rounds` vòng, trả mili-giây.
+fn time_api(rounds: int) -> result<int, error> {
+    let start = core.now_ms()
+    var sum = 0.0
+    var i = 0
+    while i < rounds {
+        let v = math.vec3(1.5, 2.5, 3.5)
+        sum += v[0]
+        i += 1
+    }
+    let elapsed = core.now_ms() - start
+    print("api sum " + str(sum))
+    return ok(elapsed)
+}
+
+fn time_plain(rounds: int) -> result<int, error> {
+    let start = core.now_ms()
+    var sum = 0.0
+    var i = 0
+    while i < rounds {
+        // Cùng **cấp phát** như `math.vec3` nhưng là builtin (không qua registry/obs).
+        let parts = str.split("a,b,c", ",")
+        sum += float(len(clone(parts)))
+        i += 1
+    }
+    let elapsed = core.now_ms() - start
+    print("plain sum " + str(sum))
+    return ok(elapsed)
+}
+
+fn run_bench() -> result<unit, error> {
+    let rounds = 2000000
+    // Làm nóng một lần rồi đo ba lần, lấy lần nhỏ nhất (ít nhiễu nhất).
+    let warm_api = time_api(clone(rounds))?
+    let warm_plain = time_plain(clone(rounds))?
+    var best_api = 1000000
+    var best_plain = 1000000
+    var k = 0
+    while k < 3 {
+        let api = time_api(clone(rounds))?
+        if api < best_api {
+            best_api = api
+        }
+        let plain = time_plain(clone(rounds))?
+        if plain < best_plain {
+            best_plain = plain
+        }
+        k += 1
+    }
+    print("rounds " + str(rounds) + " (warm " + str(warm_api) + "/" + str(warm_plain) + " ms)")
+    print("api   " + str(best_api) + " ms")
+    print("plain " + str(best_plain) + " ms")
+    let per_call_ns = float(best_api - best_plain) * 1000000.0 / float(clone(rounds))
+    print("chênh lệch mỗi lời gọi: " + str(per_call_ns) + " ns")
+    return ok(())
+}
+
+run_bench()?

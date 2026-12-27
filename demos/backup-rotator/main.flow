@@ -1,0 +1,87 @@
+use fs
+use log
+use os
+
+// backup-rotator — sao lưu file rồi dọn bản cũ theo tuổi.
+//
+//   flow run demos/backup-rotator/main.flow              # mô phỏng (không xoá gì)
+//   flow run demos/backup-rotator/main.flow -- --apply   # copy + xoá thật
+//
+// Luôn chạy `fs.delete` với `dry_run: true` trước để in ra sẽ xoá gì.
+
+fn work_dir() -> string {
+    return "target/demo-backup"
+}
+
+fn source_dir() -> string {
+    return "target/demo-backup/src"
+}
+
+fn backup_dir() -> string {
+    return "target/demo-backup/out"
+}
+
+/// Tạo vài file mẫu để demo chạy được ngay (không đụng file thật của người dùng).
+fn seed() -> result<int, error> {
+    fs.mkdir(source_dir(), parents: true)?
+    var created = 0
+    var index = 0
+    while index < 5 {
+        let path = path.join([source_dir(), "report-" + str(index) + ".txt"])
+        if !fs.exists(path)? {
+            fs.write_text(path, "báo cáo số " + str(index) + "\n", overwrite: false)?
+            created += 1
+        }
+        index += 1
+    }
+    return ok(created)
+}
+
+fn rotate(apply: bool) -> result<unit, error> {
+    let created = seed()?
+    if created > 0 {
+        log.info("đã tạo file mẫu", fields: {"số file": str(created)})
+    }
+
+    // `older_than: 0ms` = mọi file; đổi thành `1h`/`24h` trong ứng dụng thật.
+    let old = fs.find(source_dir(), "*.txt", older_than: 0ms, limit: 100)?
+    print("tìm thấy " + str(len(old)) + " file nguồn")
+
+    fs.mkdir(backup_dir(), parents: true)?
+    var copied = 0
+    for file in old {
+        let name = path.base(file)
+        let dest = path.join([backup_dir(), name])
+        if !fs.exists(dest)? || apply {
+            fs.copy(file, dest, overwrite: true)?
+            copied += 1
+        }
+    }
+    print("đã copy " + str(copied) + " file vào " + backup_dir())
+
+    // Bản cũ trong out/: xoá trước bằng dry_run để xem, rồi mới xoá thật.
+    let out_files = fs.find(backup_dir(), "*.txt", older_than: 0ms, limit: 100)?
+    let dry = fs.delete(clone(out_files), limit: 10, dry_run: true)?
+    print("sẽ dọn " + str(len(dry.paths)) + " bản cũ (dry_run = " + str(dry.dry_run) + ")")
+    if dry.count > 10 {
+        log.warn("vượt trần mỗi lần xoá", fields: {"cần": str(dry.count), "trần": "10"})
+    }
+
+    if !apply {
+        print("mô phỏng; thêm --apply để xoá thật")
+        return ok(())
+    }
+    let removed = fs.delete(out_files, limit: 10, dry_run: false)?
+    print("đã xoá " + str(removed.count) + " bản cũ")
+    log.info("hoàn tất", fields: {"copy": str(copied), "xoá": str(removed.count)})
+    return ok(())
+}
+
+let args = os.args()
+var apply = false
+for arg in args {
+    if arg == "--apply" {
+        apply = true
+    }
+}
+rotate(apply)?

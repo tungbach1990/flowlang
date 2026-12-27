@@ -1,0 +1,759 @@
+// pm-web — web app quản lý dự án viết hoàn toàn bằng Flow.
+//
+//   flow run demos/pm-web/main.flow
+//   mở http://127.0.0.1:8099/
+//
+// Có: dự án (tên + hạn chọn bằng **date picker**), việc trong từng dự án, đánh dấu xong/xoá,
+// **import bulk** bằng CSV dán vào textarea (báo từng dòng hỏng), xuất CSV, /health.
+//
+// Dữ liệu: `target/demo-pm/{projects,tasks}.tsv` (TSV, một dòng một bản ghi). Server chạy
+// `threads: 1` nên request xử lý tuần tự — đọc/sửa/ghi file không cần khoá.
+//
+// Giới hạn đã biết (ghi rõ thay vì giấu):
+// - Form gửi JSON bằng một đoạn JS nhỏ để giữ nguyên tiếng Việt (UTF-8). Không có JS thì trình duyệt
+//   gửi `application/x-www-form-urlencoded`, server vẫn nhận nhưng chỉ giải mã đúng ASCII.
+// - Không có đăng nhập: chỉ dùng nội bộ, bind 127.0.0.1.
+
+use fs
+use http
+use json
+use lifecycle
+use log
+
+record Project {
+    id: string,
+    name: string,
+    due: string,
+}
+
+record Task {
+    id: string,
+    project: string,
+    title: string,
+    due: string,
+    done: bool,
+}
+
+// ---------------------------------------------------------------- tiện ích
+
+fn data_dir() -> string {
+    return "target/demo-pm"
+}
+
+fn projects_file() -> string {
+    return data_dir() + "/projects.tsv"
+}
+
+fn tasks_file() -> string {
+    return data_dir() + "/tasks.tsv"
+}
+
+fn today() -> string {
+    return time.format(now(), "%Y-%m-%d")
+}
+
+fn escape(text: string) -> string {
+    var out = str.replace(clone(text), "&", "&amp;")
+    out = str.replace(out, "<", "&lt;")
+    out = str.replace(out, ">", "&gt;")
+    out = str.replace(out, "\"", "&quot;")
+    return out
+}
+
+fn strip_controls(text: string) -> string {
+    var out = str.replace(clone(text), "\t", " ")
+    out = str.replace(out, "\n", " ")
+    out = str.replace(out, "\r", " ")
+    return str.trim(out)
+}
+
+fn hex_value(c: string) -> int {
+    return match c {
+        "0" => 0,
+        "1" => 1,
+        "2" => 2,
+        "3" => 3,
+        "4" => 4,
+        "5" => 5,
+        "6" => 6,
+        "7" => 7,
+        "8" => 8,
+        "9" => 9,
+        "a" => 10,
+        "b" => 11,
+        "c" => 12,
+        "d" => 13,
+        "e" => 14,
+        "f" => 15,
+        "A" => 10,
+        "B" => 11,
+        "C" => 12,
+        "D" => 13,
+        "E" => 14,
+        "F" => 15,
+        _ => -1,
+    }
+}
+
+/// Bảng ASCII in được 32..126 — dùng để dựng lại ký tự sau khi giải mã `%XX`.
+fn ascii_table() -> string {
+    return " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+}
+
+fn ascii_char(code: int) -> string {
+    if code < 32 || code > 126 {
+        return "?"
+    }
+    let table = ascii_table()
+    let found = str.char_at(clone(table), code - 32)
+    if let value = found {
+        return value
+    }
+    return "?"
+}
+
+/// Giải mã `application/x-www-form-urlencoded` (chỉ ASCII; byte >= 0x80 thành `?`).
+fn url_decode(text: string) -> string {
+    let chars = str.chars(clone(text))
+    var out = ""
+    var i = 0
+    while i < len(chars) {
+        let c = chars[i]
+        if c == "+" {
+            out = out + " "
+            i += 1
+        } else if c == "%" && i + 2 < len(chars) {
+            let high = hex_value(clone(chars[i + 1]))
+            let low = hex_value(clone(chars[i + 2]))
+            if high >= 0 && low >= 0 {
+                out = out + ascii_char(high * 16 + low)
+                i += 3
+            } else {
+                out = out + c
+                i += 1
+            }
+        } else {
+            out = out + c
+            i += 1
+        }
+    }
+    return out
+}
+
+fn form_value(body: string, key: string) -> string {
+    for pair in str.split(clone(body), "&") {
+        let parts = str.split(clone(pair), "=")
+        if len(parts) == 2 && parts[0] == key {
+            return url_decode(parts[1])
+        }
+        if len(parts) == 1 && parts[0] == key {
+            return ""
+        }
+    }
+    return ""
+}
+
+/// Đọc body: JSON (do form gửi bằng JS) hoặc urlencoded (fallback, ASCII).
+fn body_value(body: string, key: string) -> string {
+    let trimmed = str.trim(clone(body))
+    if len(trimmed) > 0 && str.char_at(clone(trimmed), 0) != none() {
+        let head = str.char_at(clone(trimmed), 0)
+        if let first = head {
+            if first == "{" {
+                var out = ""
+                try {
+                    let doc = json.parse(clone(trimmed))?
+                    if let value = json.get_at(doc, clone(key)) {
+                        out = str(value)
+                    }
+                } catch e {
+                    out = ""
+                }
+                return str.trim(out)
+            }
+        }
+    }
+    return form_value(clone(body), clone(key))
+}
+
+fn is_digit_char(c: string) -> bool {
+    return c == "0" || c == "1" || c == "2" || c == "3" || c == "4" || c == "5" || c == "6" || c == "7" || c == "8" || c == "9"
+}
+
+fn digit_value(c: string) -> int {
+    return match c {
+        "0" => 0,
+        "1" => 1,
+        "2" => 2,
+        "3" => 3,
+        "4" => 4,
+        "5" => 5,
+        "6" => 6,
+        "7" => 7,
+        "8" => 8,
+        "9" => 9,
+        _ => -1,
+    }
+}
+
+fn number_at(text: string, start: int, len_digits: int) -> int {
+    let chars = str.chars(clone(text))
+    var value = 0
+    var i = 0
+    while i < len_digits {
+        value = value * 10 + digit_value(clone(chars[start + i]))
+        i += 1
+    }
+    return value
+}
+
+fn days_in_month(year: int, month: int) -> int {
+    if month == 2 {
+        let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+        if leap {
+            return 29
+        }
+        return 28
+    }
+    if month == 4 || month == 6 || month == 9 || month == 11 {
+        return 30
+    }
+    return 31
+}
+
+/// `YYYY-MM-DD`, năm 1970..9999, ngày có thật (bắt cả 2026-02-31).
+fn valid_date(text: string) -> bool {
+    if len(text) != 10 {
+        return false
+    }
+    let chars = str.chars(clone(text))
+    var i = 0
+    while i < 10 {
+        if i == 4 || i == 7 {
+            if chars[i] != "-" {
+                return false
+            }
+        } else if !is_digit_char(clone(chars[i])) {
+            return false
+        }
+        i += 1
+    }
+    let year = number_at(clone(text), 0, 4)
+    let month = number_at(clone(text), 5, 2)
+    let day = number_at(clone(text), 8, 2)
+    if year < 1970 || year > 9999 {
+        return false
+    }
+    if month < 1 || month > 12 {
+        return false
+    }
+    if day < 1 || day > days_in_month(year, month) {
+        return false
+    }
+    return true
+}
+
+fn starts_with(text: string, prefix: string) -> bool {
+    if len(prefix) > len(text) {
+        return false
+    }
+    let whole = str.chars(clone(text))
+    let want = str.chars(clone(prefix))
+    var i = 0
+    while i < len(want) {
+        if whole[i] != want[i] {
+            return false
+        }
+        i += 1
+    }
+    return true
+}
+
+// ---------------------------------------------------------------- lưu trữ
+
+fn load_projects() -> result<list<Project>, error> {
+    fs.mkdir(data_dir(), parents: true)?
+    var out: list<Project> = []
+    if !fs.exists(projects_file())? {
+        return ok(out)
+    }
+    let text = fs.read_text(projects_file())?
+    for line in str.split(clone(text), "\n") {
+        let cells = str.split(clone(line), "\t")
+        if len(cells) == 3 {
+            list.push(out, Project { id: cells[0], name: cells[1], due: cells[2] })
+        }
+    }
+    return ok(out)
+}
+
+fn save_projects(projects: list<Project>) -> result<unit, error> {
+    fs.mkdir(data_dir(), parents: true)?
+    var lines: list<string> = []
+    for item in projects {
+        list.push(lines, item.id + "\t" + item.name + "\t" + item.due)
+    }
+    fs.write_text(projects_file(), str.join(lines, "\n"), overwrite: true)?
+    return ok(())
+}
+
+fn load_tasks() -> result<list<Task>, error> {
+    fs.mkdir(data_dir(), parents: true)?
+    var out: list<Task> = []
+    if !fs.exists(tasks_file())? {
+        return ok(out)
+    }
+    let text = fs.read_text(tasks_file())?
+    for line in str.split(clone(text), "\n") {
+        let cells = str.split(clone(line), "\t")
+        if len(cells) == 5 {
+            list.push(out, Task {
+                    id: cells[0],
+                    project: cells[1],
+                    title: cells[2],
+                    due: cells[3],
+                    done: cells[4] == "1",
+                })
+        }
+    }
+    return ok(out)
+}
+
+fn save_tasks(tasks: list<Task>) -> result<unit, error> {
+    fs.mkdir(data_dir(), parents: true)?
+    var lines: list<string> = []
+    for item in tasks {
+        var flag = "0"
+        if item.done {
+            flag = "1"
+        }
+        list.push(lines, item.id + "\t" + item.project + "\t" + item.title + "\t" + item.due + "\t" + flag)
+    }
+    fs.write_text(tasks_file(), str.join(lines, "\n"), overwrite: true)?
+    return ok(())
+}
+
+fn find_project(projects: list<Project>, id: string) -> option<Project> {
+    for item in projects {
+        if item.id == id {
+            return some(item)
+        }
+    }
+    return none()
+}
+
+fn project_by_name(projects: list<Project>, name: string) -> option<Project> {
+    for item in projects {
+        if item.name == name {
+            return some(item)
+        }
+    }
+    return none()
+}
+
+fn tasks_of(tasks: list<Task>, project: string) -> list<Task> {
+    var out: list<Task> = []
+    for item in tasks {
+        if item.project == project {
+            list.push(out, item)
+        }
+    }
+    return out
+}
+
+fn done_count(tasks: list<Task>) -> int {
+    var done = 0
+    for item in tasks {
+        if item.done {
+            done += 1
+        }
+    }
+    return done
+}
+
+// ---------------------------------------------------------------- HTML
+
+fn script() -> string {
+    return "<script>(function(){" +
+    "document.querySelectorAll('form[data-json]').forEach(function(f){" +
+    "f.addEventListener('submit',function(ev){" +
+    "ev.preventDefault();" +
+    "var o={};new FormData(f).forEach(function(v,k){o[k]=String(v)});" +
+    "fetch(f.getAttribute('action'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)})" +
+    ".then(function(r){return r.text().then(function(t){return {url:r.url,text:t,status:r.status}})}).then(function(res){" +
+    "if(res.url){location.assign(res.url)}else{document.open();document.write(res.text);document.close()}" +
+    "}).catch(function(){f.removeAttribute('data-json');f.submit()})" +
+    "})})})();</script>"
+}
+
+fn layout(title: string, body: string) -> string {
+    return "<!doctype html><html lang=\"vi\"><head><meta charset=\"utf-8\">" +
+    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+    "<title>" + escape(title) + "</title><style>" +
+    ":root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;margin:0;padding:24px;max-width:980px}" +
+    "h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:0 0 10px}" +
+    "a{color:#2563eb}table{border-collapse:collapse;width:100%;margin:8px 0}" +
+    "th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #8884;vertical-align:middle}" +
+    "form.inline{display:inline}input,textarea,button{font:inherit;padding:6px 8px;border:1px solid #8886;border-radius:6px;background:transparent;color:inherit}" +
+    "button{cursor:pointer}textarea{width:100%;min-height:120px;font-family:ui-monospace,monospace}" +
+    ".muted{color:#8a8a8a}.late{color:#dc2626;font-weight:600}.ok{color:#16a34a}" +
+    ".row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin:8px 0}" +
+    ".card{border:1px solid #8884;border-radius:10px;padding:14px;margin:14px 0}" +
+    "code{background:#8882;padding:1px 4px;border-radius:4px}" +
+    "</style></head><body><h1><a href=\"/\" style=\"text-decoration:none;color:inherit\">pm-web</a></h1>" +
+    "<p class=\"muted\">Quản lý dự án bằng Flow · hôm nay " + today() + "</p>" +
+    body + script() + "</body></html>"
+}
+
+fn html(status: int, body: string) -> result<HttpResponse, error> {
+    return http.response(status: status, body: body, headers: {"Content-Type": "text/html; charset=utf-8"})
+}
+
+fn redirect(to: string) -> result<HttpResponse, error> {
+    return http.response(status: 303, body: "", headers: {"Location": to})
+}
+
+fn error_page(message: string) -> result<HttpResponse, error> {
+    return html(400, layout("Lỗi", "<div class=\"card\"><p class=\"late\">" + escape(message) +
+            "</p><p><a href=\"/\">← về trang chủ</a></p></div>"))
+}
+
+fn due_cell(due: string) -> string {
+    if due == "" {
+        return "<span class=\"muted\">—</span>"
+    }
+    if due < today() {
+        return "<span class=\"late\">" + escape(due) + " · quá hạn</span>"
+    }
+    return escape(due)
+}
+
+fn progress(tasks: list<Task>) -> string {
+    return str(done_count(clone(tasks))) + "/" + str(len(tasks))
+}
+
+fn index_page(projects: list<Project>, tasks: list<Task>) -> string {
+    var rows = ""
+    if len(projects) == 0 {
+        rows = "<p class=\"muted\">Chưa có dự án nào — tạo ở form bên dưới, hoặc dán CSV để import.</p>"
+    } else {
+        rows = "<table><tr><th>Dự án</th><th>Hạn</th><th>Việc xong</th><th></th></tr>"
+        for item in projects {
+            let own = tasks_of(clone(tasks), clone(item.id))
+            rows = rows + "<tr><td><a href=\"/p/" + escape(item.id) + "\">" + escape(item.name) + "</a></td>" +
+            "<td>" + due_cell(item.due) + "</td>" +
+            "<td>" + progress(own) + "</td>" +
+            "<td><form class=\"inline\" method=\"post\" action=\"/p/delete\" data-json>" +
+            "<input type=\"hidden\" name=\"id\" value=\"" + escape(item.id) + "\">" +
+            "<button type=\"submit\">xoá</button></form></td></tr>"
+        }
+        rows = rows + "</table>"
+    }
+    let create = "<div class=\"card\"><h2>Tạo dự án</h2>" +
+    "<form method=\"post\" action=\"/p\" data-json>" +
+    "<div class=\"row\"><label>Tên dự án<br>" +
+    "<input name=\"name\" required maxlength=\"80\" size=\"34\" placeholder=\"Ví dụ: Website bán hàng\"></label>" +
+    "<label>Hạn chót<br><input type=\"date\" name=\"due\"></label>" +
+    "<button type=\"submit\">Tạo</button></div>" +
+    "<p class=\"muted\">Hạn để trống cũng được. Ô ngày dùng date picker của trình duyệt (lịch).</p>" +
+    "</form></div>"
+    let bulk = "<div class=\"card\"><h2>Import bulk dự án</h2>" +
+    "<p class=\"muted\">Mỗi dòng: <code>tên dự án, hạn</code> — hạn có thể trống. Dán trực tiếp từ Excel/CSV.</p>" +
+    "<form method=\"post\" action=\"/import\" data-json>" +
+    "<textarea name=\"csv\" placeholder=\"Website bán hàng,2026-12-31&#10;Quản lý lương,&#10;Mobile app,2027-03-15\"></textarea>" +
+    "<div class=\"row\"><button type=\"submit\">Import</button></div></form></div>"
+    return layout("pm-web", rows + create + bulk)
+}
+
+fn project_page(project: Project, tasks: list<Task>) -> string {
+    var rows = ""
+    if len(tasks) == 0 {
+        rows = "<p class=\"muted\">Chưa có việc nào.</p>"
+    } else {
+        rows = "<table><tr><th></th><th>Việc</th><th>Hạn</th><th></th></tr>"
+        for item in tasks {
+            var mark = "<input type=\"checkbox\" disabled>"
+            var toggle = "xong"
+            if item.done {
+                mark = "<input type=\"checkbox\" checked disabled>"
+                toggle = "bỏ xong"
+            }
+            var action = "<form class=\"inline\" method=\"post\" action=\"/t/done\" data-json>" +
+            "<input type=\"hidden\" name=\"id\" value=\"" + escape(item.id) + "\">" +
+            "<button type=\"submit\">" + toggle + "</button></form>"
+            if item.done {
+                action = action + " <form class=\"inline\" method=\"post\" action=\"/t/delete\" data-json>" +
+                "<input type=\"hidden\" name=\"id\" value=\"" + escape(item.id) + "\">" +
+                "<button type=\"submit\">xoá</button></form>"
+            }
+            rows = rows + "<tr><td>" + mark + "</td><td>" + escape(item.title) + "</td><td>" +
+            due_cell(item.due) + "</td><td>" + action + "</td></tr>"
+        }
+        rows = rows + "</table>"
+    }
+    let head = "<p class=\"muted\"><a href=\"/\">← tất cả dự án</a> · hạn " + due_cell(project.due) +
+    " · " + progress(tasks) + " việc xong · <a href=\"/export.csv?project=" + escape(project.id) + "\">xuất CSV</a></p>"
+    let add = "<div class=\"card\"><h2>Thêm việc</h2>" +
+    "<form method=\"post\" action=\"/t\" data-json>" +
+    "<input type=\"hidden\" name=\"project\" value=\"" + escape(project.id) + "\">" +
+    "<div class=\"row\"><label>Việc<br>" +
+    "<input name=\"title\" required maxlength=\"120\" size=\"42\" placeholder=\"Ví dụ: chốt danh sách tính năng\"></label>" +
+    "<label>Hạn<br><input type=\"date\" name=\"due\"></label>" +
+    "<button type=\"submit\">Thêm</button></div></form></div>"
+    let bulk = "<div class=\"card\"><h2>Import bulk việc vào dự án này</h2>" +
+    "<p class=\"muted\">Mỗi dòng: <code>việc, hạn</code>. Dòng hỏng được báo lại, phần đúng vẫn thêm.</p>" +
+    "<form method=\"post\" action=\"/import\" data-json>" +
+    "<input type=\"hidden\" name=\"project\" value=\"" + escape(project.id) + "\">" +
+    "<textarea name=\"csv\" placeholder=\"Thiết kế trang chủ,2026-12-20&#10;Viết API giỏ hàng,&#10;Kiểm thử,\"></textarea>" +
+    "<div class=\"row\"><button type=\"submit\">Import</button></div></form></div>"
+    return layout(project.name, head + rows + add + bulk)
+}
+
+fn report_page(title: string, created: int, problems: list<string>, back: string) -> string {
+    var detail = ""
+    if len(problems) == 0 {
+        detail = "<p class=\"ok\">Không có dòng lỗi.</p>"
+    } else {
+        detail = "<p class=\"late\">" + str(len(problems)) + " dòng bị bỏ qua:</p><ul>"
+        for line in problems {
+            detail = detail + "<li>" + escape(line) + "</li>"
+        }
+        detail = detail + "</ul>"
+    }
+    let body = "<div class=\"card\"><h2>" + escape(title) + "</h2>" +
+    "<p>Đã thêm <strong>" + str(created) + "</strong> mục.</p>" + detail +
+    "<p><a href=\"" + escape(back) + "\">← quay lại</a></p></div>"
+    return layout(title, body)
+}
+
+// ---------------------------------------------------------------- import
+
+fn import_projects(csv: string) -> result<list<string>, error> {
+    let projects = load_projects()?
+    var next = projects
+    var problems: list<string> = []
+    var index = 0
+    for line in str.split(clone(csv), "\n") {
+        index += 1
+        let trimmed = str.trim(clone(line))
+        if trimmed == "" {
+            continue
+        }
+        let cells = str.split(clone(trimmed), ",")
+        let name = strip_controls(cells[0])
+        var due = ""
+        if len(cells) >= 2 {
+            due = strip_controls(cells[1])
+        }
+        if name == "" {
+            list.push(problems, "dòng " + str(index) + ": thiếu tên dự án")
+        } else if due != "" && !valid_date(clone(due)) {
+            list.push(problems, "dòng " + str(index) + ": ngày \"" + due + "\" không hợp lệ (cần YYYY-MM-DD)")
+        } else if project_by_name(clone(next), clone(name)) != none() {
+            list.push(problems, "dòng " + str(index) + ": dự án \"" + name + "\" đã có, bỏ qua")
+        } else {
+            list.push(next, Project { id: "p" + str(len(next) + 1), name: name, due: due })
+        }
+    }
+    save_projects(next)?
+    return ok(problems)
+}
+
+fn import_tasks(project: string, csv: string) -> result<list<string>, error> {
+    let tasks = load_tasks()?
+    let base = len(tasks)
+    var next = tasks
+    var problems: list<string> = []
+    var index = 0
+    for line in str.split(clone(csv), "\n") {
+        index += 1
+        let trimmed = str.trim(clone(line))
+        if trimmed == "" {
+            continue
+        }
+        let cells = str.split(clone(trimmed), ",")
+        let title = strip_controls(cells[0])
+        var due = ""
+        if len(cells) >= 2 {
+            due = strip_controls(cells[1])
+        }
+        if title == "" {
+            list.push(problems, "dòng " + str(index) + ": thiếu tên việc")
+        } else if due != "" && !valid_date(clone(due)) {
+            list.push(problems, "dòng " + str(index) + ": ngày \"" + due + "\" không hợp lệ (cần YYYY-MM-DD)")
+        } else {
+            list.push(next, Task {
+                    id: "t" + str(base + index),
+                    project: clone(project),
+                    title: title,
+                    due: due,
+                    done: false,
+                })
+        }
+    }
+    save_tasks(next)?
+    return ok(problems)
+}
+
+// ---------------------------------------------------------------- route
+
+fn route(req: HttpRequest) -> result<HttpResponse, error> {
+    let projects = load_projects()?
+    let tasks = load_tasks()?
+
+    if req.path == "/health" {
+        return http.response(status: 200, body: "{\"status\":\"ok\",\"projects\":" + str(len(projects)) +
+            ",\"tasks\":" + str(len(tasks)) + "}", headers: {"Content-Type": "application/json"})
+    }
+
+    if req.path == "/" && req.method == "GET" {
+        return html(200, index_page(clone(projects), clone(tasks)))
+    }
+
+    if req.path == "/p" && req.method == "POST" {
+        let name = strip_controls(body_value(clone(req.body), "name"))
+        let due = strip_controls(body_value(clone(req.body), "due"))
+        if name == "" {
+            return error_page("Tên dự án không được để trống.")
+        }
+        if due != "" && !valid_date(clone(due)) {
+            return error_page("Ngày không hợp lệ — cần dạng YYYY-MM-DD.")
+        }
+        var next = projects
+        list.push(next, Project { id: "p" + str(len(next) + 1), name: name, due: due })
+        save_projects(next)?
+        return redirect("/")
+    }
+
+    if req.path == "/p/delete" && req.method == "POST" {
+        let id = strip_controls(body_value(clone(req.body), "id"))
+        var next: list<Project> = []
+        for item in projects {
+            if item.id != id {
+                list.push(next, item)
+            }
+        }
+        save_projects(next)?
+        var kept: list<Task> = []
+        for item in tasks {
+            if item.project != id {
+                list.push(kept, item)
+            }
+        }
+        save_tasks(kept)?
+        return redirect("/")
+    }
+
+    if starts_with(clone(req.path), "/p/") && req.method == "GET" {
+        let id = str.substring(clone(req.path), 3, len(req.path))?
+        if let project = find_project(clone(projects), clone(id)) {
+            return html(200, project_page(project, tasks_of(clone(tasks), clone(id))))
+        }
+        return html(404, layout("Không thấy", "<div class=\"card\"><p>Không có dự án này.</p>" +
+                "<p><a href=\"/\">← về trang chủ</a></p></div>"))
+    }
+
+    if req.path == "/t" && req.method == "POST" {
+        let project = strip_controls(body_value(clone(req.body), "project"))
+        let title = strip_controls(body_value(clone(req.body), "title"))
+        let due = strip_controls(body_value(clone(req.body), "due"))
+        if title == "" {
+            return error_page("Tên việc không được để trống.")
+        }
+        if find_project(clone(projects), clone(project)) == none() {
+            return error_page("Dự án không tồn tại.")
+        }
+        if due != "" && !valid_date(clone(due)) {
+            return error_page("Ngày không hợp lệ — cần dạng YYYY-MM-DD.")
+        }
+        var next = tasks
+        list.push(next, Task {
+                id: "t" + str(len(next) + 1),
+                project: clone(project),
+                title: title,
+                due: due,
+                done: false,
+            })
+        save_tasks(next)?
+        return redirect("/p/" + project)
+    }
+
+    if req.path == "/t/done" && req.method == "POST" {
+        let id = strip_controls(body_value(clone(req.body), "id"))
+        var next: list<Task> = []
+        var owner = ""
+        for item in tasks {
+            if item.id == id {
+                owner = clone(item.project)
+                list.push(next, Task {
+                        id: item.id,
+                        project: item.project,
+                        title: item.title,
+                        due: item.due,
+                        done: !item.done,
+                    })
+            } else {
+                list.push(next, item)
+            }
+        }
+        save_tasks(next)?
+        return redirect("/p/" + owner)
+    }
+
+    if req.path == "/t/delete" && req.method == "POST" {
+        let id = strip_controls(body_value(clone(req.body), "id"))
+        var next: list<Task> = []
+        var owner = ""
+        for item in tasks {
+            if item.id == id {
+                owner = clone(item.project)
+            } else {
+                list.push(next, item)
+            }
+        }
+        save_tasks(next)?
+        return redirect("/p/" + owner)
+    }
+
+    if req.path == "/import" && req.method == "POST" {
+        let csv = body_value(clone(req.body), "csv")
+        let project = strip_controls(body_value(clone(req.body), "project"))
+        if project == "" {
+            let before = len(projects)
+            let problems = import_projects(clone(csv))?
+            let after = len(load_projects()?)
+            return html(200, report_page("Import dự án", after - before, problems, "/"))
+        }
+        if find_project(clone(projects), clone(project)) == none() {
+            return error_page("Dự án không tồn tại.")
+        }
+        let before = len(tasks)
+        let problems = import_tasks(clone(project), clone(csv))?
+        let after = len(load_tasks()?)
+        return html(200, report_page("Import việc", after - before, problems, "/p/" + project))
+    }
+
+    if req.path == "/export.csv" && req.method == "GET" {
+        let only = form_value(clone(req.query), "project")
+        var lines: list<string> = ["project,title,due,done"]
+        for item in tasks {
+            if only == "" || item.project == only {
+                var flag = "0"
+                if item.done {
+                    flag = "1"
+                }
+                list.push(lines, item.project + "," + item.title + "," + item.due + "," + flag)
+            }
+        }
+        return http.response(status: 200, body: str.join(lines, "\n"),
+            headers: {"Content-Type": "text/csv; charset=utf-8"})
+    }
+
+    log.warn("404", fields: {"path": req.path})
+    return html(404, layout("404", "<div class=\"card\"><p>Không có trang này.</p>" +
+            "<p><a href=\"/\">← về trang chủ</a></p></div>"))
+}
+
+http.serve(address: "127.0.0.1:8099", handler: route, threads: 1, name: "pm-web")?
+log.info("pm-web nghe", fields: {"địa chỉ": "http://127.0.0.1:8099/"})
+lifecycle.ready()

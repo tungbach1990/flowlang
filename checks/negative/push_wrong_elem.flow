@@ -1,0 +1,15 @@
+// expect: E2003
+// flowc: E2003
+//
+// `list.push(xs, v)` sai kiểu phần tử — Rust báo E0308. Từng lọt vì `list_elem` cắt chuỗi kiểu
+// lệch một ký tự với tên record dài; nay dùng `list_elem_scan` (quét tới `>`).
+// Lô dò thứ hai, docs/review20261213.md §2.1.
+
+record Todo {
+    title: string,
+}
+
+var items: list<Todo> = []
+list.push(items, Todo { title: "a" })
+list.push(items, "sai")
+print(str(len(items)))

@@ -1,0 +1,7 @@
+var d = 0
+var i = 0
+while i < 1 {
+    d = d + 0
+    i += 1
+}
+print(str(10 / d))

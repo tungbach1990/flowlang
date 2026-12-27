@@ -1,0 +1,12 @@
+// Kiểm pg.connect sau lifecycle.ready() phải trả E4010.
+use pg
+use lifecycle
+
+lifecycle.ready()?
+
+try {
+    pg.connect("postgres://u@localhost:5432/db", name: "late", tls: "disable")?
+    print("sai: lẽ ra phải lỗi")
+} catch e {
+    print(e.code)
+}

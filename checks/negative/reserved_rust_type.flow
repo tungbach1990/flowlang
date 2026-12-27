@@ -1,0 +1,12 @@
+// expect: E2006
+// flowc: E2006
+//
+// Record trùng tên kiểu Rust mà codegen phát không kèm đường dẫn (`String`) sẽ che
+// `std::string::String`; chương trình dùng chuỗi trước đây `check` sạch rồi build hỏng.
+
+record String {
+    x: int,
+}
+
+let s = "hi"
+print(s)

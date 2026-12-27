@@ -1,0 +1,7 @@
+[project]
+name = "package-same-module"
+version = "0.1.0"
+
+[dependencies]
+pa = "packages/pa"
+pb = "packages/pb"

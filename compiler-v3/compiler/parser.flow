@@ -1,0 +1,1449 @@
+// Parser V2 — hạ token thành AST arena (compiler.ast), viết bằng Flow.
+//
+// State được thread qua record `Ctx` (tokens + vị trí + arena). Mọi hàm nhận
+// `Ctx` và trả `Ctx` mới trong kết quả, nên không phải clone list token/AST.
+//
+// B1: `use`, `fn`, `enum`, `record`, `job`, statement đầy đủ, biểu thức
+// precedence đầy đủ (literal, path, call, list/map/record literal,
+// field/index/postfix, lambda, match, unary/binary). Parser đệ quy không
+// backtrack nên `Ten {` chỉ là record literal khi theo sau là `}` hoặc `field:`.
+
+use compiler.ast
+use compiler.contract
+use compiler.tok
+
+record Ctx {
+    tokens: list<Token>,
+    pos: int,
+    exprs: list<Expr>,
+    stmts: list<Stmt>,
+}
+
+record ExprRef {
+    id: int,
+    ctx: Ctx,
+}
+
+record StmtRef {
+    id: int,
+    ctx: Ctx,
+}
+
+record Block {
+    ids: list<int>,
+    ctx: Ctx,
+}
+
+record Ident {
+    text: string,
+    ctx: Ctx,
+}
+
+record TyResult {
+    ty: string,
+    ctx: Ctx,
+}
+
+record FnResult {
+    decl: FnDecl,
+    ctx: Ctx,
+}
+
+fn is_ident_like(kind: TokenKind) -> bool {
+    return match kind {
+        TokenKind.Ident => true,
+        TokenKind.KwUse => true,
+        TokenKind.KwFn => true,
+        TokenKind.KwJob => true,
+        TokenKind.KwEnum => true,
+        TokenKind.KwRecord => true,
+        TokenKind.KwIf => true,
+        TokenKind.KwElse => true,
+        TokenKind.KwFor => true,
+        TokenKind.KwIn => true,
+        TokenKind.KwWhile => true,
+        TokenKind.KwEvery => true,
+        TokenKind.KwParallel => true,
+        TokenKind.KwLimit => true,
+        TokenKind.KwTry => true,
+        TokenKind.KwCatch => true,
+        TokenKind.KwReturn => true,
+        TokenKind.KwBreak => true,
+        TokenKind.KwContinue => true,
+        TokenKind.KwMatch => true,
+        TokenKind.KwLet => true,
+        TokenKind.KwVar => true,
+        TokenKind.KwCron => true,
+        TokenKind.KwTrue => true,
+        TokenKind.KwFalse => true,
+        _ => false,
+    }
+}
+
+fn bump(ctx: Ctx) -> Ctx {
+    var next = ctx
+    if next.tokens[next.pos].kind != TokenKind.Eof {
+        next.pos += 1
+    }
+    return next
+}
+
+fn expect(ctx: Ctx, kind: TokenKind, what: string) -> result<Ctx, error> {
+    let tok = ctx.tokens[ctx.pos]
+    if tok.kind == kind {
+        return ok(bump(ctx))
+    }
+    if tok.kind == TokenKind.Eof {
+        return err(tok.diag("E1002", "hết file, còn thiếu " + what, tok.line, tok.column))
+    }
+    return err(tok.diag("E1003", "cần " + what, tok.line, tok.column))
+}
+
+fn ident_text(ctx: Ctx) -> result<Ident, error> {
+    let tok = ctx.tokens[ctx.pos]
+    if is_ident_like(tok.kind) {
+        return ok(Ident { text: tok.text, ctx: bump(ctx) })
+    }
+    return err(tok.diag("E1001", "cần tên", tok.line, tok.column))
+}
+
+fn push_expr(ctx: Ctx, kind: ExprKind, line: int, column: int) -> ExprRef {
+    var next = ctx
+    let id = len(next.exprs)
+    list.push(next.exprs, Expr { kind: kind, line: line, column: column })
+    return ExprRef { id: id, ctx: next }
+}
+
+fn push_stmt(ctx: Ctx, kind: StmtKind, line: int, column: int) -> StmtRef {
+    var next = ctx
+    let id = len(next.stmts)
+    list.push(next.stmts, Stmt { kind: kind, line: line, column: column })
+    return StmtRef { id: id, ctx: next }
+}
+
+fn join(items: list<string>, separator: string) -> string {
+    var out = ""
+    var first = true
+    for item in items {
+        if first {
+            out = item
+            first = false
+        } else {
+            out = out + separator + item
+        }
+    }
+    return out
+}
+
+fn bin_op(kind: TokenKind) -> option<string> {
+    return match kind {
+        TokenKind.EqEq => some("=="),
+        TokenKind.Ne => some("!="),
+        TokenKind.Le => some("<="),
+        TokenKind.Ge => some(">="),
+        TokenKind.AndAnd => some("&&"),
+        TokenKind.OrOr => some("||"),
+        TokenKind.Lt => some("<"),
+        TokenKind.Gt => some(">"),
+        TokenKind.Plus => some("+"),
+        TokenKind.Minus => some("-"),
+        TokenKind.Star => some("*"),
+        TokenKind.Slash => some("/"),
+        TokenKind.Percent => some("%"),
+        TokenKind.Amp => some("&"),
+        TokenKind.Pipe => some("|"),
+        TokenKind.Caret => some("^"),
+        _ => none(),
+    }
+}
+
+fn bin_prec(kind: TokenKind) -> int {
+    return match kind {
+        TokenKind.OrOr => 1,
+        TokenKind.AndAnd => 2,
+        TokenKind.EqEq => 3,
+        TokenKind.Ne => 3,
+        TokenKind.Lt => 4,
+        TokenKind.Le => 4,
+        TokenKind.Gt => 4,
+        TokenKind.Ge => 4,
+        // Phép bit chen giữa so sánh và cộng/trừ (đúng thứ tự Rust).
+        TokenKind.Pipe => 5,
+        TokenKind.Caret => 6,
+        TokenKind.Amp => 7,
+        TokenKind.Plus => 9,
+        TokenKind.Minus => 9,
+        TokenKind.Star => 10,
+        TokenKind.Slash => 10,
+        TokenKind.Percent => 10,
+        _ => 0,
+    }
+}
+
+fn parse_ty(ctx: Ctx) -> result<TyResult, error> {
+    return parse_ty_at(ctx, 0)
+}
+
+fn parse_ty_at(ctx: Ctx, depth: int) -> result<TyResult, error> {
+    let tok = ctx.tokens[ctx.pos]
+    if depth > 64 {
+        return err(tok.diag("E1001", "kiểu lồng quá sâu (tối đa 64)", tok.line, tok.column))
+    }
+    if tok.kind == TokenKind.KwFn {
+        // Kiểu hàm: `fn(T) -> U` (một tham số, Flow chưa có hàm nhiều tham số).
+        var current = bump(ctx)
+        let opened = expect(current, TokenKind.LParen, "(")?
+        let arg = parse_ty_at(opened, depth + 1)?
+        let closed = expect(arg.ctx, TokenKind.RParen, ")")?
+        let arrow = expect(closed, TokenKind.Arrow, "->")?
+        let ret = parse_ty_at(arrow, depth + 1)?
+        return ok(TyResult { ty: "fn(" + arg.ty + ")->" + ret.ty, ctx: ret.ctx })
+    }
+    let first = ident_text(ctx)?
+    var name = first.text
+    var current = first.ctx
+    var qualified = false
+    if current.tokens[current.pos].kind == TokenKind.Dot {
+        // Kiểu của package khác viết `module.Kiểu`, tối đa một dấu chấm và không có `<...>`.
+        let second = ident_text(bump(current))?
+        name = name + "." + second.text
+        current = second.ctx
+        qualified = true
+        if current.tokens[current.pos].kind == TokenKind.Dot {
+            let bad = current.tokens[current.pos]
+            return err(tok.diag("E1001", "tên kiểu chỉ có dạng `module.Kiểu`", bad.line, bad.column))
+        }
+    }
+    if current.tokens[current.pos].kind == TokenKind.Lt {
+        if qualified {
+            let bad = current.tokens[current.pos]
+            return err(tok.diag("E1001", "tên kiểu `module.Kiểu` không nhận tham số kiểu `<...>`", bad.line, bad.column))
+        }
+        var args: list<string> = []
+        var inner = bump(current)
+        while true {
+            let arg = parse_ty_at(inner, depth + 1)?
+            list.push(args, arg.ty)
+            inner = arg.ctx
+            if inner.tokens[inner.pos].kind == TokenKind.Comma {
+                inner = bump(inner)
+                continue
+            }
+            break
+        }
+        let closed = expect(inner, TokenKind.Gt, ">")?
+        name = name + "<" + join(args, ",") + ">"
+        current = closed
+    }
+    return ok(TyResult { ty: name, ctx: current })
+}
+
+fn parse_block(ctx: Ctx) -> result<Block, error> {
+    var current = expect(ctx, TokenKind.LBrace, "{")?
+    var ids: list<int> = []
+    while current.tokens[current.pos].kind != TokenKind.RBrace
+    && current.tokens[current.pos].kind != TokenKind.Eof {
+        let stmt = parse_stmt(current)?
+        list.push(ids, stmt.id)
+        current = stmt.ctx
+    }
+    let closed = expect(current, TokenKind.RBrace, "}")?
+    return ok(Block { ids: ids, ctx: closed })
+}
+
+fn parse_call_args(ctx: Ctx) -> result<CallArgs, error> {
+    var current = ctx
+    var args: list<Arg> = []
+    if current.tokens[current.pos].kind == TokenKind.RParen {
+        return ok(CallArgs { args: args, ctx: bump(current) })
+    }
+    while true {
+        let tok = current.tokens[current.pos]
+        var name = ""
+        var ref_mut = false
+        if tok.kind == TokenKind.KwInout {
+            ref_mut = true
+            current = bump(current)
+        }
+        if is_ident_like(current.tokens[current.pos].kind)
+        && current.pos + 1 < len(current.tokens)
+        && current.tokens[current.pos + 1].kind == TokenKind.Colon {
+            name = current.tokens[current.pos].text
+            current = bump(bump(current))
+        }
+        let value = parse_expr(current)?
+        list.push(args, Arg { name: name, value: value.id, ref_mut: ref_mut })
+        current = value.ctx
+        if current.tokens[current.pos].kind == TokenKind.Comma {
+            current = bump(current)
+            if current.tokens[current.pos].kind == TokenKind.RParen {
+                break
+            }
+            continue
+        }
+        break
+    }
+    let closed = expect(current, TokenKind.RParen, ")")?
+    return ok(CallArgs { args: args, ctx: closed })
+}
+
+record CallArgs {
+    args: list<Arg>,
+    ctx: Ctx,
+}
+
+fn parse_list_lit(ctx: Ctx) -> result<ExprRef, error> {
+    let tok = ctx.tokens[ctx.pos]
+    var current = bump(ctx)
+    var items: list<int> = []
+    if current.tokens[current.pos].kind == TokenKind.RBracket {
+        return ok(push_expr(bump(current), ExprKind.ListLit(items), tok.line, tok.column))
+    }
+    while true {
+        let item = parse_expr(current)?
+        list.push(items, item.id)
+        current = item.ctx
+        if current.tokens[current.pos].kind == TokenKind.Comma {
+            current = bump(current)
+            if current.tokens[current.pos].kind == TokenKind.RBracket {
+                break
+            }
+            continue
+        }
+        break
+    }
+    let closed = expect(current, TokenKind.RBracket, "]")?
+    return ok(push_expr(closed, ExprKind.ListLit(items), tok.line, tok.column))
+}
+
+fn parse_map_lit(ctx: Ctx) -> result<ExprRef, error> {
+    let tok = ctx.tokens[ctx.pos]
+    var current = bump(ctx)
+    var keys: list<string> = []
+    var values: list<int> = []
+    if current.tokens[current.pos].kind == TokenKind.RBrace {
+        return ok(push_expr(bump(current), ExprKind.MapLit(keys, values), tok.line, tok.column))
+    }
+    while true {
+        let key_tok = current.tokens[current.pos]
+        if key_tok.kind != TokenKind.Str {
+            return err(tok.diag("E1003", "map cần key string — nếu đây là record literal thì viết `TênRecord { field: giá trị }` (không có tiền tố module, dùng `use a.b` rồi gọi tên trần); `try`/`match`/`if` không dùng được như biểu thức", key_tok.line, key_tok.column))
+        }
+        var after_key = bump(current)
+        after_key = expect(after_key, TokenKind.Colon, ":")?
+        let value = parse_expr(after_key)?
+        list.push(keys, key_tok.text)
+        list.push(values, value.id)
+        current = value.ctx
+        if current.tokens[current.pos].kind == TokenKind.Comma {
+            current = bump(current)
+            if current.tokens[current.pos].kind == TokenKind.RBrace {
+                break
+            }
+            continue
+        }
+        break
+    }
+    let closed = expect(current, TokenKind.RBrace, "}")?
+    return ok(push_expr(closed, ExprKind.MapLit(keys, values), tok.line, tok.column))
+}
+
+fn parse_record_lit(ctx: Ctx, name: string) -> result<ExprRef, error> {
+    let tok = ctx.tokens[ctx.pos]
+    var current = expect(ctx, TokenKind.LBrace, "{")?
+    var fields: list<Init> = []
+    if current.tokens[current.pos].kind == TokenKind.RBrace {
+        return ok(push_expr(bump(current), ExprKind.RecordLit(name, fields), tok.line, tok.column))
+    }
+    while true {
+        let ident = ident_text(current)?
+        let after_name = expect(ident.ctx, TokenKind.Colon, ":")?
+        let value = parse_expr(after_name)?
+        list.push(fields, Init { name: ident.text, value: value.id })
+        current = value.ctx
+        if current.tokens[current.pos].kind == TokenKind.Comma {
+            current = bump(current)
+            if current.tokens[current.pos].kind == TokenKind.RBrace {
+                break
+            }
+            continue
+        }
+        break
+    }
+    let closed = expect(current, TokenKind.RBrace, "}")?
+    return ok(push_expr(closed, ExprKind.RecordLit(name, fields), tok.line, tok.column))
+}
+
+fn parse_pattern(ctx: Ctx) -> result<PatternResult, error> {
+    let tok = ctx.tokens[ctx.pos]
+    if tok.kind == TokenKind.Ident && tok.text == "_" {
+        return ok(PatternResult { pattern: Pattern.Wild, ctx: bump(ctx) })
+    }
+    if tok.kind == TokenKind.Int {
+        return ok(PatternResult { pattern: Pattern.IntLit(tok.text), ctx: bump(ctx) })
+    }
+    if tok.kind == TokenKind.Str {
+        return ok(PatternResult { pattern: Pattern.StrLit(tok.text), ctx: bump(ctx) })
+    }
+    if tok.kind == TokenKind.KwTrue {
+        return ok(PatternResult { pattern: Pattern.BoolLit(true), ctx: bump(ctx) })
+    }
+    if tok.kind == TokenKind.KwFalse {
+        return ok(PatternResult { pattern: Pattern.BoolLit(false), ctx: bump(ctx) })
+    }
+    if !is_ident_like(tok.kind) {
+        return err(tok.diag("E1001", "pattern không hợp lệ", tok.line, tok.column))
+    }
+    var enum_name = ""
+    var name = tok.text
+    var current = bump(ctx)
+    if current.tokens[current.pos].kind == TokenKind.Dot {
+        var after_dot = expect(current, TokenKind.Dot, ".")?
+        let variant = ident_text(after_dot)?
+        enum_name = name
+        name = variant.text
+        current = variant.ctx
+        if current.tokens[current.pos].kind == TokenKind.Dot {
+            // Dạng ba đoạn `mod.Enum.Variant` cho enum của package khác.
+            let after_dot2 = expect(current, TokenKind.Dot, ".")?
+            let third = ident_text(after_dot2)?
+            enum_name = enum_name + "." + name
+            name = third.text
+            current = third.ctx
+            if current.tokens[current.pos].kind == TokenKind.Dot {
+                let bad = current.tokens[current.pos]
+                return err(tok.diag("E1001", "pattern enum chỉ có dạng `Enum.Variant` hoặc `module.Enum.Variant`", bad.line, bad.column))
+            }
+        }
+    }
+    if current.tokens[current.pos].kind == TokenKind.LParen {
+        var after_paren = bump(current)
+        var bindings: list<string> = []
+        while true {
+            if after_paren.tokens[after_paren.pos].kind == TokenKind.RParen {
+                break
+            }
+            let binding = ident_text(after_paren)?
+            list.push(bindings, binding.text)
+            after_paren = binding.ctx
+            if after_paren.tokens[after_paren.pos].kind == TokenKind.Comma {
+                after_paren = bump(after_paren)
+                continue
+            }
+            break
+        }
+        let closed = expect(after_paren, TokenKind.RParen, ")")?
+        return ok(PatternResult {
+                pattern: Pattern.Variant(enum_name, name, bindings),
+                ctx: closed,
+            })
+    }
+    if enum_name != "" {
+        return ok(PatternResult { pattern: Pattern.Variant(enum_name, name, []), ctx: current })
+    }
+    return ok(PatternResult { pattern: Pattern.Bind(name), ctx: current })
+}
+
+record PatternResult {
+    pattern: Pattern,
+    ctx: Ctx,
+}
+
+fn parse_match(ctx: Ctx) -> result<ExprRef, error> {
+    let tok = ctx.tokens[ctx.pos]
+    var current = bump(ctx)
+    let scrutinee = parse_expr(current)?
+    current = expect(scrutinee.ctx, TokenKind.LBrace, "{")?
+    var arms: list<Arm> = []
+    while true {
+        if current.tokens[current.pos].kind == TokenKind.RBrace {
+            break
+        }
+        let pat = parse_pattern(current)?
+        let after_arrow = expect(pat.ctx, TokenKind.FatArrow, "=>")?
+        let body = parse_expr(after_arrow)?
+        list.push(arms, Arm { pattern: pat.pattern, body: body.id })
+        current = body.ctx
+        if current.tokens[current.pos].kind == TokenKind.Comma {
+            current = bump(current)
+            continue
+        }
+        break
+    }
+    let closed = expect(current, TokenKind.RBrace, "}")?
+    return ok(push_expr(closed, ExprKind.Match(scrutinee.id, arms), tok.line, tok.column))
+}
+
+fn starts_upper(text: string) -> bool {
+    if let ch = str.char_at(text, 0) {
+        return ch >= "A" && ch <= "Z"
+    }
+    return false
+}
+
+fn parse_primary(ctx: Ctx) -> result<ExprRef, error> {
+    let tok = ctx.tokens[ctx.pos]
+    if tok.kind == TokenKind.Int {
+        return ok(push_expr(bump(ctx), ExprKind.IntLit(tok.text), tok.line, tok.column))
+    }
+    if tok.kind == TokenKind.Float {
+        return ok(push_expr(bump(ctx), ExprKind.FloatLit(tok.text), tok.line, tok.column))
+    }
+    if tok.kind == TokenKind.Str {
+        return ok(push_expr(bump(ctx), ExprKind.StrLit(tok.text), tok.line, tok.column))
+    }
+    if tok.kind == TokenKind.Duration {
+        return ok(push_expr(bump(ctx), ExprKind.DurationLit(tok.text), tok.line, tok.column))
+    }
+    if tok.kind == TokenKind.KwTrue {
+        return ok(push_expr(bump(ctx), ExprKind.BoolLit(true), tok.line, tok.column))
+    }
+    if tok.kind == TokenKind.KwFalse {
+        return ok(push_expr(bump(ctx), ExprKind.BoolLit(false), tok.line, tok.column))
+    }
+    if tok.kind == TokenKind.LParen {
+        let after = bump(ctx)
+        if after.tokens[after.pos].kind == TokenKind.RParen {
+            return ok(push_expr(bump(after), ExprKind.UnitLit, tok.line, tok.column))
+        }
+        let inner = parse_expr(after)?
+        let closed = expect(inner.ctx, TokenKind.RParen, ")")?
+        return ok(ExprRef { id: inner.id, ctx: closed })
+    }
+    if tok.kind == TokenKind.LBracket {
+        return parse_list_lit(ctx)
+    }
+    if tok.kind == TokenKind.LBrace {
+        return parse_map_lit(ctx)
+    }
+    if tok.kind == TokenKind.KwMatch {
+        return parse_match(ctx)
+    }
+    if !is_ident_like(tok.kind) {
+        return err(tok.diag("E1001", "biểu thức không hợp lệ", tok.line, tok.column))
+    }
+
+    // name_path (a.b.c) → có thể là call, lambda, hoặc path.
+    var parts: list<string> = []
+    list.push(parts, tok.text)
+    var current = bump(ctx)
+    while current.tokens[current.pos].kind == TokenKind.Dot {
+        let after_dot = expect(current, TokenKind.Dot, ".")?
+        let next = ident_text(after_dot)?
+        list.push(parts, next.text)
+        current = next.ctx
+    }
+
+    if current.tokens[current.pos].kind == TokenKind.LParen {
+        let call = parse_call_args(bump(current))?
+        return ok(push_expr(call.ctx, ExprKind.Call(parts, call.args), tok.line, tok.column))
+    }
+    if current.tokens[current.pos].kind == TokenKind.FatArrow && len(parts) == 1 {
+        let body = parse_expr(bump(current))?
+        return ok(push_expr(body.ctx, ExprKind.Lambda(tok.text, body.id), tok.line, tok.column))
+    }
+    if current.tokens[current.pos].kind == TokenKind.LBrace
+    && (len(parts) == 1 || (len(parts) == 2 && starts_upper(clone(parts[1])))) {
+        // `Ten {` hoặc `mod.Ten {` chỉ là record literal khi theo sau là `}` hoặc `field:`.
+        // Nếu không, `{` là block (for/if/while) — parser đệ quy không backtrack.
+        let open = current.pos
+        var is_record = false
+        if open + 1 < len(current.tokens) && current.tokens[open + 1].kind == TokenKind.RBrace {
+            is_record = true
+        } else if open + 2 < len(current.tokens)
+        && is_ident_like(current.tokens[open + 1].kind)
+        && current.tokens[open + 2].kind == TokenKind.Colon {
+            is_record = true
+        }
+        if is_record {
+            if len(parts) == 2 {
+                return parse_record_lit(current, parts[0] + "." + parts[1])
+            }
+            return parse_record_lit(current, tok.text)
+        }
+    }
+    return ok(push_expr(current, ExprKind.Path(parts), tok.line, tok.column))
+}
+
+fn parse_postfix(ctx: Ctx) -> result<ExprRef, error> {
+    let base = parse_primary(ctx)?
+    var current = base
+    while true {
+        let tok = current.ctx.tokens[current.ctx.pos]
+        if tok.kind == TokenKind.Dot {
+            let after_dot = bump(current.ctx)
+            let name = ident_text(after_dot)?
+            let base_id = current.id
+            current = push_expr(name.ctx, ExprKind.Field(base_id, name.text), tok.line, tok.column)
+            continue
+        }
+        if tok.kind == TokenKind.LBracket {
+            let after = bump(current.ctx)
+            let index = parse_expr(after)?
+            let closed = expect(index.ctx, TokenKind.RBracket, "]")?
+            let base_id = current.id
+            current = push_expr(closed, ExprKind.Index(base_id, index.id), tok.line, tok.column)
+            continue
+        }
+        if tok.kind == TokenKind.Question {
+            let after = bump(current.ctx)
+            let base_id = current.id
+            current = push_expr(after, ExprKind.TryExpr(base_id), tok.line, tok.column)
+            continue
+        }
+        break
+    }
+    return ok(current)
+}
+
+fn parse_unary(ctx: Ctx) -> result<ExprRef, error> {
+    let tok = ctx.tokens[ctx.pos]
+    if tok.kind == TokenKind.Not || tok.kind == TokenKind.Minus {
+        var op = "-"
+        if tok.kind == TokenKind.Not {
+            op = "!"
+        }
+        let inner = parse_unary(bump(ctx))?
+        return ok(push_expr(inner.ctx, ExprKind.Unary(op, inner.id), tok.line, tok.column))
+    }
+    return parse_postfix(ctx)
+}
+
+/// `<<` khi gặp `<`, `>>` khi gặp `>`; rỗng cho token khác.
+fn shift_op(kind: TokenKind) -> string {
+    return match kind {
+        TokenKind.Lt => "<<",
+        TokenKind.Gt => ">>",
+        _ => "",
+    }
+}
+
+fn parse_binary(ctx: Ctx, min_prec: int) -> result<ExprRef, error> {
+    let lhs = parse_unary(ctx)?
+    var current = lhs
+    while true {
+        let tok = current.ctx.tokens[current.ctx.pos]
+        // `<<` / `>>`: hai token `<`/`>` liền nhau. Lexer **cố ý** không gộp `>>` để
+        // `list<list<int>>` vẫn đọc được, nên tầng biểu thức tự ghép.
+        let shift = shift_op(tok.kind)
+        if len(clone(shift)) > 0 && 8 >= min_prec {
+            let other = current.ctx.tokens[current.ctx.pos + 1]
+            if other.kind == tok.kind {
+                let left_id = current.id
+                let rhs = parse_binary(bump(bump(current.ctx)), 9)?
+                current = push_expr(rhs.ctx, ExprKind.Binary(shift, left_id, rhs.id), tok.line, tok.column)
+                continue
+            }
+        }
+        let op = bin_op(tok.kind)
+        if let op_text = op {
+            if bin_prec(tok.kind) >= min_prec {
+                let left_id = current.id
+                let rhs = parse_binary(bump(current.ctx), bin_prec(tok.kind) + 1)?
+                current = push_expr(
+                    rhs.ctx,
+                    ExprKind.Binary(op_text, left_id, rhs.id),
+                    tok.line,
+                    tok.column,
+                )
+                continue
+            }
+        }
+        break
+    }
+    return ok(current)
+}
+
+fn parse_expr(ctx: Ctx) -> result<ExprRef, error> {
+    return parse_binary(ctx, 0)
+}
+
+fn expr_starts(token: Token) -> bool {
+    return match token.kind {
+        TokenKind.Ident => true,
+        TokenKind.Int => true,
+        TokenKind.Float => true,
+        TokenKind.Str => true,
+        TokenKind.Duration => true,
+        TokenKind.KwTrue => true,
+        TokenKind.KwFalse => true,
+        TokenKind.KwMatch => true,
+        TokenKind.LParen => true,
+        TokenKind.LBracket => true,
+        TokenKind.LBrace => true,
+        TokenKind.Not => true,
+        TokenKind.Minus => true,
+        _ => false,
+    }
+}
+
+enum PlaceView {
+    Path(parts: list<string>),
+    Field(base: int, name: string),
+    Index(base: int, index: int),
+    Invalid(line: int, column: int),
+}
+
+fn place_view(kind: ExprKind, line: int, column: int) -> PlaceView {
+    return match kind {
+        ExprKind.Path(parts) => PlaceView.Path(parts),
+        ExprKind.Field(inner, name) => PlaceView.Field(inner, name),
+        ExprKind.Index(inner, index) => PlaceView.Index(inner, index),
+        _ => PlaceView.Invalid(line, column),
+    }
+}
+
+fn build_place(parts: list<string>, rev: list<PlaceStep>, ctx: Ctx) -> PlaceRun {
+    var steps: list<PlaceStep> = []
+    var i = 1
+    while i < len(parts) {
+        list.push(steps, PlaceStep.Field(parts[i]))
+        i += 1
+    }
+    var j = len(rev) - 1
+    while j >= 0 {
+        list.push(steps, rev[j])
+        j -= 1
+    }
+    return PlaceRun { place: Place { base: parts[0], steps: steps }, ctx: ctx }
+}
+
+fn place_walk(ctx: Ctx, id: int, rev: list<PlaceStep>) -> result<PlaceRun, error> {
+    let node = ctx.exprs[id]
+    let view = place_view(node.kind, node.line, node.column)
+    return match view {
+        PlaceView.Path(parts) => ok(build_place(parts, rev, ctx)),
+        PlaceView.Field(base, name) => place_field(ctx, base, name, rev),
+        PlaceView.Index(base, index) => place_index(ctx, base, index, rev),
+        PlaceView.Invalid(line, column) => err(tok.diag("E1001", "không phải place để gán", line, column)),
+    }
+}
+
+fn place_field(ctx: Ctx, base: int, name: string, rev: list<PlaceStep>) -> result<PlaceRun, error> {
+    var next = rev
+    list.push(next, PlaceStep.Field(name))
+    return place_walk(ctx, base, next)
+}
+
+fn place_index(ctx: Ctx, base: int, index: int, rev: list<PlaceStep>) -> result<PlaceRun, error> {
+    var next = rev
+    list.push(next, PlaceStep.Index(index))
+    return place_walk(ctx, base, next)
+}
+
+fn to_place(ctx: Ctx, expr_id: int) -> result<PlaceRun, error> {
+    var rev: list<PlaceStep> = []
+    return place_walk(ctx, expr_id, rev)
+}
+
+record PlaceRun {
+    place: Place,
+    ctx: Ctx,
+}
+
+fn parse_stmt(ctx: Ctx) -> result<StmtRef, error> {
+    let tok = ctx.tokens[ctx.pos]
+
+    if tok.kind == TokenKind.KwLet || tok.kind == TokenKind.KwVar {
+        let mutable = tok.kind == TokenKind.KwVar
+        var current = bump(ctx)
+        let ident = ident_text(current)?
+        current = ident.ctx
+        var ty = ""
+        if current.tokens[current.pos].kind == TokenKind.Colon {
+            let after_colon = bump(current)
+            let declared = parse_ty(after_colon)?
+            ty = declared.ty
+            current = declared.ctx
+        }
+        current = expect(current, TokenKind.Eq, "=")?
+        let value = parse_expr(current)?
+        return ok(push_stmt(
+                value.ctx,
+                StmtKind.Let(mutable, ident.text, ty, value.id),
+                tok.line,
+                tok.column,
+            ))
+    }
+
+    if tok.kind == TokenKind.KwIf {
+        var current = bump(ctx)
+        if current.tokens[current.pos].kind == TokenKind.KwLet {
+            current = bump(current)
+            let ident = ident_text(current)?
+            let after_name = expect(ident.ctx, TokenKind.Eq, "=")?
+            let value = parse_expr(after_name)?
+            let then_block = parse_block(value.ctx)?
+            var otherwise: list<int> = []
+            var after_then = then_block.ctx
+            if after_then.tokens[after_then.pos].kind == TokenKind.KwElse {
+                after_then = bump(after_then)
+                if after_then.tokens[after_then.pos].kind == TokenKind.KwIf {
+                    let nested = parse_stmt(after_then)?
+                    list.push(otherwise, nested.id)
+                    after_then = nested.ctx
+                } else {
+                    let else_block = parse_block(after_then)?
+                    otherwise = else_block.ids
+                    after_then = else_block.ctx
+                }
+            }
+            return ok(push_stmt(
+                    after_then,
+                    StmtKind.IfLet(ident.text, value.id, then_block.ids, otherwise),
+                    tok.line,
+                    tok.column,
+                ))
+        }
+        let cond = parse_expr(current)?
+        let then_block = parse_block(cond.ctx)?
+        var otherwise: list<int> = []
+        var after_then = then_block.ctx
+        if after_then.tokens[after_then.pos].kind == TokenKind.KwElse {
+            after_then = bump(after_then)
+            if after_then.tokens[after_then.pos].kind == TokenKind.KwIf {
+                let nested = parse_stmt(after_then)?
+                list.push(otherwise, nested.id)
+                after_then = nested.ctx
+            } else {
+                let else_block = parse_block(after_then)?
+                otherwise = else_block.ids
+                after_then = else_block.ctx
+            }
+        }
+        return ok(push_stmt(
+                after_then,
+                StmtKind.If(cond.id, then_block.ids, otherwise),
+                tok.line,
+                tok.column,
+            ))
+    }
+
+    if tok.kind == TokenKind.KwWhile {
+        let cond = parse_expr(bump(ctx))?
+        let body = parse_block(cond.ctx)?
+        return ok(push_stmt(body.ctx, StmtKind.While(cond.id, body.ids), tok.line, tok.column))
+    }
+
+    if tok.kind == TokenKind.KwFor {
+        let ident = ident_text(bump(ctx))?
+        var current = expect(ident.ctx, TokenKind.KwIn, "in")?
+        let iter = parse_expr(current)?
+        let body = parse_block(iter.ctx)?
+        return ok(push_stmt(
+                body.ctx,
+                StmtKind.For(ident.text, iter.id, body.ids),
+                tok.line,
+                tok.column,
+            ))
+    }
+
+    if tok.kind == TokenKind.KwEvery {
+        var current = bump(ctx)
+        let interval_tok = current.tokens[current.pos]
+        if interval_tok.kind != TokenKind.Duration && interval_tok.kind != TokenKind.Int {
+            return err(tok.diag("E1003", "every cần duration", interval_tok.line, interval_tok.column))
+        }
+        current = bump(current)
+        let interval = push_expr(
+            current,
+            ExprKind.DurationLit(interval_tok.text),
+            interval_tok.line,
+            interval_tok.column,
+        )
+        let body = parse_block(interval.ctx)?
+        return ok(push_stmt(
+                body.ctx,
+                StmtKind.Every(interval.id, body.ids),
+                tok.line,
+                tok.column,
+            ))
+    }
+
+    if tok.kind == TokenKind.KwParallel {
+        let ident = ident_text(bump(ctx))?
+        var current = expect(ident.ctx, TokenKind.KwIn, "in")?
+        let iter = parse_expr(current)?
+        current = expect(iter.ctx, TokenKind.KwLimit, "limit")?
+        let limit_tok = current.tokens[current.pos]
+        var limit = 0
+        if limit_tok.kind == TokenKind.Int {
+            limit = int(limit_tok.text)?
+            current = bump(current)
+        } else {
+            return err(tok.diag("E1003", "parallel cần limit int", limit_tok.line, limit_tok.column))
+        }
+        let body = parse_block(current)?
+        return ok(push_stmt(
+                body.ctx,
+                StmtKind.Parallel(ident.text, iter.id, limit, body.ids),
+                tok.line,
+                tok.column,
+            ))
+    }
+
+    if tok.kind == TokenKind.KwTry {
+        let body = parse_block(bump(ctx))?
+        var current = body.ctx
+        var catch_name = ""
+        var catch_body: list<int> = []
+        if current.tokens[current.pos].kind == TokenKind.KwCatch {
+            let ident = ident_text(bump(current))?
+            catch_name = ident.text
+            let block = parse_block(ident.ctx)?
+            catch_body = block.ids
+            current = block.ctx
+        }
+        return ok(push_stmt(
+                current,
+                StmtKind.Try(body.ids, catch_name, catch_body),
+                tok.line,
+                tok.column,
+            ))
+    }
+
+    if tok.kind == TokenKind.KwReturn {
+        let after = bump(ctx)
+        if expr_starts(after.tokens[after.pos]) {
+            let value = parse_expr(after)?
+            return ok(push_stmt(value.ctx, StmtKind.Return(value.id), tok.line, tok.column))
+        }
+        return ok(push_stmt(after, StmtKind.Return(-1), tok.line, tok.column))
+    }
+
+    if tok.kind == TokenKind.KwBreak {
+        return ok(push_stmt(bump(ctx), StmtKind.Break, tok.line, tok.column))
+    }
+
+    if tok.kind == TokenKind.KwContinue {
+        return ok(push_stmt(bump(ctx), StmtKind.Continue, tok.line, tok.column))
+    }
+
+    // Biểu thức, hoặc gán nếu theo sau là toán tử gán.
+    let value = parse_expr(ctx)?
+    let next_tok = value.ctx.tokens[value.ctx.pos]
+    var assign_op = ""
+    if next_tok.kind == TokenKind.Eq {
+        assign_op = "="
+    } else if next_tok.kind == TokenKind.PlusEq {
+        assign_op = "+="
+    } else if next_tok.kind == TokenKind.MinusEq {
+        assign_op = "-="
+    }
+    if assign_op != "" {
+        let place = to_place(value.ctx, value.id)?
+        let rhs = parse_expr(bump(place.ctx))?
+        return ok(push_stmt(
+                rhs.ctx,
+                StmtKind.Assign(place.place, assign_op, rhs.id),
+                tok.line,
+                tok.column,
+            ))
+    }
+    return ok(push_stmt(value.ctx, StmtKind.ExprStmt(value.id), tok.line, tok.column))
+}
+
+fn parse_fn(ctx: Ctx) -> result<FnResult, error> {
+    let tok = ctx.tokens[ctx.pos]
+    var current = expect(ctx, TokenKind.KwFn, "fn")?
+    let name = ident_text(current)?
+    current = expect(name.ctx, TokenKind.LParen, "(")?
+    var params: list<Param> = []
+    while true {
+        if current.tokens[current.pos].kind == TokenKind.RParen {
+            break
+        }
+        var ref_mut = false
+        if current.tokens[current.pos].kind == TokenKind.KwInout {
+            ref_mut = true
+            current = bump(current)
+        }
+        var borrow = false
+        // `borrow` là **định danh**, không phải từ khoá: chỉ là marker khi sau nó là một định
+        // danh khác (`borrow x: T`) hoặc `inout` (`borrow inout x: T` — chặn ngay).
+        // Viết tại chỗ để khỏi truyền `Ctx` qua hàm (move).
+        if current.tokens[current.pos].kind == TokenKind.Ident && current.tokens[current.pos].text == "borrow" && current.pos + 1 < len(clone(current.tokens)) {
+            let next_kind = current.tokens[current.pos + 1].kind
+            if next_kind == TokenKind.KwInout {
+                return err(tok.diag("E2017", "tham số không thể vừa là inout vừa là borrow — chọn một", current.tokens[current.pos].line, current.tokens[current.pos].column))
+            }
+            if next_kind == TokenKind.Ident {
+                if ref_mut {
+                    return err(tok.diag("E2017", "tham số không thể vừa là inout vừa là borrow — chọn một", current.tokens[current.pos].line, current.tokens[current.pos].column))
+                }
+                borrow = true
+                current = bump(current)
+            }
+        }
+        let param = ident_text(current)?
+        let after_colon = expect(param.ctx, TokenKind.Colon, ":")?
+        let declared = parse_ty(after_colon)?
+        list.push(params, Param { name: param.text, ty: declared.ty, ref_mut: ref_mut, borrow: borrow })
+        current = declared.ctx
+        if current.tokens[current.pos].kind == TokenKind.Comma {
+            current = bump(current)
+            continue
+        }
+        break
+    }
+    current = expect(current, TokenKind.RParen, ")")?
+    var ret = "unit"
+    if current.tokens[current.pos].kind == TokenKind.Arrow {
+        let declared = parse_ty(bump(current))?
+        ret = declared.ty
+        current = declared.ctx
+    }
+    // `requires`/`ensures` là định danh theo ngữ cảnh, chỉ có nghĩa ở đây (docs/formal.md §1).
+    var contracts: list<Contract> = []
+    var seen_ensures = false
+    while current.tokens[current.pos].kind == TokenKind.Ident
+    && (current.tokens[current.pos].text == "requires" || current.tokens[current.pos].text == "ensures") {
+        let head = current.tokens[current.pos]
+        if head.text == "ensures" {
+            seen_ensures = true
+        } else if seen_ensures {
+            return err(tok.diag("E1001", "`requires` phải đứng trước mọi `ensures`", head.line, head.column))
+        }
+        let start = current.pos + 1
+        let cond = parse_expr(bump(current))?
+        current = cond.ctx
+        let text = contract.clause_text(current.tokens, start, current.pos)
+        list.push(contracts, Contract { kind: head.text, text: text, cond: cond.id, line: head.line, column: head.column })
+    }
+    let body = parse_block(current)?
+    return ok(FnResult {
+            decl: FnDecl {
+                name: name.text,
+                params: params,
+                ret: ret,
+                body: body.ids,
+                annotations: [],
+                contracts: contracts,
+                body_fn: "",
+                line: tok.line,
+                column: tok.column,
+            },
+            ctx: body.ctx,
+        })
+}
+
+fn parse_use(ctx: Ctx) -> result<UseRun, error> {
+    let tok = ctx.tokens[ctx.pos]
+    var current = expect(ctx, TokenKind.KwUse, "use")?
+    var path: list<string> = []
+    let first = ident_text(current)?
+    list.push(path, first.text)
+    current = first.ctx
+    while current.tokens[current.pos].kind == TokenKind.Dot {
+        let after_dot = expect(current, TokenKind.Dot, ".")?
+        let next = ident_text(after_dot)?
+        list.push(path, next.text)
+        current = next.ctx
+    }
+    var alias = ""
+    // `as` là định danh theo ngữ cảnh: chỉ ăn khi cùng dòng với `use` để không nuốt dòng sau.
+    let next_tok = current.tokens[current.pos]
+    if next_tok.kind == TokenKind.Ident && next_tok.text == "as" && next_tok.line == tok.line {
+        let after_as = ident_text(bump(current))?
+        alias = after_as.text
+        current = after_as.ctx
+    }
+    return ok(UseRun { decl: UseDecl { path: path, alias: alias, line: tok.line, column: tok.column }, ctx: current })
+}
+
+record UseRun {
+    decl: UseDecl,
+    ctx: Ctx,
+}
+
+record EnumRun {
+    decl: EnumDecl,
+    ctx: Ctx,
+}
+
+fn parse_enum(ctx: Ctx) -> result<EnumRun, error> {
+    let tok = ctx.tokens[ctx.pos]
+    var current = expect(ctx, TokenKind.KwEnum, "enum")?
+    let name = ident_text(current)?
+    let enum_name = name.text
+    current = expect(name.ctx, TokenKind.LBrace, "{")?
+    var variants: list<Variant> = []
+    while current.tokens[current.pos].kind != TokenKind.RBrace {
+        let variant_name = ident_text(current)?
+        var fields: list<Field> = []
+        var after_name = variant_name.ctx
+        if after_name.tokens[after_name.pos].kind == TokenKind.LParen {
+            after_name = bump(after_name)
+            while true {
+                if after_name.tokens[after_name.pos].kind == TokenKind.RParen {
+                    break
+                }
+                let field = ident_text(after_name)?
+                let after_colon = expect(field.ctx, TokenKind.Colon, ":")?
+                let declared = parse_ty(after_colon)?
+                list.push(fields, Field { name: field.text, ty: declared.ty })
+                after_name = declared.ctx
+                if after_name.tokens[after_name.pos].kind == TokenKind.Comma {
+                    after_name = bump(after_name)
+                    continue
+                }
+                break
+            }
+            after_name = expect(after_name, TokenKind.RParen, ")")?
+        }
+        list.push(variants, Variant { name: variant_name.text, fields: fields })
+        current = after_name
+        if current.tokens[current.pos].kind == TokenKind.Comma {
+            current = bump(current)
+            continue
+        }
+        break
+    }
+    let closed = expect(current, TokenKind.RBrace, "}")?
+    return ok(EnumRun {
+            decl: EnumDecl { name: enum_name, variants: variants, line: tok.line, column: tok.column },
+            ctx: closed,
+        })
+}
+
+record RecordRun {
+    decl: RecordDecl,
+    ctx: Ctx,
+}
+
+fn parse_record_decl(ctx: Ctx) -> result<RecordRun, error> {
+    let tok = ctx.tokens[ctx.pos]
+    var current = expect(ctx, TokenKind.KwRecord, "record")?
+    let name = ident_text(current)?
+    let record_name = name.text
+    current = expect(name.ctx, TokenKind.LBrace, "{")?
+    var fields: list<Field> = []
+    while current.tokens[current.pos].kind != TokenKind.RBrace {
+        let field = ident_text(current)?
+        let after_colon = expect(field.ctx, TokenKind.Colon, ":")?
+        let declared = parse_ty(after_colon)?
+        list.push(fields, Field { name: field.text, ty: declared.ty })
+        current = declared.ctx
+        if current.tokens[current.pos].kind == TokenKind.Comma {
+            current = bump(current)
+            continue
+        }
+        break
+    }
+    let closed = expect(current, TokenKind.RBrace, "}")?
+    return ok(RecordRun {
+            decl: RecordDecl { name: record_name, fields: fields, line: tok.line, column: tok.column },
+            ctx: closed,
+        })
+}
+
+record JobRun {
+    decl: JobDecl,
+    ctx: Ctx,
+}
+
+fn parse_job(ctx: Ctx) -> result<JobRun, error> {
+    let tok = ctx.tokens[ctx.pos]
+    var current = expect(ctx, TokenKind.KwJob, "job")?
+    let name = ident_text(current)?
+    let job_name = name.text
+    current = name.ctx
+    var schedule = ""
+    var cron = ""
+    var interval = ""
+    if current.tokens[current.pos].kind == TokenKind.KwEvery {
+        current = bump(current)
+        let interval_tok = current.tokens[current.pos]
+        if interval_tok.kind != TokenKind.Duration && interval_tok.kind != TokenKind.Int {
+            return err(tok.diag("E1003", "job every cần duration", interval_tok.line, interval_tok.column))
+        }
+        interval = interval_tok.text
+        schedule = "every"
+        current = bump(current)
+    } else if current.tokens[current.pos].kind == TokenKind.KwCron {
+        current = bump(current)
+        let cron_tok = current.tokens[current.pos]
+        if cron_tok.kind != TokenKind.Str {
+            return err(tok.diag("E1003", "job cron cần string", cron_tok.line, cron_tok.column))
+        }
+        cron = cron_tok.text
+        schedule = "cron"
+        current = bump(current)
+    } else {
+        return err(tok.diag("E1001", "job cần every hoặc cron", current.tokens[current.pos].line, current.tokens[current.pos].column))
+    }
+    let body = parse_block(current)?
+    return ok(JobRun {
+            decl: JobDecl {
+                name: job_name,
+                schedule: schedule,
+                cron: cron,
+                interval_text: interval,
+                body: body.ids,
+                line: tok.line,
+                column: tok.column,
+            },
+            ctx: body.ctx,
+        })
+}
+/// Hint rẻ: chỉ cần biết chương trình có call `sleep(...)` để codegen chạy suy luận async.
+/// Quét token một lần (O(n)) thay vì clone AST trong walker.
+fn tokens_have_async(tokens: list<Token>) -> bool {
+    var i = 0
+    while i + 1 < len(tokens) {
+        let tok = tokens[i]
+        if tok.kind == TokenKind.Ident && tok.text == "sleep" && tokens[i + 1].kind == TokenKind.LParen {
+            return true
+        }
+        if tok.kind == TokenKind.Ident && (tok.text == "fs" || tok.text == "process") && i + 3 < len(tokens) {
+            let fn_name = tokens[i + 2].text
+            if tokens[i + 1].kind == TokenKind.Dot && tokens[i + 3].kind == TokenKind.LParen {
+                if (tok.text == "fs" && (fn_name == "read_text" || fn_name == "write_text" || fn_name == "append_text")) || (tok.text == "process" && fn_name == "run") {
+                    return true
+                }
+            }
+        }
+        if tok.kind == TokenKind.Ident && tok.text == "http" && i + 3 < len(tokens) {
+            let second = tokens[i + 2]
+            let third = tokens[i + 3]
+            if tokens[i + 1].kind == TokenKind.Dot && (tokens[i + 2].text == "get" || tokens[i + 2].text == "post") && tokens[i + 3].kind == TokenKind.LParen {
+                return true
+            }
+        }
+        i = i + 1
+    }
+    return false
+}
+
+record ServiceRun {
+    decl: ServiceDecl,
+    ctx: Ctx,
+}
+
+record AnnotationRun {
+    annotation: Annotation,
+    ctx: Ctx,
+}
+
+fn parse_service_decl(ctx: Ctx) -> result<ServiceRun, error> {
+    let start_line = ctx.tokens[ctx.pos].line
+    let start_column = ctx.tokens[ctx.pos].column
+    var current = expect(clone(ctx), TokenKind.KwService, "service")?
+    let name = ident_text(current)?
+    current = expect(name.ctx, TokenKind.LBrace, "{")?
+    var settings: list<Setting> = []
+    while current.tokens[current.pos].kind != TokenKind.RBrace {
+        let key = ident_text(current)?
+        let value_token = key.ctx.tokens[key.ctx.pos]
+        if value_token.kind != TokenKind.Str && value_token.kind != TokenKind.Int && value_token.kind != TokenKind.KwTrue && value_token.kind != TokenKind.KwFalse {
+            return err(tok.diag("E1004", "giá trị setting không hợp lệ", value_token.line, value_token.column))
+        }
+        var value = value_token.text
+        if value_token.kind == TokenKind.KwTrue {
+            value = "true"
+        }
+        if value_token.kind == TokenKind.KwFalse {
+            value = "false"
+        }
+        list.push(settings, Setting { key: key.text, value: value })
+        current = bump(key.ctx)
+    }
+    current = expect(current, TokenKind.RBrace, "}")?
+    return ok(ServiceRun {
+            decl: ServiceDecl {
+                name: name.text,
+                settings: settings,
+                line: start_line,
+                column: start_column,
+            },
+            ctx: current,
+        })
+}
+
+fn parse_annotation(ctx: Ctx) -> result<AnnotationRun, error> {
+    let start_line = ctx.tokens[ctx.pos].line
+    let start_column = ctx.tokens[ctx.pos].column
+    var current = expect(clone(ctx), TokenKind.At, "@")?
+    let first = ident_text(current)?
+    current = first.ctx
+    var target = ""
+    var method = first.text
+    if current.tokens[current.pos].kind == TokenKind.Dot {
+        let second = ident_text(bump(current))?
+        target = first.text
+        method = second.text
+        current = second.ctx
+    }
+    current = expect(current, TokenKind.LParen, "(")?
+    let path_token = current.tokens[current.pos]
+    if path_token.kind != TokenKind.Str {
+        return err(tok.diag("E1003", "annotation cần path string", path_token.line, path_token.column))
+    }
+    current = bump(current)
+    current = expect(current, TokenKind.RParen, ")")?
+    return ok(AnnotationRun {
+            annotation: Annotation {
+                target: target,
+                method: method,
+                path: path_token.text,
+                line: start_line,
+                column: start_column,
+            },
+            ctx: current,
+        })
+}
+
+/// Trần lồng của nguồn: ngoặc ( [ { và chuỗi toán tử một ngôi / lambda liên tiếp. Parser, checker và codegen đều
+/// đệ quy theo độ lồng; quá trần thì báo E1001 thay vì tràn stack (specs/errors.md E1001).
+fn check_nesting(tokens: list<Token>) -> result<unit, error> {
+    var depth = 0
+    var unary_run = 0
+    var lambda_run = 0
+    for tok in tokens {
+        if tok.kind == TokenKind.LParen || tok.kind == TokenKind.LBracket || tok.kind == TokenKind.LBrace {
+            depth += 1
+            if depth > 256 {
+                return err(tok.diag("E1001", "lồng quá sâu (tối đa 256 tầng ngoặc)", tok.line, tok.column))
+            }
+        } else if tok.kind == TokenKind.RParen || tok.kind == TokenKind.RBracket || tok.kind == TokenKind.RBrace {
+            if depth > 0 {
+                depth -= 1
+            }
+        }
+        // `!`/`-` đứng liền nhau (`!!!!x`, `- - -x`); `a - b - c` có toán hạng xen giữa nên không tính.
+        if tok.kind == TokenKind.Not || tok.kind == TokenKind.Minus {
+            unary_run += 1
+            if unary_run > 256 {
+                return err(tok.diag("E1001", "chuỗi toán tử một ngôi quá dài (tối đa 256)", tok.line, tok.column))
+            }
+        } else {
+            unary_run = 0
+        }
+        // Lambda lồng `x => y => ...`: tên tham số xen giữa không ngắt chuỗi.
+        if tok.kind == TokenKind.FatArrow {
+            lambda_run += 1
+            if lambda_run > 256 {
+                return err(tok.diag("E1001", "chuỗi lambda lồng quá dài (tối đa 256)", tok.line, tok.column))
+            }
+        } else if tok.kind != TokenKind.Ident {
+            lambda_run = 0
+        }
+    }
+    return ok(())
+}
+
+fn parse_program(tokens: list<Token>) -> result<Program, error> {
+    check_nesting(clone(tokens))?
+    var ctx = Ctx { tokens: tokens, pos: 0, exprs: [], stmts: [] }
+    var uses: list<UseDecl> = []
+    var enums: list<EnumDecl> = []
+    var records: list<RecordDecl> = []
+    var fns: list<FnDecl> = []
+    var pub_fns: list<string> = []
+    var pub_types: list<string> = []
+    var jobs: list<JobDecl> = []
+    var services: list<ServiceDecl> = []
+    var top_stmts: list<int> = []
+
+    while ctx.tokens[ctx.pos].kind != TokenKind.Eof {
+        var is_pub = false
+        let head = ctx.tokens[ctx.pos]
+        // `pub` là định danh theo ngữ cảnh (không thêm token mới), chỉ hợp lệ trước fn/record/enum.
+        if head.kind == TokenKind.Ident && head.text == "pub" {
+            if ctx.pos + 1 < len(ctx.tokens) {
+                let next_kind = ctx.tokens[ctx.pos + 1].kind
+                if next_kind == TokenKind.KwFn || next_kind == TokenKind.KwRecord || next_kind == TokenKind.KwEnum {
+                    is_pub = true
+                    ctx = bump(ctx)
+                } else {
+                    return err(tok.diag("E1001", "`pub` chỉ đứng trước fn, record hoặc enum", head.line, head.column))
+                }
+            } else {
+                return err(tok.diag("E1001", "`pub` chỉ đứng trước fn, record hoặc enum", head.line, head.column))
+            }
+        }
+        let kind = ctx.tokens[ctx.pos].kind
+        if kind == TokenKind.KwUse {
+            let run = parse_use(ctx)?
+            list.push(uses, run.decl)
+            ctx = run.ctx
+        } else if kind == TokenKind.KwFn {
+            let run = parse_fn(ctx)?
+            if is_pub {
+                list.push(pub_fns, clone(run.decl.name))
+            }
+            list.push(fns, run.decl)
+            ctx = run.ctx
+        } else if kind == TokenKind.KwEnum {
+            let run = parse_enum(ctx)?
+            if is_pub {
+                list.push(pub_types, clone(run.decl.name))
+            }
+            list.push(enums, run.decl)
+            ctx = run.ctx
+        } else if kind == TokenKind.KwRecord {
+            let run = parse_record_decl(ctx)?
+            if is_pub {
+                list.push(pub_types, clone(run.decl.name))
+            }
+            list.push(records, run.decl)
+            ctx = run.ctx
+        } else if kind == TokenKind.KwService {
+            let run = parse_service_decl(ctx)?
+            list.push(services, run.decl)
+            ctx = run.ctx
+        } else if kind == TokenKind.At {
+            var annotations: list<Annotation> = []
+            while ctx.tokens[ctx.pos].kind == TokenKind.At {
+                let run = parse_annotation(ctx)?
+                list.push(annotations, run.annotation)
+                ctx = run.ctx
+            }
+            // Cho phép `@... pub fn` ở tầng parser; luật ngữ nghĩa sẽ chặn `pub` ở app sau.
+            var fn_pub = false
+            let after_at = ctx.tokens[ctx.pos]
+            if after_at.kind == TokenKind.Ident && after_at.text == "pub" {
+                if ctx.pos + 1 < len(ctx.tokens) && ctx.tokens[ctx.pos + 1].kind == TokenKind.KwFn {
+                    fn_pub = true
+                    ctx = bump(ctx)
+                } else {
+                    return err(tok.diag("E1001", "`pub` chỉ đứng trước fn, record hoặc enum", after_at.line, after_at.column))
+                }
+            }
+            let run = parse_fn(ctx)?
+            var decl = run.decl
+            decl.annotations = annotations
+            if fn_pub {
+                list.push(pub_fns, clone(decl.name))
+            }
+            list.push(fns, decl)
+            ctx = run.ctx
+        } else if kind == TokenKind.KwJob {
+            let run = parse_job(ctx)?
+            list.push(jobs, run.decl)
+            ctx = run.ctx
+        } else {
+            let stmt = parse_stmt(ctx)?
+            list.push(top_stmts, stmt.id)
+            ctx = stmt.ctx
+        }
+    }
+
+    let has_async = tokens_have_async(clone(ctx.tokens))
+    let lowered = contract.lower(LowerCtx { exprs: ctx.exprs, stmts: ctx.stmts, fns: [] }, fns)?
+
+    return ok(Program {
+            has_async: has_async,
+            services: services,
+            uses: uses,
+            enums: enums,
+            records: records,
+            fns: lowered.fns,
+            pub_fns: pub_fns,
+            pub_types: pub_types,
+            jobs: jobs,
+            exprs: lowered.exprs,
+            stmt_nodes: lowered.stmts,
+            stmts: top_stmts,
+        })
+}

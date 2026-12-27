@@ -1,0 +1,5 @@
+use greet.hello
+use greet.shout
+
+print(hello.say("flow"))
+print(shout.loud("flow"))

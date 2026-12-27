@@ -1,0 +1,12 @@
+// expect: E2006
+// flowc: E2006
+//
+// Hai field cùng tên trong một record: rustc báo E0124 (field already declared) sau khi check
+// sạch. Checker phải chặn sớm.
+
+record R {
+    x: int,
+    x: string,
+}
+
+print("ok")

@@ -1,0 +1,14 @@
+// expect: ok
+// flowc: ok
+//
+// `parallel` sau `list.map`/`list.filter`/`list.sort_by` và lambda giá trị: tham số lambda không rò ra `env` (E0425).
+
+let ys = list.map([1, 2], z => z + 1)
+let evens = list.filter(ys, f_item => f_item % 2 == 0)
+let sorted = list.sort_by(["bb", "a"], s_item => len(s_item))
+let inc: fn(int) -> int = lv => lv + 1
+print(inc(len(evens) + len(sorted)))
+
+parallel item in ys limit 1 {
+    print(item)
+}

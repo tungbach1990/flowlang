@@ -1,0 +1,15 @@
+// 02 — vars.flow: let/var, toán tử gán, số, bool
+
+let version = 1
+var total = 0
+
+total += version
+total = total * 2
+total -= 1
+
+let ratio = 3.5
+let enabled = true
+
+print("total = " + str(total))
+print("ratio = " + str(ratio))
+print("enabled = " + str(enabled))

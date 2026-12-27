@@ -1,0 +1,6 @@
+var i = 0
+while i < 500 {
+    print("line " + str(i))
+    i += 1
+}
+print("done " + str(i))

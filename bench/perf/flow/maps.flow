@@ -1,0 +1,15 @@
+var m: map<string, int> = {}
+var i = 0
+while i < 50000 {
+    map.insert(m, "k" + str(i), i)
+    i += 1
+}
+var total = 0
+var j = 0
+while j < 50000 {
+    if let v = map.get(m, "k" + str(j)) {
+        total += v
+    }
+    j += 1
+}
+print(str(map.len(m)) + " " + str(total))

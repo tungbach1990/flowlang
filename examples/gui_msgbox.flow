@@ -1,0 +1,23 @@
+// 21 — gui_msgbox.flow: hộp thoại native, không cần HTML hay runtime ngoài.
+//
+// Chạy: flow run examples/gui_msgbox.flow     (hiện hộp thoại, chờ bấm)
+// Build không console: flow build examples/gui_msgbox.flow --gui --out target/gui_msgbox.exe
+//
+// Test tự động chỉ build (không bấm được hộp thoại trong CI).
+
+use gui
+
+let picked = gui.msgbox("Xin chào từ Flow!\n\nĐây là hộp thoại Win32.", title: "Flow GUI")?
+print("đã bấm: " + picked)
+
+let confirm = gui.msgbox(
+    "Tiếp tục chạy ví dụ?",
+    buttons: "yes_no",
+    icon: "question",
+)?
+if confirm == "yes" {
+    let next = gui.msgbox("Bạn chọn Có.", icon: "info")?
+    print("kết quả: " + next)
+} else {
+    print("đã hủy")
+}

@@ -1,0 +1,5 @@
+// Không khai [permissions] ⇒ mọi capability bị từ chối (E3001), không có đường tắt.
+use fs
+
+let text = fs.read_text("target/suite/khong-co.txt")?
+print(text)

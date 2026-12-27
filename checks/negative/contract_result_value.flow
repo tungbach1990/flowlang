@@ -1,0 +1,10 @@
+// expect: E2003
+fn g(x: int) -> result<bool, error> {
+    return ok(x > 0)
+}
+fn f(x: int) -> int
+    requires g(x)
+{
+    return x
+}
+print(f(1))

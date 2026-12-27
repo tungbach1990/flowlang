@@ -1,0 +1,38 @@
+// 3d-cube — khung 3D đầu tiên trên WebGL2 (PLAN §P5B).
+//
+// Build:  flow build demos/3d-cube/main.flow --target web --out dist
+// Mở dist/index.html qua HTTP (không dùng file://), cần quyền "web.canvas" + "web.gpu".
+//
+// Lưu ý cú pháp: `math.*` KHÔNG trả `result` (trừ mat4_mul/perspective/look_at), nên không
+// viết `?` sau `math.vec3`, `math.mat4_rotate_y`, `math.mat4_translate`, `math.mat4_scale`.
+
+use math
+use gfx
+
+record World {
+    angle: float,
+}
+
+fn frame(world: World, dt: float) -> result<World, error> {
+    gfx.clear("#0b1020")?
+    gfx.camera(math.vec3(3.2, 2.4, 4.2), math.vec3(0.0, 0.0, 0.0), 0.9)?
+    gfx.light(math.vec3(0.4, -1.0, -0.3))?
+
+    // Hộp quay quanh trục Y, nâng lên 0.6.
+    let spin = math.mat4_rotate_y(world.angle)
+    let raised = math.mat4_mul(math.mat4_translate(0.0, 0.6, 0.0), spin)?
+    let cube = gfx.mesh_box()?
+    let paint = gfx.material(0.35, 0.7, 0.95)?
+    gfx.draw(cube, paint, raised)?
+
+    // Sàn phẳng dưới chân.
+    let floor = gfx.mesh_plane()?
+    let ground = gfx.material(0.16, 0.18, 0.24)?
+    gfx.draw(floor, ground, math.mat4_identity())?
+
+    gfx.flush()?
+
+    return ok(World { angle: world.angle + dt * 0.8 })
+}
+
+web.loop(World { angle: 0.0 }, frame)?

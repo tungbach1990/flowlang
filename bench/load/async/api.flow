@@ -1,0 +1,16 @@
+
+service app1 {
+    address "127.0.0.1:8082"
+    threads 8
+}
+
+@app1.get("/hello")
+fn hello() -> result<string, error> {
+    return ok("{\"ok\":true}")
+}
+
+@app1.get("/slow")
+fn slow() -> result<string, error> {
+    sleep(100ms)
+    return ok("{\"ok\":true}")
+}

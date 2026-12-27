@@ -1,0 +1,12 @@
+// expect: E2004
+// flowc: E2004
+//
+// Nhánh `match` trả biến kiểu move là move: dùng lại sau `match` ⇒ E2004.
+
+let xs = [1, 2]
+let ys = match true {
+    true => xs,
+    false => [3],
+}
+print(len(ys))
+print(len(xs))

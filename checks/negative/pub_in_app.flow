@@ -1,0 +1,9 @@
+// expect: E2019
+// flowc: E2019
+// `pub` chỉ dùng trong package, không dùng trong app.
+
+pub fn f() -> int {
+    return 1
+}
+
+print(str(f()))

@@ -1,0 +1,5 @@
+print(str(int(2.9)) + " " + str(int(-2.9)) + " " + str(int("42")?))
+print(str(float(3)) + " " + str(float("2.5")?))
+print(str(bool("true")?))
+print(str(bool("false")?))
+print(str(int("abc")?))

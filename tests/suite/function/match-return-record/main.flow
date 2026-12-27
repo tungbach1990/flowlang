@@ -1,0 +1,35 @@
+record R {
+    x: int,
+}
+
+fn pick(r: R, flag: bool) -> R {
+    return match flag {
+        true => r,
+        false => R { x: 0 },
+    }
+}
+
+fn pick_nested(r: R, a: bool, b: bool) -> R {
+    return match a {
+        true => match b {
+            true => r,
+            false => R { x: 2 },
+        },
+        false => R { x: 3 },
+    }
+}
+
+fn take(r: R) -> int {
+    return r.x
+}
+
+fn pass_match(r: R, flag: bool) -> int {
+    return take(match flag {
+            true => r,
+            false => R { x: 4 },
+        })
+}
+
+print(pick(R { x: 1 }, true).x)
+print(pick_nested(R { x: 5 }, true, true).x)
+print(pass_match(R { x: 6 }, true))

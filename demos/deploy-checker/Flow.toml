@@ -1,0 +1,14 @@
+# deploy-checker — kiểm môi trường trước khi phát hành.
+[project]
+name = "deploy-checker"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"env.read" = true
+"process.spawn" = true
+"fs.read" = ["**"]
+"network.http" = ["**"]
+
+[limits]
+max_delete_entries = 10

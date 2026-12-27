@@ -1,0 +1,62 @@
+use desktop
+use fs
+use log
+use os
+use vision
+
+// screenshot-monitor — chụp một cửa sổ, dò ảnh mẫu và dò màu, lưu ảnh chụp.
+//
+//   flow run demos/screenshot-monitor/main.flow -- "Untitled - Notepad"
+//   flow run demos/screenshot-monitor/main.flow -- "Untitled - Notepad" assets/button.png
+//
+// Chỉ Windows x64. Không có ảnh mẫu thì bỏ qua bước `vision.find`.
+
+fn monitor(title: string, template_path: string) -> result<unit, error> {
+    let win = desktop.window(title)?
+    let frame = vision.capture(clone(win))?
+    print("chụp được " + str(frame.width) + "x" + str(frame.height))
+
+    fs.mkdir("target/demo-shot", parents: true)?
+    let shot = "target/demo-shot/shot.png"
+    vision.save(clone(frame), shot)?
+    print("đã lưu " + shot)
+
+    if len(template_path) > 0 {
+        if !fs.exists(template_path) {
+            log.warn("không thấy ảnh mẫu", fields: {"file": template_path})
+        } else {
+            if let found = vision.find(clone(frame), template_path, confidence: 0.9)? {
+                print("thấy mẫu tại " + str(found.x) + "," + str(found.y) + " (score " + str(found.score) + ")")
+            } else {
+                print("không thấy ảnh mẫu trong cửa sổ")
+            }
+        }
+    }
+
+    // Dò màu trắng trong vùng 400x200 nhưng **kẹp theo cửa sổ**: region vượt Frame là E4001.
+    let width = min(400, frame.width)
+    let height = min(200, frame.height)
+    let region = "0,0," + str(width) + "," + str(height)
+    if let point = vision.pixel_search(clone(frame), "#ffffff", tolerance: 8, region: region)? {
+        print("điểm trắng đầu tiên trong vùng: " + str(point.x) + "," + str(point.y))
+    } else {
+        print("không có điểm trắng nào trong vùng " + region)
+    }
+
+    log.info("monitor xong", fields: {"cửa sổ": win.title, "rộng": str(frame.width)})
+    return ok(())
+}
+
+if os.platform() != "windows-x64" {
+    print("vision.* chỉ có trên Windows x64; nền hiện tại: " + os.platform())
+} else {
+    let args = os.args()
+    if len(args) == 0 {
+        fail("dùng: screenshot-monitor <tiêu đề cửa sổ> [ảnh mẫu]")
+    }
+    var template = ""
+    if len(args) > 1 {
+        template = args[1]
+    }
+    monitor(args[0], template)?
+}

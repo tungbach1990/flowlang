@@ -1,0 +1,8 @@
+// expect: E2004
+// flowc: E2004
+//
+// ok(v) move v; dùng x sau đó là E2004.
+
+let x = [1, 2]
+let o = ok(x)
+print(str(len(x)))

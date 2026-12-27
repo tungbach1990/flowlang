@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// `+=` vào string với int.
+
+var s = "a"
+s += 1
+print(s)

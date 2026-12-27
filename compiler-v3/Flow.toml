@@ -1,0 +1,27 @@
+# Project cho compiler V3 (viết bằng Flow, thay V2).
+#
+# `use compiler.lexer` → compiler-v3/compiler/lexer.flow
+
+[project]
+name = "flowc-v3"
+version = "0.0.0"
+src = "."
+
+[runtime]
+timeout = "10m"
+max_concurrency = 1
+
+[permissions]
+# Compiler phải đọc nguồn ở bất kỳ đâu người dùng trỏ tới, và ghi Rust ra đường dẫn họ
+# chọn (quyền này nhúng vào binary lúc build).
+"fs.read" = ["**"]
+"fs.write" = ["**"]
+"fs.delete" = ["**"]
+"network.http" = []
+"process.spawn" = true
+# CLI (`flowc`) đọc FLOW_HOME/FLOW_TARGET_DIR để tìm crates/ và cache build.
+"env.read" = true
+
+[limits]
+# `flow cache clean` xoá một thư mục cho mỗi phiên bản cache cũ.
+max_delete_entries = 1000

@@ -1,0 +1,12 @@
+// 14 — process.flow: chạy tiến trình con, đọc exit code
+// Trên Linux đổi "cmd" + ["/c", ...] thành "echo" + ["hello"].
+
+use process
+
+let result = process.run("cmd", args: ["/c", "echo hello"], timeout: 10s)?
+
+if result.exit_code != 0 {
+    fail("cmd thất bại (" + str(result.exit_code) + "): " + result.stderr)
+}
+
+print("stdout = " + str.trim(result.stdout))

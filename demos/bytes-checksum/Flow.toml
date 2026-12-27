@@ -1,0 +1,7 @@
+[project]
+name = "bytes-checksum"
+version = "0.1.0"
+src = "."
+
+[runtime]
+timeout = "30s"

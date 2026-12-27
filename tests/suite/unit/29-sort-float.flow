@@ -1,0 +1,4 @@
+let xs = list.sort([3.5, -1.0, 2.0, 0.0])
+for x in xs {
+    print(str(x))
+}

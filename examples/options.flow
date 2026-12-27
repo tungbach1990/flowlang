@@ -1,0 +1,16 @@
+// 10 — options.flow: option, if let, module os/process
+
+use os
+use process
+
+let tools = ["git", "definitely-not-a-real-tool"]
+
+for tool in tools {
+    if let path = process.which(tool) {
+        print(tool + " -> " + path)
+    } else {
+        print(tool + " không có trong PATH")
+    }
+}
+
+print("platform = " + os.platform())

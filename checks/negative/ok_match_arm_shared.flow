@@ -1,0 +1,44 @@
+// expect: ok
+// flowc: ok
+//
+// Hai nhánh `match` khác nhau cùng trả một biến move `xs` là hợp lệ (mỗi lần chạy chỉ một nhánh);
+// kiểu không phải kiểu move (`int`, `string`, enum) không bị đánh dấu move.
+
+enum Color {
+    Red,
+    Blue,
+}
+
+let xs = [1, 2]
+let flag = true
+let ys = match flag {
+    true => xs,
+    false => xs,
+}
+print(len(ys))
+
+let n = 10
+let m = match n {
+    x => x + 1,
+}
+print(n + m)
+
+let s = "hi"
+let t = match flag {
+    true => s,
+    false => "no",
+}
+print(s + t)
+
+let c = Color.Red
+let k = match c {
+    Color.Red => 1,
+    Color.Blue => 2,
+}
+let k2 = match c {
+    other => match other {
+        Color.Red => 3,
+        Color.Blue => 4,
+    },
+}
+print(k + k2)

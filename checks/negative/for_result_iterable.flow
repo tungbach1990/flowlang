@@ -1,0 +1,17 @@
+// expect: E2003
+// flowc: E2003
+//
+// for trên result chưa unwrap: build hỏng E0277.
+
+fn work() -> result<list<int>, error> {
+    return ok([1, 2])
+}
+
+fn f() {
+    for x in work() {
+        print(str(x))
+    }
+}
+
+f()
+print("ok")

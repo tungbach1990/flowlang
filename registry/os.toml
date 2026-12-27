@@ -1,0 +1,77 @@
+# Module os — thông tin môi trường. Chỉ env.get cần capability.
+
+module = "os"
+crate = "flow_std"
+version = "1.1.0"
+
+[[api]]
+id = "os.env.get"
+rust = "flow_std::os::env_get"
+description = "Đọc biến môi trường; không có thì lỗi E4007"
+capabilities = ["env.read"]
+params = [{ name = "name", type = "string" }]
+returns = "result<string, error>"
+errors = ["E4004", "E4007"]
+
+[[api]]
+id = "os.args"
+rust = "flow_std::os::args"
+description = "Tham số dòng lệnh sau tên chương trình"
+capabilities = []
+params = []
+returns = "list<string>"
+
+[[api]]
+id = "os.cwd"
+rust = "flow_std::os::cwd"
+description = "Thư mục làm việc hiện tại — CLI cần để tạo project, tìm tests, vendor"
+capabilities = []
+params = []
+returns = "result<string, error>"
+errors = ["E4001"]
+
+[[api]]
+id = "os.platform"
+rust = "flow_std::os::platform"
+description = "Nền tảng đang chạy: windows-x64 hoặc linux-x64"
+capabilities = []
+params = []
+returns = "string"
+
+[[api]]
+id = "os.hostname"
+rust = "flow_std::os::hostname"
+description = "Tên DNS của máy đang chạy"
+capabilities = []
+params = []
+returns = "result<string, error>"
+errors = ["E4001"]
+
+[[api]]
+id = "os.exe_path"
+rust = "flow_std::os::exe_path"
+description = "Đường dẫn tuyệt đối của chính binary đang chạy — dùng để tìm tài nguyên nằm cạnh nó (crates/, registry/)"
+capabilities = []
+params = []
+returns = "result<string, error>"
+errors = ["E4001"]
+
+[[api]]
+id = "os.read_line"
+rust = "flow_std::os::read_line"
+description = "Đọc một dòng stdin, bỏ ký tự xuống dòng; none khi hết. Trần 64 MB; UTF-8 hỏng thay bằng U+FFFD"
+capabilities = []
+dispatch = "registry"
+params = []
+returns = "result<option<string>, error>"
+errors = ["E4001"]
+
+[[api]]
+id = "os.read_all"
+rust = "flow_std::os::read_all"
+description = "Đọc toàn bộ stdin tới EOF; UTF-8 hỏng thay bằng U+FFFD, vượt trần 64 MB là E4001"
+capabilities = []
+dispatch = "registry"
+params = []
+returns = "result<string, error>"
+errors = ["E4001"]

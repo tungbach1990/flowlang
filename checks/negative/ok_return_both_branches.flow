@@ -1,0 +1,14 @@
+// expect: ok
+// flowc: ok
+//
+// `if` cả hai nhánh đều return là đủ cho hàm trả giá trị.
+
+fn f(c: bool) -> int {
+    if c {
+        return 1
+    } else {
+        return 2
+    }
+}
+
+print(str(f(true)))

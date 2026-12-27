@@ -1,0 +1,6 @@
+// expect: E2003
+// flowc: E2003
+//
+// So sánh thứ tự int/float: không ép ngầm; trước đây check sạch, rustc E0308.
+
+print(str(1 < 1.0))

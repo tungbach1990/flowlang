@@ -1,0 +1,16 @@
+// expect: E2004
+// flowc: E2004
+//
+// `r.name` trên biến kiểu result là `r?.name`: biến bị move, đọc lần hai là lỗi.
+
+record Item {
+    name: string,
+}
+
+fn one() -> result<Item, error> {
+    return ok(Item { name: "x" })
+}
+
+let r: result<Item, error> = one()
+print(r.name)
+print(r.name)

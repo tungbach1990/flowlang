@@ -1,0 +1,21 @@
+var i = 0
+while i < 5 {
+    i += 1
+    if i == 2 {
+        continue
+    }
+    if i == 4 {
+        break
+    }
+    print(str(i))
+}
+for x in ["a", "b"] {
+    print(x)
+}
+if 3 > 4 {
+    print("sai")
+} else if 3 > 2 {
+    print("dung")
+} else {
+    print("khac")
+}

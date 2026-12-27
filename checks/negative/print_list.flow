@@ -1,0 +1,6 @@
+// expect: E2003
+// flowc: E2003
+//
+// `print(list)` không có Display.
+
+print([1, 2])

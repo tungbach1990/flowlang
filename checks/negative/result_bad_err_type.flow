@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// result<T, E> chỉ chấp nhận E = error.
+
+fn f() -> result<int, string> {
+    return ok(1)
+}
+
+print(f())

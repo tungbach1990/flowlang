@@ -1,0 +1,35 @@
+use retry.policy
+use retry.report
+
+record Plan {
+    label: string,
+}
+
+fn total_times(plans: list<policy.Plan>) -> int {
+    var sum = 0
+    for item in plans {
+        sum += item.times
+    }
+    return sum
+}
+
+fn show_step(step: policy.Step) -> string {
+    return match step {
+        policy.Step.Wait(ms) => "wait:" + str(ms),
+        policy.Step.Stop => "stop",
+    }
+}
+
+let local = Plan { label: "app" }
+let p: policy.Plan = policy.default_plan()
+let custom = policy.Plan { times: 1, waits: [50] }
+let s0 = policy.next(clone(p), 0)
+let s2 = policy.next(clone(p), 2)
+let manual = policy.Step.Wait(5)
+
+print(local.label)
+print(report.describe(clone(p)))
+print(str(total_times([p, custom])))
+print(show_step(s0))
+print(show_step(s2))
+print(show_step(manual))

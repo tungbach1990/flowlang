@@ -1,0 +1,8 @@
+// expect: ok
+// flowc: ok
+//
+// Lambda trả result vẫn được phép khi kiểu fn đích trả result.
+
+let f: fn(int) -> result<int, error> = x => ok(x)
+let r = f(1)
+print("ok")

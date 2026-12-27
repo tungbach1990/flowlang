@@ -1,0 +1,13 @@
+fn take(a: list<int>) -> int {
+    return len(a)
+}
+
+var xs = [1]
+var i = 0
+while i < 2 {
+    print(str(len(xs)))
+    xs = [i]
+    let n = take(xs)
+    print(str(n))
+    i += 1
+}

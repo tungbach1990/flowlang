@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// `-=` chỉ cho số.
+
+var s = "a"
+s -= "b"
+print(s)

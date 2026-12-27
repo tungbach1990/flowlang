@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+// Comment dòng và comment khối /* ... */ đều bị bỏ qua.
+package demo.v1;
+
+message Ping {
+  string text = 1;
+}
+
+service PingService {
+  rpc Ping (Ping) returns (Ping);
+}

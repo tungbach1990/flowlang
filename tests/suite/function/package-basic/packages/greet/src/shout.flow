@@ -1,0 +1,5 @@
+use greet.hello
+
+pub fn loud(name: string) -> string {
+    return hello.say(name) + "!"
+}

@@ -1,0 +1,7 @@
+// expect: E2003
+// flowc: E2003
+//
+// Toán tử `-` chỉ cho số; trước đây `-"a"` check sạch rồi rustc báo E0600.
+
+let x = -"a"
+print("ok")

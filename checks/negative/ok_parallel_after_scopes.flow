@@ -1,0 +1,35 @@
+// expect: ok
+// flowc: ok
+//
+// `parallel` sau `for`/`if let`/`while`/`try`: biến của các khối đã đóng không bị capture (E0425).
+
+for item in [1, 2] {
+    let inner = item + 1
+    print(inner)
+}
+if let hit = str.index_of("abc", "b") {
+    print(hit)
+} else {
+    parallel p in [1] limit 1 {
+        print(p)
+    }
+}
+var i = 0
+while i < 1 {
+    let step = "s"
+    print(step)
+    i += 1
+}
+try {
+    let tmp = int("x")
+    print(tmp)
+} catch e {
+    parallel p in [1] limit 1 {
+        print(p)
+    }
+    print(e.code)
+}
+let keep = "giữ"
+parallel p in [1, 2] limit 1 {
+    print(keep + str(p))
+}

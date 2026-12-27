@@ -1,0 +1,14 @@
+// Workload của PLAN §13: 10.000 lần tìm tiến trình trên PATH. Bản Flow.
+//
+// Chạy: flow run bench/plan/process_10k.flow
+use process
+
+var i = 0
+var hits = 0
+while i < 10000 {
+    if let found = process.which("cmd") {
+        hits += 1
+    }
+    i += 1
+}
+print(str(hits))

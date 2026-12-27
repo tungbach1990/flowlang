@@ -1,0 +1,39 @@
+// expect: ok
+// flowc: ok
+//
+// Biến kiểu result khai tường minh cũng tự unwrap, mỗi biến dùng một lần.
+
+record Item {
+    name: string,
+}
+
+fn many() -> result<list<string>, error> {
+    return ok(["a", "b"])
+}
+
+fn one() -> result<Item, error> {
+    return ok(Item { name: "x" })
+}
+
+fn maybe() -> result<option<string>, error> {
+    return ok(some("y"))
+}
+
+let a: result<list<string>, error> = many()
+for x in a {
+    print(x)
+}
+let b: result<list<string>, error> = many()
+print(b[0])
+let c: result<Item, error> = one()
+print(c.name)
+let d: result<option<string>, error> = maybe()
+if let x = d {
+    print(x)
+}
+while true {
+    if let x = maybe() {
+        print(x)
+    }
+    break
+}

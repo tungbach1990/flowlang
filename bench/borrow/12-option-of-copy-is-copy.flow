@@ -1,0 +1,7 @@
+let o = some(3)
+if let v = o {
+    print(str(v))
+}
+if let w = o {
+    print(str(w))
+}

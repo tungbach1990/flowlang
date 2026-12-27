@@ -1,0 +1,26 @@
+// expect: ok
+// flowc: ok
+//
+// for trên list.range (biến, biểu thức, lồng nhau); dùng lại list sau list.contains và list.reverse.
+
+var total = 0
+let start = 1
+let limit = 4
+
+for i in list.range(start, limit) {
+    total += i
+}
+
+for i in list.range(0, start + 2) {
+    for j in list.range(i, limit) {
+        total += i + j
+    }
+}
+
+let nums = [3, 1, 2]
+let has_two = list.contains(nums, 2)
+let rev = list.reverse(nums)
+print(str(total))
+print(str(has_two))
+print(str(len(nums)))
+print(str(rev[0]))

@@ -1,0 +1,16 @@
+use pg
+use sql
+
+record Transfer { from: int, amount: int }
+
+fn move_money(t: Transfer, tx: PgTx) -> result<Transfer, error> {
+    pg.tx_execute(tx, "update account set balance = balance - $1 where id = $2", [sql.int(t.amount), sql.int(t.from)])?
+    return ok(t)
+}
+
+try {
+    pg.transaction(Transfer { from: 1, amount: 5 }, move_money, conn: "chua-connect")?
+    print("sai: lẽ ra phải lỗi")
+} catch e {
+    print(e.code)
+}

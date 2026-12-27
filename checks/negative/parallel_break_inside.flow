@@ -1,0 +1,16 @@
+// expect: E2003
+// flowc: E2003
+//
+// break trong parallel nằm trong vòng lặp ngoài vẫn là E2003 (closure item, không phải vòng ngoài).
+
+fn f() -> result<unit, error> {
+    for x in [1] {
+        parallel i in [1] limit 2 {
+            break
+        }
+    }
+    return ok(())
+}
+
+f()
+print("ok")

@@ -1,0 +1,5 @@
+[project]
+name = "sdf-redis-password"
+
+[permissions]
+"db.redis" = ["localhost:6379"]

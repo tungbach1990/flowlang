@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// `print(record)` không có Display.
+
+record R {
+    x: int,
+}
+
+print(R { x: 1 })

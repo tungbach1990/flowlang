@@ -1,0 +1,4 @@
+// B1: `len(string)` dem **scalar Unicode**, khong phai byte.
+print(str(len("xin chào")))
+print(str(len("😀")))
+print(str(len("")))

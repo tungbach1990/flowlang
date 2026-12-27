@@ -1,0 +1,35 @@
+// `inout`: hàm sửa tại chỗ giá trị của người gọi (specs/language.md §4.1).
+// Engine phát `&mut T`; đọc giá trị tham số là deref, ghi vào field là auto-deref.
+fn bump(inout n: int) -> result<unit, error> {
+    n += 1
+    return ok(())
+}
+
+record Counter {
+    hits: int,
+    label: string,
+}
+
+fn add_hits(inout c: Counter, by: int) -> result<unit, error> {
+    c.hits += by
+    return ok(())
+}
+
+fn read_only(n: Counter) -> string {
+    return n.label
+}
+
+var n = 0
+bump(inout n)
+bump(inout n)
+print("n = " + str(n))
+
+var c = Counter { hits: 0, label: "c1" }
+add_hits(inout c, 5)
+print("hits = " + str(c.hits))
+print("label = " + read_only(c))
+
+// `xs[i]` với index literal cũng là place của `inout` (specs/language.md §4.1).
+var xs = [1, 2]
+bump(inout xs[0])
+print("xs[0] = " + str(xs[0]))

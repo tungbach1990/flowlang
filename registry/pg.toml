@@ -1,0 +1,107 @@
+# Module pg — PostgreSQL (specs/db.md, docs/astrareview.md §5). Cần feature `db-postgres` của flow-std.
+# Scope `db.postgres`: glob trên `host:port` như viết trong URL, kiểm trước DNS.
+# `literal = true`: đối số phải là string literal (SDF `sql.literal-query`, E2020).
+# `secret = true`: giá trị không được vào span/log/lỗi (test canary ở crates/flow-std/tests/secrets.rs).
+
+module = "pg"
+crate = "flow_std"
+version = "0.1.0"
+
+[[api]]
+id = "pg.connect"
+rust = "flow_std::pg::connect"
+description = "Mở kết nối PostgreSQL đặt tên; TLS mặc định bắt buộc, tls=disable chỉ cho loopback"
+capabilities = ["db.postgres"]
+params = [
+  { name = "url", type = "string", pass = "ref", secret = true },
+  { name = "name", type = "string", pass = "ref", default = "default" },
+  { name = "tls", type = "string", pass = "ref", default = "require" },
+  { name = "max_transactions", type = "int", default = 4, min = 1, max = 64 },  # cũng là số kết nối phụ tối đa cho query song song (specs/db.md §2)
+  { name = "connect_timeout", type = "duration", default = "5s" },
+  { name = "acquire_timeout", type = "duration", default = "5s" },
+  { name = "idle_timeout", type = "duration", default = "5m" },  # kết nối rảnh quá tuổi thì bỏ; 0s = không bao giờ bỏ (specs/db.md §2)
+]
+returns = "result<unit, error>"
+errors = ["E3002", "E4002", "E4003", "E4005", "E4010"]
+dispatch = "registry"
+
+[[api]]
+id = "pg.query"
+rust = "flow_std::pg::query"
+description = "Chạy SELECT; trả danh sách hàng. Vượt max_rows là E4019 (không cắt cụt); quá timeout thì gửi cancel tới server (E4002)"
+capabilities = ["db.postgres"]
+params = [
+  { name = "sql", type = "string", pass = "ref", literal = true },
+  { name = "params", type = "list<SqlValue>", pass = "ref", required = false },
+  { name = "conn", type = "string", pass = "ref", default = "default" },
+  { name = "timeout", type = "duration", default = "5s" },
+  { name = "max_rows", type = "int", default = 10000, min = 1, max = 1000000 },
+]
+returns = "result<list<SqlRow>, error>"
+errors = ["E4001", "E4002", "E4003", "E4007", "E4016", "E4017", "E4018", "E4019"]
+dispatch = "registry"
+
+[[api]]
+id = "pg.execute"
+rust = "flow_std::pg::execute"
+description = "Chạy INSERT/UPDATE/DELETE/DDL; trả số hàng bị ảnh hưởng"
+capabilities = ["db.postgres"]
+params = [
+  { name = "sql", type = "string", pass = "ref", literal = true },
+  { name = "params", type = "list<SqlValue>", pass = "ref", required = false },
+  { name = "conn", type = "string", pass = "ref", default = "default" },
+  { name = "timeout", type = "duration", default = "5s" },
+]
+returns = "result<int, error>"
+errors = ["E4001", "E4002", "E4003", "E4007", "E4016", "E4017", "E4018"]
+dispatch = "registry"
+destructive = true
+
+
+[[api]]
+id = "pg.transaction"
+rust = "flow_std::pg::transaction"
+description = "Chạy handler fn(T, PgTx) -> result<T, error> trong transaction riêng: ok thì COMMIT, err thì ROLLBACK"
+capabilities = ["db.postgres"]
+params = [
+  { name = "state", type = "any" },
+  { name = "handler", type = "string" },
+  { name = "conn", type = "string", pass = "ref", default = "default" },
+  { name = "isolation", type = "string", pass = "ref", default = "read_committed" },
+]
+returns = "result<T, error>"
+errors = ["E4003", "E4005", "E4006", "E4007", "E4015", "E4018"]
+dispatch = "registry"
+destructive = true
+
+[[api]]
+id = "pg.tx_query"
+rust = "flow_std::pg::tx_query"
+description = "Như pg.query nhưng chạy trong transaction của handler; PgTx chỉ dùng trong handler"
+capabilities = ["db.postgres"]
+params = [
+  { name = "tx", type = "PgTx", pass = "ref" },
+  { name = "sql", type = "string", pass = "ref", literal = true },
+  { name = "params", type = "list<SqlValue>", pass = "ref", required = false },
+  { name = "timeout", type = "duration", default = "5s" },
+  { name = "max_rows", type = "int", default = 10000, min = 1, max = 1000000 },
+]
+returns = "result<list<SqlRow>, error>"
+errors = ["E4001", "E4002", "E4005", "E4006", "E4017", "E4018", "E4019"]
+dispatch = "registry"
+
+[[api]]
+id = "pg.tx_execute"
+rust = "flow_std::pg::tx_execute"
+description = "Như pg.execute nhưng chạy trong transaction của handler"
+capabilities = ["db.postgres"]
+params = [
+  { name = "tx", type = "PgTx", pass = "ref" },
+  { name = "sql", type = "string", pass = "ref", literal = true },
+  { name = "params", type = "list<SqlValue>", pass = "ref", required = false },
+  { name = "timeout", type = "duration", default = "5s" },
+]
+returns = "result<int, error>"
+errors = ["E4001", "E4002", "E4005", "E4006", "E4017", "E4018"]
+dispatch = "registry"
+destructive = true

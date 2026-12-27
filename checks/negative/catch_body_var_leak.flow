@@ -1,0 +1,12 @@
+// expect: E2001
+// flowc: E2001
+//
+// Biến khai báo trong thân catch không được rò ra sau khối.
+
+try {
+    print("a")
+} catch e {
+    let y = 1
+    print(str(y))
+}
+print(str(y))

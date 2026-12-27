@@ -1,0 +1,24 @@
+pub record Plan {
+    times: int,
+    waits: list<int>,
+}
+
+pub enum Step {
+    Wait(ms: int),
+    Stop,
+}
+
+fn default_times() -> int {
+    return 2
+}
+
+pub fn default_plan() -> Plan {
+    return Plan { times: default_times(), waits: [10, 20] }
+}
+
+pub fn next(plan: Plan, tried: int) -> Step {
+    if tried >= plan.times || tried >= len(plan.waits) {
+        return Step.Stop
+    }
+    return Step.Wait(plan.waits[tried])
+}

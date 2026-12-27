@@ -1,0 +1,8 @@
+record Hidden {
+    x: int,
+}
+
+pub fn make() -> int {
+    let h = Hidden { x: 1 }
+    return h.x
+}

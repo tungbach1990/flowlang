@@ -1,0 +1,88 @@
+use log
+use os
+use thread
+
+// thread-pipeline — chia việc cho worker, theo dõi tiến độ, huỷ giữa chừng.
+//
+//   flow build demos/thread-pipeline/main.flow --target web --out dist   # chạy thật trên wasm
+//   flow run demos/thread-pipeline/main.flow                            # host: báo E2015 (không có worker)
+//
+// Trên wasm, mỗi item chạy trong Web Worker riêng; state không chia sẻ nên hàm worker chỉ
+// nhận/trả `string` và phải tự đủ (không đọc biến ngoài).
+
+/// Hàm chạy trong worker: băm chuỗi `rounds` vòng để có việc thật mà đo.
+fn hash(item: string) -> result<string, error> {
+    var rounds = 20000
+    try {
+        rounds = int(item)?
+    } catch e {
+        rounds = 20000
+    }
+    var index = 0
+    var acc = 7
+    while index < rounds {
+        acc = (acc * 31 + index) % 1000003
+        index += 1
+    }
+    return ok(str(acc))
+}
+
+fn make_items(count: int) -> list<string> {
+    var items: list<string> = []
+    var index = 0
+    while index < count {
+        list.push(items, str(20000 + index * 100))
+        index += 1
+    }
+    return items
+}
+
+fn pipeline() -> result<unit, error> {
+    print("nền: " + os.platform())
+    print("cores = " + str(thread.cores()) + ", size = " + str(thread.size()))
+    let actual = thread.limit(2)
+    print("sau limit(2): size = " + str(actual) + " (kẹp theo số nhân)")
+
+    let items = make_items(8)
+    let job = thread.submit(items, "hash")?
+    print("job = " + str(job) + ", đang chờ " + str(pending()))
+
+    var rounds = 0
+    var done = false
+    var results: list<string> = []
+    while !done && rounds < 200 {
+        if let collected = thread.poll(job)? {
+            results = collected
+            done = true
+        } else {
+            // Trong game thật: chỗ này là "frame sau"; ở đây nghỉ ngắn cho worker kịp chạy.
+            sleep(20ms)
+            rounds += 1
+        }
+    }
+    if !done {
+        thread.cancel(job)
+        log.warn("job quá lâu, đã huỷ", fields: {"job": str(job)})
+        return err("pipeline: worker không trả kết quả sau " + str(rounds) + " lần chờ")
+    }
+
+    print("xong " + str(len(results)) + " item sau " + str(rounds) + " lần chờ")
+    let stats = thread.stats()
+    for key in list.sort(map.keys(clone(stats))) {
+        if let value = map.get(clone(stats), key) {
+            print("  " + key + " = " + str(value))
+        }
+    }
+    log.info("pipeline xong", fields: {"item": str(len(results))})
+    return ok(())
+}
+
+/// Số item đang chờ — `thread.stats()` trả `queue_len`, gói lại cho dễ đọc.
+fn pending() -> int {
+    if let value = map.get(thread.stats(), "queue_len") {
+        return value
+    }
+    return 0
+}
+
+pipeline()?

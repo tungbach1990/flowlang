@@ -1,0 +1,49 @@
+# Module json. JsonValue là cây bất biến; đọc scalar bằng core.int/float/bool/str
+# với coerce = "json" (sai kiểu -> E4005 lúc chạy).
+
+module = "json"
+crate = "flow_std"
+version = "1.1.0"
+# API của module này thuần (dùng được trong `requires`/`ensures`, docs/formal.md §2) trừ khi ghi `pure = false`.
+pure = true
+
+[[api]]
+id = "json.parse"
+rust = "flow_std::json::parse"
+description = "Parse string JSON thành JsonValue"
+capabilities = []
+params = [{ name = "text", type = "string" }]
+returns = "result<JsonValue, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "json.stringify"
+rust = "flow_std::json::stringify"
+description = "Serialize giá trị thành JSON compact, key theo thứ tự tăng dần"
+capabilities = []
+params = [{ name = "value", type = "JsonValue | string | int | float | bool | list<T> | map<string, T>" }]
+returns = "string"
+
+[[api]]
+id = "json.get_at"
+rust = "flow_std::json::get_at"
+description = "Lấy nhánh con theo path kiểu a.b[0].c; none nếu không có"
+capabilities = []
+params = [{ name = "value", type = "JsonValue" }, { name = "path", type = "string" }]
+returns = "option<JsonValue>"
+errors = ["E4005"]
+
+[[api]]
+id = "json.set"
+rust = "flow_std::json::set"
+description = "Trả cây JSON mới với giá trị tại path; tạo object trung gian, array phải có sẵn"
+capabilities = []
+destructive = false
+params = [
+  { name = "value", type = "JsonValue", pass = "ref" },
+  { name = "path", type = "string", pass = "ref" },
+  { name = "new_value", type = "JsonValue" },
+]
+returns = "result<JsonValue, error>"
+errors = ["E4003"]
+dispatch = "registry"

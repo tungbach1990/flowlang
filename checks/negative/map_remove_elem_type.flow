@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// map.remove trả option<string>; gán vào int trước đây check sạch rồi rustc E0308.
+
+var m: map<string, string> = {"a": "v"}
+if let v = map.remove(m, "a") {
+    let y: int = v
+    print(str(y))
+}

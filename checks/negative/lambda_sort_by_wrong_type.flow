@@ -1,0 +1,7 @@
+// expect: E2003
+// flowc: E2003
+//
+// Lambda khóa của list.sort_by phải trả int (registry: fn(T) -> int).
+
+let r = list.sort_by([1, 2], x => "s")
+print("ok")

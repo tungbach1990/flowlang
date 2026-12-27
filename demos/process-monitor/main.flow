@@ -1,0 +1,110 @@
+use log
+use os
+use process
+
+// process-monitor — bảng tiến trình, tìm theo tên, xem/kill có kiểm tra.
+//
+//   flow run demos/process-monitor/main.flow                # liệt kê + tìm
+//   flow run demos/process-monitor/main.flow -- <tên>       # lọc theo tên
+//   flow run demos/process-monitor/main.flow -- <tên> --kill <pid>   # kill pid đó
+//
+// `process.kill` từ chối pid ≤ 4 và pid hiện tại — demo cũng không bao giờ kill bừa.
+
+fn field(row: map<string, string>, key: string) -> string {
+    if let value = map.get(row, key) {
+        return value
+    }
+    return "?"
+}
+
+fn matches(row: map<string, string>, needle: string) -> bool {
+    if len(needle) == 0 {
+        return true
+    }
+    let name = field(clone(row), "name")
+    return str.contains(name, needle)
+}
+
+fn monitor() -> result<unit, error> {
+    let args = os.args()
+    var needle = ""
+    var kill_pid = 0
+    var index = 0
+    while index < len(args) {
+        if args[index] == "--kill" {
+            if index + 1 < len(args) {
+                kill_pid = int(args[index + 1])?
+                index += 1
+            }
+        } else if len(needle) == 0 {
+            needle = args[index]
+        }
+        index += 1
+    }
+
+    print("nền: " + os.platform() + " · máy: " + os.hostname()?)
+    log.debug("bắt đầu quét", fields: {"lọc": needle})
+
+    let rows = process.list()?
+    var shown = 0
+    var total = 0
+    for row in rows {
+        total += 1
+        if !matches(clone(row), needle) {
+            continue
+        }
+        if shown < 20 {
+            print("  " + field(clone(row), "pid") + " " + field(clone(row), "name"))
+        }
+        shown += 1
+    }
+    print("khớp " + str(shown) + "/" + str(total) + " tiến trình")
+    print("  nhỏ nhất trong danh sách: pid " + str(process_min_pid(clone(rows))))
+
+    // Công cụ có trên PATH?
+    for tool in ["cmd", "ps", "node"] {
+        if let path = process.which(tool) {
+            print("  có " + tool + ": " + path)
+        } else {
+            print("  không có " + tool)
+        }
+    }
+
+    if kill_pid > 0 {
+        if !process.exists(kill_pid) {
+            log.warn("pid không tồn tại", fields: {"pid": str(kill_pid)})
+            return ok(())
+        }
+        process.kill(kill_pid)?
+        print("đã gửi tín hiệu dừng tới " + str(kill_pid))
+        log.info("đã kill", fields: {"pid": str(kill_pid)})
+    }
+    return ok(())
+}
+
+/// pid nhỏ nhất trong danh sách — dùng `core.min`/`i64` để không cần thư viện.
+fn process_min_pid(rows: list<map<string, string>>) -> int {
+    var smallest = 0
+    var first = true
+    for row in rows {
+        // `int()` trả `result`: pid không phải số là chuyện thường, bắt rồi bỏ qua.
+        var value = 0
+        try {
+            value = int(field(clone(row), "pid"))?
+        } catch e {
+            value = 0
+        }
+        if value <= 0 {
+            continue
+        }
+        if first {
+            smallest = value
+            first = false
+        } else {
+            smallest = min(smallest, value)
+        }
+    }
+    return abs(smallest)
+}
+
+monitor()?

@@ -1,0 +1,7 @@
+var a = 9223372036854775806
+var i = 0
+while i < 1 {
+    a = a + 1
+    i += 1
+}
+print(str(a + 1))

@@ -1,0 +1,3 @@
+let a = 1
+let x: int = "s"
+print(str(a))

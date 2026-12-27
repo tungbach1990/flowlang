@@ -1,0 +1,9 @@
+// expect: E2016
+// flowc: E2016
+
+var xs = [1, 2]
+for x in xs {
+    xs = [3]
+    print(str(x))
+}
+print(str(len(xs)))

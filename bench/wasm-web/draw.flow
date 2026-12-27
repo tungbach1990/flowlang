@@ -1,0 +1,38 @@
+use web
+
+record Game {
+    hero: int,
+    frames: int,
+}
+
+fn frame(game: Game, dt: float) -> result<Game, error> {
+    var g = game
+    g.frames += 1
+    web.clear("#0b0f14")?
+
+    // 200 nhân vật: bóng, sprite, tên — cùng một atlas nên cùng một draw call.
+    var i = 0
+    while i < 200 {
+        let x = 16.0 + float(i % 40) * 15.0
+        let y = 30.0 + float(i / 40) * 62.0
+        web.rect(x, y + 24.0, 22.0, 5.0, "#00000088")?
+        web.sprite(g.hero, x, y, frame: i % 16, scale: 0.7)?
+        web.text("hero " + str(i), x - 4.0, y - 11.0, size: 10.0)?
+        i += 1
+    }
+
+    // 2000 hạt.
+    var p = 0
+    while p < 2000 {
+        web.rect(float(p % 80) * 8.0, 300.0 + float(p % 7) * 6.0, 2.0, 2.0, "#feca5788")?
+        p += 1
+    }
+
+    if g.frames == 2 {
+        print("vẽ 200 sprite + 200 tên + 200 bóng + 2000 hạt")
+    }
+    return ok(g)
+}
+
+let hero = web.image("assets/hero.png", cols: 4, rows: 4)?
+web.loop(Game { hero: hero, frames: 0 }, frame)?

@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// Kiểu không tồn tại trong field của variant enum.
+
+enum E {
+    A(x: NoSuchType),
+}
+
+print("ok")

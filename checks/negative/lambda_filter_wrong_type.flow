@@ -1,0 +1,7 @@
+// expect: E2003
+// flowc: E2003
+//
+// Lambda của list.filter phải trả bool (Rust E0308) — trước đây check không nhìn thân.
+
+let r = list.filter([1, 2], x => 1)
+print("ok")

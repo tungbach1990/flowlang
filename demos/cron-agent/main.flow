@@ -1,0 +1,82 @@
+use fs
+use log
+use os
+use process
+
+// cron-agent — job định kỳ: gọi một lệnh hệ thống, đọc kết quả, ghi log có cấu trúc.
+//
+//   flow run demos/cron-agent/main.flow                 # chạy như daemon (Ctrl-C để dừng)
+//   flow run demos/cron-agent/main.flow --job tick       # chạy đúng một lần rồi thoát
+//
+// `job` giữ tiến trình sống và chạy theo lịch; `cron` là 5 field, múi giờ UTC.
+
+/// Đọc một biến môi trường; thiếu thì trả `none` (che `result` của `os.env.get`).
+fn env_or_none(name: string) -> option<string> {
+    var found: option<string> = none()
+    try {
+        let value = os.env.get(name)?
+        if len(value) > 0 {
+            found = some(value)
+        }
+    } catch e {
+        found = none()
+    }
+    return found
+}
+
+/// Cờ bật/tắt từ chuỗi cấu hình: chỉ "1"/"true" là bật.
+fn flag(name: string) -> bool {
+    if let raw = env_or_none(clone(name)) {
+        // `bool("...")` trả `result`: bắt lỗi rồi mới so sánh.
+        var enabled = false
+        try {
+            enabled = bool(clone(raw))?
+        } catch e {
+            enabled = false
+        }
+        if enabled {
+            return true
+        }
+        return str.trim(raw) == "1"
+    }
+    return false
+}
+
+fn tick() -> result<unit, error> {
+    let stamp = time.format(now(), "%Y-%m-%d %H:%M:%S")
+    let output = process.run("cmd", args: ["/c", "echo flow-tick"], timeout: 5s)?
+    let lines = str.split(str.trim(output.stdout), "\n")
+    let first = match len(lines) {
+        0 => "(rỗng)",
+        _ => str.trim(lines[0]),
+    }
+    print("[" + stamp + "] " + first + " (exit " + str(output.exit_code) + ")")
+
+    // Ghi log có cấu trúc: job chạy nhiều lần, log phải máy đọc được.
+    log.info("tick", fields: {"exit": str(output.exit_code), "dòng": str(len(lines))})
+    if output.exit_code != 0 {
+        log.warn("lệnh trả mã khác 0", fields: {"stderr": str.trim(output.stderr)})
+    }
+
+    // `path.dir` để biết job đang chạy trong thư mục nào (tương đối theo CWD).
+    fs.mkdir("target/demo-cron", parents: true)?
+    fs.append_text("target/demo-cron/ticks.log", stamp + " " + first + "\n")?
+    return ok(())
+}
+
+job tick every 5s {
+    tick()
+}
+
+job nightly cron "0 2 * * *" {
+    log.info("chạy lúc 02:00 UTC", fields: {"máy": os.platform()})
+}
+
+print("cron-agent: job 'tick' mỗi 5s, 'nightly' lúc 02:00 UTC")
+print("  thư mục log: " + path.dir("target/demo-cron/ticks.log"))
+print("  FLOW_DEBUG đang bật? " + str(flag("FLOW_DEBUG")))
+if let token = env_or_none("DEMO_DEPLOY_TOKEN") {
+    log.info("có token", fields: {"độ dài": str(len(token))})
+} else {
+    log.info("không có token", fields: {"biến": "DEMO_DEPLOY_TOKEN"})
+}

@@ -1,0 +1,7 @@
+// expect: E2003
+// flowc: E2003
+//
+// len() chỉ nhận string/list/map; trước đây len(1) check sạch rồi rustc E0599.
+
+let n = len(1)
+print("ok")

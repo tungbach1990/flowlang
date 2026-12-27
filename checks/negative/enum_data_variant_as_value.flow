@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// Variant có field phải dựng bằng `E.A(...)`, không dùng trần như giá trị (rustc E0533).
+
+enum E {
+    A(x: int),
+}
+
+let e = E.A
+print("ok")

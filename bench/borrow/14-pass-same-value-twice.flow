@@ -1,0 +1,6 @@
+fn take2(a: list<int>, b: list<int>) -> int {
+    return len(a) + len(b)
+}
+
+var xs = [1]
+print(str(take2(xs, xs)))

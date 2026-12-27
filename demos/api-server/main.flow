@@ -1,0 +1,49 @@
+use http
+use json
+use lifecycle
+use log
+
+// api-server — HTTP service nhỏ: /health, /time, /echo; mọi thứ khác là 404.
+//
+//   flow run demos/api-server/main.flow
+//   curl http://127.0.0.1:8090/health
+//
+// Chạy tới khi Ctrl-C: `http.serve` bind ngay, handler chỉ nhận request từ pha RUNNING
+// (sau `lifecycle.ready()`).
+
+fn route(req: HttpRequest) -> result<HttpResponse, error> {
+    if req.path == "/health" {
+        return http.response(status: 200, body: "{\"status\":\"ok\"}")
+    }
+
+    if req.path == "/time" {
+        let stamp = time.format(now(), "%Y-%m-%d %H:%M:%S")
+        return http.response(status: 200, body: "{\"now\":\"" + stamp + "\"}")
+    }
+
+    if req.path == "/echo" && req.method == "POST" {
+        // Body là JSON tuỳ ý: parse để xác nhận hợp lệ, rồi trả lại thông tin tóm tắt.
+        // `result` không match được bằng `ok`/`err`: dùng try/catch.
+        var summary = "{\"ok\":false,\"bytes\":" + str(len(req.body)) + "}"
+        try {
+            let doc = json.parse(req.body)?
+            // Nhúng JSON như một **giá trị**, không phải chuỗi — nếu bọc trong ngoặc kép
+            // thì JSON lồng sẽ sinh chuỗi không hợp lệ.
+            summary = "{\"ok\":true,\"bytes\":" + str(len(req.body)) + ",\"body\":" + json.stringify(doc) + "}"
+        } catch e {
+            summary = "{\"ok\":false,\"bytes\":" + str(len(req.body)) + "}"
+        }
+        return http.response(status: 200, body: summary)
+    }
+
+    if req.path == "/echo" {
+        return http.response(status: 405, body: "{\"error\":\"cần POST\"}")
+    }
+
+    log.warn("404", fields: {"path": req.path})
+    return http.response(status: 404, body: "{\"error\":\"không có route\"}")
+}
+
+http.serve(address: "127.0.0.1:8090", handler: route, threads: 2, name: "demo")?
+log.info("api-server nghe", fields: {"địa chỉ": "127.0.0.1:8090"})
+lifecycle.ready()

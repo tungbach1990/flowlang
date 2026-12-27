@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// Hàm người dùng không có tham số tuỳ chọn: named arg bị codegen bỏ qua nên `f(b: 1, a: 2)`
+// từng âm thầm chạy như `f(1, 2)`.
+
+fn f(a: int, b: int) -> int {
+    return a * 10 + b
+}
+
+print(str(f(b: 1, a: 2)))

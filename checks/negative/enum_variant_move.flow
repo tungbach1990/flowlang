@@ -1,0 +1,13 @@
+// expect: E2004
+// flowc: E2004
+//
+// Dựng enum move phần tử vào variant (`xs` là list); dùng lại `xs` phải là E2004
+// (rustc E0382).
+
+enum E {
+    A(xs: list<int>),
+}
+
+let xs = [1]
+let e = E.A(xs)
+print(str(len(xs)))

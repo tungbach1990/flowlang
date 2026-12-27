@@ -1,0 +1,17 @@
+fn name(n: int) -> string {
+    return match n {
+        1 => "mot",
+        2 => "hai",
+        _ => "khac",
+    }
+}
+
+fn label(s: string) -> string {
+    return match s {
+        "a" => "A",
+        _ => "?",
+    }
+}
+
+print(name(1) + " " + name(2) + " " + name(9))
+print(label("a") + label("b"))

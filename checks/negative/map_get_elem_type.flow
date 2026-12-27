@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// map.get trả option<string>; gán vào int trước đây check sạch rồi rustc E0308.
+
+let m: map<string, string> = {"a": "s"}
+if let v = map.get(m, "a") {
+    let y: int = v
+    print(str(y))
+}

@@ -1,0 +1,10 @@
+// expect: E2006
+// flowc: E2006
+//
+// Record trùng tên kiểu vô hướng dựng sẵn (`error`); codegen sẽ phát `FlowError` thay vì record.
+
+record error {
+    x: int,
+}
+
+print("ok")

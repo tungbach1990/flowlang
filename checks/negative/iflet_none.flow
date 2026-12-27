@@ -1,0 +1,9 @@
+// expect: E2003
+// flowc: E2003
+//
+// `if let` trên none() luôn sai và trước đây check sạch rồi rustc E0282.
+
+if let v = none() {
+    print(str(v))
+}
+print("ok")

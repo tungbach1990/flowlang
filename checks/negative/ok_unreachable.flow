@@ -1,0 +1,13 @@
+// expect: ok
+// flowc: ok
+//
+// Ca **phải được nhận**: code sau `return` là không tới được nhưng **hợp lệ** (Rust chỉ cảnh báo).
+// Lưới chống báo oan — ba luật ở vòng 15–18 từng báo oan code hợp lệ
+// (`manifest.flow` return trong catch, `demos/todo-cli` match bool, `list_elem` cắt chuỗi).
+
+fn f() -> int {
+    return 1
+    return 2
+}
+
+print(str(f()))

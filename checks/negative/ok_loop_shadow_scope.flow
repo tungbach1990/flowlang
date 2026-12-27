@@ -1,0 +1,10 @@
+// expect: ok
+// flowc: ok
+//
+// Biến ngoài bị shadow bởi biến for vẫn còn sau vòng lặp.
+
+let x = 10
+for x in [1, 2] {
+    print(str(x))
+}
+print(str(x))

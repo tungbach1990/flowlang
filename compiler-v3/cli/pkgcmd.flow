@@ -1,0 +1,531 @@
+// Các lệnh quản lý package cho CLI (`specs/packages.md` §4):
+// `add`, `remove`, `modules_of`, `doc_text`, `locate`, `init_package`.
+// Phần này thuần xử lý dữ liệu package (không in ra màn hình, trừ `init_package`).
+
+use fs
+use os
+use compiler.ast
+use compiler.lexer
+use compiler.load
+use compiler.manifest
+use compiler.parser
+use cli.packages
+
+record Added {
+    name: string,
+    value: string,
+    dir: string,
+    commit: string,
+}
+
+record PkgDocDecl {
+    line: int,
+    is_fn: bool,
+}
+
+fn sort_strings(items: list<string>) -> list<string> {
+    var out = clone(items)
+    var i = 0
+    while i < len(clone(out)) {
+        var j = i + 1
+        while j < len(clone(out)) {
+            if out[j] < out[i] {
+                let temp = clone(out[i])
+                out[i] = clone(out[j])
+                out[j] = clone(temp)
+            }
+            j += 1
+        }
+        i += 1
+    }
+    return out
+}
+
+fn has_text(borrow items: list<string>, needle: string) -> bool {
+    for item in items {
+        if item == needle {
+            return true
+        }
+    }
+    return false
+}
+
+fn abs_norm(p: string) -> string {
+    if load.is_absolute_path(clone(p)) {
+        return load.norm_path(p)
+    }
+    var cwd = "."
+    try {
+        cwd = os.cwd()?
+    } catch e {
+        cwd = "."
+    }
+    return load.norm_path(str.replace(cwd, "\\", "/") + "/" + p)
+}
+
+fn drive_of(p: string) -> string {
+    if len(p) >= 2 && manifest.cut(clone(p), 1, 2) == ":" {
+        return str.lower(manifest.cut(clone(p), 0, 2))
+    }
+    return ""
+}
+
+/// Đường dẫn tương đối từ `base` tới `dest` trên đường dẫn tuyệt đối đã `load.norm_path`,
+/// dùng dấu `/`. Khác ổ đĩa Windows thì giữ nguyên đường dẫn tuyệt đối của `dest`.
+fn relative_path(base: string, dest: string) -> string {
+    let a = abs_norm(base)
+    let b = abs_norm(dest)
+    let da = drive_of(clone(a))
+    let db = drive_of(clone(b))
+    if da != db {
+        return b
+    }
+    let ap = str.split(clone(a), "/")
+    let bp = str.split(clone(b), "/")
+    var common = 0
+    if len(da) > 0 {
+        // Bỏ qua đoạn ổ đĩa (đã khớp ở trên, có thể khác hoa/thường).
+        common = 1
+    }
+    while common < len(ap) && common < len(bp) && ap[common] == bp[common] {
+        common += 1
+    }
+    var out: list<string> = []
+    var up = common
+    while up < len(ap) {
+        if len(ap[up]) > 0 {
+            list.push(out, "..")
+        }
+        up += 1
+    }
+    var down = common
+    while down < len(bp) {
+        if len(bp[down]) > 0 {
+            list.push(out, clone(bp[down]))
+        }
+        down += 1
+    }
+    if len(out) == 0 {
+        return "."
+    }
+    return str.join(out, "/")
+}
+
+/// Kiểm tra chuỗi không có `@` có dạng nguồn git `<host>/<đường dẫn>` hay không.
+fn looks_like_git_no_ver(spec: string) -> bool {
+    var probe = clone(spec)
+    if manifest.starts_with(clone(probe), "https://") {
+        probe = manifest.cut(clone(probe), 8, len(probe))
+    }
+    if !str.contains(clone(probe), "/") {
+        return false
+    }
+    let first = str.split(probe, "/")[0]
+    return len(first) > 0 && str.contains(clone(first), ".") && !manifest.starts_with(clone(first), ".")
+}
+
+/// Nguồn git người dùng gõ; không ghi phiên bản thì lấy tag semver cao nhất.
+fn git_source(spec: string, offline: bool) -> result<Source, error> {
+    if str.contains(clone(spec), "@") {
+        return packages.parse_source(spec)
+    }
+    let checked = packages.parse_source(spec + "@v0.0.0")?
+    if offline {
+        return err("E5001: cần mạng để tìm tag mới nhất, ghi rõ @phiên bản")
+    }
+    let tag = packages.latest_tag(clone(checked.repo))?
+    return ok(Source { repo: checked.repo, sub: checked.sub, version: tag })
+}
+
+/// Khôi phục `Flow.toml` khi `resolve_for` thất bại để không để dự án hỏng dở.
+fn restore_manifest(manifest_path: string, old_text: string) {
+    try {
+        fs.write_text(manifest_path, old_text, overwrite: true)?
+    } catch e {
+        // Giữ lỗi gốc từ `resolve_for`.
+    }
+}
+
+/// Thêm dependency (từ git hoặc đường dẫn) vào `Flow.toml`, tải và cập nhật `Flow.lock`.
+fn add(spec: string, manifest_path: string, cache: string, offline: bool) -> result<Added, error> {
+    if len(manifest_path) == 0 {
+        return err("E5004: không thấy Flow.toml — tạo project trước bằng `flow init`")
+    }
+    var pkg_name = ""
+    var dep_value = ""
+    var pkg_dir = ""
+    var commit = ""
+
+    var is_git = str.contains(clone(spec), "@")
+    if !is_git {
+        if fs.exists(clone(spec) + "/Flow.toml")? {
+            is_git = false
+        } else if looks_like_git_no_ver(clone(spec)) {
+            is_git = true
+        } else {
+            return err("E5004: không thấy package '" + spec + "': đường dẫn phải chứa Flow.toml, nguồn git phải dạng github.com/<chủ>/<repo>")
+        }
+    }
+
+    if is_git {
+        let source = git_source(clone(spec), offline)?
+        commit = packages.fetch(clone(cache), clone(source), offline, "")?
+        pkg_dir = packages.package_dir_of(clone(cache), clone(source))
+        let src_label = packages.source_text(clone(source))
+        let pkg_manifest = load.join_dir(clone(pkg_dir), "Flow.toml")
+        if !fs.exists(clone(pkg_manifest))? {
+            var where_at = clone(source.repo)
+            if len(source.sub) > 0 {
+                where_at = clone(source.sub)
+            }
+            return err("E5004: " + src_label + " không phải package Flow (thiếu Flow.toml ở " + where_at + ")")
+        }
+        let parsed = manifest.parse(fs.read_text(pkg_manifest)?)?
+        if !parsed.is_package {
+            return err("E5004: " + src_label + " không phải package Flow (Flow.toml phải dùng [package])")
+        }
+        pkg_name = clone(parsed.name)
+        dep_value = src_label
+    } else {
+        let pkg_manifest = clone(spec) + "/Flow.toml"
+        let parsed = manifest.parse(fs.read_text(pkg_manifest)?)?
+        if !parsed.is_package {
+            return err("E5004: '" + spec + "' không phải package Flow (Flow.toml phải dùng [package])")
+        }
+        let app_dir = load.dir_of(clone(manifest_path))
+        let rel = relative_path(clone(app_dir), clone(spec))
+        if rel == "." {
+            return err("E5004: package không thể phụ thuộc chính nó")
+        }
+        pkg_name = clone(parsed.name)
+        dep_value = rel
+        pkg_dir = load.norm_path(clone(spec))
+    }
+
+    if load.is_builtin_module(clone(pkg_name)) {
+        return err("E5004: tên package '" + pkg_name + "' trùng module dựng sẵn")
+    }
+
+    let old_text = fs.read_text(clone(manifest_path))?
+    let new_text = packages.split_dependency_edit(clone(old_text), clone(pkg_name), clone(dep_value))
+    fs.write_text(clone(manifest_path), new_text, overwrite: true)?
+
+    var failure = ""
+    var resolved: map<string, string> = {}
+    try {
+        resolved = packages.resolve_for(clone(manifest_path), clone(cache), offline)?
+    } catch e {
+        failure = e.message
+    }
+    if len(failure) > 0 {
+        restore_manifest(manifest_path, old_text)
+        return err(failure)
+    }
+    if let resolved_dir = map.get(resolved, clone(pkg_name)) {
+        pkg_dir = resolved_dir
+    }
+    return ok(Added { name: pkg_name, value: dep_value, dir: pkg_dir, commit: commit })
+}
+
+/// Bỏ dependency khỏi `Flow.toml` và cập nhật `Flow.lock`.
+fn remove(name: string, manifest_path: string, cache: string, offline: bool) -> result<unit, error> {
+    if len(manifest_path) == 0 {
+        return err("E5004: không thấy Flow.toml — chạy lệnh này trong thư mục project")
+    }
+    let old_text = fs.read_text(clone(manifest_path))?
+    let parsed = manifest.parse(clone(old_text))?
+    if !has_text(parsed.dep_names, clone(name)) {
+        return err("E5004: '" + name + "' không có trong [dependencies]")
+    }
+    let new_text = packages.split_dependency_edit(clone(old_text), clone(name), "")
+    fs.write_text(clone(manifest_path), new_text, overwrite: true)?
+
+    var failure = ""
+    try {
+        let _ = packages.resolve_for(clone(manifest_path), clone(cache), offline)?
+    } catch e {
+        failure = e.message
+    }
+    if len(failure) > 0 {
+        restore_manifest(manifest_path, old_text)
+        return err(failure)
+    }
+    return ok(())
+}
+
+/// Các module `use` được: ["retry.backoff", "retry.policy"] (duyệt src/**/*.flow, xếp theo tên; src/a/b.flow → retry.a.b).
+fn modules_of(dir: string, name: string) -> result<list<string>, error> {
+    let src_dir = load.join_dir(clone(dir), "src")
+    if !fs.exists(clone(src_dir))? {
+        return ok([])
+    }
+    let files = fs.find(clone(src_dir), "**/*.flow", limit: 5000)?
+    let base = load.norm_path(clone(src_dir))
+    let prefix = clone(base) + "/"
+    var out: list<string> = []
+    for file in files {
+        var rel = load.norm_path(clone(file))
+        if manifest.starts_with(clone(rel), clone(prefix)) {
+            rel = manifest.cut(clone(rel), len(prefix), len(rel))
+        }
+        if manifest.ends_with(clone(rel), ".flow") {
+            rel = manifest.cut(clone(rel), 0, len(rel) - 5)
+        }
+        if len(rel) > 0 {
+            list.push(out, clone(name) + "." + str.replace(rel, "/", "."))
+        }
+    }
+    return ok(sort_strings(out))
+}
+
+/// Bỏ khoảng trắng cuối dòng (không cắt đầu dòng để giữ thụt lề).
+fn trim_right(text: string) -> string {
+    var end = len(text)
+    while end > 0 {
+        if let ch = str.char_at(clone(text), end - 1) {
+            if ch == " " || ch == "\t" || ch == "\r" || ch == "\n" {
+                end -= 1
+            } else {
+                return manifest.cut(clone(text), 0, end)
+            }
+        } else {
+            return text
+        }
+    }
+    return ""
+}
+
+fn sort_doc_decls(items: list<PkgDocDecl>) -> list<PkgDocDecl> {
+    var out = clone(items)
+    var i = 0
+    while i < len(clone(out)) {
+        var j = i + 1
+        while j < len(clone(out)) {
+            if out[j].line < out[i].line {
+                let temp = clone(out[i])
+                out[i] = clone(out[j])
+                out[j] = clone(temp)
+            }
+            j += 1
+        }
+        i += 1
+    }
+    return out
+}
+
+/// Trích các dòng `///` liền ngay trên khai báo (bỏ qua dòng `@…`).
+fn doc_comments_above(borrow lines: list<string>, decl_idx: int) -> list<string> {
+    var rev: list<string> = []
+    var k = decl_idx - 1
+    while k >= 0 {
+        let trimmed = str.trim(clone(lines[k]))
+        if manifest.starts_with(clone(trimmed), "@") {
+            k -= 1
+            continue
+        }
+        if manifest.starts_with(clone(trimmed), "///") {
+            list.push(rev, clone(lines[k]))
+            k -= 1
+            continue
+        }
+        break
+    }
+    var out: list<string> = []
+    var i = len(rev) - 1
+    while i >= 0 {
+        list.push(out, clone(rev[i]))
+        i -= 1
+    }
+    return out
+}
+
+/// Phần `pub` của package dạng văn bản (`specs/packages.md` §4).
+fn doc_text(dir: string) -> result<string, error> {
+    let manifest_file = load.join_dir(clone(dir), "Flow.toml")
+    if !fs.exists(clone(manifest_file))? {
+        return err("E5004: không thấy Flow.toml trong " + dir)
+    }
+    let parsed = manifest.parse(fs.read_text(manifest_file)?)?
+    if !parsed.is_package {
+        return err("E5004: " + dir + " không phải package Flow (thiếu [package])")
+    }
+    var out = clone(parsed.name)
+    if len(parsed.version) > 0 {
+        out = out + " " + clone(parsed.version)
+    }
+
+    let mods = modules_of(clone(dir), clone(parsed.name))?
+    let src_dir = load.join_dir(clone(dir), "src")
+    var has_any_pub = false
+
+    for mod_use in mods {
+        let rel = manifest.cut(clone(mod_use), len(parsed.name) + 1, len(mod_use))
+        let file_path = load.join_dir(clone(src_dir), str.replace(rel, ".", "/") + ".flow")
+        let source = fs.read_text(clone(file_path))?
+        let tokens = lexer.tokenize(clone(source))?
+        let prog = parser.parse_program(tokens)?
+
+        let pub_fns = clone(prog.pub_fns)
+        let pub_types = clone(prog.pub_types)
+        var decls: list<PkgDocDecl> = []
+        for decl in prog.fns {
+            if has_text(pub_fns, clone(decl.name)) {
+                list.push(decls, PkgDocDecl { line: decl.line, is_fn: true })
+            }
+        }
+        for decl in prog.records {
+            if has_text(pub_types, clone(decl.name)) {
+                list.push(decls, PkgDocDecl { line: decl.line, is_fn: false })
+            }
+        }
+        for decl in prog.enums {
+            if has_text(pub_types, clone(decl.name)) {
+                list.push(decls, PkgDocDecl { line: decl.line, is_fn: false })
+            }
+        }
+        if len(clone(decls)) == 0 {
+            continue
+        }
+        has_any_pub = true
+        let sorted = sort_doc_decls(decls)
+        let lines = str.split(str.replace(source, "\r\n", "\n"), "\n")
+
+        out = out + "\n\nuse " + mod_use
+        for item in sorted {
+            let start_idx = item.line - 1
+            if start_idx < 0 || start_idx >= len(lines) {
+                continue
+            }
+            var block: list<string> = []
+            for comment in doc_comments_above(lines, start_idx) {
+                list.push(block, "  " + comment)
+            }
+            if item.is_fn {
+                var k = start_idx
+                while k < len(lines) {
+                    let raw = clone(lines[k])
+                    let brace = manifest.find_char(clone(raw), "{", 0)
+                    if brace >= 0 {
+                        let head = trim_right(manifest.cut(clone(raw), 0, brace))
+                        if len(head) > 0 {
+                            list.push(block, "  " + head)
+                        }
+                        break
+                    }
+                    list.push(block, "  " + raw)
+                    k += 1
+                }
+            } else {
+                var k = start_idx
+                while k < len(lines) {
+                    let raw = clone(lines[k])
+                    list.push(block, "  " + raw)
+                    let trimmed = str.trim(clone(raw))
+                    if trimmed == "}" || (k == start_idx && manifest.ends_with(clone(trimmed), "}")) {
+                        break
+                    }
+                    k += 1
+                }
+            }
+            out = out + "\n\n" + str.join(block, "\n")
+        }
+    }
+
+    if !has_any_pub {
+        out = out + "\n\n(package chưa có gì `pub`)"
+    }
+    return ok(out)
+}
+
+/// Thư mục package theo tên dependency trong manifest, hoặc theo đường dẫn; "" → package ở thư mục hiện tại.
+fn locate(target: string, manifest_path: string, cache: string, offline: bool) -> result<string, error> {
+    if len(target) == 0 {
+        if len(manifest_path) > 0 {
+            let parsed = manifest.parse(fs.read_text(clone(manifest_path))?)?
+            if parsed.is_package {
+                return ok(load.dir_of(manifest_path))
+            }
+        }
+        return err("E5004: doc cần tên package hoặc đường dẫn")
+    }
+    var dep_names: list<string> = []
+    if len(manifest_path) > 0 {
+        let parsed = manifest.parse(fs.read_text(clone(manifest_path))?)?
+        dep_names = clone(parsed.dep_names)
+        var i = 0
+        while i < len(parsed.dep_names) {
+            if parsed.dep_names[i] == target {
+                let dep_spec = clone(parsed.dep_paths[i])
+                if packages.is_remote(clone(dep_spec)) {
+                    let dirs = packages.resolve_for(clone(manifest_path), clone(cache), offline)?
+                    if let found = map.get(dirs, clone(target)) {
+                        return ok(found)
+                    }
+                    return err("E5004: không tìm thấy thư mục của package '" + target + "'")
+                }
+                return ok(load.join_dir(load.dir_of(clone(manifest_path)), dep_spec))
+            }
+            i += 1
+        }
+    }
+    if fs.exists(clone(target) + "/Flow.toml")? {
+        return ok(load.norm_path(target))
+    }
+    // Nguồn git chưa thêm vào app: tải vào cache để xem API và quyền trước khi quyết định.
+    if str.contains(clone(target), "@") || looks_like_git_no_ver(clone(target)) {
+        let source = git_source(target, offline)?
+        packages.fetch(clone(cache), clone(source), offline, "")?
+        return ok(packages.package_dir_of(cache, source))
+    }
+    if len(dep_names) > 0 {
+        return err("E5004: không tìm thấy package '" + target + "' (dependency đang có: " + str.join(dep_names, ", ") + ")")
+    }
+    return err("E5004: không tìm thấy package '" + target + "' (chưa có dependency nào trong Flow.toml)")
+}
+
+/// Tạo khung package ở thư mục hiện tại.
+fn init_package(name: string) -> result<unit, error> {
+    if fs.exists("Flow.toml")? {
+        return err("E5004: Flow.toml đã tồn tại — không ghi đè")
+    }
+    var pkg_name = clone(name)
+    if len(pkg_name) == 0 {
+        let cwd = str.replace(os.cwd()?, "\\", "/")
+        let parts = str.split(cwd, "/")
+        if len(parts) > 0 {
+            pkg_name = clone(parts[len(parts) - 1])
+        }
+        pkg_name = str.replace(str.lower(pkg_name), "-", "_")
+    }
+    if !manifest.valid_package_name(clone(pkg_name)) {
+        return err("E5004: tên package '" + pkg_name + "' không hợp lệ (chữ thường/số/_, bắt đầu bằng chữ) — đặt tên bằng `--name <tên>`")
+    }
+    if load.is_builtin_module(clone(pkg_name)) {
+        return err("E5004: tên package '" + pkg_name + "' trùng module dựng sẵn — đặt tên khác bằng `--name <tên>`")
+    }
+
+    fs.mkdir("src", parents: true)?
+    fs.mkdir("tests", parents: true)?
+
+    let toml = "[package]\nname = \"" + clone(pkg_name) + "\"\nversion = \"0.1.0\"\nmin_flow = \"" + manifest.flow_version() + "\"\n\n[dependencies]\n"
+    fs.write_text("Flow.toml", toml, overwrite: false)?
+
+    let src_file = "src/" + clone(pkg_name) + ".flow"
+    let src_body = "/// Lời chào mẫu của package.\npub fn hello(name: string) -> string {\n    return \"Xin chào, \" + name\n}\n"
+    fs.write_text(clone(src_file), src_body, overwrite: false)?
+
+    let test_body = "use " + clone(pkg_name) + "." + clone(pkg_name) + "\n\nprint(" + clone(pkg_name) + ".hello(\"Flow\"))\n"
+    fs.write_text("tests/hello.flow", test_body, overwrite: false)?
+    fs.write_text("tests/hello.out", "Xin chào, Flow\n", overwrite: false)?
+
+    // `flow test` ghi vào `target/`: không để lọt lên git của người viết package.
+    if !fs.exists(".gitignore")? {
+        fs.write_text(".gitignore", "target/\nbuild/\n", overwrite: false)?
+    }
+
+    let readme = "# " + clone(pkg_name) + "\n\nPackage Flow thuần.\n\n## Cách dùng\n\nThêm vào ứng dụng:\n\n```bash\nflow add <nguồn-git>@v0.1.0\n# hoặc từ thư mục trên máy:\nflow add <đường-dẫn-tới-" + clone(pkg_name) + ">\n```\n\nTrong mã Flow:\n\n```flow\nuse " + clone(pkg_name) + "." + clone(pkg_name) + "\n\nprint(" + clone(pkg_name) + ".hello(\"Flow\"))\n```\n\n## Kiểm tra và phát hành\n\n```bash\nflow check\nflow test\nflow doc\n```\n\nPhát hành phiên bản mới: đẩy mã lên git rồi gắn tag `vX.Y.Z` (ví dụ `git tag v0.1.0 && git push --tags`).\n"
+    fs.write_text("README.md", readme, overwrite: false)?
+
+    print("đã tạo package '" + pkg_name + "': Flow.toml, " + src_file + ", tests/hello.flow, README.md — chạy: flow check")
+    return ok(())
+}

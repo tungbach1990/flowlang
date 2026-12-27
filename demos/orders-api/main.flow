@@ -1,0 +1,15 @@
+// orders-api — dùng hai package Flow thuần: `retry` (lịch chờ) và `paginate` (phân trang).
+use retry.backoff
+use retry.policy
+use paginate.page
+
+let total = 47
+let size = page.clamp_size(20, 100)
+print("trang: " + str(page.page_count(total, size)) + " x " + str(size))
+print("offset trang 3: " + str(page.offset(3, size)))
+
+var attempt = 0
+while policy.should_retry(attempt, 4) {
+    print("lần " + str(attempt) + " chờ " + str(backoff.delay_ms(attempt, 100, 1000)) + " ms")
+    attempt += 1
+}

@@ -1,0 +1,13 @@
+// Token dump: keyword, số, duration, toán tử, string escape, comment, vị trí.
+
+use compiler.ast
+use compiler.tok
+use compiler.lexer
+
+let source = "let x: int = 1 + 2.5 // note\nif x >= 2 && true {\n    print(\"hé\\n\")\n}\nevery 500ms {}\n"
+
+let tokens = lexer.tokenize(source)?
+
+for token in tokens {
+    print(lexer.dump(token))
+}

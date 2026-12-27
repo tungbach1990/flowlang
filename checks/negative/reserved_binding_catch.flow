@@ -1,0 +1,10 @@
+// expect: E1001
+// flowc: E1001
+//
+// Binding của `catch` cũng bị kiểm.
+
+try {
+    print("x")
+} catch Some {
+    print(Some.message)
+}

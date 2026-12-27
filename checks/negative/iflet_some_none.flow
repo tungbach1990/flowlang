@@ -1,0 +1,9 @@
+// expect: E2003
+// flowc: E2003
+//
+// if let trên some(none()): trước đây check sạch, rustc E0282.
+
+if let x = some(none()) {
+    print("x")
+}
+print("ok")

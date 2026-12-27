@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// `+=` không trộn int/float.
+
+var x: float = 1.0
+x += 1
+print(str(x))

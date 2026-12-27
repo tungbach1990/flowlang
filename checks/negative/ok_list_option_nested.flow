@@ -1,0 +1,10 @@
+// expect: ok
+// flowc: ok
+//
+// list<option<T>> phải giữ đúng kiểu phần tử qua list_elem_scan đếm theo độ sâu.
+
+for o in [some(1)] {
+    if let v = o {
+        print(v + 1)
+    }
+}

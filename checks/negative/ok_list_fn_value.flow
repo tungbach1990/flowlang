@@ -1,0 +1,7 @@
+// expect: ok
+// flowc: ok
+//
+// Lambda không capture trong list<fn(...)> vẫn hợp lệ.
+
+let fs: list<fn(int) -> int> = [x => x + 1]
+print(str(len(fs)))

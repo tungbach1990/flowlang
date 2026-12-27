@@ -1,0 +1,19 @@
+// 09 — enums.flow: enum có dữ liệu + match exhaustive
+
+enum Token {
+    Ident(value: string),
+    Number(value: int),
+    Eof,
+}
+
+fn describe(t: Token) -> string {
+    return match t {
+        Token.Ident(v) => "ident:" + v,
+        Token.Number(n) => "number:" + str(n),
+        Token.Eof => "eof",
+    }
+}
+
+print(describe(Token.Ident("let")))
+print(describe(Token.Number(42)))
+print(describe(Token.Eof))

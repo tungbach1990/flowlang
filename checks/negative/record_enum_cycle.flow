@@ -1,0 +1,15 @@
+// expect: E2015
+// flowc: E2015
+//
+// Chu trình enum ↔ record cũng phải bị chặn ở check.
+
+enum E {
+    Empty,
+    R(r: R),
+}
+
+record R {
+    e: E,
+}
+
+print("ok")

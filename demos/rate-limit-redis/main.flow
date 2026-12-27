@@ -1,0 +1,43 @@
+// rate-limit-redis — session + giới hạn tần suất trên Redis: `redis.set` luôn có TTL,
+// `redis.incr` đặt hạn lần đầu nên cửa sổ không bị kéo dài.
+use os
+use redis
+
+fn login(user: string) -> result<unit, error> {
+    redis.set("session:" + user, "ok", ttl: 30m)?
+    return ok(())
+}
+
+fn allowed(user: string, limit: int) -> result<bool, error> {
+    let hits = redis.incr("rate:" + user, ttl: 60s)?
+    return ok(hits <= limit)
+}
+
+fn cache_avatar(user: string) -> result<unit, error> {
+    redis.set_bytes("avatar:" + user, bytes.from_string("png"), ttl: 5m)?
+    if let raw = redis.get_bytes("avatar:" + user)? {
+        print("avatar " + str(len(raw)) + " byte")
+    }
+    return ok(())
+}
+
+redis.connect(os.env.get("REDIS_URL")?, tls: "disable", connect_timeout: 3s)?
+// Bộ đếm `rate:*` sống qua các lần chạy (TTL 60s) ⇒ xoá trước để chạy lại ra cùng kết quả.
+// Chỉ xoá đúng khoá của demo này; đừng trỏ demo vào Redis có dữ liệu thật.
+redis.delete("rate:an")?
+login("an")?
+redis.set_forever("config:version", "1")?
+if let who = redis.get("session:an")? {
+    print("phiên: " + who)
+}
+cache_avatar("an")?
+var n = 0
+while n < 5 {
+    if allowed("an", 3)? {
+        print("lần " + str(n + 1) + ": cho qua")
+    } else {
+        print("lần " + str(n + 1) + ": chặn")
+    }
+    n += 1
+}
+print(redis.delete("session:an")?)

@@ -1,0 +1,14 @@
+// expect: E2003
+// flowc: E2003
+//
+// Pattern variant thiếu binding cho field: rustc báo E0027 (pattern does not mention field).
+
+enum E {
+    A(x: int, y: int),
+}
+
+let e = E.A(1, 2)
+let n = match e {
+    E.A(x) => x,
+}
+print(str(n))

@@ -1,0 +1,13 @@
+// expect: ok
+// flowc: ok
+//
+// Đệ quy qua `list<Self>` là gián tiếp (Vec) nên hợp lệ — luật chặn chu trình không được
+// báo oan dạng này.
+
+enum Tree {
+    Leaf,
+    Node(children: list<Tree>),
+}
+
+let t = Tree.Node([Tree.Leaf])
+print("ok")

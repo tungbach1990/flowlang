@@ -1,0 +1,37 @@
+// 3d-math — dùng **cả 15 API** của module `math` (vector 3 + ma trận 4x4, column-major).
+//
+// Chạy: flow run demos/3d-math/main.flow
+//
+// Đây là nền số học cho game 3D trên web; phần vẽ (`gfx`) là bước P5 tiếp theo.
+
+use math
+
+let eye = math.vec3(0.0, 0.0, 5.0)
+let target = math.vec3(0.0, 0.0, 0.0)
+let up = math.vec3(0.0, 1.0, 0.0)
+
+print("length = " + str(math.length(eye)?))
+let dir = math.normalize(eye)?
+print("normalize = " + str(dir[0]) + "," + str(dir[1]) + "," + str(dir[2]))
+
+let right = math.cross(up, dir)?
+print("cross = " + str(right[0]) + "," + str(right[1]) + "," + str(right[2]))
+print("dot = " + str(math.dot(right, up)?))
+
+let moved = math.add(eye, math.scale(up, 2.0)?)?
+print("add+scale = " + str(moved[0]) + "," + str(moved[1]) + "," + str(moved[2]))
+let back = math.sub(moved, up)?
+print("sub = " + str(back[0]) + "," + str(back[1]) + "," + str(back[2]))
+
+// Ma trận: model quay rồi tịnh tiến, đặt trong phối cảnh nhìn từ `eye`.
+let model = math.mat4_mul(math.mat4_translate(1.0, 0.0, 0.0), math.mat4_rotate_y(0.7853981634))?
+let scaled = math.mat4_mul(model, math.mat4_scale(2.0, 2.0, 2.0))?
+let view = math.mat4_look_at(eye, target, up)?
+let projection = math.mat4_perspective(1.0471975512, 1.7777777778, 0.1, 100.0)?
+let full = math.mat4_mul(projection, math.mat4_mul(view, scaled)?)?
+print("model[12] = " + str(model[12]))
+
+// `identity` và đếm phần tử để chứng minh ma trận là list<float> 16 phần tử.
+let identity = math.mat4_identity()
+print("identity len = " + str(len(identity)))
+print("full len = " + str(len(full)))

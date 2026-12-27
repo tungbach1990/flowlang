@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// Index list<WsConn> cần clone phần tử nhưng WsConn không Clone (rustc E0599).
+
+fn first(xs: list<WsConn>) -> WsConn {
+    return xs[0]
+}
+
+print("ok")

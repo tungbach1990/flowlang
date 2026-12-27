@@ -1,0 +1,240 @@
+record Pair {
+    a: int,
+    b: int,
+}
+
+fn f001(xs: list<int>) -> int { return len(xs) + 1 }
+fn f002(xs: list<int>) -> int { return len(xs) + 2 }
+fn f003(xs: list<int>) -> int { return len(xs) + 3 }
+fn f004(xs: list<int>) -> int { return len(xs) + 4 }
+fn f005(xs: list<int>) -> int { return len(xs) + 5 }
+fn f006(xs: list<int>) -> int { return len(xs) + 6 }
+fn f007(xs: list<int>) -> int { return len(xs) + 7 }
+fn f008(xs: list<int>) -> int { return len(xs) + 8 }
+fn f009(xs: list<int>) -> int { return len(xs) + 9 }
+fn f010(xs: list<int>) -> int { return len(xs) + 10 }
+fn f011(xs: list<int>) -> int { return len(xs) + 11 }
+fn f012(xs: list<int>) -> int { return len(xs) + 12 }
+fn f013(xs: list<int>) -> int { return len(xs) + 13 }
+fn f014(xs: list<int>) -> int { return len(xs) + 14 }
+fn f015(xs: list<int>) -> int { return len(xs) + 15 }
+fn f016(xs: list<int>) -> int { return len(xs) + 16 }
+fn f017(xs: list<int>) -> int { return len(xs) + 17 }
+fn f018(xs: list<int>) -> int { return len(xs) + 18 }
+fn f019(xs: list<int>) -> int { return len(xs) + 19 }
+fn f020(xs: list<int>) -> int { return len(xs) + 20 }
+fn f021(xs: list<int>) -> int { return len(xs) + 21 }
+fn f022(xs: list<int>) -> int { return len(xs) + 22 }
+fn f023(xs: list<int>) -> int { return len(xs) + 23 }
+fn f024(xs: list<int>) -> int { return len(xs) + 24 }
+fn f025(xs: list<int>) -> int { return len(xs) + 25 }
+fn f026(xs: list<int>) -> int { return len(xs) + 26 }
+fn f027(xs: list<int>) -> int { return len(xs) + 27 }
+fn f028(xs: list<int>) -> int { return len(xs) + 28 }
+fn f029(xs: list<int>) -> int { return len(xs) + 29 }
+fn f030(xs: list<int>) -> int { return len(xs) + 30 }
+fn f031(xs: list<int>) -> int { return len(xs) + 31 }
+fn f032(xs: list<int>) -> int { return len(xs) + 32 }
+fn f033(xs: list<int>) -> int { return len(xs) + 33 }
+fn f034(xs: list<int>) -> int { return len(xs) + 34 }
+fn f035(xs: list<int>) -> int { return len(xs) + 35 }
+fn f036(xs: list<int>) -> int { return len(xs) + 36 }
+fn f037(xs: list<int>) -> int { return len(xs) + 37 }
+fn f038(xs: list<int>) -> int { return len(xs) + 38 }
+fn f039(xs: list<int>) -> int { return len(xs) + 39 }
+fn f040(xs: list<int>) -> int { return len(xs) + 40 }
+fn f041(xs: list<int>) -> int { return len(xs) + 41 }
+fn f042(xs: list<int>) -> int { return len(xs) + 42 }
+fn f043(xs: list<int>) -> int { return len(xs) + 43 }
+fn f044(xs: list<int>) -> int { return len(xs) + 44 }
+fn f045(xs: list<int>) -> int { return len(xs) + 45 }
+fn f046(xs: list<int>) -> int { return len(xs) + 46 }
+fn f047(xs: list<int>) -> int { return len(xs) + 47 }
+fn f048(xs: list<int>) -> int { return len(xs) + 48 }
+fn f049(xs: list<int>) -> int { return len(xs) + 49 }
+fn f050(xs: list<int>) -> int { return len(xs) + 50 }
+fn f051(xs: list<int>) -> int { return len(xs) + 51 }
+fn f052(xs: list<int>) -> int { return len(xs) + 52 }
+fn f053(xs: list<int>) -> int { return len(xs) + 53 }
+fn f054(xs: list<int>) -> int { return len(xs) + 54 }
+fn f055(xs: list<int>) -> int { return len(xs) + 55 }
+fn f056(xs: list<int>) -> int { return len(xs) + 56 }
+fn f057(xs: list<int>) -> int { return len(xs) + 57 }
+fn f058(xs: list<int>) -> int { return len(xs) + 58 }
+fn f059(xs: list<int>) -> int { return len(xs) + 59 }
+fn f060(xs: list<int>) -> int { return len(xs) + 60 }
+fn f061(xs: list<int>) -> int { return len(xs) + 61 }
+fn f062(xs: list<int>) -> int { return len(xs) + 62 }
+fn f063(xs: list<int>) -> int { return len(xs) + 63 }
+fn f064(xs: list<int>) -> int { return len(xs) + 64 }
+fn f065(xs: list<int>) -> int { return len(xs) + 65 }
+fn f066(xs: list<int>) -> int { return len(xs) + 66 }
+fn f067(xs: list<int>) -> int { return len(xs) + 67 }
+fn f068(xs: list<int>) -> int { return len(xs) + 68 }
+fn f069(xs: list<int>) -> int { return len(xs) + 69 }
+fn f070(xs: list<int>) -> int { return len(xs) + 70 }
+fn f071(xs: list<int>) -> int { return len(xs) + 71 }
+fn f072(xs: list<int>) -> int { return len(xs) + 72 }
+fn f073(xs: list<int>) -> int { return len(xs) + 73 }
+fn f074(xs: list<int>) -> int { return len(xs) + 74 }
+fn f075(xs: list<int>) -> int { return len(xs) + 75 }
+fn f076(xs: list<int>) -> int { return len(xs) + 76 }
+fn f077(xs: list<int>) -> int { return len(xs) + 77 }
+fn f078(xs: list<int>) -> int { return len(xs) + 78 }
+fn f079(xs: list<int>) -> int { return len(xs) + 79 }
+fn f080(xs: list<int>) -> int { return len(xs) + 80 }
+fn f081(xs: list<int>) -> int { return len(xs) + 81 }
+fn f082(xs: list<int>) -> int { return len(xs) + 82 }
+fn f083(xs: list<int>) -> int { return len(xs) + 83 }
+fn f084(xs: list<int>) -> int { return len(xs) + 84 }
+fn f085(xs: list<int>) -> int { return len(xs) + 85 }
+fn f086(xs: list<int>) -> int { return len(xs) + 86 }
+fn f087(xs: list<int>) -> int { return len(xs) + 87 }
+fn f088(xs: list<int>) -> int { return len(xs) + 88 }
+fn f089(xs: list<int>) -> int { return len(xs) + 89 }
+fn f090(xs: list<int>) -> int { return len(xs) + 90 }
+fn f091(xs: list<int>) -> int { return len(xs) + 91 }
+fn f092(xs: list<int>) -> int { return len(xs) + 92 }
+fn f093(xs: list<int>) -> int { return len(xs) + 93 }
+fn f094(xs: list<int>) -> int { return len(xs) + 94 }
+fn f095(xs: list<int>) -> int { return len(xs) + 95 }
+fn f096(xs: list<int>) -> int { return len(xs) + 96 }
+fn f097(xs: list<int>) -> int { return len(xs) + 97 }
+fn f098(xs: list<int>) -> int { return len(xs) + 98 }
+fn f099(xs: list<int>) -> int { return len(xs) + 99 }
+fn f100(xs: list<int>) -> int { return len(xs) + 100 }
+fn f101(xs: list<int>) -> int { return len(xs) + 101 }
+fn f102(xs: list<int>) -> int { return len(xs) + 102 }
+fn f103(xs: list<int>) -> int { return len(xs) + 103 }
+fn f104(xs: list<int>) -> int { return len(xs) + 104 }
+fn f105(xs: list<int>) -> int { return len(xs) + 105 }
+fn f106(xs: list<int>) -> int { return len(xs) + 106 }
+fn f107(xs: list<int>) -> int { return len(xs) + 107 }
+fn f108(xs: list<int>) -> int { return len(xs) + 108 }
+fn f109(xs: list<int>) -> int { return len(xs) + 109 }
+fn f110(xs: list<int>) -> int { return len(xs) + 110 }
+fn f111(xs: list<int>) -> int { return len(xs) + 111 }
+fn f112(xs: list<int>) -> int { return len(xs) + 112 }
+fn f113(xs: list<int>) -> int { return len(xs) + 113 }
+fn f114(xs: list<int>) -> int { return len(xs) + 114 }
+fn f115(xs: list<int>) -> int { return len(xs) + 115 }
+fn f116(xs: list<int>) -> int { return len(xs) + 116 }
+fn f117(xs: list<int>) -> int { return len(xs) + 117 }
+fn f118(xs: list<int>) -> int { return len(xs) + 118 }
+fn f119(xs: list<int>) -> int { return len(xs) + 119 }
+fn f120(xs: list<int>) -> int { return len(xs) + 120 }
+fn f121(xs: list<int>) -> int { return len(xs) + 121 }
+fn f122(xs: list<int>) -> int { return len(xs) + 122 }
+fn f123(xs: list<int>) -> int { return len(xs) + 123 }
+fn f124(xs: list<int>) -> int { return len(xs) + 124 }
+fn f125(xs: list<int>) -> int { return len(xs) + 125 }
+fn f126(xs: list<int>) -> int { return len(xs) + 126 }
+fn f127(xs: list<int>) -> int { return len(xs) + 127 }
+fn f128(xs: list<int>) -> int { return len(xs) + 128 }
+fn f129(xs: list<int>) -> int { return len(xs) + 129 }
+fn f130(xs: list<int>) -> int { return len(xs) + 130 }
+fn f131(xs: list<int>) -> int { return len(xs) + 131 }
+fn f132(xs: list<int>) -> int { return len(xs) + 132 }
+fn f133(xs: list<int>) -> int { return len(xs) + 133 }
+fn f134(xs: list<int>) -> int { return len(xs) + 134 }
+fn f135(xs: list<int>) -> int { return len(xs) + 135 }
+fn f136(xs: list<int>) -> int { return len(xs) + 136 }
+fn f137(xs: list<int>) -> int { return len(xs) + 137 }
+fn f138(xs: list<int>) -> int { return len(xs) + 138 }
+fn f139(xs: list<int>) -> int { return len(xs) + 139 }
+fn f140(xs: list<int>) -> int { return len(xs) + 140 }
+fn f141(xs: list<int>) -> int { return len(xs) + 141 }
+fn f142(xs: list<int>) -> int { return len(xs) + 142 }
+fn f143(xs: list<int>) -> int { return len(xs) + 143 }
+fn f144(xs: list<int>) -> int { return len(xs) + 144 }
+fn f145(xs: list<int>) -> int { return len(xs) + 145 }
+fn f146(xs: list<int>) -> int { return len(xs) + 146 }
+fn f147(xs: list<int>) -> int { return len(xs) + 147 }
+fn f148(xs: list<int>) -> int { return len(xs) + 148 }
+fn f149(xs: list<int>) -> int { return len(xs) + 149 }
+fn f150(xs: list<int>) -> int { return len(xs) + 150 }
+fn f151(xs: list<int>) -> int { return len(xs) + 151 }
+fn f152(xs: list<int>) -> int { return len(xs) + 152 }
+fn f153(xs: list<int>) -> int { return len(xs) + 153 }
+fn f154(xs: list<int>) -> int { return len(xs) + 154 }
+fn f155(xs: list<int>) -> int { return len(xs) + 155 }
+fn f156(xs: list<int>) -> int { return len(xs) + 156 }
+fn f157(xs: list<int>) -> int { return len(xs) + 157 }
+fn f158(xs: list<int>) -> int { return len(xs) + 158 }
+fn f159(xs: list<int>) -> int { return len(xs) + 159 }
+fn f160(xs: list<int>) -> int { return len(xs) + 160 }
+fn f161(xs: list<int>) -> int { return len(xs) + 161 }
+fn f162(xs: list<int>) -> int { return len(xs) + 162 }
+fn f163(xs: list<int>) -> int { return len(xs) + 163 }
+fn f164(xs: list<int>) -> int { return len(xs) + 164 }
+fn f165(xs: list<int>) -> int { return len(xs) + 165 }
+fn f166(xs: list<int>) -> int { return len(xs) + 166 }
+fn f167(xs: list<int>) -> int { return len(xs) + 167 }
+fn f168(xs: list<int>) -> int { return len(xs) + 168 }
+fn f169(xs: list<int>) -> int { return len(xs) + 169 }
+fn f170(xs: list<int>) -> int { return len(xs) + 170 }
+fn f171(xs: list<int>) -> int { return len(xs) + 171 }
+fn f172(xs: list<int>) -> int { return len(xs) + 172 }
+fn f173(xs: list<int>) -> int { return len(xs) + 173 }
+fn f174(xs: list<int>) -> int { return len(xs) + 174 }
+fn f175(xs: list<int>) -> int { return len(xs) + 175 }
+fn f176(xs: list<int>) -> int { return len(xs) + 176 }
+fn f177(xs: list<int>) -> int { return len(xs) + 177 }
+fn f178(xs: list<int>) -> int { return len(xs) + 178 }
+fn f179(xs: list<int>) -> int { return len(xs) + 179 }
+fn f180(xs: list<int>) -> int { return len(xs) + 180 }
+fn f181(xs: list<int>) -> int { return len(xs) + 181 }
+fn f182(xs: list<int>) -> int { return len(xs) + 182 }
+fn f183(xs: list<int>) -> int { return len(xs) + 183 }
+fn f184(xs: list<int>) -> int { return len(xs) + 184 }
+fn f185(xs: list<int>) -> int { return len(xs) + 185 }
+fn f186(xs: list<int>) -> int { return len(xs) + 186 }
+fn f187(xs: list<int>) -> int { return len(xs) + 187 }
+fn f188(xs: list<int>) -> int { return len(xs) + 188 }
+fn f189(xs: list<int>) -> int { return len(xs) + 189 }
+fn f190(xs: list<int>) -> int { return len(xs) + 190 }
+fn f191(xs: list<int>) -> int { return len(xs) + 191 }
+fn f192(xs: list<int>) -> int { return len(xs) + 192 }
+fn f193(xs: list<int>) -> int { return len(xs) + 193 }
+fn f194(xs: list<int>) -> int { return len(xs) + 194 }
+fn f195(xs: list<int>) -> int { return len(xs) + 195 }
+fn f196(xs: list<int>) -> int { return len(xs) + 196 }
+fn f197(xs: list<int>) -> int { return len(xs) + 197 }
+fn f198(xs: list<int>) -> int { return len(xs) + 198 }
+fn f199(xs: list<int>) -> int { return len(xs) + 199 }
+fn f200(xs: list<int>) -> int { return len(xs) + 200 }
+fn f201(xs: list<int>) -> int { return len(xs) + 201 }
+fn f202(xs: list<int>) -> int { return len(xs) + 202 }
+fn f203(xs: list<int>) -> int { return len(xs) + 203 }
+fn f204(xs: list<int>) -> int { return len(xs) + 204 }
+fn f205(xs: list<int>) -> int { return len(xs) + 205 }
+fn f206(xs: list<int>) -> int { return len(xs) + 206 }
+fn f207(xs: list<int>) -> int { return len(xs) + 207 }
+fn f208(xs: list<int>) -> int { return len(xs) + 208 }
+fn f209(xs: list<int>) -> int { return len(xs) + 209 }
+fn f210(xs: list<int>) -> int { return len(xs) + 210 }
+
+fn sum_list(xs: list<int>) -> int {
+    var total = 0
+    for x in xs {
+        total += x
+    }
+    return total
+}
+
+fn sum_pair(p: Pair) -> int {
+    return p.a + p.b
+}
+
+fn diff_pair(p: Pair) -> int {
+    return p.a - p.b
+}
+
+let xs = [10, 20, 30]
+let a = f001(xs) + f105(xs) + f210(xs)
+let b = sum_list(xs) + sum_list(xs)
+let p = Pair { a: 40, b: 2 }
+let c = sum_pair(p) + diff_pair(p)
+print(a)
+print(b)
+print(c)

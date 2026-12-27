@@ -1,0 +1,11 @@
+// expect: ok
+// flowc: ok
+//
+// Tham số list chỉ truyền vào ok(x): ok move x nên borrow inference không được mượn &Vec.
+
+fn wrap(x: list<int>) -> result<list<int>, error> {
+    let r: result<list<int>, error> = ok(x)
+    return r
+}
+
+print("ok")

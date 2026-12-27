@@ -1,0 +1,12 @@
+# bench-harness — đo hiệu năng bằng chính Flow.
+[project]
+name = "bench-harness"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"fs.read" = ["target/demo-bench/**"]
+"fs.write" = ["target/demo-bench/**"]
+
+[limits]
+max_delete_entries = 10

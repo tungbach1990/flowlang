@@ -1,0 +1,6 @@
+// expect: E2003
+// flowc: E2003
+//
+// `+` trên bool: không có Add; trước đây check sạch, rustc E0369.
+
+print(str(true + true))

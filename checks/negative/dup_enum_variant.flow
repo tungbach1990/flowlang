@@ -1,0 +1,13 @@
+// expect: E2006
+// flowc: E2006
+//
+// hai variant cùng tên trong một enum — Rust báo E0428. `check` sạch mà `build` hỏng là phá bất biến check ⇒ build
+// (docs/review20261213.md §2.1) — lô dò thứ hai, 2026-12-14.
+
+enum E {
+    A,
+    A,
+}
+
+let e = E.A
+print("x")

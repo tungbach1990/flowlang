@@ -1,0 +1,12 @@
+# Mọi file text dùng LF trong working tree, kể cả trên Windows.
+#
+# Lý do: `crates/flow-compiler/tests/golden/*.rs` là **byte-for-byte** output của
+# codegen; với `core.autocrlf=true`, git checkout ra CRLF nên test golden/determinism
+# đỏ trên Windows dù codegen không đổi. `tests/flow/*.out` cũng là fixture so khớp.
+* text=auto eol=lf
+
+# Binary: không đụng tới.
+*.png binary
+*.exe binary
+*.pdb binary
+*.pyc binary

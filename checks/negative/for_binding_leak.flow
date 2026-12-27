@@ -1,0 +1,9 @@
+// expect: E2001
+// flowc: E2001
+//
+// Biến for không được rò ra sau vòng lặp (trước đây check sạch, rustc E0425).
+
+for x in [1, 2] {
+    print(str(x))
+}
+print(str(x))

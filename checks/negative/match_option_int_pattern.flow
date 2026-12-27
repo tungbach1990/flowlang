@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// Match option với pattern int (option dùng if let, không match literal).
+
+let n = match some(1) {
+    1 => 1,
+    _ => 2,
+}
+print(str(n))

@@ -1,0 +1,11 @@
+let s = "a,b,c"
+print(str(len(s)))
+print(str(len(str.split(s, ","))))
+if let c = str.char_at("abc", 1) {
+    print(c)
+}
+print(str.substring("abcdef", 1, 3)?)
+print(str.contains("hello", "ell"))
+print(str.replace("a-b", "-", "+"))
+print(str.trim("  x  "))
+print(str(len("ổi")))

@@ -1,0 +1,12 @@
+// expect: E2006
+// flowc: E2006
+//
+// Record trùng tên crate (`std`, `flow_core`, `flow_std`) che đường dẫn `std::…`/`flow_core::…`
+// trong Rust sinh ra.
+
+record std {
+    x: int,
+}
+
+let p = std { x: 1 }
+print(str(p.x))

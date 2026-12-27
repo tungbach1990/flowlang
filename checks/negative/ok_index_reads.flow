@@ -1,0 +1,7 @@
+// expect: ok
+// flowc: ok
+
+let xs = [1, 2]
+let a = xs[0]
+let b = xs[1]
+print(str(a + b))

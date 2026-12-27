@@ -1,0 +1,12 @@
+// expect: E2015
+// flowc: E2015
+//
+// `option<Self>` vẫn nhúng inline trong Rust (Option<T>), không phải gián tiếp như `list<Self>`
+// hay `map<string, Self>`. Enum đệ quy chỉ được bọc Box khi field trỏ **trực tiếp** về chính nó.
+
+enum Tree {
+    Leaf,
+    Node(child: option<Tree>),
+}
+
+print("ok")

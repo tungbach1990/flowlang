@@ -1,0 +1,7 @@
+# Benchmark worker pool trên wasm — chạy: node bench/wasm/run.mjs
+[project]
+name = "wasm-bench"
+version = "0.1.0"
+
+[permissions]
+"thread.spawn" = true

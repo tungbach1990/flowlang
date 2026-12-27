@@ -1,0 +1,3150 @@
+// `flowc` — CLI của Flow, viết **bằng chính Flow**, dùng compiler trong `compiler-v3/`.
+//
+// Mục tiêu: `flow.exe` build được `flow.exe` từ source Flow (bootstrap một chiều
+// seed Rust → flowc → flowc). Bản này phủ phần cần cho việc đó:
+//
+//   flowc --version
+//   flowc check <file.flow>
+//   flowc emit  <file.flow>                # in Rust ra stdout
+//   flowc build <file.flow> [--out <bin>] [--release]
+//   flowc run   <file.flow> [-- <args>…]
+//   flowc api list | api show <id>
+//
+// Bộ dịch mã máy (Rust + bộ công cụ C) do `cli/toolchain.flow` tự tải khi cần.
+
+use fs
+use os
+use process
+
+use compiler.manifest
+use compiler.codegen
+use compiler.checker
+use compiler.contract
+use compiler.fmt
+use compiler.ir
+use compiler.load
+use compiler.registry_data
+// Alias phải khác `parser` của `compiler.parser`: mỗi alias ứng với một module.
+use cli.toolchain
+use cli.packages
+use cli.pkgcmd
+use proto.pb
+
+fn version_text() -> string {
+    return "flow " + manifest.flow_version() + " (self-hosted · Flow)"
+}
+
+fn usage() {
+    print("flow — CLI của Flow, chính nó viết bằng Flow (self-hosted)")
+    print("")
+    print("  flow --version")
+    print("  flow check [file.flow] [--json]   # trong package kiểm mọi src/ và tests/")
+    print("  flow emit  [file.flow]")
+    print("  flow build [file.flow] [--out <bin>] [--release] [--offline] [--emit-rust]")
+    print("              [--min-size] [--gui] [--target host|web]")
+    print("  flow run   [file.flow] [--release] [--trace] [--offline] [-- <args>…]")
+    print("  flow test [--cases <n>] [--seed <n>]   # tests/**/*.flow vs .out/.err, rồi property test cho contract")
+    print("  flow init [--name <tên>] [--service | --package]")
+    print("  flow add <nguồn[@phiên bản] | đường dẫn> [--offline]")
+    print("  flow remove <tên>")
+    print("  flow doc [<tên | đường dẫn | nguồn[@phiên bản]>]   # phần pub và quyền package cần")
+    print("  flow grants [file.flow]    # in capability được cấp trong [permissions]")
+    print("  flow inspect [file.flow] [--json] [--fail-on-destructive]")
+    print("  flow diff <trước.flow> <sau.flow> [--json]")
+    print("  flow ai [context] [module…] [--json]")
+    print("  flow api list | api show <id>")
+    print("  flow proto <file.proto>    # in AST proto3 chuẩn hoá (bước 4.5 của gRPC)")
+    print("")
+    print("  flow fmt [file.flow] [--check]")
+    print("  flow vendor [--out <dir>]")
+    print("  flow cache size | clean   # dung lượng cache build / xoá cache phiên bản khác")
+    print("  Bỏ tên file: dùng src/main.flow của project (Flow.toml gần nhất), hoặc main.flow ở thư mục hiện tại.")
+}
+
+fn dir_of(file: string) -> string {
+    let normalized = str.replace(file, "\\", "/")
+    let parts = str.split(normalized, "/")
+    var out = ""
+    var i = 0
+    while i < len(parts) - 1 {
+        if i > 0 {
+            out = out + "/"
+        }
+        out = out + parts[i]
+        i += 1
+    }
+    return out
+}
+
+fn base_of(file: string) -> string {
+    let normalized = str.replace(file, "\\", "/")
+    let parts = str.split(normalized, "/")
+    if len(parts) == 0 {
+        return file
+    }
+    return parts[len(parts) - 1]
+}
+
+/// Bỏ đuôi `.flow` để lấy tên chương trình.
+fn stem_of(file: string) -> string {
+    let name = base_of(clone(file))
+    if str.contains(clone(name), ".flow") {
+        let parts = str.split(name, ".flow")
+        return parts[0]
+    }
+    return name
+}
+
+fn join2(a: string, b: string) -> string {
+    if a == "" {
+        return b
+    }
+    return a + "/" + b
+}
+
+fn join3(a: string, b: string, c: string) -> string {
+    return join2(join2(a, b), c)
+}
+
+/// Manifest gần nhất đi lên từ file (tối đa 6 cấp), "" nếu không có.
+fn find_manifest(file: string) -> string {
+    var dir = dir_of(clone(file))
+    var depth = 0
+    while depth < 6 {
+        if dir == "" {
+            dir = "."
+        }
+        let candidate = join2(clone(dir), "Flow.toml")
+        // Hàm trả `string` nên không dùng `?`: bắt lỗi rồi coi như không tồn tại.
+        var found = false
+        try {
+            found = fs.exists(clone(candidate))?
+        } catch e {
+            found = false
+        }
+        if found {
+            return candidate
+        }
+        // `dir_of` của file này trả "" cho đường dẫn một đoạn (`src`) — coi như thư mục hiện tại,
+        // nếu không thì `./Flow.toml` không bao giờ được thử (bug build bằng đường dẫn tương đối).
+        var parent = dir_of(clone(dir))
+        if parent == "" {
+            parent = "."
+        }
+        if parent == dir {
+            return ""
+        }
+        dir = parent
+        depth += 1
+    }
+    return ""
+}
+
+/// Tìm một thư mục tài nguyên của Flow: thử từng tên trong `names` (thư mục phải chứa `marker`) ở
+/// `FLOW_HOME`, cạnh binary, rồi đi lên tối đa 5 cấp. Trả "" nếu không có.
+/// Gói phát hành để mọi phần nội bộ trong `lib/` (specs/toolchain.md §6.1); repo dev để ở chỗ gốc.
+fn find_resource(names: list<string>, marker: string) -> result<string, error> {
+    var home = ""
+    try {
+        home = os.env.get("FLOW_HOME")?
+    } catch e {
+        home = ""
+    }
+    if len(home) > 0 {
+        for name in clone(names) {
+            let probe = join2(clone(home), clone(name))
+            if fs.exists(join2(clone(probe), clone(marker)))? {
+                return ok(probe)
+            }
+        }
+    }
+    let me = os.exe_path()?
+    var dir = dir_of(clone(me))
+    var depth = 0
+    while depth < 6 {
+        if dir == "" || dir == "." {
+            break
+        }
+        for name in clone(names) {
+            let probe = join2(clone(dir), clone(name))
+            if fs.exists(join2(clone(probe), clone(marker)))? {
+                return ok(probe)
+            }
+        }
+        dir = dir_of(clone(dir))
+        depth += 1
+    }
+    return ok("")
+}
+
+/// Đang chạy từ gói phát hành (có `lib/crates`)? Khi đó không ghi file trung gian vào thư mục người
+/// dùng: chỉ repo dev mới cần `build/main.rs` và `target/flow-build/` để soi.
+fn is_packaged() -> result<bool, error> {
+    let found = find_resource(["lib/crates"], "flow-core")?
+    return ok(len(found) > 0)
+}
+
+/// Thư mục runtime (tuyệt đối — cargo resolve `path` theo thư mục manifest, nên đường dẫn tương đối
+/// sẽ sai): `lib/crates` trong gói phát hành, `crates` trong repo.
+fn crate_dir() -> result<string, error> {
+    let found = find_resource(["lib/crates", "crates"], "flow-core")?
+    if len(found) > 0 {
+        return ok(found)
+    }
+    return err("E5001: bộ cài Flow thiếu thư mục `lib` cạnh file chạy — giải nén lại cả gói, đừng chép riêng file chạy (hoặc đặt FLOW_HOME tới thư mục cài Flow)")
+}
+
+/// `--offline` trên dòng lệnh hoặc `FLOW_OFFLINE=1`: cấm mọi lần tải.
+fn is_offline(flag: bool) -> bool {
+    var value = ""
+    try {
+        value = os.env.get("FLOW_OFFLINE")?
+    } catch e {
+        value = ""
+    }
+    return flag || value == "1"
+}
+
+/// `--offline` trên dòng lệnh (trước `--`) hoặc FLOW_OFFLINE.
+fn offline_requested() -> bool {
+    var flag = false
+    for arg in os.args() {
+        if arg == "--" {
+            break
+        }
+        if arg == "--offline" {
+            flag = true
+            break
+        }
+    }
+    return is_offline(flag)
+}
+
+/// Thư mục các package từ git mà `file` cần; tải nếu thiếu, cập nhật Flow.lock.
+fn package_dirs(file: string) -> result<map<string, string>, error> {
+    let manifest_path = find_manifest(clone(file))
+    if len(manifest_path) == 0 {
+        let empty: map<string, string> = {}
+        return ok(empty)
+    }
+    var cache = ""
+    try {
+        cache = flow_cache_dir()?
+    } catch e {
+        cache = ""
+    }
+    return packages.resolve_for(manifest_path, cache, offline_requested())
+}
+
+/// `cargo` cho lần build này (`specs/toolchain.md` §1): `FLOW_TOOLCHAIN` → trong repo dev thì bản ở
+/// PATH (`rust-toolchain.toml` đã ghim) → bộ dịch do Flow tự tải đúng phiên bản.
+fn pick_toolchain(web: bool, offline: bool) -> result<Toolchain, error> {
+    var home = ""
+    try {
+        home = os.env.get("FLOW_TOOLCHAIN")?
+    } catch e {
+        home = ""
+    }
+    var env: map<string, string> = {}
+    if len(home) > 0 {
+        for suffix in [".exe", ""] {
+            let cargo = join3(clone(home), "bin", "cargo" + suffix)
+            if fs.exists(clone(cargo))? {
+                map.insert(env, "RUSTC", join3(clone(home), "bin", "rustc" + suffix))
+                return ok(Toolchain { cargo: cargo, env: env })
+            }
+        }
+        return err("E5001: FLOW_TOOLCHAIN=" + home + " nhưng không thấy bin/cargo trong đó")
+    }
+    if !is_packaged()? {
+        let found = process.which("cargo")
+        if let cargo = found {
+            return ok(Toolchain { cargo: cargo, env: env })
+        }
+    }
+    let tools = toolchain.managed(flow_cache_dir()?, offline)?
+    if web {
+        toolchain.add_wasm_target(flow_cache_dir()?, offline)?
+    }
+    return ok(tools)
+}
+
+/// Chạy `cargo` của `pick_toolchain`.
+fn run_cargo(args: list<string>, timeout: duration, stream: bool, web: bool, offline: bool) -> result<ProcessResult, error> {
+    let tools = pick_toolchain(web, is_offline(offline))?
+    return process.run(tools.cargo, args: args, timeout: timeout, env: tools.env, stream: stream)
+}
+
+/// Lần build đầu phải tải thư viện từ crates.io; mất mạng lúc đó không phải lỗi của compiler.
+fn is_network_failure(stderr: string) -> bool {
+    return str.contains(clone(stderr), "failed to download") || str.contains(clone(stderr), "network failure") || str.contains(stderr, "download of config.json failed")
+}
+
+/// `<cache>` của Flow (`specs/toolchain.md` §1): `%LOCALAPPDATA%\flow` trên Windows,
+/// `$XDG_CACHE_HOME/flow` hoặc `~/.cache/flow` trên Linux. Đường dẫn Windows có dấu cách hoặc chữ có dấu thì đổi chỗ
+/// (`toolchain.usable_cache`).
+fn flow_cache_dir() -> result<string, error> {
+    var base = ""
+    try {
+        base = os.env.get("LOCALAPPDATA")?
+    } catch e {
+        base = ""
+    }
+    if len(base) == 0 {
+        try {
+            base = os.env.get("XDG_CACHE_HOME")?
+        } catch e {
+            base = ""
+        }
+        if len(base) == 0 {
+            base = join2(home_dir()?, ".cache")
+        }
+    }
+    return toolchain.usable_cache(path.join([base, "flow"]))
+}
+
+/// `target` dùng chung cho mọi project sinh ra (`FLOW_TARGET_DIR` nếu có).
+/// Mặc định `<cache>/target/<phiên bản>` — tuyệt đối, dùng chung cho mọi thư mục dự án.
+fn shared_target() -> result<string, error> {
+    var value = ""
+    try {
+        value = os.env.get("FLOW_TARGET_DIR")?
+    } catch e {
+        value = ""
+    }
+    if len(value) > 0 {
+        return ok(value)
+    }
+    return ok(join3(flow_cache_dir()?, "target", manifest.flow_version()))
+}
+
+record FeatureFlags {
+    apis: list<string>,
+    any_async: bool,
+    services: bool,
+    has_obs: bool,
+    has_cron: bool,
+}
+
+fn feature_add(values: list<string>, name: string) -> list<string> {
+    var out = values
+    for existing in clone(out) {
+        if existing == name {
+            return out
+        }
+    }
+    list.push(out, name)
+    return out
+}
+
+fn program_has_cron(program: Program) -> bool {
+    for job in program.jobs {
+        if len(clone(job.cron)) > 0 {
+            return true
+        }
+    }
+    return false
+}
+
+fn project_feature_flags(project: Project) -> FeatureFlags {
+    let apis = project_apis(clone(project))
+    var any_async = project.entry.has_async
+    var services = len(clone(project.entry.services)) > 0
+    var has_cron = program_has_cron(clone(project.entry))
+    for unit in project.units {
+        if unit.program.has_async {
+            any_async = true
+        }
+        if len(clone(unit.program.services)) > 0 {
+            services = true
+        }
+        if program_has_cron(clone(unit.program)) {
+            has_cron = true
+        }
+    }
+    let has_obs = len(str.trim(clone(project.obs_address))) > 0
+    return FeatureFlags { apis: apis, any_async: any_async, services: services, has_obs: has_obs, has_cron: has_cron }
+}
+
+fn quoted_features(values: list<string>) -> string {
+    var out: list<string> = []
+    for name in values {
+        list.push(out, "\"" + name + "\"")
+    }
+    return str.join(out, ", ")
+}
+
+fn std_features_text(flags: FeatureFlags) -> string {
+    var out: list<string> = []
+    for api in flags.apis {
+        if starts_with(clone(api), "http.") || starts_with(clone(api), "ws.") {
+            out = feature_add(out, "http")
+        } else if starts_with(clone(api), "desktop.") {
+            out = feature_add(out, "desktop")
+        } else if starts_with(clone(api), "gui.") {
+            out = feature_add(out, "gui")
+        } else if starts_with(clone(api), "vision.") {
+            out = feature_add(out, "vision")
+        } else if starts_with(clone(api), "pg.") {
+            out = feature_add(out, "db-postgres")
+        } else if starts_with(clone(api), "redis.") {
+            out = feature_add(out, "db-redis")
+        }
+    }
+    if flags.services {
+        out = feature_add(out, "http")
+        out = feature_add(out, "async")
+    }
+    if flags.any_async {
+        out = feature_add(out, "async")
+    }
+    if flags.has_obs {
+        out = feature_add(out, "obs")
+    }
+    return quoted_features(out)
+}
+
+fn core_features_text(flags: FeatureFlags) -> string {
+    var out: list<string> = []
+    for api in flags.apis {
+        if starts_with(clone(api), "core.time.") {
+            out = feature_add(out, "time")
+        }
+    }
+    if flags.has_cron {
+        out = feature_add(out, "cron")
+    }
+    if flags.has_obs {
+        out = feature_add(out, "alloc-stats")
+    }
+    if flags.any_async || flags.services {
+        out = feature_add(out, "async")
+    }
+    return quoted_features(out)
+}
+
+/// Bậc `net` cho build dev: chương trình có http/ws/async/obs/db hoặc service.
+/// Gộp feature dev thành ít tổ hợp nên cache chỉ có vài bản `flow_std` (docs/20261217.md K4).
+fn uses_net_tier(flags: FeatureFlags) -> bool {
+    if flags.any_async || flags.services || flags.has_obs {
+        return true
+    }
+    for api in flags.apis {
+        if starts_with(clone(api), "http.") || starts_with(clone(api), "ws.") || starts_with(clone(api), "pg.") || starts_with(clone(api), "redis.") {
+            return true
+        }
+    }
+    return false
+}
+
+/// Feature `flow-std` theo bậc cho build dev (`--release`/`--min-size`/wasm dùng tập chính xác).
+fn std_features_tiered(flags: FeatureFlags) -> string {
+    var out: list<string> = []
+    // desktop/gui không kéo dependency mới (module có stub ở nền khác) nên để trong bậc đáy.
+    out = feature_add(out, "desktop")
+    out = feature_add(out, "gui")
+    if uses_net_tier(clone(flags)) {
+        out = feature_add(out, "http")
+        out = feature_add(out, "async")
+        out = feature_add(out, "obs")
+    }
+    for api in flags.apis {
+        if starts_with(clone(api), "vision.") {
+            out = feature_add(out, "vision")
+        } else if starts_with(clone(api), "pg.") {
+            out = feature_add(out, "db-postgres")
+        } else if starts_with(clone(api), "redis.") {
+            out = feature_add(out, "db-redis")
+        }
+    }
+    return quoted_features(out)
+}
+
+/// Feature `flow-core` theo bậc cho build dev (xem `std_features_tiered`).
+fn core_features_tiered(flags: FeatureFlags) -> string {
+    var out: list<string> = []
+    out = feature_add(out, "time")
+    out = feature_add(out, "cron")
+    out = feature_add(out, "alloc-stats")
+    if uses_net_tier(flags) {
+        out = feature_add(out, "async")
+    }
+    return quoted_features(out)
+}
+
+/// Chương trình lớn mới bật `incremental`: số đo ở docs/perf.md, chương trình nhỏ không lợi gì mà tốn đĩa.
+fn is_large_program(rust: string) -> bool {
+    return len(rust) > 200000
+}
+
+fn cargo_manifest(stem: string, bin: string, crates: string, features: string, core_features: string, large: bool) -> string {
+    var core_line = "flow-core = { path = " + json_quote(join2(clone(crates), "flow-core")) + ", default-features = false }"
+    if len(core_features) > 0 {
+        core_line = "flow-core = { path = " + json_quote(join2(clone(crates), "flow-core")) + ", default-features = false, features = [" + core_features + "] }"
+    }
+    var std_line = "flow-std = { path = " + json_quote(join2(clone(crates), "flow-std")) + ", default-features = false }"
+    if len(features) > 0 {
+        std_line = "flow-std = { path = " + json_quote(join2(clone(crates), "flow-std")) + ", default-features = false, features = [" + features + "] }"
+    }
+    var incremental = "false"
+    if large {
+        incremental = "true"
+    }
+    return "[package]\nname = \"" + stem + "\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[[bin]]\nname = \"" + bin + "\"\npath = \"src/main.rs\"\n\n[workspace]\n\n[dependencies]\n" + core_line + "\n" + std_line + "\n\n[profile.dev]\ndebug = false\nincremental = " + incremental + "\n\n[profile.dev.package.\"*\"]\ndebug = false\n\n[profile.release]\noverflow-checks = true\n\n[profile.min-size]\ninherits = \"release\"\nopt-level = \"z\"\nlto = true\ncodegen-units = 1\npanic = \"abort\"\nstrip = true\noverflow-checks = true\n"
+}
+
+/// Băm đường dẫn thành số (đa thức, modulo số nguyên tố). Flow chưa có API lấy giá trị một byte nên dò
+/// trong bảng 256 phần tử; đường dẫn ngắn nên chi phí không đáng kể.
+fn path_hash(text: string) -> result<int, error> {
+    var table: list<bytes> = []
+    var value = 0
+    while value < 256 {
+        var one = bytes.new()
+        bytes.push(one, value)?
+        list.push(table, one)
+        value += 1
+    }
+    let raw = bytes.from_string(text)
+    let size = bytes.len(raw)
+    var hash = 7
+    var at = 0
+    while at < size {
+        let one = bytes.slice(raw, at, at + 1)?
+        var code = 0
+        while code < 255 && !bytes.equal(one, table[code]) {
+            code += 1
+        }
+        hash = (hash * 257 + code) % 1000000007
+        at += 1
+    }
+    return ok(hash)
+}
+
+/// Tên binary riêng cho từng file để nhiều `flowc build` cùng stem chạy song song không
+/// giành `debug/main.exe` trong target dùng chung. Package name giữ `stem` (runtime đọc
+/// `CARGO_PKG_NAME` làm tên chương trình). Phần đuôi đường dẫn chỉ để người đọc nhận ra; tính duy nhất do
+/// `path_hash` của đường dẫn đầy đủ giữ: chỉ dùng đuôi thì `examples/a.flow` và `E:/…/examples/a.flow` là
+/// hai project cùng tên file chạy, cargo thấy project "fresh" sẽ để nguyên file của project kia.
+fn build_bin_name(file: string, stem: string) -> result<string, error> {
+    var cwd = "."
+    try {
+        cwd = os.cwd()?
+    } catch e {
+        cwd = "."
+    }
+    let full = clone(cwd) + "|" + clone(file)
+    var key = sanitize(clone(full))
+    if len(clone(key)) > 48 {
+        key = str.substring(clone(key), len(clone(key)) - 48, len(clone(key)))?
+    }
+    return ok(sanitize(clone(stem)) + "_" + key + "_" + str(path_hash(full)?))
+}
+
+/// Chuỗi TOML: escape `\` và `"` (đường dẫn Windows).
+fn json_quote(text: string) -> string {
+    var out = str.replace(clone(text), "\\", "\\\\")
+    out = str.replace(clone(out), "\"", "\\\"")
+    return "\"" + out + "\""
+}
+
+record Compile {
+    ir: string,
+    rust: string,
+    features: string,
+    core_features: string,
+}
+
+fn emit_text(file: string, obs_address: string) -> result<string, error> {
+    let compiled = compile_file(clone(file), false, clone(obs_address), false)
+    return ok(compiled.rust)
+}
+
+/// Như `emit_text` nhưng cho **wasm** — dùng bởi `flow build --target web --emit-rust` và bởi
+/// `flow-cli` khi phát Rust qua `flowc` (P1.4, xem docs/bootstrap.md §7).
+fn emit_text_wasm(file: string, obs_address: string) -> result<string, error> {
+    let compiled = compile_file(clone(file), true, clone(obs_address), false)
+    return ok(compiled.rust)
+}
+
+/// In thời gian một pha khi `FLOW_TIMINGS=1` (đo trước khi tối ưu — xem `docs/perf.md`).
+fn phase_ms(label: string, started: int) -> result<int, error> {
+    let stop = int(now())?
+    var flag = ""
+    try {
+        flag = os.env.get("FLOW_TIMINGS")?
+    } catch e {
+        flag = ""
+    }
+    if flag == "1" {
+        print("[timing] " + label + ": " + str(stop - started) + " ms")
+    }
+    return ok(stop)
+}
+
+/// Nạp + parse + `[permissions]` + check. `check` dừng ở đây: không IR, không codegen,
+/// không ghi `build/` — đúng như seed (trước đây `flowc check` chạy cả codegen).
+fn load_project_for_check(file: string, obs_address: string) -> result<Project, error> {
+    var mark = int(now())
+    var project = load.load_project(clone(file), package_dirs(clone(file))?)?
+    mark = phase_ms("load+parse", mark)?
+
+    // Nhúng grants/limits y như seed: `[permissions]` + (`max_concurrency` rồi `[limits]`).
+    // Dùng `project_root` (đã sửa cho đường dẫn tương đối) thay vì `find_manifest` để chỉ có **một**
+    // cách tìm manifest — hai cách là nguồn lệch (`src/main.flow` bỏ qua `./Flow.toml`).
+    var manifest_path = find_manifest(clone(file))
+    var grants = ""
+    var grant_caps: list<string> = []
+    var grant_scopes: list<list<string>> = []
+    var limit_keys: list<string> = []
+    var limit_values: list<string> = []
+    var limits = ""
+    var obs_from_manifest = ""
+    if len(manifest_path) > 0 {
+        let text = fs.read_text(clone(manifest_path))?
+        let parsed = manifest.parse(text)?
+        grants = clone(parsed.grants_text)
+        grant_caps = clone(parsed.grant_caps)
+        grant_scopes = clone(parsed.grant_scopes)
+        limit_keys = clone(parsed.limit_keys)
+        limit_values = clone(parsed.limit_values)
+        obs_from_manifest = clone(parsed.obs_address)
+        // Nhúng **mọi** key `[runtime]` (keepalive_idle, shutdown_timeout, max_concurrency, …) — trước
+        // đây chỉ giữ `max_concurrency`, nên binary mất các giá trị khác (crates/flow-cli/tests/cli.rs
+        // `runtime_durations_are_embedded`).
+        for line in str.split(clone(parsed.runtime_only), "\n") {
+            if len(str.trim(clone(line))) > 0 {
+                limits = limits + line + "\n"
+            }
+        }
+        limits = limits + clone(parsed.limits_only)
+    }
+    project.grants_text = grants
+    project.grant_caps = grant_caps
+    project.grant_scopes = grant_scopes
+    project.limit_keys = limit_keys
+    project.limit_values = limit_values
+    project.limits_text = limits
+    if len(str.trim(clone(obs_address))) > 0 {
+        project.obs_address = obs_address
+    } else {
+        project.obs_address = obs_from_manifest
+    }
+    let _ = phase_ms("manifest+grants", mark)?
+    return ok(project)
+}
+
+/// Bản để kiểm tĩnh. Package không cấp quyền (`specs/packages.md` §4b) nên khi kiểm chính package thì
+/// coi như app đã cấp đủ; mã sinh ra vẫn mang `grant_caps` thật, nên lúc chạy test vẫn bị từ chối.
+fn project_to_check(project: Project, file: string) -> result<Project, error> {
+    let manifest_path = find_manifest(file)
+    if len(manifest_path) == 0 {
+        return ok(project)
+    }
+    let parsed = manifest.parse(fs.read_text(manifest_path)?)?
+    if !parsed.is_package {
+        return ok(project)
+    }
+    var caps: list<string> = []
+    for api in registry_data.all() {
+        for cap in api.capabilities {
+            caps = add_unique(caps, clone(cap))
+        }
+    }
+    var out = project
+    out.grant_caps = caps
+    return ok(out)
+}
+
+fn prepare_project(file: string, obs_address: string, skip_lines: list<int>) -> result<Project, error> {
+    var loaded: option<Project> = none()
+    var load_failure = ""
+    try {
+        loaded = some(load_project_for_check(clone(file), clone(obs_address))?)
+    } catch e {
+        load_failure = e.message
+    }
+    if len(clone(load_failure)) > 0 {
+        return err(render_diag(clone(file), load_failure)?)
+    }
+    if let project = loaded {
+        var mark = int(now())
+        var check_failure = ""
+        try {
+            // Check **sau** khi biết `[permissions]`: nhờ vậy checker bắt được E3001 (thiếu capability)
+            // thay vì để chương trình chạy rồi mới bị từ chối, hoặc (trước 0.3.1) chạy không giới hạn.
+            checker.check_project(project_to_check(clone(project), clone(file))?, clone(skip_lines))?
+        } catch e {
+            check_failure = e.message
+        }
+        if len(clone(check_failure)) > 0 {
+            return err(render_diag(clone(file), check_failure)?)
+        }
+        let _ = phase_ms("check", mark)?
+        return ok(project)
+    }
+    return err("E5003: không nạp được project")
+}
+
+fn compile_file(file: string, wasm: bool, obs_address: string, tiered: bool) -> result<Compile, error> {
+    return compile_project(prepare_project(file, obs_address, [])?, wasm, tiered)
+}
+
+/// Sinh Rust và chọn feature cho project đã nạp và check.
+fn compile_project(project: Project, wasm: bool, tiered: bool) -> result<Compile, error> {
+    let flags = project_feature_flags(clone(project))
+    var features = std_features_text(clone(flags))
+    var core_features = core_features_text(clone(flags))
+    if tiered {
+        features = std_features_tiered(clone(flags))
+        core_features = core_features_tiered(clone(flags))
+    }
+    var mark = int(now())
+    // IR là **artefact debug**, chỉ cần khi được hỏi (`emit --ir` hoặc `FLOW_DUMP_IR=1`). Trước đây
+    // build nào cũng dựng IR chi tiết rồi ghi `build/main.ir`: đo được **18,8 s** trong tổng 21,6 s
+    // của `flowc build compiler-v3/cli/main.flow` (docs/perf.md §"IR khi build").
+    var ir_text = ""
+    if want_ir_dump() {
+        ir_text = ir.project_text(clone(project))
+        if !fs.exists("build")? {
+            fs.mkdir("build", parents: true)?
+        }
+        fs.write_text("build/main.ir", clone(ir_text), overwrite: true)?
+    }
+    mark = phase_ms("ir", mark)?
+    let rust = codegen.emit_project(project, wasm)?
+    mark = phase_ms("codegen", mark)?
+    // `build/main.rs` chỉ để soi khi phát triển Flow; bản phát hành không rải mã sinh ra vào thư mục
+    // của người dùng (muốn xem thì `flow emit`).
+    if !is_packaged()? {
+        // `build/` có thể chưa tồn tại (chương trình ngoài repo) — tạo trước khi ghi.
+        if !fs.exists("build")? {
+            fs.mkdir("build", parents: true)?
+        }
+        fs.write_text("build/main.rs", clone(rust), overwrite: true)?
+    }
+    let _ = phase_ms("write", mark)?
+    return ok(Compile { ir: ir_text, rust: rust, features: features, core_features: core_features })
+}
+
+/// Có dựng IR trong lúc build không (`FLOW_DUMP_IR=1`)? Mặc định **không**, để build nhanh.
+fn want_ir_dump() -> bool {
+    var flag = ""
+    try {
+        flag = os.env.get("FLOW_DUMP_IR")?
+    } catch e {
+        return false
+    }
+    return flag == "1" || flag == "true" || flag == "on"
+}
+
+/// Số lỗi tối đa một lần `check` gom được (mỗi vòng chạy lại toàn bộ check).
+/// `list<int>` có chứa `value` không (dùng cho `skip_lines`).
+fn contains_int(values: list<int>, value: int) -> bool {
+    for item in values {
+        if item == value {
+            return true
+        }
+    }
+    return false
+}
+
+fn max_check_errors() -> int {
+    return 10
+}
+
+/// Chạy `check` lặp, mỗi vòng **bỏ qua** statement ở dòng vừa báo lỗi để tìm lỗi kế tiếp.
+///
+/// Không catch được bên trong checker (`St` chuyền theo giá trị), nên gom ở đây —
+/// `docs/review20261213.md` §3b. Dừng khi sạch, khi lỗi không có vị trí, hoặc hết ngân sách.
+fn collect_check_errors(file: string) -> result<list<string>, error> {
+    var failures: list<string> = []
+    var load_failure = ""
+    var loaded: option<Project> = none()
+    try {
+        loaded = some(load_project_for_check(clone(file), "")?)
+    } catch e {
+        load_failure = e.message
+    }
+    if len(clone(load_failure)) > 0 {
+        list.push(failures, load_failure)
+        return ok(failures)
+    }
+    if let raw = loaded {
+        let base = project_to_check(raw, clone(file))?
+        // Lượt nhanh (không clone): file sạch trả ngay. Có lỗi mới chạy lượt gom để lấy mọi
+        // chẩn đoán trong một lần, kể cả lỗi trong thân hàm (B2).
+        var failure = ""
+        var check_mark = int(now())
+        try {
+            checker.check_project(clone(base), [])?
+            let _ = phase_ms("check", check_mark)?
+        } catch e {
+            failure = e.message
+        }
+        if len(clone(failure)) == 0 {
+            return ok(failures)
+        }
+        var found: list<string> = []
+        var collect_failure = ""
+        try {
+            found = checker.check_project_collect(clone(base), [])?
+        } catch e {
+            collect_failure = e.message
+        }
+        if len(clone(collect_failure)) > 0 {
+            list.push(found, collect_failure)
+        }
+        if len(clone(found)) == 0 {
+            list.push(found, clone(failure))
+        }
+        var index = 0
+        while index < len(clone(found)) && len(clone(failures)) < max_check_errors() {
+            list.push(failures, clone(found[index]))
+            index += 1
+        }
+    }
+    return ok(failures)
+}
+
+fn check_file(file: string) -> result<unit, error> {
+    let failures = collect_check_errors(clone(file))?
+    if len(clone(failures)) == 0 {
+        print(clone(file) + ": ok")
+        return ok(())
+    }
+    // Mọi chẩn đoán đi trong **một** message, lỗi đầu lên dòng đầu: runtime in `E<code>: …` cho
+    // toàn bộ message, nên bên đọc stderr thấy lỗi chính trước (checker-parity và người dùng đều
+    // dựa vào thứ tự đó). In lẻ từng dòng qua `log.error` sẽ đảo thứ tự.
+    var combined = render_diag(clone(file), failures[0])?
+    var i = 1
+    while i < len(clone(failures)) {
+        combined = combined + "\n" + render_diag(clone(file), failures[i])?
+        i += 1
+    }
+    return err(combined)
+}
+
+/// `--gui`: binary không console (giống seed: `#![cfg_attr(windows, windows_subsystem)]`).
+fn with_gui(rust: string, gui: bool) -> string {
+    if !gui {
+        return rust
+    }
+    let quote = "\""
+    let attr = "#![cfg_attr(windows, windows_subsystem = " + quote + "windows" + quote + ")]\n"
+    return attr + rust
+}
+
+/// Thư mục build của một chương trình: `<stem>` cũ dùng chung cho mọi file cùng tên nên hai entry
+/// `main.flow` ở thư mục khác nhau đè nhau khi build song song; thêm `sanitize(dir)` vào tên để
+/// tách chúng (vẫn một cấp dưới `target/flow-build/` cho test/CLI cũ quét được).
+/// Bản phát hành đặt nó trong cache (`<target>/projects/<bin>`; `bin` đã gắn đường dẫn đầy đủ) để
+/// thư mục của người dùng chỉ có file của họ.
+fn build_project_dir(file: string, stem: string, bin: string) -> result<string, error> {
+    if is_packaged()? {
+        return ok(join3(shared_target()?, "projects", bin))
+    }
+    let key = sanitize(dir_of(clone(file)))
+    return ok(join3("target", "flow-build", clone(key) + "_" + clone(stem)))
+}
+
+/// Pin dependency của project sinh ra bằng `crates/runtime.lock` (lock của riêng
+/// flow-core + flow-std). Không dùng `--locked`: cargo được phép tỉa mục thừa khi
+/// tập feature của chương trình nhỏ hơn lock.
+fn pin_runtime_lock(project: string) -> result<unit, error> {
+    let lock = join2(crate_dir()?, "runtime.lock")
+    if !fs.exists(clone(lock))? {
+        return ok(())
+    }
+    let dest = join2(clone(project), "Cargo.lock")
+    if fs.exists(clone(dest))? {
+        return ok(())
+    }
+    fs.copy(clone(lock), clone(dest), overwrite: true)?
+    return ok(())
+}
+
+/// Ghi file chỉ khi nội dung đổi. Ghi lại cùng nội dung vẫn đổi mtime, làm cargo biên dịch lại
+/// cả chương trình (đo 2026-12-20: 0,6 s thay vì 0,15 s cho `todo-cli` không đổi).
+fn write_if_changed(path: string, text: string) -> result<unit, error> {
+    if fs.exists(clone(path))? {
+        var old = ""
+        try {
+            old = fs.read_text(clone(path))?
+        } catch e {
+            old = ""
+        }
+        if old == text {
+            return ok(())
+        }
+    }
+    fs.write_text(path, text, overwrite: true)?
+    return ok(())
+}
+
+fn build_file(file: string, out: string, release: bool, offline: bool, min_size: bool, gui: bool, obs_address: string) -> result<string, error> {
+    let compiled = compile_file(clone(file), false, obs_address, !release && !min_size)?
+    return build_compiled(compiled, file, out, release, offline, min_size, gui)
+}
+
+/// Ghi project cargo cho Rust đã sinh rồi build. `file` chỉ dùng để đặt tên thư mục và binary.
+fn build_compiled(compiled: Compile, file: string, out: string, release: bool, offline: bool, min_size: bool, gui: bool) -> result<string, error> {
+    let features = clone(compiled.features)
+    let core_features = clone(compiled.core_features)
+    let rust = with_gui(compiled.rust, gui)
+    let crates = crate_dir()?
+    let stem = sanitize(stem_of(clone(file)))
+    let bin = build_bin_name(clone(file), clone(stem))?
+    let project = build_project_dir(clone(file), clone(stem), clone(bin))?
+    fs.mkdir(join2(clone(project), "src"), parents: true)?
+    let large = is_large_program(clone(rust))
+    write_if_changed(join3(clone(project), "src", "main.rs"), clone(rust))?
+    write_if_changed(join2(clone(project), "Cargo.toml"), cargo_manifest(clone(stem), clone(bin), clone(crates), features, core_features, large))?
+    pin_runtime_lock(clone(project))?
+
+    var args: list<string> = ["build", "--quiet"]
+    if min_size {
+        list.push(args, "--profile")
+        list.push(args, "min-size")
+    } else if release {
+        list.push(args, "--release")
+    }
+    if is_offline(offline) {
+        list.push(args, "--offline")
+    }
+    let target = shared_target()?
+    list.push(args, "--manifest-path")
+    list.push(args, join2(clone(project), "Cargo.toml"))
+    list.push(args, "--target-dir")
+    list.push(args, clone(target))
+
+    let built = run_cargo(args, 10m, false, false, offline)?
+    if built.exit_code != 0 {
+        if is_network_failure(clone(built.stderr)) {
+            return err("E5001: không tải được thư viện cho lần build đầu — kiểm tra mạng/proxy rồi chạy lại. Chi tiết: " + str.trim(built.stderr))
+        }
+        let log_path = join2(clone(project), "cargo.log")
+        fs.write_text(clone(log_path), clone(built.stderr) + "\n" + clone(built.stdout), overwrite: true)?
+        return err("E5003: lỗi nội bộ compiler — check sạch nhưng Rust từ chối (exit " + str(built.exit_code) + "). Log đầy đủ: " + log_path)
+    }
+    var profile = "debug"
+    if release {
+        profile = "release"
+    }
+    if min_size {
+        profile = "min-size"
+    }
+    var produced = join3(clone(project), "src", profile)
+    produced = target + "/" + profile + "/" + bin + ".exe"
+    if !fs.exists(clone(produced))? {
+        produced = target + "/" + profile + "/" + bin
+    }
+    if len(out) > 0 {
+        mkdir_parent(clone(out))?
+        fs.copy(clone(produced), clone(out), overwrite: true)?
+        return ok(out)
+    }
+    return ok(produced)
+}
+
+fn run_file(file: string, rest: list<string>, trace: bool, offline: bool, release: bool, job: string, gui: bool) -> result<unit, error> {
+    let binary = build_file(clone(file), "", release, offline, false, gui, "")?
+    var env: map<string, string> = {}
+    if trace {
+        // Span là tuỳ chọn (mặc định tắt) — bật đúng cho lần chạy này (specs/observability.md §1).
+        map.insert(env, "FLOW_OBS", "stderr")
+    }
+    if len(job) > 0 {
+        // Binary đọc biến này để chạy đúng một job (xem codegen `job__`).
+        map.insert(env, "FLOW_JOB", job)
+    }
+    let ran = process.run(clone(binary), args: rest, timeout: 30m, env: env, stream: true)?
+    if ran.exit_code != 0 {
+        return err("chương trình thoát với mã " + str(ran.exit_code))
+    }
+    return ok(())
+}
+
+fn api_list() -> result<unit, error> {
+    let all = registry_data.all()
+    var module = ""
+    for item in all {
+        if item.module != module {
+            module = clone(item.module)
+            print(clone(module))
+        }
+        print("  " + item.signature)
+    }
+    return ok(())
+}
+
+fn api_show(id: string) -> result<unit, error> {
+    for item in registry_data.all() {
+        if item.id == id {
+            print(item.signature)
+            print("")
+            print(item.description)
+            if len(item.capabilities) > 0 {
+                print("capabilities: " + str.join(clone(item.capabilities), ", "))
+            }
+            if len(item.errors) > 0 {
+                print("errors: " + str.join(clone(item.errors), ", "))
+            }
+            return ok(())
+        }
+    }
+    return err("không có API: " + id)
+}
+
+/// Bỏ khoảng trắng cuối chuỗi (seed so output test bằng `trim_end`, không phải `trim`).
+fn trim_end(text: string) -> string {
+    var end = len(text)
+    while end > 0 {
+        let last = str.char_at(clone(text), end - 1)
+        if let ch = last {
+            if ch == " " || ch == "\n" || ch == "\r" || ch == "\t" {
+                end -= 1
+            } else {
+                var head = ""
+                try {
+                    head = str.substring(clone(text), 0, end)?
+                } catch e {
+                    head = text
+                }
+                return head
+            }
+        } else {
+            return text
+        }
+    }
+    return ""
+}
+
+/// Tên an toàn cho package/cargo (giống `sanitize_name` của seed): chữ+số giữ nguyên, còn lại
+/// thành `_`; rỗng hoặc bắt đầu bằng số thì thêm tiền tố `f` (cargo không nhận tên bắt đầu bằng số).
+fn sanitize(text: string) -> string {
+    var out = ""
+    for ch in str.chars(clone(text)) {
+        if (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") {
+            out = out + ch
+        } else {
+            out = out + "_"
+        }
+    }
+    var first = ""
+    if let ch = str.char_at(clone(out), 0) {
+        first = ch
+    }
+    if len(out) == 0 || (first >= "0" && first <= "9") {
+        out = "f" + out
+    }
+    return out
+}
+
+fn starts_with(text: string, prefix: string) -> bool {
+    if len(text) < len(prefix) {
+        return false
+    }
+    var i = 0
+    while i < len(prefix) {
+        let a = str.char_at(clone(text), i)
+        let b = str.char_at(clone(prefix), i)
+        if let left = a {
+            if let right = b {
+                if left != right {
+                    return false
+                }
+            } else {
+                return false
+            }
+        } else {
+            return false
+        }
+        i += 1
+    }
+    return true
+}
+fn last_segment(path: string) -> string {
+    let normalized = str.replace(clone(path), "\\", "/")
+    let parts = str.split(normalized, "/")
+    if len(parts) == 0 {
+        return "app"
+    }
+    let tail = parts[len(parts) - 1]
+    if len(tail) == 0 {
+        return "app"
+    }
+    return tail
+}
+
+/// Kết quả một phần của `flow test`.
+record TestRun {
+    total: int,
+    failed: int,
+}
+
+/// `flow test`: file trong `tests/`, rồi contract của project (docs/formal.md §4).
+fn test_all(args: list<string>) -> result<unit, error> {
+    var cases = 200
+    var seed = 1
+    var i = 1
+    while i < len(args) {
+        if (args[i] == "--cases" || args[i] == "--seed") && i + 1 < len(args) {
+            let value = whole_number(clone(args[i + 1]))
+            if args[i] == "--cases" {
+                if value < 1 || value > 1000000 {
+                    fail("flow test: --cases cần số từ 1 tới 1000000")
+                }
+                cases = value
+            } else {
+                if value < 0 {
+                    fail("flow test: --seed cần số nguyên không âm")
+                }
+                seed = value
+            }
+            i += 2
+        } else {
+            fail("flow test không nhận '" + args[i] + "' — chỉ có --cases <n> và --seed <n>")
+        }
+    }
+    let files = test_files()?
+    let contracts = test_contracts(cases, seed)?
+    if files.total + contracts.total == 0 {
+        return err("không có gì để test: không thấy tests/**/*.flow, cũng không có hàm nào có requires/ensures")
+    }
+    if files.failed + contracts.failed > 0 {
+        return err(str(files.failed + contracts.failed) + " test lỗi")
+    }
+    return ok(())
+}
+
+/// Số nguyên không âm; -1 nếu chữ không phải số.
+fn whole_number(text: string) -> int {
+    if len(text) == 0 || len(text) > 18 {
+        return -1
+    }
+    var value = 0
+    for ch in str.chars(text) {
+        if !is_digit(clone(ch)) {
+            return -1
+        }
+        var digit = 0
+        for known in ["1", "2", "3", "4", "5", "6", "7", "8", "9"] {
+            if ch >= known {
+                digit += 1
+            }
+        }
+        value = value * 10 + digit
+    }
+    return value
+}
+
+/// Entry để nạp contract: `main.flow` của app, hoặc file sinh ra `use` mọi module của package.
+/// "" = thư mục này không có chương trình nào để xét.
+fn contract_entry(package: string) -> result<string, error> {
+    if package == "" {
+        var entry = ""
+        try {
+            entry = default_entry("test")?
+        } catch e {
+            entry = ""
+        }
+        return ok(entry)
+    }
+    var text = ""
+    var index = 0
+    for file in sort_text(fs.find("src", "**/*.flow", limit: 5000)?) {
+        let path = str.replace(file, "\\", "/")
+        let module = str.replace(str.substring(clone(path), 4, len(path) - 5)?, "/", ".")
+        text = text + "use " + package + "." + module + " as m" + str(index) + "\n"
+        index += 1
+    }
+    if index == 0 {
+        return ok("")
+    }
+    let entry = "target/flow-test/contracts.flow"
+    fs.mkdir("target/flow-test", parents: true)?
+    write_if_changed(entry, text)?
+    return ok(entry)
+}
+
+/// Tên package của thư mục hiện tại; "" nếu là app hoặc không có Flow.toml.
+fn cwd_package() -> result<string, error> {
+    let path = cwd_manifest_path()?
+    if len(path) == 0 {
+        return ok("")
+    }
+    let parsed = manifest.parse(fs.read_text(path)?)?
+    if parsed.is_package {
+        return ok(parsed.name)
+    }
+    return ok("")
+}
+
+/// Chương trình chỉ chạy property test: bỏ câu lệnh, job, service và quyền của app.
+fn property_project(project: Project, fns: list<string>) -> Project {
+    var out = project
+    out.entry.stmts = []
+    out.entry.jobs = []
+    out.entry.services = []
+    out.grants_text = ""
+    out.grant_caps = []
+    out.grant_scopes = []
+    out.obs_address = ""
+    out.property_fns = fns
+    return out
+}
+
+/// Property test cho mọi hàm có `requires`/`ensures`. Không có contract thì không build gì.
+fn test_contracts(cases: int, seed: int) -> result<TestRun, error> {
+    let none_found = TestRun { total: 0, failed: 0 }
+    let package = cwd_package()?
+    let entry = contract_entry(clone(package))?
+    if len(entry) == 0 {
+        return ok(none_found)
+    }
+    var loaded: option<Project> = none()
+    var failure = ""
+    try {
+        loaded = some(load_project_for_check(clone(entry), "")?)
+    } catch e {
+        failure = e.message
+    }
+    if len(failure) > 0 {
+        // Chưa biết project có contract hay không nên không tính là test hỏng, nhưng phải thấy được.
+        print("BỎ QUA contract — không nạp được " + entry + ": " + render_diag(clone(entry), failure)?)
+        return ok(none_found)
+    }
+    if let project = loaded {
+        let plan = contract.property_plan(project, package)
+        let total = len(plan.fns) + len(plan.skipped)
+        if total == 0 {
+            return ok(none_found)
+        }
+        var passed = 0
+        var failed = 0
+        var skipped = len(plan.skipped)
+        if len(plan.fns) > 0 {
+            var report = ""
+            try {
+                checker.check_project(project_to_check(clone(project), clone(entry))?, [])?
+                report = run_properties(property_project(project, clone(plan.fns)), entry, cases, seed)?
+            } catch e {
+                report = "FAIL contract — " + render_diag(clone(entry), e.message)?
+            }
+            print(trim_end(clone(report)))
+            for line in str.lines(report) {
+                if str.starts_with(clone(line), "ok contract ") {
+                    passed += 1
+                } else if str.starts_with(clone(line), "BỎ QUA contract ") {
+                    skipped += 1
+                }
+            }
+            // Hàm không có dòng kết quả (chương trình chết giữa chừng, build hỏng) tính là hỏng.
+            failed = total - passed - skipped
+        }
+        for reason in plan.skipped {
+            print("BỎ QUA contract " + reason)
+        }
+        print("contract: " + str(total) + " hàm, " + str(passed) + " pass, " + str(failed) + " fail, " + str(skipped) + " bỏ qua (seed " + str(seed) + ")")
+        return ok(TestRun { total: total, failed: failed })
+    }
+    return ok(none_found)
+}
+
+/// Build và chạy chương trình property test; trả những gì nó in ra.
+fn run_properties(project: Project, entry: string, cases: int, seed: int) -> result<string, error> {
+    let compiled = compile_project(project, false, true)?
+    // Tên riêng để không đè project build của chính app.
+    let binary = build_compiled(compiled, str.replace(entry, ".flow", "_contracts.flow"), "", false, false, false, false)?
+    let env = { "FLOW_PROPERTY_CASES": str(cases), "FLOW_PROPERTY_SEED": str(seed) }
+    let ran = process.run(binary, timeout: 30m, env: env)?
+    if ran.exit_code != 0 && !str.contains(clone(ran.stdout), "FAIL contract ") {
+        return ok(ran.stdout + "FAIL contract — chương trình kiểm dừng bất thường (exit " + str(ran.exit_code) + "): " + trim_end(ran.stderr))
+    }
+    return ok(ran.stdout)
+}
+
+/// Build + chạy mọi `tests/**/*.flow`, so với `.out` / `.err`.
+fn test_files() -> result<TestRun, error> {
+    // Tầng unit của `tests/suite/unit` (xem `tests/suite/README.md`); các tầng khác do
+    // `flow-tools suite` chạy vì cần manifest và kỳ vọng stderr riêng.
+    var scan = "tests"
+    if fs.exists("tests/suite/unit")? {
+        scan = "tests/suite/unit"
+    }
+    if !fs.exists(clone(scan))? {
+        return ok(TestRun { total: 0, failed: 0 })
+    }
+    let files = fs.find(clone(scan), "**/*.flow", limit: 5000)?
+    if len(files) == 0 {
+        return ok(TestRun { total: 0, failed: 0 })
+    }
+    fs.mkdir("target/flow-test", parents: true)?
+    var failed = 0
+    for file in files {
+        let binary = join2("target/flow-test", sanitize(clone(file))) + ".exe"
+        let err_path = str.replace(clone(file), ".flow", ".err")
+        let out_path = str.replace(clone(file), ".flow", ".out")
+        let has_err = fs.exists(clone(err_path))?
+        let has_out = fs.exists(clone(out_path))?
+        if !has_err && !has_out {
+            print("FAIL " + clone(file) + " — thiếu " + clone(out_path))
+            failed += 1
+            continue
+        }
+        var want_err = ""
+        if has_err {
+            want_err = fs.read_text(clone(err_path))?
+        }
+        var want = ""
+        if has_out {
+            want = fs.read_text(clone(out_path))?
+        }
+        var build_failure = ""
+        try {
+            let _ = build_file(clone(file), clone(binary), false, false, false, false, "")?
+        } catch e {
+            build_failure = e.message
+        }
+        if len(build_failure) > 0 {
+            print("FAIL " + clone(file) + " — build lỗi: " + build_failure)
+            failed += 1
+            continue
+        }
+        let ran = process.run(clone(binary), timeout: 5m)?
+        if has_err {
+            if ran.exit_code == 0 {
+                print("FAIL " + clone(file) + " — phải lỗi nhưng exit 0")
+                failed += 1
+            } else if !str.contains(clone(ran.stderr), str.trim(clone(want_err))) {
+                print("FAIL " + clone(file) + " — stderr không chứa: " + str.trim(clone(want_err)))
+                failed += 1
+            } else {
+                print("ok " + clone(file) + " (lỗi như mong đợi)")
+            }
+        } else if ran.exit_code != 0 {
+            print("FAIL " + clone(file) + " — exit " + str(ran.exit_code))
+            failed += 1
+        } else if trim_end(clone(ran.stdout)) != trim_end(clone(want)) {
+            print("FAIL " + clone(file) + " — stdout khác " + clone(out_path))
+            failed += 1
+        } else {
+            print("ok " + clone(file))
+        }
+    }
+    print(str(len(files)) + " test: " + str(len(files) - failed) + " pass, " + str(failed) + " fail")
+    return ok(TestRun { total: len(files), failed: failed })
+}
+
+/// `flowc init`: tạo `Flow.toml` + `src/main.flow` (không ghi đè).
+fn init_project(name_arg: string, want_service: bool) -> result<unit, error> {
+
+    if fs.exists("Flow.toml")? {
+        return err("Flow.toml đã tồn tại — không ghi đè")
+    }
+    if fs.exists("src/main.flow")? {
+        return err("src/main.flow đã tồn tại — không ghi đè")
+    }
+    var name = clone(name_arg)
+    if len(name) == 0 {
+        name = last_segment(os.cwd()?)
+    }
+    fs.mkdir("src", parents: true)?
+    let manifest_text = "[project]\nname = \"" + name + "\"\nversion = \"0.1.0\"\nsrc = \"src\"\n\n[runtime]\ntimeout = \"30m\"\nmax_concurrency = 10\n\n[permissions]\n"
+    var manifest_out = manifest_text
+    if want_service {
+        manifest_out = manifest_out + "\"fs.read\" = [\"out/**\"]\n\"fs.write\" = [\"out/**\"]\n"
+    }
+    fs.write_text("Flow.toml", manifest_out, overwrite: false)?
+    if want_service {
+        let templates = service_templates_dir()?
+        let files = [["main.flow", "src/main.flow"], ["README.md", "README.md"], ["deploy/app.service", "deploy/" + name + ".service"], ["github/deploy.yml", ".github/workflows/deploy.yml"]]
+        for pair in files {
+            var text = fs.read_text(join2(clone(templates), clone(pair[0])))?
+            text = str.replace(clone(text), "__NAME__", clone(name))
+            mkdir_parent(clone(pair[1]))?
+            fs.write_text(clone(pair[1]), text, overwrite: false)?
+        }
+    } else {
+        fs.write_text("src/main.flow", "// Chương trình Flow đầu tiên\nprint(\"Hello, Flow\")\n", overwrite: false)?
+    }
+    if want_service {
+        print("đã tạo project service: src/main.flow (job định kỳ), deploy/" + name + ".service, .github/workflows/deploy.yml")
+    } else {
+        print("đã tạo Flow.toml + src/main.flow — chạy: flow run")
+    }
+    return ok(())
+}
+
+/// `flowc ai [module…]`: văn bản ngắn về API cho LLM (từ `registry_data`).
+/// `flowc ai context [module…]`: đầu ra **dạng ngữ cảnh cho LLM** (LANGUAGE/RULES/API <module>).
+///
+/// `flow-cli` dùng đúng định dạng này cho `flow ai context` (crates/flow-cli/tests + `e2e` kiểm
+/// `RULES:` và `read_text(`), nên phải khớp từng phần quan trọng.
+fn ai_context_text(modules: list<string>) -> result<unit, error> {
+    print(ai_context_string(clone(modules)))
+    return ok(())
+}
+
+/// `flowc ai --json [module…]`: `{"modules":[…],"text":"…"}` (cùng định dạng `flow ai --json`).
+fn ai_context_json(modules: list<string>) -> result<unit, error> {
+    print("{\"modules\":" + json_list(clone(modules)) + ",\"text\":\"" + json_escape(clone(ai_context_string(clone(modules)))) + "\"}")
+    return ok(())
+}
+
+/// Luật hệ thống (SDF, `registry/rules.toml`) áp dụng cho API của `module`, mỗi luật một dòng:
+/// `- E2020 [sql.literal-query] <text> — áp dụng: pg.query, pg.execute`. Rỗng nếu module không có luật.
+fn rules_text(module: string) -> string {
+    var seen: list<string> = []
+    var out = ""
+    for rule in registry_data.rules() {
+        if str.split(clone(rule.api), ".")[0] != module || contains_text(clone(seen), clone(rule.id)) {
+            continue
+        }
+        list.push(seen, clone(rule.id))
+        var apis = ""
+        for other in registry_data.rules() {
+            if other.id == rule.id && str.split(clone(other.api), ".")[0] == module {
+                if len(clone(apis)) > 0 {
+                    apis = apis + ", "
+                }
+                apis = apis + other.api
+            }
+        }
+        out = out + "- " + rule.code + " [" + rule.id + "] " + rule.text + " — áp dụng: " + apis + "\n"
+    }
+    return out
+}
+
+fn ai_context_string(modules: list<string>) -> string {
+    var out = "LANGUAGE: Flow/0.1\n"
+    out = out + "\nRULES:\n"
+    out = out + "- let = bất biến; var = gán lại được\n"
+    out = out + "- result tự propagate: `?` tuỳ chọn, `try/catch` để bắt\n"
+    out = out + "- option dùng `if let` (option không có `?`)\n"
+    out = out + "- enum + match phải exhaustive; match trên scalar cần `_`\n"
+    out = out + "- API phẳng, named args: fs.find(root, glob, limit: 10)\n"
+    out = out + "- list.map/filter/sort_by nhận lambda: x => ...\n"
+    out = out + "- record/field chỉ đọc trừ khi biến là var\n"
+    out = out + "- mọi API ra ngoài cần capability trong Flow.toml\n"
+    out = out + "- app nhiều file: `use a.b` → src/a/b.flow; `pub` chỉ dùng trong package\n"
+    out = out + "- KIỂM CHỨNG (bắt buộc): hàm tính toán phải có `requires <bool>`/`ensures <bool>` giữa kiểu trả về và `{`\n"
+    out = out + "  (`result` = giá trị trả về, `old(x)` = tham số lúc vào; điều kiện phải thuần); phần còn lại có tests/*.flow + .out\n"
+    out = out + "- xong = `flow check` ok VÀ `flow test` thoát mã 0, đã đọc các dòng BỎ QUA (docs/ai-guide.md §7, docs/formal.md)\n"
+    for module in registry_data.modules() {
+        if len(clone(modules)) > 0 && !contains_text(clone(modules), clone(module)) {
+            continue
+        }
+        out = out + "\nAPI " + module + ":\n"
+        for api in registry_data.all() {
+            if api.module != module {
+                continue
+            }
+            var signature = clone(api.signature)
+            let prefix = module + "."
+            if str.contains(clone(signature), clone(prefix)) {
+                signature = str.replace(clone(signature), clone(prefix), "")
+            }
+            out = out + signature + "\n"
+        }
+        let rules = rules_text(clone(module))
+        if len(clone(rules)) > 0 {
+            out = out + "SDF (luật hệ thống, vi phạm là lỗi build):\n" + rules
+        }
+    }
+    return out
+}
+
+fn ai_context(modules: list<string>) -> result<unit, error> {
+    print("# Flow — API (sinh từ registry, " + str(len(registry_data.all())) + " API)")
+    var module = ""
+    for item in registry_data.all() {
+        if len(modules) > 0 && !contains_text(clone(modules), item.module) {
+            continue
+        }
+        if item.module != module {
+            module = clone(item.module)
+            print("")
+            print("## " + clone(module))
+        }
+        print("- `" + item.signature + "` — " + item.description)
+    }
+    for module in registry_data.modules() {
+        if len(modules) > 0 && !contains_text(clone(modules), clone(module)) {
+            continue
+        }
+        let rules = rules_text(clone(module))
+        if len(clone(rules)) > 0 {
+            print("")
+            print("## Luật hệ thống: " + module)
+            print(str.trim(rules))
+        }
+    }
+    return ok(())
+}
+
+fn contains_text(items: list<string>, needle: string) -> bool {
+    for item in items {
+        if item == needle {
+            return true
+        }
+    }
+    return false
+}
+
+/// API mà chương trình dùng, gồm cả module và package (theo AST), xếp theo thứ tự registry.
+fn used_apis(file: string) -> result<list<string>, error> {
+    let project = load.load_project(clone(file), package_dirs(file)?)?
+    let used = project_apis(project)
+    var out: list<string> = []
+    for api in registry_data.all() {
+        if contains_text(clone(used), clone(api.id)) {
+            list.push(out, api.id)
+        }
+    }
+    return ok(out)
+}
+
+/// `flowc diff <a> <b>`: API/capability thêm–bớt giữa hai chương trình.
+fn diff_files(before: string, after: string, as_json: bool) -> result<unit, error> {
+    let was = used_apis(clone(before))?
+    let now = used_apis(clone(after))?
+    var added: list<string> = []
+    var removed: list<string> = []
+    for api in now {
+        if !contains_text(clone(was), clone(api)) {
+            list.push(added, api)
+        }
+    }
+    for api in was {
+        if !contains_text(clone(now), clone(api)) {
+            list.push(removed, api)
+        }
+    }
+    var risky = 0
+    for api in registry_data.all() {
+        if contains_text(clone(added), clone(api.id)) && api.destructive {
+            risky += 1
+        }
+    }
+    if as_json {
+        // Cùng **hình dạng** với seed (`{\"risk\":…,\"changes\":[…]}`) để `flow diff` của flow-cli
+        // in ra y hệt dù chạy qua seed hay flowc (specs/bootstrap-gaps.md).
+        var changes = ""
+        var first = true
+        for api in clone(added) {
+            if !first {
+                changes = changes + ","
+            }
+            first = false
+            var flag = "changed"
+            if api_destructive(clone(api)) {
+                flag = "increased"
+            }
+            changes = changes + "{\"api\":\"" + json_escape(clone(api)) + "\",\"field\":\"(operation)\",\"before\":null,\"after\":\"" + json_escape(clone(api)) + "\",\"risk\":\"" + flag + "\"}"
+        }
+        for api in clone(removed) {
+            if !first {
+                changes = changes + ","
+            }
+            first = false
+            var flag = "changed"
+            if api_destructive(clone(api)) {
+                flag = "decreased"
+            }
+            changes = changes + "{\"api\":\"" + json_escape(clone(api)) + "\",\"field\":\"(operation)\",\"before\":\"" + json_escape(clone(api)) + "\",\"after\":null,\"risk\":\"" + flag + "\"}"
+        }
+        var risk = "changed"
+        if risky > 0 {
+            risk = "increased"
+        }
+        print("{\"risk\":\"" + risk + "\",\"changes\":[" + changes + "]}")
+        return ok(())
+    }
+    print("added (" + str(len(added)) + "): " + str.join(clone(added), ", "))
+    print("removed (" + str(len(removed)) + "): " + str.join(clone(removed), ", "))
+    print("risk: " + str(risky) + " API phá huỷ được thêm")
+    return ok(())
+}
+
+/// Thư mục template project service (`lib/templates/service` trong gói, `compiler-v3/cli/service` trong repo).
+fn service_templates_dir() -> result<string, error> {
+    let found = find_resource(["lib/templates/service", "compiler-v3/cli/service"], "main.flow")?
+    if len(found) > 0 {
+        return ok(found)
+    }
+    if fs.exists("compiler-v3/cli/service/main.flow")? {
+        return ok("compiler-v3/cli/service")
+    }
+    return err("E5001: bộ cài Flow thiếu template service (`lib/templates`) — giải nén lại cả gói")
+}
+
+/// `flowc fmt <file> [--check]`: chuẩn hoá thụt lề (port `fmt.rs`, port 1-1).
+fn fmt_file(file: string, check_only: bool) -> result<unit, error> {
+    let source = fs.read_text(clone(file))?
+    let formatted = fmt.format(clone(source))
+    if formatted == source {
+        print(clone(file) + ": ok")
+        return ok(())
+    }
+    if check_only {
+        return err(clone(file) + ": cần format")
+    }
+    fs.write_text(clone(file), clone(formatted), overwrite: true)?
+    print(clone(file) + ": đã format")
+    return ok(())
+}
+
+/// `flowc fmt [--check]`: format mọi file `.flow` trong thư mục nguồn (và `tests` nếu tách riêng).
+fn fmt_all(check_only: bool) -> result<unit, error> {
+    let entry = default_entry("fmt")?
+    var root = dir_of(clone(entry))
+    if len(clone(root)) == 0 {
+        root = "."
+    }
+    var files = fs.find(clone(root), "**/*.flow", limit: 5000)?
+    let cwd = str.replace(os.cwd()?, "\\", "/")
+    let manifest_path = find_manifest(join2(clone(cwd), "main.flow"))
+    var tests_dir = "tests"
+    if len(clone(manifest_path)) > 0 {
+        let proj_dir = dir_of(clone(manifest_path))
+        if proj_dir != cwd {
+            tests_dir = join2(proj_dir, "tests")
+        }
+    }
+    let tests_norm = str.replace(clone(tests_dir), "\\", "/")
+    let root_norm = str.replace(clone(root), "\\", "/")
+    let tests_inside = root_norm == "." || root_norm == tests_norm || starts_with(clone(tests_norm), clone(root_norm) + "/")
+    if !tests_inside {
+        if fs.exists(clone(tests_dir))? {
+            let extra = fs.find(clone(tests_dir), "**/*.flow", limit: 5000)?
+            for item in extra {
+                list.push(files, item)
+            }
+        }
+    }
+    var need_format = 0
+    for file in files {
+        let normalized = str.replace(clone(file), "\\", "/")
+        if str.contains(clone(normalized), "/target/") || starts_with(clone(normalized), "target/") {
+            continue
+        }
+        if check_only {
+            var failed = ""
+            try {
+                fmt_file(clone(file), true)?
+            } catch e {
+                failed = e.message
+            }
+            if len(clone(failed)) > 0 {
+                print(failed)
+                need_format += 1
+            }
+        } else {
+            fmt_file(clone(file), false)?
+        }
+    }
+    if need_format > 0 {
+        return err(str(need_format) + " file cần format")
+    }
+    return ok(())
+}
+
+fn home_dir() -> result<string, error> {
+    var home = ""
+    try {
+        home = os.env.get("USERPROFILE")?
+    } catch e {
+        home = ""
+    }
+    if len(home) == 0 {
+        try {
+            home = os.env.get("HOME")?
+        } catch e {
+            home = ""
+        }
+    }
+    if len(home) == 0 {
+        return err("không xác định được home (đặt USERPROFILE hoặc HOME)")
+    }
+    return ok(home)
+}
+
+/// Dung lượng (MB) của một thư mục — dùng `du -sb` trên Linux, PowerShell trên Windows.
+fn dir_size_mb(path: string) -> result<int, error> {
+    if !fs.exists(clone(path))? {
+        return ok(0)
+    }
+    var raw = ""
+    if os.platform() == "windows-x64" {
+        let script = "$ErrorActionPreference='SilentlyContinue'; (Get-ChildItem -LiteralPath '" + path + "' -Recurse -File -Force | Measure-Object Length -Sum).Sum"
+        let ran = process.run("powershell", args: ["-NoProfile", "-Command", clone(script)], timeout: 5m)?
+        if ran.exit_code != 0 {
+            return ok(0)
+        }
+        raw = str.trim(clone(ran.stdout))
+    } else {
+        let ran = process.run("du", args: ["-sb", clone(path)], timeout: 5m)?
+        if ran.exit_code != 0 {
+            return ok(0)
+        }
+        let parts = str.split(str.trim(clone(ran.stdout)), "\t")
+        if len(parts) > 0 {
+            raw = parts[0]
+        }
+    }
+    var bytes = 0
+    try {
+        bytes = int(raw)?
+    } catch e {
+        bytes = 0
+    }
+    return ok(bytes / 1048576)
+}
+
+/// In dung lượng từng thư mục con của `<cache>/<kind>`, trả tổng MB.
+fn cache_size_of(title: string, kind: string, current: string) -> result<int, error> {
+    let dir = join2(flow_cache_dir()?, kind)
+    if !fs.exists(clone(dir))? {
+        print(title + ": " + dir + " (chưa có)")
+        return ok(0)
+    }
+    print(title + ": " + dir)
+    var total = 0
+    for name in fs.list(clone(dir))? {
+        let mb = dir_size_mb(join2(clone(dir), clone(name)))?
+        var mark = ""
+        if name == current {
+            mark = " (hiện tại)"
+        }
+        print("  " + name + mark + ": " + str(mb) + " MB")
+        total = total + mb
+    }
+    return ok(total)
+}
+
+/// `flow cache size` — in dung lượng cache build theo phiên bản (K5) và bộ dịch mã máy đã tải.
+fn cache_size() -> result<unit, error> {
+    let builds = cache_size_of("cache build", "target", manifest.flow_version())?
+    let tools = cache_size_of("bộ dịch mã máy", "toolchain", toolchain.install_id())?
+    print("tổng: " + str(builds + tools) + " MB")
+    return ok(())
+}
+
+/// `flow cache clean` — xoá cache build và bộ dịch của các phiên bản khác bản đang chạy.
+fn cache_clean() -> result<unit, error> {
+    let cache = flow_cache_dir()?
+    var remove: list<string> = []
+    var removed_mb = 0
+    for kind in ["target", "toolchain"] {
+        let dir = join2(clone(cache), clone(kind))
+        var current = manifest.flow_version()
+        if kind == "toolchain" {
+            current = toolchain.install_id()
+        }
+        if fs.exists(clone(dir))? {
+            for name in fs.list(clone(dir))? {
+                // `<id>.lock` là khoá của lần cài đang chạy, không phải bản cũ.
+                if name != current && name != current + ".lock" {
+                    let item = join2(clone(dir), clone(name))
+                    removed_mb = removed_mb + dir_size_mb(clone(item))?
+                    list.push(remove, item)
+                }
+            }
+        }
+    }
+    if len(remove) == 0 {
+        print("không có cache phiên bản khác (hiện tại " + manifest.flow_version() + ")")
+        return ok(())
+    }
+    let report = fs.delete(clone(remove), limit: 1000, dry_run: false)?
+    print("đã xoá " + str(report.count) + " mục cache (" + str(removed_mb) + " MB)")
+    return ok(())
+}
+
+/// `flowc vendor [--out <dir>]`: gom dependency để build offline (`cargo vendor`).
+fn vendor_deps(out: string) -> result<unit, error> {
+    var dest = clone(out)
+    if len(dest) == 0 {
+        dest = join2(home_dir()?, ".flow/vendor")
+    }
+    fs.mkdir(clone(dest), parents: true)?
+    // `--quiet`: không thì cargo tự in đoạn cấu hình một lần nữa, chép nguyên output là trùng khoá TOML.
+    var args: list<string> = ["vendor", "--locked", "--quiet"]
+    // Gói phát hành: `cargo vendor` cần một manifest khớp `runtime.lock`; `flow-tools package` ghi sẵn
+    // mẫu của nó. Repo dev không có mẫu này nên dùng manifest ở thư mục hiện tại như trước.
+    let crates = crate_dir()?
+    let template = join2(clone(crates), "vendor-manifest.toml")
+    if fs.exists(clone(template))? {
+        let project = join3(shared_target()?, "projects", "_vendor")
+        fs.mkdir(join2(clone(project), "src"), parents: true)?
+        let manifest_text = str.replace(fs.read_text(template)?, "__CRATES__", str.replace(clone(crates), "\\", "/"))
+        let manifest_path = join2(clone(project), "Cargo.toml")
+        fs.write_text(clone(manifest_path), manifest_text, overwrite: true)?
+        fs.write_text(join3(clone(project), "src", "main.rs"), "fn main() {}\n", overwrite: true)?
+        fs.copy(join2(clone(crates), "runtime.lock"), join2(clone(project), "Cargo.lock"), overwrite: true)?
+        list.push(args, "--manifest-path")
+        list.push(args, manifest_path)
+    }
+    list.push(args, clone(dest))
+    print("đang tải thư viện về " + dest + " …")
+    let ran = run_cargo(args, 10m, true, false, false)?
+    if ran.exit_code != 0 {
+        return err("cargo vendor thất bại (exit " + str(ran.exit_code) + ")")
+    }
+    print("xong. Để build không cần mạng, thêm đoạn sau vào `.cargo/config.toml` của project:")
+    print("")
+    print("[source.crates-io]")
+    print("replace-with = \"vendored-sources\"")
+    print("")
+    print("[source.vendored-sources]")
+    print("directory = " + json_quote(dest))
+    return ok(())
+}
+/// Thư mục template web (`index.html`, `thread-glue.js`, `worker.js`): `lib/templates/web` trong gói,
+/// `compiler-v3/cli/web` trong repo.
+fn web_templates_dir() -> result<string, error> {
+    let found = find_resource(["lib/templates/web", "compiler-v3/cli/web"], "index.html")?
+    if len(found) > 0 {
+        return ok(found)
+    }
+    if fs.exists("compiler-v3/cli/web/index.html")? {
+        return ok("compiler-v3/cli/web")
+    }
+    return err("E5001: bộ cài Flow thiếu template web (`lib/templates`) — giải nén lại cả gói")
+}
+
+/// Build cho web: wasm32 + `wasm-bindgen --target web` + `dist/{index.html,thread-glue.js,worker.js}`.
+///
+/// `parallel` chạy **tuần tự** trên wasm (cùng thứ tự item/lỗi; `limit` bị bỏ qua).
+/// `thread.*` cần worker export `__flow_worker_run` (đã phát). Body có `await` trong
+/// `parallel` → lỗi rõ.
+/// Tạo mọi thư mục cha của `path` (fs.copy không tự tạo).
+fn mkdir_parent(path: string) -> result<unit, error> {
+    let parts = str.split(str.replace(clone(path), "\\", "/"), "/")
+    var parent = ""
+    var index = 0
+    while index < len(parts) - 1 {
+        if index > 0 {
+            parent = parent + "/"
+        }
+        parent = parent + parts[index]
+        index += 1
+    }
+    if len(parent) > 0 {
+        fs.mkdir(clone(parent), parents: true)?
+    }
+    return ok(())
+}
+fn build_web(file: string, out: string, release: bool, offline: bool, min_size: bool) -> result<string, error> {
+    let compiled = compile_file(clone(file), true, "", false)?
+    let stem = sanitize(stem_of(clone(file)))
+    let bin = stem + "_wasm"
+    // Tên crate duy nhất theo đường dẫn (như `build_bin_name` của bản native): mọi demo
+    // `main.flow` cùng ra `main_wasm` trong target dùng chung, và khi cargo thấy crate "fresh"
+    // nó không nâng lại `<bin>.wasm` ⇒ trang phục vụ wasm của demo build trước. File trong
+    // `pkg/` vẫn tên `<stem>_wasm` nhờ `--out-name`.
+    let lib = build_bin_name(clone(file), clone(bin))?
+    // `use` phải đứng sau khối inner attribute ở đầu file ⇒ nối vào cuối (giống seed).
+    let prelude = "\nuse wasm_bindgen::prelude::*;\n\n#[wasm_bindgen(start)]\npub fn __flow_start() {\n    if !flow_std::thread::in_worker() {\n        main();\n    }\n}\n"
+    let rust = compiled.rust + prelude
+    let crates = crate_dir()?
+    let project = build_project_dir(clone(file), clone(bin), clone(lib))?
+    fs.mkdir(join2(clone(project), "src"), parents: true)?
+    write_if_changed(join3(clone(project), "src", "main.rs"), clone(rust))?
+    let manifest = "[package]\nname = \"" + lib + "\"\nversion = \"0.1.0\"\nedition = \"2021\"\nautobins = false\n\n[workspace]\n\n[lib]\nname = \"" + lib + "\"\npath = \"src/main.rs\"\ncrate-type = [\"cdylib\"]\n\n[dependencies]\nflow-core = { path = " + json_quote(join2(clone(crates), "flow-core")) + ", default-features = false }\nflow-std = { path = " + json_quote(join2(clone(crates), "flow-std")) + ", default-features = false }\nwasm-bindgen = \"0.2.130\"\n\n[profile.dev]\ndebug = \"line-tables-only\"\nincremental = false\n\n[profile.dev.package.\"*\"]\ndebug = false\n\n[profile.release]\noverflow-checks = true\n\n[profile.min-size]\ninherits = \"release\"\nopt-level = \"z\"\nlto = true\ncodegen-units = 1\npanic = \"abort\"\nstrip = true\noverflow-checks = true\n"
+    write_if_changed(join2(clone(project), "Cargo.toml"), clone(manifest))?
+    pin_runtime_lock(clone(project))?
+
+    var args: list<string> = ["build", "--quiet", "--target", "wasm32-unknown-unknown"]
+    var profile = "debug"
+    if min_size {
+        list.push(args, "--profile")
+        list.push(args, "min-size")
+        profile = "min-size"
+    } else if release {
+        list.push(args, "--release")
+        profile = "release"
+    }
+    if is_offline(offline) {
+        list.push(args, "--offline")
+    }
+    list.push(args, "--manifest-path")
+    list.push(args, join2(clone(project), "Cargo.toml"))
+    list.push(args, "--target-dir")
+    let target = shared_target()?
+    list.push(args, clone(target))
+    let built = run_cargo(args, 15m, true, true, offline)?
+    if built.exit_code != 0 {
+        return err("cargo build wasm thất bại (exit " + str(built.exit_code) + ")")
+    }
+    let wasm = target + "/wasm32-unknown-unknown/" + profile + "/" + lib + ".wasm"
+    if !fs.exists(clone(wasm))? {
+        return err("không thấy " + clone(wasm) + " sau khi build wasm")
+    }
+    var dist = clone(out)
+    if len(dist) == 0 {
+        dist = "dist"
+    }
+    fs.mkdir(join2(clone(dist), "pkg"), parents: true)?
+    let bindgen = toolchain.wasm_bindgen(flow_cache_dir()?, is_offline(offline))?
+    let generated = process.run(clone(bindgen), args: ["--target", "web", "--out-name", clone(bin), "--out-dir", join2(clone(dist), "pkg"), clone(wasm)], timeout: 5m, stream: true)?
+    if generated.exit_code != 0 {
+        return err("wasm-bindgen thất bại (exit " + str(generated.exit_code) + ")")
+    }
+    let templates = web_templates_dir()?
+    for name in ["index.html", "thread-glue.js", "worker.js"] {
+        var text = fs.read_text(join2(clone(templates), clone(name)))?
+        text = str.replace(clone(text), "__BIN__", clone(bin))
+        text = str.replace(clone(text), "__NAME__", clone(stem))
+        fs.write_text(join2(clone(dist), clone(name)), text, overwrite: true)?
+    }
+    let assets = join2(dir_of(clone(file)), "assets")
+    if fs.exists(clone(assets))? {
+        let base = str.replace(clone(assets), "\\", "/")
+        let files = fs.find(clone(assets), "**/*", limit: 2000)?
+        for item in files {
+            let normalized = str.replace(clone(item), "\\", "/")
+            let relative = str.replace(clone(normalized), clone(base) + "/", "")
+            let target = join3(clone(dist), "assets", clone(relative))
+            mkdir_parent(clone(target))?
+            fs.copy(clone(normalized), clone(target), overwrite: true)?
+        }
+    }
+    return ok(dist)
+}
+
+let args = os.args()
+if len(args) == 0 {
+    usage()
+} else {
+    let command = args[0]
+    try {
+        if command == "--version" || command == "-V" {
+            print(version_text())
+        } else if command == "help" || command == "--help" {
+            usage()
+        } else if command == "check" {
+            // `--json`: chẩn đoán dạng máy đọc, để `flow-cli` khỏi phải gọi seed (P1.4).
+            var want_json = false
+            var target = ""
+            var j = 1
+            while j < len(args) {
+                if args[j] == "--json" {
+                    want_json = true
+                } else if !starts_with(clone(args[j]), "--") && len(target) == 0 {
+                    target = args[j]
+                }
+                j += 1
+            }
+            if len(target) == 0 {
+                let cwd = str.replace(os.cwd()?, "\\", "/")
+                let manifest_path = find_manifest(join2(clone(cwd), "main.flow"))
+                var checked_pkg = false
+                if len(clone(manifest_path)) > 0 {
+                    let parsed = manifest.parse(fs.read_text(clone(manifest_path))?)?
+                    if parsed.is_package {
+                        check_package(manifest_path, want_json)?
+                        checked_pkg = true
+                    }
+                }
+                if !checked_pkg {
+                    target = default_entry("check")?
+                    if want_json {
+                        check_json(clone(target))?
+                    } else {
+                        check_file(clone(target))?
+                    }
+                }
+            } else if want_json {
+                check_json(clone(target))?
+            } else {
+                check_file(clone(target))?
+            }
+        } else if command == "add" {
+            command_add(clone(args))?
+        } else if command == "remove" {
+            command_remove(clone(args))?
+        } else if command == "doc" {
+            command_doc(clone(args))?
+        } else if command == "caps" {
+            command_caps(clone(args))?
+        } else if command == "grants" {
+            command_grants(clone(args))?
+        } else if command == "inspect" {
+            command_inspect(clone(args))?
+        } else if command == "emit" {
+            var file = ""
+            var want_ir = false
+            var i = 1
+            while i < len(args) {
+                if args[i] == "--ir" || args[i] == "--rust" {
+                    want_ir = args[i] == "--ir"
+                } else if !starts_with(clone(args[i]), "--") {
+                    if len(file) == 0 {
+                        file = args[i]
+                    }
+                }
+                i += 1
+            }
+            if len(file) == 0 {
+                file = default_entry("emit")?
+            }
+            let compiled = compile_file(clone(file), false, "", false)?
+            if want_ir {
+                // IR dựng **tại đây** (không phải trong `compile_file`): build không cần IR, đo được
+                // 18,8 s tiết kiệm cho mỗi lần build compiler (docs/perf.md §"IR khi build").
+                let project = prepare_project(clone(file), "", [])?
+                // `print` tự thêm `\n`, còn IR đã kết thúc bằng `\n` — cắt để khớp seed **từng byte**.
+                print(trim_end(clone(ir.project_text(clone(project)))))
+            } else {
+                print(compiled.rust)
+            }
+        } else if command == "build" {
+            var file = ""
+            var out = ""
+            var release = false
+            var offline = false
+            var emit_rust_only = false
+            var min_size = false
+            var gui = false
+            var target = "host"
+            // `--obs-address <addr>`: nhúng cổng giám sát vào binary (giống `FLOW_OBS` của seed).
+            var obs_address = ""
+            var i = 1
+            while i < len(args) {
+                if args[i] == "--out" && i + 1 < len(args) {
+                    out = args[i + 1]
+                    i += 1
+                } else if args[i] == "--obs-address" && i + 1 < len(args) {
+                    obs_address = args[i + 1]
+                    i += 1
+                } else if args[i] == "--release" {
+                    release = true
+                } else if args[i] == "--offline" {
+                    offline = true
+                } else if args[i] == "--emit-rust" {
+                    emit_rust_only = true
+                } else if args[i] == "--min-size" {
+                    min_size = true
+                } else if args[i] == "--gui" {
+                    gui = true
+                } else if args[i] == "--target" && i + 1 < len(args) {
+                    target = args[i + 1]
+                    i += 1
+                } else if !starts_with(clone(args[i]), "--") && len(clone(file)) == 0 {
+                    file = args[i]
+                }
+                i += 1
+            }
+            if len(clone(file)) == 0 {
+                file = default_entry("build")?
+            }
+            if target == "web" && emit_rust_only {
+                // `--emit-rust` trên nền web: in **Rust** để `flow-cli` dùng lại — P1.4.
+                print(emit_text_wasm(clone(file), clone(obs_address))?)
+            } else if target == "web" {
+                let dist = build_web(clone(file), clone(out), release, offline, min_size)?
+                print(dist)
+            } else {
+                if emit_rust_only {
+                    print(with_gui(emit_text(clone(file), clone(obs_address))?, gui))
+                } else {
+                    let binary = build_file(clone(file), clone(out), release, offline, min_size, gui, clone(obs_address))?
+                    print(binary)
+                }
+            }
+        } else if command == "run" {
+            var file = ""
+            var rest: list<string> = []
+            var trace = false
+            var offline = false
+            var release = false
+            var job = ""
+            var gui = false
+            var i = 1
+            var taking = false
+            while i < len(args) {
+                if taking {
+                    list.push(rest, args[i])
+                } else if args[i] == "--" {
+                    taking = true
+                } else if args[i] == "--trace" {
+                    trace = true
+                } else if args[i] == "--offline" {
+                    offline = true
+                } else if args[i] == "--release" {
+                    release = true
+                } else if args[i] == "--gui" {
+                    gui = true
+                } else if args[i] == "--job" && i + 1 < len(args) {
+                    job = args[i + 1]
+                    i += 1
+                } else if !starts_with(clone(args[i]), "--") && len(clone(file)) == 0 {
+                    file = args[i]
+                }
+                i += 1
+            }
+            if len(clone(file)) == 0 {
+                file = default_entry("run")?
+            }
+            run_file(clone(file), rest, trace, offline, release, clone(job), gui)?
+        } else if command == "diff" {
+            var files: list<string> = []
+            var as_json = false
+            var i = 1
+            while i < len(args) {
+                if args[i] == "--json" {
+                    as_json = true
+                } else if !starts_with(clone(args[i]), "--") {
+                    list.push(files, args[i])
+                }
+                i += 1
+            }
+            if len(files) < 2 {
+                fail("diff cần hai file: diff <trước> <sau>")
+            }
+            diff_files(files[0], files[1], as_json)?
+        } else if command == "fmt" {
+            var file = ""
+            var check_only = false
+            var i = 1
+            while i < len(args) {
+                if args[i] == "--check" {
+                    check_only = true
+                } else if !starts_with(clone(args[i]), "--") {
+                    if len(file) == 0 {
+                        file = args[i]
+                    }
+                }
+                i += 1
+            }
+            if len(file) == 0 {
+                fmt_all(check_only)?
+            } else {
+                fmt_file(clone(file), check_only)?
+            }
+        } else if command == "vendor" {
+            var out = ""
+            var i = 1
+            while i < len(args) {
+                if args[i] == "--out" && i + 1 < len(args) {
+                    out = args[i + 1]
+                    i += 1
+                }
+                i += 1
+            }
+            vendor_deps(clone(out))?
+        } else if command == "cache" {
+            var sub = ""
+            if len(args) > 1 {
+                sub = args[1]
+            }
+            if sub == "size" {
+                cache_size()?
+            } else if sub == "clean" {
+                cache_clean()?
+            } else {
+                fail("cache cần `size` hoặc `clean`")
+            }
+        } else if command == "proto" {
+            // `flowc proto <file.proto> [--flow]` — AST chuẩn hoá (mặc định) hoặc source Flow sinh ra.
+            var path = ""
+            var want_flow = false
+            var i = 1
+            while i < len(args) {
+                if args[i] == "--flow" {
+                    want_flow = true
+                } else if !str.contains(clone(args[i]), "--") && len(path) == 0 {
+                    path = args[i]
+                }
+                i += 1
+            }
+            if len(path) == 0 {
+                fail("proto cần đường dẫn file .proto")
+            }
+            let text = fs.read_text(clone(path))?
+            if want_flow {
+                print(pb.parse_proto_flow(clone(text))?)
+            } else {
+                print(pb.parse_proto(clone(text))?)
+            }
+        } else if command == "test" {
+            test_all(clone(args))?
+        } else if command == "init" {
+            var name = ""
+            var want_service = false
+            var want_package = false
+            var i = 1
+            while i < len(args) {
+                if args[i] == "--name" && i + 1 < len(args) {
+                    name = args[i + 1]
+                    i += 1
+                } else if args[i] == "--service" {
+                    want_service = true
+                } else if args[i] == "--package" {
+                    want_package = true
+                } else if !starts_with(clone(args[i]), "--") {
+                    fail("flow init không nhận '" + args[i] + "' — tạo ngay trong thư mục hiện tại; đặt tên bằng --name " + args[i])
+                }
+                i += 1
+            }
+            if want_package && want_service {
+                fail("flow init không dùng đồng thời --package và --service")
+            }
+            if want_package {
+                pkgcmd.init_package(clone(name))?
+            } else {
+                init_project(clone(name), want_service)?
+            }
+        } else if command == "ai" {
+            var modules: list<string> = []
+            var want_context = false
+            var want_json = false
+            var i = 1
+            while i < len(args) {
+                if args[i] == "context" {
+                    want_context = true
+                } else if args[i] == "--json" {
+                    want_json = true
+                } else if !str.contains(clone(args[i]), "--") {
+                    list.push(modules, args[i])
+                }
+                i += 1
+            }
+            if want_json || want_context {
+                if want_json {
+                    ai_context_json(clone(modules))?
+                } else {
+                    ai_context_text(clone(modules))?
+                }
+            } else {
+                ai_context(modules)?
+            }
+        } else if command == "api" {
+            if len(args) < 2 || args[1] == "list" {
+                api_list()?
+            } else if len(args) >= 3 && args[1] == "show" {
+                api_show(args[2])?
+            } else {
+                fail("api list | api show <id>")
+            }
+        } else {
+            fail("lệnh lạ: " + command + " (thử `flow help`)")
+        }
+    } catch e {
+        fail(e.message)
+    }
+}
+
+// ------------------------------------------------- báo cáo tĩnh: API đã dùng (P1.4)
+//
+// Một bộ duyệt AST duy nhất thu **tên API**; capability và `destructive` suy ra từ registry. Dùng cho
+// `flowc caps`, `flowc inspect` (flow-cli gọi thay `flow_compiler::inspect_project`).
+
+/// `flowc caps <file>`: in mỗi dòng một capability mà chương trình dùng.
+fn command_caps(args: list<string>) -> result<unit, error> {
+    let file = first_path(clone(args), "caps")?
+    let project = load.load_project(clone(file), package_dirs(clone(file))?)?
+    var caps: list<string> = []
+    for name in project_apis(clone(project)) {
+        for cap in caps_of_api(clone(name)) {
+            caps = add_unique(caps, clone(cap))
+        }
+    }
+    print(trim_end(clone(lines_of(sort_text(clone(caps))))))
+    return ok(())
+}
+
+/// Tập capability mà mọi module trong `src/**/*.flow` của một package sử dụng. `dirs` là các package
+/// từ git đã chọn cho **app**: không resolve lại từ manifest nằm trong cache dùng chung.
+fn package_caps(dir: string, dirs: map<string, string>) -> result<list<string>, error> {
+    let src_dir = load.join_dir(clone(dir), "src")
+    if !fs.exists(clone(src_dir))? {
+        return ok([])
+    }
+    let files = fs.find(clone(src_dir), "**/*.flow", limit: 5000)?
+    var caps: list<string> = []
+    for file in files {
+        var loaded: option<Project> = none()
+        var failure = ""
+        try {
+            loaded = some(load.load_project(clone(file), clone(dirs))?)
+        } catch e {
+            failure = e.message
+        }
+        if let project = loaded {
+            for name in project_apis(project) {
+                for cap in caps_of_api(clone(name)) {
+                    caps = add_unique(caps, clone(cap))
+                }
+            }
+        } else {
+            return err(render_diag(str.replace(file, "\\", "/"), failure)?)
+        }
+    }
+    return ok(sort_text(caps))
+}
+
+fn optional_cache_dir() -> string {
+    var cache = ""
+    try {
+        cache = flow_cache_dir()?
+    } catch e {
+        cache = ""
+    }
+    return cache
+}
+
+fn cwd_manifest_path() -> result<string, error> {
+    let cwd = str.replace(os.cwd()?, "\\", "/")
+    return ok(find_manifest(join2(cwd, "main.flow")))
+}
+
+/// `flow add <nguồn> [--offline]`.
+fn command_add(args: list<string>) -> result<unit, error> {
+    var spec = ""
+    var i = 1
+    while i < len(args) {
+        if !starts_with(clone(args[i]), "--") && len(spec) == 0 {
+            spec = clone(args[i])
+        }
+        i += 1
+    }
+    if len(spec) == 0 {
+        fail("add cần nguồn package: flow add <nguồn>[@phiên bản] hoặc flow add <đường dẫn>")
+    }
+    let manifest_path = cwd_manifest_path()?
+    let added = pkgcmd.add(spec, clone(manifest_path), optional_cache_dir(), offline_requested())?
+    var suffix = ""
+    if len(clone(added.commit)) >= 7 {
+        suffix = " (commit " + manifest.cut(clone(added.commit), 0, 7) + ")"
+    } else if len(clone(added.commit)) > 0 {
+        suffix = " (commit " + clone(added.commit) + ")"
+    }
+    print("đã thêm " + clone(added.name) + " = \"" + clone(added.value) + "\"" + suffix)
+    let asked = str.split(clone(added.value), "@")
+    if len(asked) == 2 && !str.contains(clone(added.dir), "/@" + asked[1]) {
+        print("  đang dùng bản cao hơn mà package khác cần — xem Flow.lock")
+    }
+    let mods = pkgcmd.modules_of(clone(added.dir), clone(added.name))?
+    for mod_name in mods {
+        print("  use " + mod_name)
+    }
+    print("  xem hàm: flow doc " + clone(added.name))
+    let app_manifest = manifest.parse(fs.read_text(manifest_path)?)?
+    if !app_manifest.is_package {
+        let needed = package_caps(clone(added.dir), package_dirs(cwd_manifest_path()?)?)?
+        var missing: list<string> = []
+        for cap in needed {
+            if !contains_text(clone(app_manifest.grants), clone(cap)) {
+                list.push(missing, cap)
+            }
+        }
+        if len(clone(missing)) > 0 {
+            print("  package cần quyền chưa có trong [permissions]: " + str.join(missing, ", "))
+        }
+    }
+    return ok(())
+}
+
+/// `flow remove <tên>`.
+fn command_remove(args: list<string>) -> result<unit, error> {
+    var name = ""
+    var i = 1
+    while i < len(args) {
+        if !starts_with(clone(args[i]), "--") && len(name) == 0 {
+            name = clone(args[i])
+        }
+        i += 1
+    }
+    if len(name) == 0 {
+        fail("remove cần tên dependency: flow remove <tên>")
+    }
+    let manifest_path = cwd_manifest_path()?
+    pkgcmd.remove(clone(name), manifest_path, optional_cache_dir(), offline_requested())?
+    print("đã bỏ " + name)
+    return ok(())
+}
+
+/// `flow doc [<tên | đường dẫn>]`.
+fn command_doc(args: list<string>) -> result<unit, error> {
+    var target = ""
+    var i = 1
+    while i < len(args) {
+        if !starts_with(clone(args[i]), "--") && len(target) == 0 {
+            target = clone(args[i])
+        }
+        i += 1
+    }
+    let manifest_path = cwd_manifest_path()?
+    let dir = pkgcmd.locate(clone(target), clone(manifest_path), optional_cache_dir(), offline_requested())?
+    let text = pkgcmd.doc_text(clone(dir))?
+    // Dependency của app: dùng phiên bản app đã chọn. Đường dẫn khác: theo manifest của chính nó.
+    var source_manifest = load.join_dir(clone(dir), "Flow.toml")
+    if len(manifest_path) > 0 {
+        let parsed = manifest.parse(fs.read_text(clone(manifest_path))?)?
+        if contains_text(clone(parsed.dep_names), target) {
+            source_manifest = manifest_path
+        }
+    }
+    let caps = package_caps(dir, package_dirs(source_manifest)?)?
+    print(text)
+    print("")
+    if len(clone(caps)) == 0 {
+        print("Quyền cần có trong app: không")
+    } else {
+        print("Quyền cần có trong app: " + str.join(caps, ", "))
+    }
+    return ok(())
+}
+
+/// `flowc grants <file>`: in mỗi dòng capability được cấp (đã parse `[permissions]`).
+fn command_grants(args: list<string>) -> result<unit, error> {
+    let file = first_path(clone(args), "grants")?
+    let manifest_path = find_manifest(clone(file))
+    if len(clone(manifest_path)) == 0 {
+        return ok(())
+    }
+    let parsed = manifest.parse(fs.read_text(clone(manifest_path))?)?
+    for cap in parsed.grants {
+        print(clone(cap))
+    }
+    return ok(())
+}
+
+/// `flowc inspect <file> [--json] [--fail-on-destructive]`: báo cáo tác động tĩnh.
+///
+/// Hợp đồng (theo test của `flow-cli`): JSON có `file`, `capabilities`, `operations[]` với `api` +
+/// `destructive`, và `limits`; `--fail-on-destructive` trả mã 1 nếu có API phá huỷ.
+fn command_inspect(args: list<string>) -> result<unit, error> {
+    var file = ""
+    var want_json = false
+    var fail_destructive = false
+    var i = 1
+    while i < len(args) {
+        if args[i] == "--json" {
+            want_json = true
+        } else if args[i] == "--fail-on-destructive" {
+            fail_destructive = true
+        } else if !starts_with(clone(args[i]), "--") && len(file) == 0 {
+            file = args[i]
+        }
+        i += 1
+    }
+    if len(file) == 0 {
+        file = default_entry("inspect")?
+    }
+    // `prepare_project` (không phải `load_project`) để có `limits_text` từ `[limits]` của Flow.toml.
+    let project = prepare_project(clone(file), "", [])?
+    let apis = sort_text(clone(project_apis(clone(project))))
+    var caps: list<string> = []
+    var destructive: list<string> = []
+    for name in apis {
+        for cap in caps_of_api(clone(name)) {
+            caps = add_unique(caps, clone(cap))
+        }
+        if api_destructive(clone(name)) {
+            destructive = add_unique(destructive, clone(name))
+        }
+    }
+    let caps_sorted = sort_text(clone(caps))
+    if want_json {
+        print(inspect_json(clone(file), clone(apis), clone(caps_sorted), clone(destructive), clone(project.limits_text), calls_json(clone(project), clone(file))))
+    } else {
+        print("file: " + file)
+        print("api: " + trim_end(clone(lines_of(clone(apis)))))
+        print("capabilities: " + trim_end(clone(lines_of(clone(caps_sorted)))))
+        if len(clone(destructive)) > 0 {
+            print("destructive: " + trim_end(clone(lines_of(clone(destructive)))))
+        }
+    }
+    if fail_destructive && len(clone(destructive)) > 0 {
+        fail("có API phá huỷ: " + trim_end(clone(lines_of(clone(destructive)))))
+    }
+    return ok(())
+}
+
+fn inspect_json(file: string, apis: list<string>, caps: list<string>, destructive: list<string>, limits_text: string, calls: string) -> string {
+    var ops = ""
+    var first = true
+    for name in apis {
+        if !first {
+            ops = ops + ","
+        }
+        first = false
+        var flag = "false"
+        if api_destructive(clone(name)) {
+            flag = "true"
+        }
+        ops = ops + "{\"api\":\"" + json_escape(clone(name)) + "\",\"destructive\":" + flag + ",\"capabilities\":" + json_list(clone(caps_of_api(clone(name)))) + ",\"args\":{},\"resolved\":\"partial\"}"
+    }
+    return "{\"file\":\"" + json_escape(clone(file)) + "\",\"capabilities\":" + json_list(clone(caps)) + ",\"operations\":[" + ops + "],\"calls\":" + calls + ",\"limits\":" + limits_json(clone(limits_text)) + "}"
+}
+
+/// Từng lời gọi API có capability, kèm nguồn gốc lấy từ metadata của loader (không suy từ tên đã mangle):
+/// `package` ("" = app), `module`, `function` (hàm Flow chứa lời gọi), `api`, `capability`, `file`, `line`, `column`.
+fn calls_json(project: Project, entry_file: string) -> string {
+    var items: list<string> = []
+    for unit in project.units {
+        items = program_calls(clone(unit.program), clone(unit.package), clone(unit.module_name), clone(unit.file), items)
+    }
+    items = program_calls(clone(project.entry), "", "", entry_file, items)
+    return "[" + str.join(items, ",") + "]"
+}
+
+fn program_calls(program: Program, package: string, module: string, file: string, items: list<string>) -> list<string> {
+    var out = items
+    for expr in program.exprs {
+        out = match expr.kind {
+            ExprKind.Call(callee, args) => call_entry(clone(program), clone(expr), clone(callee), clone(package), clone(module), clone(file), out),
+            _ => out,
+        }
+    }
+    return out
+}
+
+fn call_entry(program: Program, expr: Expr, callee: list<string>, package: string, module: string, file: string, items: list<string>) -> list<string> {
+    var out = items
+    let api = api_id_of(clone(callee))
+    let caps = caps_of_api(clone(api))
+    if len(clone(caps)) == 0 {
+        return out
+    }
+    var holder = ""
+    for decl in program.fns {
+        if decl.line <= expr.line {
+            holder = clone(decl.name)
+        }
+    }
+    list.push(out, "{\"package\":\"" + json_escape(package) + "\",\"module\":\"" + json_escape(module) + "\",\"function\":\"" + json_escape(holder) + "\",\"api\":\"" + json_escape(clone(api)) + "\",\"capability\":" + json_list(caps) + ",\"file\":\"" + json_escape(file) + "\",\"line\":" + str(expr.line) + ",\"column\":" + str(expr.column) + "}")
+    return out
+}
+
+fn limits_json(text: string) -> string {
+    var out = ""
+    var first = true
+    for raw in str.split(clone(text), "\n") {
+        let line = str.trim(clone(raw))
+        if len(clone(line)) == 0 || starts_with(clone(line), "#") || starts_with(clone(line), "[") {
+            continue
+        }
+        let parts = str.split(clone(line), "=")
+        if len(clone(parts)) < 2 {
+            continue
+        }
+        if !first {
+            out = out + ","
+        }
+        first = false
+        out = out + "\"" + json_escape(str.trim(clone(parts[0]))) + "\":\"" + json_escape(str.trim(clone(parts[1]))) + "\""
+    }
+    return "{" + out + "}"
+}
+
+fn json_list(items: list<string>) -> string {
+    var out = ""
+    var first = true
+    for item in items {
+        if !first {
+            out = out + ","
+        }
+        first = false
+        out = out + "\"" + json_escape(clone(item)) + "\""
+    }
+    return "[" + out + "]"
+}
+
+fn json_escape(text: string) -> string {
+    var out = ""
+    for ch in str.chars(clone(text)) {
+        if ch == "\"" {
+            out = out + "\\\""
+        } else if ch == "\\" {
+            out = out + "\\\\"
+        } else if ch == "\n" {
+            out = out + "\\n"
+        } else if ch == "\t" {
+            out = out + "\\t"
+        } else {
+            out = out + ch
+        }
+    }
+    return out
+}
+
+/// File chính mặc định khi lệnh không truyền tên file (`docs/learngo.md` mục T1).
+fn default_entry(command: string) -> result<string, error> {
+    let cwd = str.replace(os.cwd()?, "\\", "/")
+    let manifest_path = find_manifest(join2(clone(cwd), "main.flow"))
+    if len(clone(manifest_path)) > 0 {
+        let parsed = manifest.parse(fs.read_text(clone(manifest_path))?)?
+        if parsed.is_package {
+            return err("E5004: đây là package, không có chương trình để chạy — dùng `flow check`, `flow test` hoặc `flow doc`")
+        }
+        let root = dir_of(clone(manifest_path))
+        let src = parsed.src
+        var entry = ""
+        if root == cwd {
+            if clone(src) == "." || len(clone(src)) == 0 {
+                entry = "main.flow"
+            } else {
+                entry = clone(src) + "/main.flow"
+            }
+        } else {
+            if clone(src) == "." || len(clone(src)) == 0 {
+                entry = join2(clone(root), "main.flow")
+            } else {
+                entry = join3(clone(root), clone(src), "main.flow")
+            }
+        }
+        if fs.exists(clone(entry))? {
+            return ok(entry)
+        }
+        return err("E4001: project có Flow.toml nhưng thiếu " + entry)
+    }
+    if fs.exists("main.flow")? {
+        return ok("main.flow")
+    }
+    return err("E4001: " + command + " cần tên file: không thấy Flow.toml hay main.flow ở thư mục này (tạo project mới: `flow init`)")
+}
+
+fn first_path(args: list<string>, command: string) -> result<string, error> {
+    var file = ""
+    var i = 1
+    while i < len(args) {
+        if !starts_with(clone(args[i]), "--") && len(file) == 0 {
+            file = args[i]
+        }
+        i += 1
+    }
+    if len(file) == 0 {
+        return default_entry(command)
+    }
+    return ok(file)
+}
+
+fn lines_of(items: list<string>) -> string {
+    var out = ""
+    for item in items {
+        out = out + item + "\n"
+    }
+    return out
+}
+
+fn sort_text(items: list<string>) -> list<string> {
+    var out = clone(items)
+    var i = 0
+    while i < len(clone(out)) {
+        var j = i + 1
+        while j < len(clone(out)) {
+            if out[j] < out[i] {
+                let temp = clone(out[i])
+                out[i] = clone(out[j])
+                out[j] = clone(temp)
+            }
+            j += 1
+        }
+        i += 1
+    }
+    return out
+}
+
+fn add_unique(items: list<string>, name: string) -> list<string> {
+    var out = clone(items)
+    if name == "" {
+        return out
+    }
+    var i = 0
+    while i < len(clone(out)) {
+        if out[i] == name {
+            return out
+        }
+        i += 1
+    }
+    list.push(out, clone(name))
+    return out
+}
+
+fn caps_of_api(name: string) -> list<string> {
+    for api in registry_data.all() {
+        if api.id == name {
+            return clone(api.capabilities)
+        }
+    }
+    return []
+}
+
+fn api_destructive(name: string) -> bool {
+    for api in registry_data.all() {
+        if api.id == name {
+            return api.destructive
+        }
+    }
+    return false
+}
+
+fn api_id_of(callee: list<string>) -> string {
+    let name = str.join(callee, ".")
+    for api in registry_data.all() {
+        if api.id == name {
+            return clone(name)
+        }
+    }
+    // Alias builtin (`time.format` → `core.time.format`, `str.split` → `core.str.split`…).
+    let prefixed = "core." + name
+    for api in registry_data.all() {
+        if api.id == prefixed {
+            return clone(prefixed)
+        }
+    }
+    return ""
+}
+
+fn api_id_of_fast(callee: list<string>, borrow api_ids: map<string,bool>) -> string {
+    let name = str.join(callee, ".")
+    if map.get(api_ids, clone(name)) != none() {
+        return clone(name)
+    }
+    let prefixed = "core." + name
+    if map.get(api_ids, clone(prefixed)) != none() {
+        return clone(prefixed)
+    }
+    return ""
+}
+
+fn project_apis(project: Project) -> list<string> {
+    var ids: map<string,bool> = {}
+    for api in registry_data.all() {
+        map.insert(ids, clone(api.id), true)
+    }
+    var apis: list<string> = []
+    for unit in project.units {
+        apis = program_apis(unit.program, apis, ids)
+    }
+    return program_apis(project.entry, apis, ids)
+}
+
+fn program_apis(borrow program: Program, apis: list<string>, borrow api_ids: map<string,bool>) -> list<string> {
+    var out = apis
+    for decl in program.fns {
+        out = stmts_apis(program, clone(decl.body), out, api_ids)
+    }
+    for decl in program.jobs {
+        out = stmts_apis(program, clone(decl.body), out, api_ids)
+    }
+    return stmts_apis(program, clone(program.stmts), out, api_ids)
+}
+
+fn stmts_apis(borrow program: Program, stmt_ids: list<int>, apis: list<string>, borrow api_ids: map<string,bool>) -> list<string> {
+    var out = apis
+    for id in stmt_ids {
+        out = stmt_apis(program, id, out, api_ids)
+    }
+    return out
+}
+
+fn stmt_apis(borrow program: Program, id: int, apis: list<string>, borrow api_ids: map<string,bool>) -> list<string> {
+    if id < 0 || id >= len(clone(program.stmt_nodes)) {
+        return apis
+    }
+    return match program.stmt_nodes[id].kind {
+        StmtKind.Let(mutable, name, ty, value) => expr_apis(program, value, apis, api_ids),
+        StmtKind.Assign(place, op, value) => expr_apis(program, value, apis, api_ids),
+        StmtKind.If(cond, then, otherwise) => head_apis(program, cond, then, otherwise, apis, api_ids),
+        StmtKind.IfLet(name, scrutinee, then, otherwise) => head_apis(program, scrutinee, then, otherwise, apis, api_ids),
+        StmtKind.While(cond, body) => body_apis(program, cond, body, apis, api_ids),
+        StmtKind.For(var_name, iter, body) => body_apis(program, iter, body, apis, api_ids),
+        StmtKind.Every(interval, body) => body_apis(program, interval, body, apis, api_ids),
+        StmtKind.Parallel(var_name, iter, limit, body) => body_apis(program, iter, body, apis, api_ids),
+        StmtKind.Try(body, catch_name, catch_body) => stmts_apis(program, catch_body, stmts_apis(program, body, apis, api_ids), api_ids),
+        StmtKind.Return(value) => expr_apis(program, value, apis, api_ids),
+        StmtKind.ExprStmt(value) => expr_apis(program, value, apis, api_ids),
+        _ => apis,
+    }
+}
+
+fn head_apis(borrow program: Program, head: int, first: list<int>, second: list<int>, apis: list<string>, borrow api_ids: map<string,bool>) -> list<string> {
+    let a = expr_apis(program, head, apis, api_ids)
+    let b = stmts_apis(program, first, a, api_ids)
+    return stmts_apis(program, second, b, api_ids)
+}
+
+fn body_apis(borrow program: Program, head: int, body: list<int>, apis: list<string>, borrow api_ids: map<string,bool>) -> list<string> {
+    let a = expr_apis(program, head, apis, api_ids)
+    return stmts_apis(program, body, a, api_ids)
+}
+
+fn expr_apis(borrow program: Program, id: int, apis: list<string>, borrow api_ids: map<string,bool>) -> list<string> {
+    if id < 0 {
+        return apis
+    }
+    return match program.exprs[id].kind {
+        ExprKind.Call(callee, args) => call_apis(program, callee, args, apis, api_ids),
+        ExprKind.Binary(op, left, right) => pair_apis(program, left, right, apis, api_ids),
+        ExprKind.Unary(op, inner) => expr_apis(program, inner, apis, api_ids),
+        ExprKind.ListLit(items) => list_apis(program, items, apis, api_ids),
+        ExprKind.MapLit(keys, values) => list_apis(program, values, apis, api_ids),
+        ExprKind.RecordLit(name, fields) => init_apis(program, fields, apis, api_ids),
+        ExprKind.Field(base, field) => expr_apis(program, base, apis, api_ids),
+        ExprKind.Index(base, index) => pair_apis(program, base, index, apis, api_ids),
+        ExprKind.Lambda(param, body) => expr_apis(program, body, apis, api_ids),
+        ExprKind.TryExpr(inner) => expr_apis(program, inner, apis, api_ids),
+        ExprKind.Match(scrutinee, arms) => arm_apis(program, scrutinee, arms, apis, api_ids),
+        _ => apis,
+    }
+}
+
+fn call_apis(borrow program: Program, callee: list<string>, args: list<Arg>, apis: list<string>, borrow api_ids: map<string,bool>) -> list<string> {
+    var out = add_unique(apis, api_id_of_fast(clone(callee), api_ids))
+    for arg in args {
+        out = expr_apis(program, arg.value, out, api_ids)
+    }
+    return out
+}
+
+fn pair_apis(borrow program: Program, first: int, second: int, apis: list<string>, borrow api_ids: map<string,bool>) -> list<string> {
+    let a = expr_apis(program, first, apis, api_ids)
+    return expr_apis(program, second, a, api_ids)
+}
+
+fn list_apis(borrow program: Program, list_ids: list<int>, apis: list<string>, borrow api_ids: map<string,bool>) -> list<string> {
+    var out = apis
+    for id in list_ids {
+        out = expr_apis(program, id, out, api_ids)
+    }
+    return out
+}
+
+fn init_apis(borrow program: Program, fields: list<Init>, apis: list<string>, borrow api_ids: map<string,bool>) -> list<string> {
+    var out = apis
+    for field in fields {
+        out = expr_apis(program, field.value, out, api_ids)
+    }
+    return out
+}
+
+fn arm_apis(borrow program: Program, scrutinee: int, arms: list<Arm>, apis: list<string>, borrow api_ids: map<string,bool>) -> list<string> {
+    var out = expr_apis(program, scrutinee, apis, api_ids)
+    for arm in arms {
+        out = expr_apis(program, arm.body, out, api_ids)
+    }
+    return out
+}
+/// `flowc diff <before> <after> [--json]`: so hai chương trình theo API đã dùng.
+///
+/// Khác seed ở **một** điểm: seed giải tích tham số tĩnh để so giá trị (`args`), flowc thì không, nên
+/// thay đổi chỉ nằm trong tham số sẽ **không** hiện — ghi vào `unknowns` để không ai đọc nhầm là
+
+/// Mã lỗi đầu tiên (`E2003`, …) trong một thông điệp chẩn đoán.
+fn error_code(message: string) -> string {
+    let chars = str.chars(clone(message))
+    var i = 0
+    while i + 4 < len(clone(chars)) {
+        if chars[i] == "E" && is_digit(chars[i + 1]) && is_digit(chars[i + 2]) && is_digit(chars[i + 3]) && is_digit(chars[i + 4]) {
+            var code = "E"
+            var k = 1
+            while k <= 4 {
+                code = code + chars[i + k]
+                k += 1
+            }
+            return code
+        }
+        i += 1
+    }
+    return ""
+}
+
+fn is_digit(ch: string) -> bool {
+    return ch == "0" || ch == "1" || ch == "2" || ch == "3" || ch == "4" || ch == "5" || ch == "6" || ch == "7" || ch == "8" || ch == "9"
+}
+
+record DiagPos {
+    line: int,
+    column: int,
+}
+
+/// Vị trí ở cuối message chẩn đoán (`… tại dòng 12:5`); `(0, 0)` nếu không có.
+///
+/// Lexer/parser/checker gắn vị trí vào message (`tok.diag`, `checker.with_pos`) vì kiểu `error`
+/// không có field riêng — đây là chỗ tách lại cho `--json`.
+fn error_pos(message: string) -> DiagPos {
+    // Bỏ đuôi ` (trong <file>)` trước: vị trí nằm trước nó.
+    let parts = str.split(strip_file(clone(message)), " tại dòng ")
+    if len(clone(parts)) < 2 {
+        return DiagPos { line: 0, column: 0 }
+    }
+    let tail = parts[len(clone(parts)) - 1]
+    let halves = str.split(clone(tail), ":")
+    if len(clone(halves)) < 2 {
+        return DiagPos { line: 0, column: 0 }
+    }
+    var line = 0
+    var column = 0
+    try {
+        line = int(halves[0])?
+        column = int(halves[1])?
+    } catch e {
+        return DiagPos { line: 0, column: 0 }
+    }
+    return DiagPos { line: line, column: column }
+}
+
+/// Message chẩn đoán bỏ hậu tố ` tại dòng L:C`.
+fn strip_pos(message: string) -> string {
+    return str.split(clone(message), " tại dòng ")[0]
+}
+
+/// File nguồn của chẩn đoán: `… (trong <file>)` nếu có (lỗi trong module), không thì file entry.
+fn diag_file(default_file: string, message: string) -> string {
+    let marker = " (trong "
+    if !str.contains(clone(message), marker) {
+        return default_file
+    }
+    let parts = str.split(clone(message), marker)
+    let tail = parts[len(clone(parts)) - 1]
+    if !str.contains(clone(tail), ")") {
+        return default_file
+    }
+    return str.split(clone(tail), ")")[0]
+}
+
+/// Message bỏ hậu tố ` (trong <file>)` do checker gắn cho lỗi của module.
+fn strip_file(message: string) -> string {
+    let marker = " (trong "
+    if !str.contains(clone(message), marker) {
+        return message
+    }
+    return str.split(clone(message), marker)[0]
+}
+
+fn spaces(count: int) -> string {
+    var out = ""
+    var i = 0
+    while i < count {
+        out = out + " "
+        i += 1
+    }
+    return out
+}
+
+/// Trích đoạn dòng nguồn kèm mũi tên `^` tại cột (tính theo ký tự).
+/// Trả chuỗi rỗng nếu không đọc được file, dòng ngoài biên, hoặc dòng dài hơn 200 ký tự.
+fn source_snippet(file: string, line: int, column: int) -> string {
+    if line <= 0 {
+        return ""
+    }
+    var text = ""
+    var ok_read = false
+    try {
+        text = fs.read_text(clone(file))?
+        ok_read = true
+    } catch e {
+        ok_read = false
+    }
+    if !ok_read {
+        return ""
+    }
+    let lines = str.split(text, "\n")
+    let idx = line - 1
+    if idx < 0 || idx >= len(clone(lines)) {
+        return ""
+    }
+    var src_line = clone(lines[idx])
+    if len(clone(src_line)) > 0 {
+        if let last = str.char_at(clone(src_line), len(clone(src_line)) - 1) {
+            if last == "\r" {
+                var trimmed = ""
+                var stripped = false
+                try {
+                    trimmed = str.substring(clone(src_line), 0, len(clone(src_line)) - 1)?
+                    stripped = true
+                } catch e {
+                    stripped = false
+                }
+                if stripped {
+                    src_line = trimmed
+                }
+            }
+        }
+    }
+    let line_len = len(clone(src_line))
+    if line_len > 200 {
+        return ""
+    }
+    // Đổi `\t` sang khoảng trắng để vị trí cột khớp bề rộng hiển thị với dòng `^`.
+    let display_line = str.replace(src_line, "\t", " ")
+    var col = column - 1
+    if col < 0 {
+        col = 0
+    }
+    if col > line_len {
+        col = line_len
+    }
+    let num = str(line)
+    let pad_num = spaces(len(clone(num)))
+    let caret_pad = spaces(col)
+    return "\n  " + num + " | " + display_line + "\n  " + pad_num + " | " + caret_pad + "^"
+}
+
+/// Dạng text cho người đọc: `E2003: file:line:col: <nội dung>`.
+///
+/// Mã đứng đầu để `fail` in đúng mã (`runtime::from_panic` giữ mã dẫn đầu của message) thay vì
+/// bọc mọi lỗi compile thành `E4001`.
+fn render_diag(file: string, message: string) -> result<string, error> {
+    let code = error_code(clone(message))
+    if len(clone(code)) == 0 {
+        return ok(clone(file) + ": " + message)
+    }
+    let target_file = diag_file(clone(file), clone(message))
+    let pos = error_pos(clone(message))
+    let what = plain_names(strip_pos(strip_file(clone(message))))
+    let prefix = len(clone(code)) + 2
+    var body = what
+    if len(clone(what)) > prefix {
+        body = str.substring(clone(what), prefix, len(clone(what)))?
+    }
+    if pos.line > 0 {
+        let head = code + ": " + target_file + ":" + str(pos.line) + ":" + str(pos.column) + ": " + body
+        return ok(head + source_snippet(clone(target_file), pos.line, pos.column))
+    }
+    return ok(code + ": " + target_file + ": " + body)
+}
+
+/// Dựng một phần tử trong mảng `diagnostics` của `flow check --json`.
+fn diag_json_item(file: string, failure: string) -> string {
+    let pos = error_pos(clone(failure))
+    return "{\"code\":\"" + json_escape(error_code(clone(failure))) + "\",\"severity\":\"error\",\"file\":\"" + json_escape(diag_file(clone(file), clone(failure))) + "\",\"line\":" + str(pos.line) + ",\"column\":" + str(pos.column) + ",\"message\":\"" + json_escape(plain_message(clone(failure))) + "\"}"
+}
+
+/// Tên compiler đã đổi (`Plan__retry`, `retry__policy__f`, `text__f`) → tên người dùng viết
+/// (`retry.Plan`, `policy.f`, `text.f`). Chỉ đổi chữ trong thông báo.
+fn plain_names(text: string) -> string {
+    if !str.contains(clone(text), "__") {
+        return text
+    }
+    var out = ""
+    var word = ""
+    for ch in str.chars(text) {
+        if (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") || ch == "_" {
+            word = word + ch
+        } else {
+            out = out + plain_name(word) + ch
+            word = ""
+        }
+    }
+    return out + plain_name(word)
+}
+
+fn plain_name(word: string) -> string {
+    // Thân thật của hàm có `ensures` (docs/formal.md §6) mang tên hàm gốc.
+    let shown = str.replace(clone(word), "__contract_body", "")
+    if shown != word {
+        return plain_name(shown)
+    }
+    let parts = str.split(clone(word), "__")
+    let count = len(parts)
+    if count < 2 || parts[0] == "" || parts[count - 1] == "" {
+        return word
+    }
+    if parts[0] >= "A" && parts[0] < "[" {
+        return parts[count - 1] + "." + parts[0]
+    }
+    return parts[count - 2] + "." + parts[count - 1]
+}
+
+/// Như `plain_names` nhưng giữ nguyên đuôi ` (trong <file>)`: đường dẫn không phải tên Flow.
+fn plain_message(message: string) -> string {
+    let file = diag_file("", clone(message))
+    let body = plain_names(strip_file(message))
+    if file == "" {
+        return body
+    }
+    return body + " (trong " + file + ")"
+}
+
+/// `flowc check <file> --json`: `{"valid":bool,"diagnostics":[{code,severity,file,line,column,message}]}`.
+fn check_json(file: string) -> result<unit, error> {
+    let failures = collect_check_errors(clone(file))?
+    if len(clone(failures)) == 0 {
+        print("{\"valid\":true,\"diagnostics\":[]}")
+        return ok(())
+    }
+    // Mọi lỗi gom được trong một mảng, đúng hợp đồng `specs/errors.md`.
+    var items = ""
+    var i = 0
+    while i < len(clone(failures)) {
+        if i > 0 {
+            items = items + ","
+        }
+        items = items + diag_json_item(clone(file), clone(failures[i]))
+        i += 1
+    }
+    print("{\"valid\":false,\"diagnostics\":[" + items + "]}")
+    // Vẫn trả mã lỗi để `flow check --json` có thể dựa vào mã thoát.
+    return err(clone(failures[0]))
+}
+
+/// `flow check` tại thư mục package: kiểm mọi `src/**/*.flow` rồi `tests/**/*.flow`.
+fn check_package(manifest_path: string, want_json: bool) -> result<unit, error> {
+    let cwd = str.replace(os.cwd()?, "\\", "/")
+    let root = dir_of(clone(manifest_path))
+    var src_dir = "src"
+    var tests_dir = "tests"
+    if root != cwd && len(clone(root)) > 0 && root != "." {
+        src_dir = join2(clone(root), "src")
+        tests_dir = join2(clone(root), "tests")
+    }
+    var src_files: list<string> = []
+    if fs.exists(clone(src_dir))? {
+        src_files = sort_text(fs.find(clone(src_dir), "**/*.flow", limit: 5000)?)
+    }
+    if len(clone(src_files)) == 0 {
+        return err("E5004: package không có file .flow nào trong " + src_dir)
+    }
+    var test_files: list<string> = []
+    if fs.exists(clone(tests_dir))? {
+        test_files = sort_text(fs.find(clone(tests_dir), "**/*.flow", limit: 5000)?)
+    }
+    var files: list<string> = []
+    // Dấu `/` như loader ghi, để lỗi của một module chỉ in một lần dù nhiều file cùng `use` nó.
+    for f in src_files {
+        list.push(files, str.replace(f, "\\", "/"))
+    }
+    for f in test_files {
+        list.push(files, str.replace(f, "\\", "/"))
+    }
+
+    var rendered_list: list<string> = []
+    var json_items: list<string> = []
+    var first_raw = ""
+    for file in clone(files) {
+        let failures = collect_check_errors(clone(file))?
+        for failure in failures {
+            let rendered = render_diag(clone(file), clone(failure))?
+            if !contains_text(clone(rendered_list), clone(rendered)) {
+                list.push(rendered_list, rendered)
+                list.push(json_items, diag_json_item(clone(file), clone(failure)))
+                if len(first_raw) == 0 {
+                    first_raw = clone(failure)
+                }
+            }
+        }
+    }
+
+    if len(clone(rendered_list)) == 0 {
+        if want_json {
+            print("{\"valid\":true,\"diagnostics\":[]}")
+        } else {
+            for file in files {
+                print(file + ": ok")
+            }
+        }
+        return ok(())
+    }
+    if want_json {
+        print("{\"valid\":false,\"diagnostics\":[" + str.join(json_items, ",") + "]}")
+        return err(first_raw)
+    }
+    return err(str.join(rendered_list, "\n"))
+}

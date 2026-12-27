@@ -1,0 +1,17 @@
+uses=0
+enums=1
+enum Shape variants=2 Circle:1 Square:0 
+records=1
+record Point fields=1 x:int 
+fns=1
+fn area ret=float params=1
+  stmt If
+  stmt Return
+jobs=1
+job tick every 500ms
+stmts=4
+stmt Let
+stmt For
+stmt Parallel
+stmt Try
+expr0 Path

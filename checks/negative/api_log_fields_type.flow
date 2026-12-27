@@ -1,0 +1,7 @@
+// expect: E2003
+// flowc: E2003
+//
+// `log.info` cần `fields: map<string, string>`, không nhận int.
+
+log.info("x", fields: 1)
+print("ok")

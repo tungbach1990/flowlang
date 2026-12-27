@@ -1,0 +1,16 @@
+// str.join / list.sort / list.slice / list.concat / map.has / map.remove.
+let parts = ["b", "a", "c"]
+print(str.join(list.sort(parts), ","))
+
+let xs = [10, 20, 30, 40]
+let mid = list.slice(xs, 1, 3)?
+print(str.join(list.map(mid, n => str(n)), "-"))
+print(str(len(list.concat(xs, [50]))))
+
+var m: map<string, int> = {}
+map.insert(m, "k", 7)
+print(str(map.has(m, "k")) + " " + str(map.has(m, "x")))
+if let old = map.remove(m, "k") {
+    print(str(old))
+}
+print(str(map.has(m, "k")))

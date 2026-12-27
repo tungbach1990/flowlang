@@ -1,0 +1,10 @@
+use http
+
+var i = 0
+var total = 0
+while i < 500 {
+    let r = http.get("http://127.0.0.1:8080/", timeout: 2s, retries: 0)?
+    total += r.status
+    i += 1
+}
+print(str(total))

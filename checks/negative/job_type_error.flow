@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// Lỗi kiểu trong thân job (rustc E0308) phải bị check bắt.
+
+job tick every 5s {
+    let x: int = "s"
+    print(str(x))
+}
+print("ok")

@@ -1,0 +1,136 @@
+use fs
+use json
+use log
+use os
+
+// log-analyzer — đọc log dạng "mức|ip|thông điệp", thống kê rồi ghi báo cáo JSON.
+//
+//   flow run demos/log-analyzer/main.flow                 # tự tạo log mẫu nếu chưa có
+//   flow run demos/log-analyzer/main.flow -- <file.log>
+//
+// Ứng dụng thật: đọc log của service, đếm lỗi theo mức, tìm IP gây nhiều lỗi nhất.
+
+fn sample_path() -> string {
+    return "target/demo-log/app.log"
+}
+
+fn report_path() -> string {
+    return "target/demo-log/report.json"
+}
+
+/// Tạo log mẫu để demo chạy được ngay, không cần file ngoài.
+fn ensure_sample() -> result<unit, error> {
+    fs.mkdir("target/demo-log", parents: true)
+    if fs.exists(sample_path()) {
+        return ok(())
+    }
+    var i = 0
+    while i < 12 {
+        let level = match i % 4 {
+            0 => "info",
+            1 => "warn",
+            2 => "error",
+            _ => "debug",
+        }
+        let ip = "10.0.0." + str(i % 3)
+        fs.append_text(sample_path(), level + "|" + ip + "|sự kiện " + str(i) + "\n")
+        i += 1
+    }
+    return ok(())
+}
+
+fn level_of(line: string) -> string {
+    let parts = str.split(line, "|")
+    if len(parts) < 3 {
+        return "unknown"
+    }
+    return str.trim(parts[0])
+}
+
+fn ip_of(line: string) -> string {
+    let parts = str.split(line, "|")
+    if len(parts) < 3 {
+        return "unknown"
+    }
+    return str.trim(parts[1])
+}
+
+fn bump(counts: map<string, int>, key: string) -> map<string, int> {
+    var next = counts
+    if let current = map.get(clone(next), key) {
+        map.insert(next, key, current + 1)
+    } else {
+        map.insert(next, key, 1)
+    }
+    return next
+}
+
+fn count_of(counts: map<string, int>, key: string) -> int {
+    if let value = map.get(counts, key) {
+        return value
+    }
+    return 0
+}
+
+fn top_key(counts: map<string, int>) -> string {
+    var best = ""
+    var best_count = 0
+    for key in map.keys(clone(counts)) {
+        let count = count_of(clone(counts), key)
+        if count > best_count {
+            best = key
+            best_count = count
+        }
+    }
+    return best
+}
+
+fn analyze(path: string) -> result<map<string, int>, error> {
+    let text = fs.read_text(path)
+    var by_level: map<string, int> = {}
+    var by_ip: map<string, int> = {}
+    var lines = str.split(text, "\n")
+    for line in lines {
+        let trimmed = str.trim(line)
+        if len(trimmed) == 0 {
+            continue
+        }
+        by_level = bump(by_level, level_of(clone(trimmed)))
+        by_ip = bump(by_ip, ip_of(clone(trimmed)))
+    }
+
+    print("file: " + path)
+    for level in list.sort(map.keys(clone(by_level))) {
+        print("  " + level + ": " + str(count_of(clone(by_level), level)))
+    }
+    let worst_ip = top_key(clone(by_ip))
+    print("  ip nhiều sự kiện nhất: " + worst_ip + " (" + str(count_of(clone(by_ip), worst_ip)) + ")")
+
+    // Báo cáo JSON: object với các trường đơn giản.
+    let errors = count_of(clone(by_level), "error")
+    let warns = count_of(clone(by_level), "warn")
+    var row: map<string, string> = {}
+    map.insert(row, "file", path)
+    map.insert(row, "errors", str(errors))
+    map.insert(row, "warnings", str(warns))
+    map.insert(row, "top_ip", worst_ip)
+    map.insert(row, "lines", str(len(str.split(text, "\n")) - 1))
+    fs.write_text(report_path(), json.stringify(row), overwrite: true)
+    print("báo cáo: " + report_path())
+
+    if errors > warns {
+        log.warn("lỗi nhiều hơn cảnh báo", fields: {"lỗi": str(errors), "cảnh báo": str(warns)})
+    } else {
+        log.info("đã phân tích", fields: {"lỗi": str(errors), "cảnh báo": str(warns)})
+    }
+    return ok(by_level)
+}
+
+let args = os.args()
+var path = sample_path()
+if len(args) > 0 {
+    path = args[0]
+}
+ensure_sample()
+let summary = analyze(path)
+print("xong, " + str(map.len(summary)) + " mức")

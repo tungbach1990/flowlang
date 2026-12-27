@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// Kiểu không tồn tại lồng trong generic: `list<NoSuchType>`.
+
+record R {
+    xs: list<NoSuchType>,
+}
+
+print("ok")

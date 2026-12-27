@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// `str(record)` không có Display; trước đây check sạch rồi rustc E0277.
+
+record R {
+    x: int,
+}
+
+print(str(R { x: 1 }))

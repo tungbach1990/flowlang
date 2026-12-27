@@ -1,0 +1,3 @@
+pub fn load(p: string) -> result<string, error> {
+    return ok(fs.read_text(p)?)
+}

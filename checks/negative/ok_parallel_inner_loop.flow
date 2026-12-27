@@ -1,0 +1,14 @@
+// expect: ok
+// flowc: ok
+//
+// Vòng lặp khai báo BÊN TRONG thân parallel: break của vòng trong vẫn hợp lệ.
+
+parallel i in [1, 2] limit 2 {
+    for j in [1, 2] {
+        if j == 2 {
+            break
+        }
+        print(str(j))
+    }
+}
+print("ok")

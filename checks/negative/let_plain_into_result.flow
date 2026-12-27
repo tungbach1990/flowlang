@@ -1,0 +1,7 @@
+// expect: E2003
+// flowc: E2003
+//
+// Biến khai `result<T, error>` không tự bọc `ok(...)`.
+
+let r: result<int, error> = 5
+print(r)

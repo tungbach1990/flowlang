@@ -1,0 +1,28 @@
+// grpc-echo — gRPC unary chạy trên HTTP/1.1 (specs/grpc.md §8).
+//
+// Kiểu `Sample` sinh từ proto/scalars.proto:
+//   flowc proto proto/scalars.proto --flow > proto/scalars.flow
+//
+// Chạy:  flow run demos/grpc-echo/main.flow
+// Gọi:   client gRPC-Web (trình duyệt) hoặc gRPC native qua Envoy
+//        (`grpc_http1_reverse_bridge`), xem README.md.
+
+use proto.scalars
+
+service rpc1 {
+    address "127.0.0.1:18932"
+}
+
+// Handler gRPC: nhận message `Sample`, trả message `Sample`. Compiler sinh phần
+// decode/encode + khung gRPC; người viết chỉ thấy kiểu Flow.
+@rpc1.grpc("/demo.EchoService/Ping")
+fn ping(request: Sample) -> result<Sample, error> {
+    return ok(Sample {
+            x: request.x + 1,
+            y: request.y + 1,
+            weight: request.weight,
+            visible: request.visible,
+            label: request.label,
+            delta: request.delta,
+        })
+}

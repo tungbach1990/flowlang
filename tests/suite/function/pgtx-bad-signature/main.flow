@@ -1,0 +1,9 @@
+use pg
+
+record A { n: int }
+
+fn step(a: A) -> result<A, error> {
+    return ok(a)
+}
+
+let r = pg.transaction(A { n: 1 }, step)

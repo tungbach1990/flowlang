@@ -1,0 +1,10 @@
+syntax proto3
+package demo
+message Item
+  field 1 id int64
+message Cart
+  field 1 counts map<string,int64>
+  field 2 owner Item
+  field 3 items Item repeated
+  field 4 note string optional
+

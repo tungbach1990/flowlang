@@ -1,0 +1,7 @@
+// expect: E2009
+// flowc: E2009
+//
+// Field trên list: trước đây check sạch, rustc E0609.
+
+let xs = [1, 2]
+print(str(xs.foo))

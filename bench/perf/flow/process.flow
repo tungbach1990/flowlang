@@ -1,0 +1,11 @@
+use process
+
+var i = 0
+var hits = 0
+while i < 5000 {
+    if let p = process.which("cmd") {
+        hits += 1
+    }
+    i += 1
+}
+print(str(hits))

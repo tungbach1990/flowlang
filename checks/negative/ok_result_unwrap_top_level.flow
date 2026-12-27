@@ -1,0 +1,11 @@
+// expect: ok
+// flowc: ok
+//
+// Top-level là closure FlowResult nên let tự unwrap result vẫn hợp lệ.
+
+fn work() -> result<int, error> {
+    return ok(1)
+}
+
+let x: int = work()
+print(str(x))

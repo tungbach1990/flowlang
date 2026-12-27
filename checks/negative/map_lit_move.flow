@@ -1,0 +1,8 @@
+// expect: E2004
+// flowc: E2004
+//
+// Map literal move value (không còn clone ngầm); dùng x sau {"k": x} là E2004.
+
+let x = [1, 2]
+let m = {"k": x}
+print(str(len(x)))

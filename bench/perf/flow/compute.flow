@@ -1,0 +1,7 @@
+var i = 0
+var acc = 7
+while i < 5000000 {
+    acc = (acc * 31 + i) % 1000003
+    i += 1
+}
+print(str(acc) + " " + str(max(min(acc, 1000), 1)) + " " + str(abs(0 - 3)))

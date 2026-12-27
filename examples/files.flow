@@ -1,0 +1,15 @@
+// 13 — files.flow: fs read/write/find/delete với dry_run
+
+use fs
+
+let path = "examples/out.txt"
+
+fs.write_text(path, "hello\nworld\n", overwrite: true)?
+let text = fs.read_text(path)?
+print("bytes = " + str(len(text)))
+
+let found = fs.find("examples", "*.flow", limit: 100)?
+print("số file .flow = " + str(len(found)))
+
+let report = fs.delete(path, dry_run: true)?
+print("sẽ xóa " + str(report.count) + " mục (dry_run = " + str(report.dry_run) + ")")

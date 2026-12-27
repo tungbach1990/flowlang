@@ -1,0 +1,38 @@
+# Module ws — WebSocket phía handler (M5c-4d-e).
+# Gọi dạng method trên biến kiểu WsConn: `conn.recv()`, `conn.send("x")`, `conn.close(1000)`.
+
+module = "ws"
+crate = "flow_std"
+version = "1.0.0"
+
+[[api]]
+id = "ws.recv"
+rust = "flow_std::ws::WsConn::recv"
+description = "METHOD trên WsConn (`conn.recv()`), không gọi dạng `ws.recv(conn)`. Đọc một message text; connection đóng thì trả chuỗi rỗng"
+params = [
+  { name = "conn", type = "WsConn" },
+]
+returns = "result<string, error>"
+errors = ["E4001"]
+
+[[api]]
+id = "ws.send"
+rust = "flow_std::ws::WsConn::send"
+description = "METHOD trên WsConn (`conn.send(text)`), không gọi dạng `ws.send(conn, ...)`. Gửi một message text"
+params = [
+  { name = "conn", type = "WsConn" },
+  { name = "message", type = "string" },
+]
+returns = "result<unit, error>"
+errors = ["E4001"]
+
+[[api]]
+id = "ws.close"
+rust = "flow_std::ws::WsConn::close"
+description = "METHOD trên WsConn (`conn.close(code)`), không gọi dạng `ws.close(conn, ...)`. Đóng connection với mã (1000 = normal)"
+params = [
+  { name = "conn", type = "WsConn" },
+  { name = "code", type = "int", default = 1000, min = 1000, max = 4999 },
+]
+returns = "result<unit, error>"
+errors = ["E4001"]

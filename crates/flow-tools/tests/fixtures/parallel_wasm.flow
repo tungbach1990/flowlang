@@ -1,0 +1,11 @@
+// Probe: `parallel` khi build `--target web` phải phát **vòng lặp tuần tự** (không thread).
+// Gate `flow-tools wasm-check` build file này cho web rồi kiểm `build/main.rs`:
+//   - có  `for (__flow_index, __flow_item) in __flow_items.into_iter().enumerate()`
+//   - không có `std::thread::scope`
+let items = [1, 2, 3]
+
+parallel n in items limit 2 {
+    print(str(n))
+}
+
+print("done")

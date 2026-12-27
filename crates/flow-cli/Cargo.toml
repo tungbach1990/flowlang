@@ -1,0 +1,15 @@
+[package]
+name = "flow-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CLI của Flow: check, build, run, emit, inspect, diff, ai, api, init, test, vendor"
+
+[[bin]]
+name = "flow"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+# Đọc `registry/*.toml` (source of truth của API) — dependency MVP đã duyệt (PLAN §14).
+toml = "0.8"

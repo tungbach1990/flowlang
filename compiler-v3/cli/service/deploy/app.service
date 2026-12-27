@@ -1,0 +1,14 @@
+[Unit]
+Description=__NAME__ (Flow service)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/__NAME__
+ExecStart=/opt/__NAME__/bin/__NAME__
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,7 @@
+// expect: ok
+// flowc: ok
+//
+// Top-level là closure FlowResult nên `?` vẫn hợp lệ (không được chặn nhầm).
+
+let x = ok(1)?
+print(str(x))

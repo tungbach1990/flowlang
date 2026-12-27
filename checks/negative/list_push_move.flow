@@ -1,0 +1,9 @@
+// expect: E2004
+// flowc: E2004
+//
+// list.push move giá trị phần tử; dùng ys sau khi push là E2004.
+
+var xs: list<list<int>> = []
+let ys = [1, 2]
+list.push(xs, ys)
+print(str(len(ys)))

@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// `str(f())` khi `f` trả `unit` — Rust báo E0277 (`()` không có Display). `check` sạch mà `build` hỏng là phá bất biến check ⇒ build
+// (docs/review20261213.md §2.1) — đo bằng lô 18 ca dò ngày 2026-12-14.
+
+fn f() {
+    print("a")
+}
+
+print(str(f()))

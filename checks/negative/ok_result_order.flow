@@ -1,0 +1,10 @@
+// expect: ok
+// flowc: ok
+//
+// So sánh thứ tự trên result tự unwrap (payload int) vẫn hợp lệ.
+
+fn work() -> result<int, error> {
+    return ok(2)
+}
+
+print(str(work() < 3))

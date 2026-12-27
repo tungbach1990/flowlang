@@ -1,0 +1,16 @@
+// fs: ghi → đọc → tồn tại → xoá. Kỳ vọng cố định, không phụ thuộc máy.
+use fs
+
+let dir = "target/suite"
+let path = dir + "/note.txt"
+
+fs.mkdir(dir, parents: true)?
+fs.write_text(path, "xin chào", overwrite: true)?
+print("text = " + fs.read_text(path)?)
+print("exists = " + str(fs.exists(path)?))
+print("count = " + str(len(fs.list(dir)?)))
+
+let report = fs.delete(path, dry_run: false)?
+print("deleted = " + str(report.count))
+print("dry_run = " + str(report.dry_run))
+print("exists_after = " + str(fs.exists(path)?))

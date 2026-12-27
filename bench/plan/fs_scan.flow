@@ -1,0 +1,18 @@
+// Workload của PLAN §13: quét thư mục lớn (100k file). Bản Flow.
+//
+// Chạy: flow run bench/plan/fs_scan.flow -- <thư mục>
+// So với bản Rust cùng thư mục: bench/plan/fs_scan.rs
+use fs
+use os
+
+fn dir_from_args() -> string {
+    let args = os.args()
+    if len(args) < 2 {
+        return "target/perf/data/scan100k"
+    }
+    return args[1]
+}
+
+let dir = dir_from_args()
+let found = fs.find(dir, "*.dat", limit: 200000)?
+print(str(len(found)))

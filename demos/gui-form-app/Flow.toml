@@ -1,0 +1,11 @@
+# gui-form-app — form + hộp thoại (Windows x64).
+[project]
+name = "gui-form-app"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"ui.show" = true
+
+[limits]
+max_delete_entries = 10

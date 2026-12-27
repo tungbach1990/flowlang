@@ -1,0 +1,7 @@
+let o = some([1, 2])
+if let v = o {
+    print(str(len(v)))
+}
+if let w = o {
+    print(str(len(w)))
+}

@@ -1,0 +1,5 @@
+// expect: E1001
+// flowc: E1001
+// Tên kiểu chỉ có dạng `module.Kiểu` (tối đa một dấu chấm).
+
+let x: a.b.C = 1

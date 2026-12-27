@@ -1,0 +1,3 @@
+// E2001 kèm gợi ý tên gần đúng (specs/errors.md). Lỗi lúc check nên đặt ở function/: `flow test` (e2e) đòi build được.
+let total = 3
+print(str(totl))

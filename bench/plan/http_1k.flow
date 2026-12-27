@@ -1,0 +1,14 @@
+// Workload của PLAN §13: 1.000 request HTTP tuần tự tới server loopback. Bản Flow.
+//
+// Chạy: flow run bench/plan/http_1k.flow
+// Cần server: bench/plan/http_server.rs (cùng thư mục), cổng 8099.
+use http
+
+var i = 0
+var total = 0
+while i < 1000 {
+    let r = http.get("http://127.0.0.1:8099/", timeout: 2s, retries: 0)?
+    total += r.status
+    i += 1
+}
+print(str(total))

@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// list.push không nhận int cho list<float>.
+
+var xs: list<float> = [1.0]
+list.push(xs, 1)
+print("ok")

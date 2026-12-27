@@ -1,0 +1,11 @@
+// expect: E2016
+// flowc: E2016
+//
+// `list.push` lên list đang bị `for` lặp — Rust báo E0502 (không sửa khi đang mượn). `check` sạch mà `build` hỏng là phá bất biến check ⇒ build
+// (docs/review20261213.md §2.1) — đo bằng bench/borrow, 2026-12-14.
+
+var xs = [1, 2]
+for x in xs {
+    list.push(xs, x)
+}
+print(str(len(xs)))

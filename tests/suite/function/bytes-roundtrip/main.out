@@ -1,0 +1,5 @@
+len = 2
+text = AB
+slice = <bytes 1>
+concat = <bytes 4>
+equal = true

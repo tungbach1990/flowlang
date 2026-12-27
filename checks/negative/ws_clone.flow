@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// WsConn không Clone; trước đây check sạch, rustc E0599.
+
+fn dup(c: WsConn) -> WsConn {
+    return clone(c)
+}
+
+print("ok")

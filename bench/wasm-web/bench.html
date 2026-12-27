@@ -1,0 +1,64 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Flow wasm render bench</title>
+<canvas id="app" width="640" height="360" style="width:640px;height:360px"></canvas>
+<pre id="out"></pre>
+<script type="module">
+// Đo P3: 200 nhân vật (sprite + bóng + tên) + 2000 hạt.
+// Chạy bằng: node bench/wasm-web/run.mjs
+import init, * as wasm from './pkg/bench_wasm.js';
+import { installThreadPool } from './thread-glue.js';
+
+const lines = [];
+const say = (line) => { lines.push(line); document.getElementById('out').textContent += line + '\n'; };
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+function call(name, arg) {
+  const reply = wasm.__flow_worker_run(name, enc.encode(arg));
+  const text = dec.decode(reply.subarray(1));
+  if (reply[0] !== 1) throw new Error(text);
+  return text;
+}
+
+const median = (values) => values.slice().sort((a, b) => a - b)[Math.floor(values.length / 2)];
+
+try {
+  const module = await WebAssembly.compile(
+    await (await fetch(new URL('./pkg/bench_wasm_bg.wasm', import.meta.url))).arrayBuffer(),
+  );
+  await init({ module_or_path: module });
+  installThreadPool(wasm, module);
+
+  const hero = call('setup', '');
+  // Chờ ảnh tải xong (tối đa ~2 s).
+  for (let i = 0; i < 100 && call('ready', '') !== 'true'; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  say(`ảnh hero = ${hero}, đã tải xong = ${call('ready', '')}`);
+
+  say('');
+  say('| bài | ms/frame | draw call | đỉnh |');
+  say('|---|---|---|---|');
+  const frames = 120;
+  const samples = [];
+  for (let round = 0; round < 5; round += 1) {
+    // Mỗi frame: dựng đỉnh trong Rust + đẩy xuống GPU (giống `stepFrame` của game thật).
+    const start = performance.now();
+    for (let i = 0; i < frames; i += 1) {
+      call('run', '1');
+      wasm.__flow_render_flush();
+    }
+    samples.push((performance.now() - start) / frames);
+  }
+  const [draws, verts] = globalThis.__flowWebRenderStats();
+  const ms = median(samples);
+  say(`| 200 nhân vật (sprite + bóng + tên) + 2000 hạt | ${ms.toFixed(2)} | ${draws} | ${verts} |`);
+  say('');
+  say(`ngân sách P3: ≤ 6 ms/frame, ≤ 8 draw call ⇒ ${ms <= 6 && draws <= 8 ? 'ĐẠT' : 'KHÔNG ĐẠT'}`);
+  say(`(median 5 lần × ${frames} frame, mỗi frame vẽ 200 sprite + 200 bóng + 200 tên + 2000 hạt)`);
+} catch (error) {
+  say('[bench lỗi] ' + (error && error.stack ? error.stack : error));
+}
+await fetch('/report', { method: 'POST', body: lines.join('\n') });
+</script>

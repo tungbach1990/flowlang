@@ -1,0 +1,6 @@
+// `?` trực tiếp trong đối số của API: `log.info` là `call_unit` (closure trả `()`), nên compiler
+// phải hoist đối số ra biến tạm — trước 0.3.3 là lỗi Rust E0277 (E5003).
+use log
+
+log.info(str(int("3")?), fields: {"n": str(int("4")?)})
+print("ok")

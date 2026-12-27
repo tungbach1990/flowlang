@@ -1,0 +1,24 @@
+// Nhánh `if let` luôn thoát (`return`) không được lan move ra ngoài.
+//
+// Trước khi sửa `check_if_let` (2026-12-11), move của `data` trong nhánh `then` bị merged ra
+// sau `if let`, nên lời gọi thứ hai bị báo oan E2004 — xem docs/borrow-check.md §5f.
+
+record Bag {
+    items: list<int>,
+}
+
+fn take(b: Bag) -> int {
+    return len(b.items)
+}
+
+fn run(data: Bag, flag: option<int>) -> int {
+    if let x = flag {
+        // Move `data` trong nhánh **luôn return**.
+        let n = take(data)
+        return n + x
+    }
+    return take(data)
+}
+
+print(str(run(Bag { items: [1, 2, 3] }, some(10))))
+print(str(run(Bag { items: [4] }, none())))

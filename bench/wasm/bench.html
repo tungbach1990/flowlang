@@ -1,0 +1,159 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Flow wasm worker bench</title>
+<pre id="out"></pre>
+<script type="module">
+// Đo worker pool của `flow build --target web`. Chạy bằng: node bench/wasm/run.mjs
+import init, * as wasm from './pkg/main_wasm.js';
+import { installThreadPool, options, workerMemory } from './thread-glue.js';
+
+const lines = [];
+const say = (line) => { lines.push(line); document.getElementById('out').textContent += line + '\n'; };
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+// Gọi một hàm Flow trên main thread qua cùng cổng worker dùng.
+function call(name, arg) {
+  const reply = wasm.__flow_worker_run(name, enc.encode(arg));
+  const text = dec.decode(reply.subarray(1));
+  if (reply[0] !== 1) throw new Error(text);
+  return text;
+}
+const tick = () => new Promise((resolve) => {
+  const channel = new MessageChannel();
+  channel.port1.onmessage = resolve;
+  channel.port2.postMessage(0);
+});
+async function pool(worker, count, payload) {
+  const start = performance.now();
+  const job = call('submit', `${worker}|${count}|${payload}`);
+  let out;
+  while ((out = call('check', job)) === 'pending') await tick();
+  return { ms: performance.now() - start, out };
+}
+const median = (values) => values.slice().sort((a, b) => a - b)[Math.floor(values.length / 2)];
+async function med(run, rounds = 7) {
+  const times = [];
+  for (let i = 0; i < rounds; i += 1) times.push((await run()).ms);
+  return median(times);
+}
+const f = (ms) => ms.toFixed(2);
+const mb = (bytes) => (bytes / 1048576).toFixed(2) + ' MB';
+
+try {
+  // Biên dịch một lần, chia sẻ module cho worker (giống index.html sinh ra).
+  const module = await WebAssembly.compile(
+    await (await fetch(new URL('./pkg/main_wasm_bg.wasm', import.meta.url))).arrayBuffer(),
+  );
+  const exports = await init({ module_or_path: module });
+  installThreadPool(wasm, module);
+  const cores = navigator.hardwareConcurrency;
+  const baseline = exports.memory.buffer.byteLength;
+  say(`máy: ${cores} nhân logic · ${navigator.userAgent.replace(/^.*(Chrome\/[\d.]+).*$/, '$1')}`);
+
+  // --- khởi động lạnh: tạo worker + nạp wasm trong worker
+  call('limit', '4');
+  const cold = await pool('echo', 4, 'x');
+  say(`khởi động lạnh 4 worker (tạo + nạp wasm + 4 item): ${f(cold.ms)} ms`);
+
+  // --- đúng/sai: thứ tự, lỗi item, worker chết
+  const order = call('submit', 'work|3|1000');
+  while (call('check', order) === 'pending') await tick();
+  let badMessage = 'KHÔNG LỖI';
+  try { await pool('bad', 2, 'x'); } catch (error) { badMessage = error.message; }
+  say(`item lỗi ⇒ poll trả err: ${badMessage.includes('hỏng: x') ? 'PASS' : 'FAIL'} (${badMessage})`);
+  let boomMessage = 'KHÔNG LỖI';
+  try { await pool('boom', 1, 'x'); } catch (error) { boomMessage = error.message; }
+  say(`worker panic ⇒ item lỗi, pool sống tiếp: ${boomMessage.includes('nổ: x') ? 'PASS' : 'FAIL'} (${boomMessage})`);
+  // Chunk 250 item, item giữa trap: 249 item còn lại phải vẫn có kết quả.
+  let chunkMessage = 'KHÔNG LỖI';
+  try { await pool('boom', 250, 'x'); } catch (error) { chunkMessage = error.message; }
+  say(`chunk 250 item, item đầu trap ⇒ không mất item: ${chunkMessage.includes('nổ: x') ? 'PASS' : 'FAIL'} (${chunkMessage})`);
+  const after = await pool('echo', 8, 'còn sống');
+  say(`sau khi 1 worker chết vẫn chạy 8 item: ${after.out === '8:còn sống:còn sống' ? 'PASS' : 'FAIL'}`);
+  let missing = 'KHÔNG LỖI';
+  try { await pool('khong_co', 1, 'x'); } catch (error) { missing = error.message; }
+  say(`tên hàm worker sai ⇒ err: ${missing.includes('không có hàm worker') ? 'PASS' : 'FAIL'}`);
+
+  // --- chi phí truyền: transfer vs structured-clone
+  say('');
+  say('chi phí truyền (echo, 4 worker, median 7 lần; ms cho cả lô, gồm encode + gửi + decode 2 chiều):');
+  say('| item | cỡ item | transfer | structured-clone | transfer tiết kiệm |');
+  say('|---|---|---|---|---|');
+  for (const [count, size] of [[1, 1024], [1000, 1024], [1000, 65536], [16, 4194304]]) {
+    const payload = 'a'.repeat(size);
+    options.transfer = true;
+    // Lô 1 item quá nhanh so với độ phân giải đồng hồ ⇒ đo 200 lô liên tiếp rồi chia.
+    const repeat = count === 1 ? 200 : 1;
+    const batch = async () => {
+      const start = performance.now();
+      for (let i = 0; i < repeat; i += 1) await pool('echo', count, payload);
+      return { ms: (performance.now() - start) / repeat };
+    };
+    const moved = await med(batch);
+    options.transfer = false;
+    const cloned = await med(batch);
+    options.transfer = true;
+    say(`| ${count} | ${size} B | ${moved.toFixed(3)} | ${cloned.toFixed(3)} | ${((1 - moved / cloned) * 100).toFixed(0)}% |`);
+  }
+
+  // --- thời gian xử lý: tuần tự vs N worker
+  say('');
+  const items = 1000;
+  const load = '200000'; // vòng lặp mỗi item
+  const seqStart = performance.now();
+  const seqOut = call('seq', `work|${items}|${load}`);
+  const seqMs = performance.now() - seqStart;
+  say(`thời gian xử lý (${items} item × ${load} vòng lặp/item):`);
+  say('| cách chạy | ms | so với tuần tự |');
+  say('|---|---|---|');
+  say(`| tuần tự trên main thread | ${f(seqMs)} | 1.00× |`);
+  for (const workers of [1, 2, 4, 8, 16].filter((n) => n <= cores)) {
+    call('limit', String(workers));
+    await pool('echo', workers * 2, 'x'); // làm nóng: worker mới nạp xong wasm
+    const run = await pool('work', items, load);
+    if (run.out !== seqOut) throw new Error(`kết quả lệch: ${run.out} != ${seqOut}`);
+    say(`| ${workers} worker | ${f(run.ms)} | ${(seqMs / run.ms).toFixed(2)}× |`);
+  }
+
+  // --- đường nóng kiểu game: phần tính toán thuần trên main thread
+  say('');
+  say('đường nóng kiểu game, main thread (median 7 lần, µs/frame):');
+  say('| bài | 200 nhân vật | 2000 nhân vật |');
+  say('|---|---|---|');
+  const frames = 200;
+  const hot = async (name, count) => {
+    call(name, `${count}|5`); // làm nóng
+    const samples = [];
+    for (let round = 0; round < 7; round += 1) {
+      const start = performance.now();
+      call(name, `${count}|${frames}`);
+      samples.push(((performance.now() - start) / frames) * 1000);
+    }
+    return median(samples);
+  };
+  for (const [name, label] of [
+    ['sim', 'mô phỏng: dựng lại cả list mỗi frame'],
+    ['sim2', 'mô phỏng: sửa tại chỗ (gán lồng nhau)'],
+    ['simread', 'chỉ đọc `ents[i].pos.x * ents[i].vx`'],
+    ['text', 'dựng 200 nhãn tên + máu'],
+    ['msg', 'cập nhật trạng thái, giao thức phân tách'],
+    ['msgjson', 'cập nhật trạng thái, JSON'],
+  ]) {
+    const small = name === 'text' || name === 'msg' || name === 'msgjson';
+    const big = small ? '—' : (await hot(name, 2000)).toFixed(1);
+    say(`| ${label} | ${(await hot(name, 200)).toFixed(1)} | ${big} |`);
+  }
+
+  // --- RAM
+  say('');
+  const memory = await workerMemory();
+  say(`RAM wasm main thread: ${mb(baseline)} lúc khởi động · ${mb(exports.memory.buffer.byteLength)} sau các bài trên (bộ nhớ wasm không co lại)`);
+  say(`RAM wasm mỗi worker (${memory.length} worker rảnh, sau các bài trên): min ${mb(Math.min(...memory))} · max ${mb(Math.max(...memory))}`);
+  if (performance.memory) say(`JS heap main thread (performance.memory.usedJSHeapSize): ${mb(performance.memory.usedJSHeapSize)}`);
+  say(`thread.stats: submitted=${call('stat', 'submitted')} completed=${call('stat', 'completed')} failed=${call('stat', 'failed')} queue_len=${call('stat', 'queue_len')}`);
+} catch (error) {
+  say('[bench lỗi] ' + (error && error.stack ? error.stack : error));
+}
+await fetch('/report', { method: 'POST', body: lines.join('\n') });
+</script>

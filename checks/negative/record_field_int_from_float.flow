@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// Không ép ngầm float → int ở field record.
+
+record R {
+    x: int,
+}
+
+let r = R { x: 1.0 }
+print(str(r.x))

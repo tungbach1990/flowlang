@@ -1,0 +1,6 @@
+// expect: E2003
+// flowc: E2003
+//
+// min(int, float): API registry cần int; trước đây check sạch, rustc E0308.
+
+print(str(min(1, 2.0)))

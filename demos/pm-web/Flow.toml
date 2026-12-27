@@ -1,0 +1,15 @@
+# pm-web — web app quản lý dự án (Flow thuần, server-side HTML).
+[project]
+name = "pm-web"
+version = "0.1.0"
+src = "."
+
+[permissions]
+# Chỉ mở đúng cổng nội bộ này (net.listen kiểm cả lúc build lẫn lúc chạy).
+"net.listen" = ["127.0.0.1:8099"]
+# Dữ liệu TSV nằm trong target/demo-pm.
+"fs.read" = ["target/demo-pm/**"]
+"fs.write" = ["target/demo-pm/**"]
+
+[limits]
+max_delete_entries = 100

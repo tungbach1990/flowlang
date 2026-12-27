@@ -1,0 +1,5 @@
+use cyc.b
+
+fn f() -> int {
+    return b.g()
+}

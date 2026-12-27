@@ -1,0 +1,43 @@
+// @generated từ .proto — không sửa tay (sinh lại: `flowc proto <file> --flow`)
+// Field number lấy từ .proto, xem `specs/grpc.md`.
+
+record User {
+    id: int,
+    name: string,
+    tags: list<string>,
+    age: option<int>,
+    meta: map<string,string>,
+    status: Status,
+}
+
+// Schema protobuf của `User` — codegen dùng để sinh encode/decode.
+fn pb_schema_User() -> list<string> {
+    return [
+        "id 1 int64",
+        "name 2 string",
+        "tags 3 string repeated",
+        "age 4 int32 optional",
+        "meta 5 map<string,string>",
+        "status 6 Status",
+    ]
+}
+
+enum Status {
+    ACTIVE,
+    BANNED,
+}
+
+// rpc GetUser: UserRequest -> User (chưa có route, xem specs/grpc.md)
+// rpc Watch: UserRequest -> User (chưa có route, xem specs/grpc.md)
+record UserRequest {
+    id: int,
+}
+
+// Schema protobuf của `UserRequest` — codegen dùng để sinh encode/decode.
+fn pb_schema_UserRequest() -> list<string> {
+    return [
+        "id 1 int64",
+    ]
+}
+
+

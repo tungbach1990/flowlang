@@ -1,0 +1,13 @@
+// expect: ok
+// flowc: ok
+//
+// err/fail với message string vẫn hợp lệ (fail là statement diverging).
+
+fn bad(code: int) -> result<int, error> {
+    if code == 0 {
+        return err("lỗi")
+    }
+    fail("fatal")
+}
+
+print("ok")

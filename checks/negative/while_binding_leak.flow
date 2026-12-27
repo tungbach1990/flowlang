@@ -1,0 +1,9 @@
+// expect: E2001
+// flowc: E2001
+//
+// Biến khai báo trong thân while không được rò ra sau vòng lặp.
+
+while false {
+    let y = 1
+}
+print(str(y))

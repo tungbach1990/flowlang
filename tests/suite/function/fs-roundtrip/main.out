@@ -1,0 +1,6 @@
+text = xin chào
+exists = true
+count = 1
+deleted = 1
+dry_run = false
+exists_after = false

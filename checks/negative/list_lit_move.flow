@@ -1,0 +1,8 @@
+// expect: E2004
+// flowc: E2004
+//
+// List literal move phần tử; dùng x sau [x] là E2004.
+
+let x = [1, 2]
+let ys = [x]
+print(str(len(x)))

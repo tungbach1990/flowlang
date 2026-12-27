@@ -1,0 +1,12 @@
+# process-monitor — liệt kê tiến trình và (tuỳ chọn) kill.
+[project]
+name = "process-monitor"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"process.spawn" = true
+"env.read" = true
+
+[limits]
+max_delete_entries = 10

@@ -1,0 +1,5 @@
+// Vi phạm `ensures` trong module: thông báo mang tên module, không in giá trị.
+use lib.kho
+
+print(kho.tru(5, 3))
+print(kho.tru(1, 3))

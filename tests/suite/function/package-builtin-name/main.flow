@@ -1,0 +1,3 @@
+use fs.lib
+
+print(lib.one())

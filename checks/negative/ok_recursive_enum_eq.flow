@@ -1,0 +1,15 @@
+// expect: ok
+// flowc: ok
+//
+// Enum đệ quy Tree vẫn PartialEq được (Box<Tree>), không bị chặn oan bởi lan truyền eq_types.
+
+enum Tree {
+    Leaf,
+    Node(left: Tree, right: Tree),
+}
+
+fn same(a: Tree, b: Tree) -> bool {
+    return a == b
+}
+
+print("ok")

@@ -1,0 +1,14 @@
+// expect: ok
+// flowc: ok
+//
+// return fail(...) là diverging; hàm trả result/int vẫn hợp lệ.
+
+fn bad() -> result<int, error> {
+    return fail("fatal")
+}
+
+fn bad2() -> int {
+    return fail("fatal")
+}
+
+print("ok")

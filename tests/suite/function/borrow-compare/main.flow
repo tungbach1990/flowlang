@@ -1,0 +1,27 @@
+// So sánh tham số `borrow` với giá trị thường: trước đây check sạch mà rustc E0277.
+fn rong(borrow s: string) -> bool {
+    return s == ""
+}
+
+fn khac(borrow s: string, borrow t: string) -> bool {
+    return s != t
+}
+
+// Lambda và biến `for` trùng tên tham số thì che tham số.
+fn dem(borrow s: string, xs: list<string>) -> int {
+    let giong = list.filter(xs, s => s == "a")
+    for s in giong {
+        if "a" == s {
+            print(s)
+        }
+    }
+    if s < "b" {
+        return -1
+    }
+    return len(giong)
+}
+
+print(rong(""))
+print(khac("x", "y"))
+print(dem("x", ["a", "b"]))
+print(dem("a", ["b"]))

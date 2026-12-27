@@ -1,0 +1,25 @@
+// expect: ok
+// flowc: ok
+//
+// Trong hàm trả result, tự unwrap `let`/điều kiện/đối số vẫn hợp lệ.
+
+fn work() -> result<int, error> {
+    return ok(1)
+}
+
+fn cond() -> result<bool, error> {
+    return ok(true)
+}
+
+fn f() -> result<int, error> {
+    let x = work()
+    if cond() {
+        let y = work()
+        print(str(y))
+    }
+    print(str(work()))
+    return ok(x)
+}
+
+f()
+print("ok")

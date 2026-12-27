@@ -1,0 +1,587 @@
+// Đọc `Flow.toml` — bản viết bằng Flow, dùng cho `flowc` tự host.
+//
+// Vì sao không dùng TOML crate: `flowc` là chương trình Flow, phải đọc manifest bằng API
+// Flow. Manifest của Flow là **tập con cố định** của TOML (bảng `[tên]`, `key = value`,
+// mảng string, bool, số, comment) nên một parser con là đủ — và nó tự chứng minh Flow
+// viết được công cụ thật.
+//
+// Không hỗ trợ (báo lỗi rõ, không đoán): bảng lồng `[a.b]`, `[[array-of-tables]]`,
+// inline table `{...}`, multi-line string `"""`, date/time.
+
+use compiler.registry_data
+
+record Entry {
+    section: string,
+    key: string,
+    value: string,
+}
+
+record Section {
+    name: string,
+    /// Các dòng `key = value` của bảng, giữ nguyên text — để nhúng vào code sinh ra.
+    lines: list<string>,
+}
+
+record Manifest {
+    name: string,
+    version: string,
+    src: string,
+    /// Tên capability được cấp (đã bỏ quote), dùng cho `E3001`.
+    grants: list<string>,
+    /// `[permissions]` đã parse để codegen phát literal: capability + scope (rỗng = boolean true).
+    grant_caps: list<string>,
+    grant_scopes: list<list<string>>,
+    /// `[limits]` + `[runtime]` đã parse key/value để codegen phát literal.
+    limit_keys: list<string>,
+    limit_values: list<string>,
+    /// Text thô của `[permissions]` (nhúng vào code sinh ra, khớp CLI Rust).
+    grants_text: string,
+    /// Text thô của `[limits]`, nối `[runtime]` (hai bảng này cùng đổ vào limits).
+    limits_text: string,
+    /// Riêng `[limits]` (không kèm `[runtime]`) — `flowc` nhúng phần này sau dòng
+    /// `max_concurrency` giống seed.
+    limits_only: string,
+    /// Riêng `[runtime]`.
+    runtime_only: string,
+    /// `[package]` (thư viện, specs/packages.md) thay vì `[project]` (app).
+    is_package: bool,
+    /// Phiên bản compiler tối thiểu của package (`min_flow`); rỗng = không đòi.
+    min_flow: string,
+    /// `[dependencies]`: tên dependency và đường dẫn (nguyên văn, tương đối với Flow.toml này).
+    dep_names: list<string>,
+    dep_paths: list<string>,
+    /// `[observability]` (specs/observability.md §6).
+    obs_http: bool,
+    obs_address: string,
+}
+
+/// Phiên bản compiler — **một nguồn** cho `--version` và so với `min_flow` (E5007).
+fn flow_version() -> string {
+    return "0.7.0"
+}
+
+/// `a.b.c` → `[a, b, c]` số; phần không phải số tính 0.
+fn version_parts(text: string) -> list<int> {
+    var out: list<int> = []
+    for part in str.split(clone(text), ".") {
+        var n = 0
+        try {
+            n = int(str.trim(clone(part)))?
+        } catch e {
+            n = 0
+        }
+        list.push(out, n)
+    }
+    while len(clone(out)) < 3 {
+        list.push(out, 0)
+    }
+    return out
+}
+
+/// `have >= need` theo semver (chỉ so ba số đầu).
+fn version_at_least(have: string, need: string) -> bool {
+    let a = version_parts(clone(have))
+    let b = version_parts(clone(need))
+    var i = 0
+    while i < 3 {
+        if a[i] > b[i] {
+            return true
+        }
+        if a[i] < b[i] {
+            return false
+        }
+        i += 1
+    }
+    return true
+}
+
+/// Tên package/dependency hợp lệ: chữ thường đầu, sau đó chữ thường/số/`_`.
+fn valid_package_name(name: string) -> bool {
+    if len(clone(name)) == 0 {
+        return false
+    }
+    var first = true
+    for ch in str.chars(clone(name)) {
+        let lower = ch >= "a" && ch <= "z"
+        let digit = ch >= "0" && ch <= "9"
+        if first && !lower {
+            return false
+        }
+        if !lower && !digit && ch != "_" {
+            return false
+        }
+        first = false
+    }
+    return true
+}
+
+/// Khoá hợp lệ trong `[limits]`/`[runtime]` — khớp `flow_core::limits` + `limits_problem`
+/// (`timeout` dùng trong demo/compiler, `shutdown_timeout` nhận ở cả hai bảng).
+fn known_limit_key(section: string, key: string) -> bool {
+    if section != "limits" && section != "runtime" {
+        return false
+    }
+    return key == "max_delete_entries" || key == "dry_run_required" || key == "max_concurrency" || key == "shutdown_timeout" || key == "keepalive_idle" || key == "max_workers" || key == "timeout"
+}
+
+/// Đọc manifest từ text.
+fn parse(text: string) -> result<Manifest, error> {
+    var entries: list<Entry> = []
+    var sections: list<Section> = []
+    var section = ""
+    var current: list<string> = []
+    var pending = ""
+
+    for raw in str.split(text, "\n") {
+        let line = str.trim(strip_comment(clone(raw)))
+        if len(line) == 0 {
+            continue
+        }
+        // Dòng nối của mảng nhiều dòng: gộp tới khi gặp `]`.
+        if len(pending) > 0 {
+            pending = pending + " " + clone(line)
+            if str.contains(clone(line), "]") {
+                entries = push_entry(entries, clone(section), clone(pending))
+                list.push(current, clone(pending))
+                pending = ""
+            }
+            continue
+        }
+        if starts_with(clone(line), "[") {
+            if str.contains(clone(line), "[[") {
+                return err("Flow.toml: chưa hỗ trợ [[array-of-tables]] (dòng: " + line + ")")
+            }
+            if !ends_with(clone(line), "]") {
+                return err("Flow.toml: tên bảng phải kết thúc bằng ] (dòng: " + line + ")")
+            }
+            // Chốt bảng trước rồi mở bảng mới.
+            if len(section) > 0 {
+                sections = push_section(sections, clone(section), clone(current))
+            }
+            section = str.trim(str.substring(clone(line), 1, len(line) - 1)?)
+            current = []
+            continue
+        }
+        let eq = find_char(clone(line), "=", 0)
+        if eq < 0 {
+            return err("Flow.toml: dòng không phải key = value: " + line)
+        }
+        let value = str.trim(cut(clone(line), eq + 1, len(line)))
+        if len(value) == 0 {
+            return err("Flow.toml: thiếu giá trị cho khoá: " + line)
+        }
+        // Mảng mở mà chưa đóng trên cùng dòng → gộp các dòng sau.
+        if starts_with(clone(value), "[") && !str.contains(clone(value), "]") {
+            pending = clone(line)
+            continue
+        }
+        entries = push_entry(entries, clone(section), clone(line))
+        list.push(current, clone(line))
+    }
+    if len(pending) > 0 {
+        return err("Flow.toml: mảng chưa đóng: " + pending)
+    }
+    if len(section) > 0 {
+        sections = push_section(sections, clone(section), clone(current))
+    }
+    let has_project = len(section_of(clone(entries), "project")) > 0
+    let has_package = len(section_of(clone(entries), "package")) > 0
+    if !has_project && !has_package {
+        return err("Flow.toml: thiếu bảng [project]")
+    }
+    if has_project && has_package {
+        return err("E5004: Flow.toml có cả [project] lẫn [package] — app dùng [project], thư viện dùng [package]")
+    }
+    var head = "project"
+    if has_package {
+        head = "package"
+    }
+
+    var manifest = Manifest {
+        name: "",
+        version: "",
+        src: ".",
+        grants: [],
+        grant_caps: [],
+        grant_scopes: [],
+        limit_keys: [],
+        limit_values: [],
+        grants_text: "",
+        limits_text: "",
+        limits_only: "",
+        runtime_only: "",
+        is_package: has_package,
+        min_flow: "",
+        dep_names: [],
+        dep_paths: [],
+        obs_http: false,
+        obs_address: "",
+    }
+    for entry in entries {
+        if entry.section == "dependencies" {
+            let dep = clone(entry.key)
+            let path = unquote(clone(entry.value))
+            if !valid_package_name(clone(dep)) {
+                return err("E5004: tên dependency không hợp lệ (chữ thường/số/_, bắt đầu bằng chữ): " + dep)
+            }
+            if starts_with(clone(entry.value), "{") || starts_with(clone(entry.value), "[") || len(path) == 0 {
+                return err("E5004: dependency '" + dep + "' phải là `tên = \"đường/dẫn\"`")
+            }
+            list.push(manifest.dep_names, dep)
+            list.push(manifest.dep_paths, path)
+        }
+        if entry.section == head {
+            let key = clone(entry.key)
+            if key == "name" {
+                manifest.name = unquote(clone(entry.value))
+            } else if key == "version" {
+                manifest.version = unquote(clone(entry.value))
+            } else if key == "src" {
+                manifest.src = unquote(clone(entry.value))
+            } else if key == "min_flow" {
+                manifest.min_flow = unquote(clone(entry.value))
+            }
+        } else if entry.section == "permissions" {
+            let key = clone(entry.key)
+            var known_cap = false
+            for cap in registry_data.capabilities() {
+                if cap.id == key {
+                    known_cap = true
+                    let typed = str.trim(clone(entry.value))
+                    if cap.boolean && typed != "true" && typed != "false" {
+                        return err("E5004: Flow.toml: '" + clone(key) + "' là boolean, phải true/false, thấy " + typed)
+                    }
+                    if !cap.boolean && !starts_with(clone(typed), "[") {
+                        return err("E5004: Flow.toml: '" + clone(key) + "' là capability scoped, phải là mảng glob (ví dụ [\"data/**\"]), thấy " + typed + " — `true` không cấp mọi đường dẫn")
+                    }
+                }
+            }
+            if !known_cap {
+                return err("E5004: Flow.toml: capability lạ '" + clone(key) + "' trong [permissions] — xem registry/capabilities.toml")
+            }
+            if grants_capability(clone(entry.value)) {
+                list.push(manifest.grants, clone(entry.key))
+                list.push(manifest.grant_caps, clone(entry.key))
+                list.push(manifest.grant_scopes, array_items(clone(entry.value)))
+            }
+        } else if entry.section == "observability" {
+            let key = clone(entry.key)
+            let value = str.trim(clone(entry.value))
+            if key == "http" {
+                if value == "true" {
+                    manifest.obs_http = true
+                } else if value == "false" {
+                    manifest.obs_http = false
+                } else {
+                    return err("E5004: Flow.toml: [observability] http phải true/false, thấy " + value)
+                }
+            } else if key == "address" {
+                let address = unquote(clone(value))
+                if len(clone(address)) == 0 {
+                    return err("E5004: Flow.toml: [observability] address rỗng")
+                }
+                let host = str.split(clone(address), ":")[0]
+                if host != "127.0.0.1" && host != "localhost" && host != "::1" && host != "[::1]" {
+                    return err("E5004: Flow.toml: [observability] address phải loopback (127.0.0.1/localhost/::1), thấy " + address)
+                }
+                manifest.obs_address = address
+            } else {
+                return err("E5004: Flow.toml: [observability] key lạ '" + key + "' (chỉ http, address)")
+            }
+        } else if entry.section == "limits" || entry.section == "runtime" {
+            if !known_limit_key(clone(entry.section), clone(entry.key)) {
+                return err("E5004: Flow.toml: [" + clone(entry.section) + "] key lạ '" + clone(entry.key) + "' — xem specs/runtime.md")
+            }
+            list.push(manifest.limit_keys, clone(entry.key))
+            list.push(manifest.limit_values, str.trim(clone(entry.value)))
+        }
+    }
+    if len(manifest.name) == 0 {
+        return err("Flow.toml: [" + head + "] name không được rỗng")
+    }
+    if has_package && !valid_package_name(clone(manifest.name)) {
+        return err("E5004: tên package không hợp lệ (chữ thường/số/_, bắt đầu bằng chữ): " + manifest.name)
+    }
+    if has_package && len(clone(grants_text_of(clone(sections)))) > 0 {
+        return err("E5004: package không có [permissions] — quyền thuộc về app (specs/packages.md)")
+    }
+    if manifest.obs_http {
+        if len(clone(manifest.obs_address)) == 0 {
+            return err("E5004: Flow.toml: [observability] http = true nhưng thiếu address")
+        }
+        var allowed = false
+        for cap in manifest.grants {
+            if cap == "net.listen" {
+                allowed = true
+            }
+        }
+        if !allowed {
+            return err("E3001: Flow.toml: thiếu capability 'net.listen' cho [observability] http (thêm \"net.listen\" = [\"" + clone(manifest.obs_address) + "\"] vào [permissions])")
+        }
+    }
+    manifest.grants_text = section_text(clone(sections), "permissions")
+    manifest.limits_only = section_text(clone(sections), "limits")
+    manifest.runtime_only = section_text(clone(sections), "runtime")
+    manifest.limits_text = clone(manifest.limits_only) + clone(manifest.runtime_only)
+    // Kiểm giá trị `[limits]`/`[runtime]` — seed làm việc này ở flow-cli; chuyển vào flowc để `check`
+    // báo cùng mã E5004 (docs/bootstrap.md §7).
+    let problem = limits_problem(clone(manifest.limits_only))
+    if problem != "" {
+        return err(clone(problem))
+    }
+    let runtime_problem = limits_problem(clone(manifest.runtime_only))
+    if runtime_problem != "" {
+        return err(clone(runtime_problem))
+    }
+    return ok(manifest)
+}
+
+fn grants_text_of(sections: list<Section>) -> string {
+    return section_text(sections, "permissions")
+}
+
+/// Lỗi `E5004` đầu tiên trong một bảng `key = value` (rỗng = hợp lệ).
+fn limits_problem(text: string) -> string {
+    for raw in str.split(clone(text), "\n") {
+        let line = str.trim(clone(raw))
+        if len(clone(line)) == 0 || starts_with(clone(line), "#") {
+            continue
+        }
+        let parts = str.split(clone(line), "=")
+        if len(clone(parts)) < 2 {
+            continue
+        }
+        let key = str.trim(clone(parts[0]))
+        let value = str.trim(clone(parts[1]))
+        if key == "max_delete_entries" || key == "max_concurrency" || key == "max_workers" {
+            if !is_int_text(clone(value)) {
+                return "E5004: " + key + " phải là int, thấy " + value
+            }
+            if key != "max_delete_entries" {
+                var number = 0
+                try {
+                    number = int(clone(value))?
+                } catch e {
+                    number = 0
+                }
+                if number < 1 {
+                    return "E5004: " + key + " phải >= 1, thấy " + value
+                }
+            }
+        }
+        if key == "dry_run_required" {
+            if value != "true" && value != "false" {
+                return "E5004: dry_run_required phải là true/false, thấy " + value
+            }
+        }
+        if key == "timeout" {
+            // Giá trị trong TOML có thể còn dấu nháy (`timeout = "10m"`).
+            if !is_duration(unquote(clone(value))) {
+                return "E5004: timeout phải là thời lượng (vd 30s, 10m), thấy " + value
+            }
+        }
+        if key == "shutdown_timeout" || key == "keepalive_idle" {
+            if !is_duration_strict(clone(value)) {
+                return "E5004: " + key + " phải là duration (ví dụ \"30s\"), thấy " + value
+            }
+        }
+    }
+    return ""
+}
+
+/// Duration có hậu tố bắt buộc (`45s`, không nhận số trần) — dùng cho limits/runtime.
+fn is_duration_strict(text: string) -> bool {
+    let value = unquote(clone(text))
+    if len(clone(value)) < 2 {
+        return false
+    }
+    var ok = false
+    try {
+        var body = ""
+        var unit = ""
+        if len(clone(value)) >= 3 && str.substring(clone(value), len(clone(value)) - 2, len(clone(value)))? == "ms" {
+            body = str.substring(clone(value), 0, len(clone(value)) - 2)?
+            unit = "ms"
+        } else {
+            body = str.substring(clone(value), 0, len(clone(value)) - 1)?
+            unit = str.substring(clone(value), len(clone(value)) - 1, len(clone(value)))?
+        }
+        if is_int_text(clone(body)) && (unit == "ms" || unit == "s" || unit == "m" || unit == "h" || unit == "d") {
+            ok = true
+        }
+    } catch e {
+        ok = false
+    }
+    return ok
+}
+
+/// `30s`, `10m`, `250ms`, `1h` — số nguyên dương + hậu tố.
+fn is_duration(text: string) -> bool {
+    let body = str.replace(str.replace(str.replace(str.replace(clone(text), "ms", ""), "s", ""), "m", ""), "h", "")
+    return is_int_text(clone(body))
+}
+
+/// Số nguyên dương (không dấu, không rỗng). `int(string)` trả `result` nên phải `if let`.
+fn is_int_text(text: string) -> bool {
+    if len(clone(text)) == 0 {
+        return false
+    }
+    var parsed = 0
+    try {
+        parsed = int(clone(text))?
+    } catch e {
+        return false
+    }
+    // `0` là hợp lệ (nghĩa "không cho phép" ở `max_delete_entries`) — seed chỉ đòi **parse được int**.
+    return parsed >= 0
+}
+
+/// Cắt chuỗi an toàn cho hàm **không** trả `result`: sai khoảng thì trả "".
+///
+/// `str.substring` trả `result`, mà `strip_comment`/`unquote`/`starts_with` trả
+/// `string`/`bool` nên không dùng `?` được. Mọi chỗ gọi đã tự kiểm biên trước.
+fn cut(text: string, from: int, to: int) -> string {
+    if from < 0 || to < from || to > len(text) {
+        return ""
+    }
+    var part = ""
+    try {
+        part = str.substring(clone(text), from, to)?
+    } catch e {
+        part = ""
+    }
+    return part
+}
+/// Bỏ comment đuôi dòng — không cắt `#` nằm trong chuỗi.
+fn strip_comment(line: string) -> string {
+    let chars = str.chars(clone(line))
+    var in_string = false
+    var index = 0
+    while index < len(chars) {
+        let ch = clone(chars[index])
+        if ch == "\"" {
+            in_string = !in_string
+        } else if ch == "#" && !in_string {
+            return cut(clone(line), 0, index)
+        }
+        index += 1
+    }
+    return line
+}
+
+fn push_entry(entries: list<Entry>, section: string, line: string) -> list<Entry> {
+    var next = entries
+    let eq = find_char(clone(line), "=", 0)
+    if eq < 0 {
+        return next
+    }
+    let key = unquote(str.trim(cut(clone(line), 0, eq)))
+    let value = str.trim(cut(clone(line), eq + 1, len(line)))
+    list.push(next, Entry { section: section, key: key, value: value })
+    return next
+}
+
+fn push_section(sections: list<Section>, name: string, lines: list<string>) -> list<Section> {
+    var next = sections
+    list.push(next, Section { name: name, lines: lines })
+    return next
+}
+
+fn section_of(entries: list<Entry>, name: string) -> list<Entry> {
+    var out: list<Entry> = []
+    for entry in entries {
+        if entry.section == name {
+            list.push(out, entry)
+        }
+    }
+    return out
+}
+
+/// Text của một bảng, mỗi entry một dòng `key = value` (khớp dạng CLI Rust nhúng).
+fn section_text(sections: list<Section>, name: string) -> string {
+    var out = ""
+    for section in sections {
+        if section.name == name {
+            for line in section.lines {
+                out = out + line + "\n"
+            }
+        }
+    }
+    return out
+}
+
+/// `entry.value` có cấp quyền không: mảng khác rỗng, hoặc `true`.
+fn grants_capability(value: string) -> bool {
+    let trimmed = str.trim(clone(value))
+    if trimmed == "true" {
+        return true
+    }
+    if !starts_with(clone(trimmed), "[") {
+        return false
+    }
+    // `[]` là cấp rỗng ⇒ không tính.
+    return len(array_items(clone(trimmed))) > 0
+}
+
+/// `["a", "b"]` → `["a", "b"]`; chịu được dấu cách và quote.
+fn array_items(raw: string) -> list<string> {
+    var out: list<string> = []
+    let text = str.trim(clone(raw))
+    let open = find_char(clone(text), "[", 0)
+    if open < 0 {
+        return out
+    }
+    let close = find_char(clone(text), "]", open + 1)
+    var inner = ""
+    if close < 0 {
+        inner = cut(clone(text), open + 1, len(text))
+    } else {
+        inner = cut(clone(text), open + 1, close)
+    }
+    for part in str.split(inner, ",") {
+        let item = unquote(str.trim(clone(part)))
+        if len(item) > 0 {
+            list.push(out, item)
+        }
+    }
+    return out
+}
+
+/// Bỏ quote kép ngoài cùng (nếu có).
+fn unquote(text: string) -> string {
+    let trimmed = str.trim(clone(text))
+    if len(trimmed) < 2 {
+        return trimmed
+    }
+    if starts_with(clone(trimmed), "\"") && ends_with(clone(trimmed), "\"") {
+        return cut(clone(trimmed), 1, len(trimmed) - 1)
+    }
+    return trimmed
+}
+
+fn starts_with(text: string, prefix: string) -> bool {
+    if len(text) < len(prefix) {
+        return false
+    }
+    return cut(clone(text), 0, len(prefix)) == prefix
+}
+
+fn ends_with(text: string, suffix: string) -> bool {
+    if len(text) < len(suffix) {
+        return false
+    }
+    return cut(clone(text), len(text) - len(suffix), len(text)) == suffix
+}
+
+/// Vị trí `needle` trong `line` tính từ `from`; -1 nếu không thấy.
+fn find_char(line: string, needle: string, from: int) -> int {
+    let chars = str.chars(clone(line))
+    var index = from
+    while index < len(chars) {
+        if chars[index] == needle {
+            return index
+        }
+        index += 1
+    }
+    return -1
+}

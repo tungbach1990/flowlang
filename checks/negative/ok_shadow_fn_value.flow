@@ -1,0 +1,11 @@
+// expect: ok
+// flowc: ok
+//
+// Biến fn cùng tên hàm: gọi biến (closure) thay vì hàm top-level.
+
+fn f(x: int) -> int {
+    return x + 100
+}
+
+let f: fn(int) -> int = x => x + 1
+print(str(f(1)))

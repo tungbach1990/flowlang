@@ -1,0 +1,14 @@
+// expect: E2003
+// flowc: E2003
+//
+// Trộn nhánh match result với nhánh thường: trước đây check sạch, rustc E0308.
+
+fn work() -> result<int, error> {
+    return ok(1)
+}
+
+let x: int = match true {
+    true => work(),
+    false => 0,
+}
+print(str(x))

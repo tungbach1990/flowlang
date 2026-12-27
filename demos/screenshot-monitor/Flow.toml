@@ -1,0 +1,14 @@
+# screenshot-monitor — chụp cửa sổ, dò ảnh/màu (Windows x64).
+[project]
+name = "screenshot-monitor"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"window.manage" = true
+"screen.capture" = true
+"fs.write" = ["target/demo-shot/**"]
+"fs.read" = ["**"]
+
+[limits]
+max_delete_entries = 10

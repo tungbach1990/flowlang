@@ -1,0 +1,7 @@
+record R {
+    items: list<int>,
+}
+
+var xs = [1]
+let r = R { items: clone(xs) }
+print(str(len(xs)) + " " + str(len(r.items)))

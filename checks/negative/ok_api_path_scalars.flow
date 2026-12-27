@@ -1,0 +1,14 @@
+// expect: ok
+// flowc: ok
+//
+// Path nhận đủ bốn kiểu đơn; `float`/`bool` trước 0.7.0 build được nhưng luôn trả 501.
+record Muc { ten: string, gia: int, tyle: float, con: bool }
+
+service app {
+    address "127.0.0.1:18080"
+}
+
+@app.get("/n/{a}/{b}/{c}/{d}")
+fn xem(a: int, b: string, c: float, d: bool) -> result<Muc, error> {
+    return ok(Muc { ten: b, gia: a, tyle: c, con: d })
+}

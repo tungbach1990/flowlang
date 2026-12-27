@@ -1,0 +1,6 @@
+// expect: E2003
+// flowc: E2003
+//
+// round(int): API registry cần float; trước đây check sạch, rustc E0599.
+
+print(str(round(1)))

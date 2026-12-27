@@ -1,0 +1,211 @@
+# Module math — vector 3 và ma trận 4x4 cho game 3D (PLAN §P5). Không capability, không I/O.
+#
+# Vì sao list<float> chứ không phải kiểu vec3/mat4: xem crates/flow-core/src/math.rs.
+
+module = "math"
+crate = "flow_core"
+version = "1.1.0"
+# API của module này thuần (dùng được trong `requires`/`ensures`, docs/formal.md §2) trừ khi ghi `pure = false`.
+pure = true
+
+[[api]]
+id = "math.vec3"
+rust = "flow_core::math::vec3"
+description = "Vector 3 từ ba số thực (dùng làm toạ độ/hướng trong game 3D)"
+capabilities = []
+dispatch = "registry"
+params = [{ name = "x", type = "float" }, { name = "y", type = "float" }, { name = "z", type = "float" }]
+returns = "list<float>"
+errors = []
+
+[[api]]
+id = "math.add"
+rust = "flow_core::math::add"
+description = "Cộng hai vector 3 (mỗi vector đúng 3 phần tử, sai là E4005)"
+capabilities = []
+dispatch = "registry"
+params = [{ name = "a", type = "list<float>", pass = "ref" }, { name = "b", type = "list<float>", pass = "ref" }]
+returns = "result<list<float>, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "math.sub"
+rust = "flow_core::math::sub"
+description = "Trừ hai vector 3 (a - b), sai kích thước là E4005"
+capabilities = []
+dispatch = "registry"
+params = [{ name = "a", type = "list<float>", pass = "ref" }, { name = "b", type = "list<float>", pass = "ref" }]
+returns = "result<list<float>, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "math.scale"
+rust = "flow_core::math::scale"
+description = "Nhân vector 3 với một số thực (phóng to/thu nhỏ hướng)"
+capabilities = []
+dispatch = "registry"
+params = [{ name = "a", type = "list<float>", pass = "ref" }, { name = "k", type = "float" }]
+returns = "result<list<float>, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "math.dot"
+rust = "flow_core::math::dot"
+description = "Tích vô hướng hai vector 3 (góc giữa hai hướng)"
+capabilities = []
+dispatch = "registry"
+params = [{ name = "a", type = "list<float>", pass = "ref" }, { name = "b", type = "list<float>", pass = "ref" }]
+returns = "result<float, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "math.cross"
+rust = "flow_core::math::cross"
+description = "Tích có hướng hai vector 3 (pháp tuyến của mặt phẳng)"
+capabilities = []
+dispatch = "registry"
+params = [{ name = "a", type = "list<float>", pass = "ref" }, { name = "b", type = "list<float>", pass = "ref" }]
+returns = "result<list<float>, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "math.length"
+rust = "flow_core::math::length"
+description = "Độ dài Euclid của vector 3"
+capabilities = []
+dispatch = "registry"
+params = [{ name = "a", type = "list<float>", pass = "ref" }]
+returns = "result<float, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "math.normalize"
+rust = "flow_core::math::normalize"
+description = "Vector đơn vị cùng hướng; vector 0 trả vector 0 (không chia cho 0)"
+capabilities = []
+dispatch = "registry"
+params = [{ name = "a", type = "list<float>", pass = "ref" }]
+returns = "result<list<float>, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "math.mat4_identity"
+rust = "flow_core::math::mat4_identity"
+description = "Ma trận đơn vị 4x4 column-major (giống OpenGL)"
+capabilities = []
+dispatch = "registry"
+params = []
+returns = "list<float>"
+errors = []
+
+[[api]]
+id = "math.mat4_mul"
+rust = "flow_core::math::mat4_mul"
+description = "Nhân hai ma trận 4x4 (a * b: áp dụng b trước a, như OpenGL)"
+capabilities = []
+dispatch = "registry"
+params = [{ name = "a", type = "list<float>", pass = "ref" }, { name = "b", type = "list<float>", pass = "ref" }]
+returns = "result<list<float>, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "math.mat4_translate"
+rust = "flow_core::math::mat4_translate"
+description = "Ma trận tịnh tiến theo (x, y, z)"
+capabilities = []
+dispatch = "registry"
+params = [{ name = "x", type = "float" }, { name = "y", type = "float" }, { name = "z", type = "float" }]
+returns = "list<float>"
+errors = []
+
+[[api]]
+id = "math.mat4_scale"
+rust = "flow_core::math::mat4_scale"
+description = "Ma trận tỉ lệ theo ba trục"
+capabilities = []
+dispatch = "registry"
+params = [{ name = "x", type = "float" }, { name = "y", type = "float" }, { name = "z", type = "float" }]
+returns = "list<float>"
+errors = []
+
+[[api]]
+id = "math.mat4_rotate_y"
+rust = "flow_core::math::mat4_rotate_y"
+description = "Ma trận quay quanh trục Y, góc theo radian"
+capabilities = []
+dispatch = "registry"
+params = [{ name = "radians", type = "float" }]
+returns = "list<float>"
+errors = []
+
+[[api]]
+id = "math.mat4_perspective"
+rust = "flow_core::math::mat4_perspective"
+description = "Ma trận phối cảnh như gluPerspective; aspect/near/far sai là E4005"
+capabilities = []
+dispatch = "registry"
+params = [{ name = "fov_y", type = "float" }, { name = "aspect", type = "float" }, { name = "near", type = "float" }, { name = "far", type = "float" }]
+returns = "result<list<float>, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "math.mat4_look_at"
+rust = "flow_core::math::mat4_look_at"
+description = "Ma trận nhìn từ eye tới target; eye trùng target hoặc up song song là E4005"
+capabilities = []
+dispatch = "registry"
+params = [{ name = "eye", type = "list<float>", pass = "ref" }, { name = "target", type = "list<float>", pass = "ref" }, { name = "up", type = "list<float>", pass = "ref" }]
+returns = "result<list<float>, error>"
+errors = ["E4005"]
+
+
+[[api]]
+id = "math.sin"
+rust = "flow_core::math::sin"
+description = "Sin của góc (radian) — dùng cho chuyển động tròn, dao động"
+capabilities = []
+dispatch = "registry"
+params = [{ name = "x", type = "float" }]
+returns = "float"
+errors = []
+
+[[api]]
+id = "math.cos"
+rust = "flow_core::math::cos"
+description = "Cos của góc (radian); đi với `math.sin` để tính vị trí trên vòng tròn"
+capabilities = []
+dispatch = "registry"
+params = [{ name = "x", type = "float" }]
+returns = "float"
+errors = []
+
+[[api]]
+id = "math.sqrt"
+rust = "flow_core::math::sqrt"
+description = "Căn bậc hai; số âm trả NaN (không panic, caller tự kiểm)"
+capabilities = []
+dispatch = "registry"
+params = [{ name = "x", type = "float" }]
+returns = "float"
+errors = []
+
+[[api]]
+id = "math.atan2"
+rust = "flow_core::math::atan2"
+description = "Góc của vector (y, x) trong (-π, π] — xoay về phía mục tiêu"
+capabilities = []
+dispatch = "registry"
+params = [{ name = "y", type = "float" }, { name = "x", type = "float" }]
+returns = "float"
+errors = []
+
+[[api]]
+id = "math.random_int"
+pure = false
+rust = "flow_core::math::random_int"
+description = "Số nguyên ngẫu nhiên trong [min, max] (min > max → E4005). Không dùng cho bảo mật — mật khẩu/token dùng bytes.random"
+capabilities = []
+dispatch = "registry"
+params = [{ name = "min", type = "int" }, { name = "max", type = "int" }]
+returns = "result<int, error>"
+errors = ["E4001", "E4005"]

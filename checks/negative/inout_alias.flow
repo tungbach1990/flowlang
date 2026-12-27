@@ -1,0 +1,15 @@
+// expect: E2017
+// flowc: E2017
+//
+// `inout` mượn độc quyền: place của đối số inout không được chồng place của đối số khác, kể cả
+// đối số theo giá trị. Rust từ chối `f(&mut a, a)` (E0502) nên checker phải chặn — nếu không thì
+// `check` sạch mà `build` hỏng (docs/review20261213.md §2.4).
+
+fn bump(inout x: int, y: int) -> int {
+    x = x + y
+    return x
+}
+
+var a = 1
+let r = bump(inout a, a)
+print(str(r))

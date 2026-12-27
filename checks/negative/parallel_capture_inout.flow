@@ -1,0 +1,20 @@
+// expect: E2002
+// flowc: E2002
+//
+// Truyền biến ngoài dạng inout trong parallel phải bị chặn (biến được clone chỉ đọc).
+
+fn bump(inout n: int) {
+    n += 1
+}
+
+fn f() -> result<unit, error> {
+    var x = 0
+    parallel i in [1] limit 2 {
+        bump(inout x)
+    }
+    print(str(x))
+    return ok(())
+}
+
+f()
+print("ok")

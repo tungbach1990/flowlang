@@ -1,0 +1,10 @@
+// Module người dùng — file examples/helpers/math.flow
+// Dùng qua: use helpers.math  →  math.add(...)
+
+fn add(a: int, b: int) -> int {
+    return a + b
+}
+
+fn is_even(n: int) -> bool {
+    return n % 2 == 0
+}

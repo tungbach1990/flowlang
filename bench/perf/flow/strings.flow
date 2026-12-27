@@ -1,0 +1,7 @@
+var s = "  a,b,c  "
+var i = 0
+while i < 20000 {
+    s = str.trim(str.replace(s, ",", "-"))
+    i += 1
+}
+print(s + " " + str(len(s)))

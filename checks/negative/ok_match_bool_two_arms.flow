@@ -1,0 +1,13 @@
+// expect: ok
+// flowc: ok
+//
+// Ca **phải được nhận**: `match` trên `bool` với hai nhánh `true`/`false` là đủ, không cần `_`.
+// Lưới chống báo oan — ba luật ở vòng 15–18 từng báo oan code hợp lệ
+// (`manifest.flow` return trong catch, `demos/todo-cli` match bool, `list_elem` cắt chuỗi).
+
+let flag = true
+let s = match flag {
+    true => "bật",
+    false => "tắt",
+}
+print(s)

@@ -1,0 +1,5 @@
+// expect: E1001
+// flowc: E1001
+// `pub` chỉ đứng trước fn, record hoặc enum.
+
+pub let x = 1

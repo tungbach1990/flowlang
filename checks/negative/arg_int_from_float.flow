@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// Không ép ngầm float → int khi truyền tham số hàm người dùng.
+
+fn f(x: int) -> int {
+    return x
+}
+
+print(str(f(1.0)))

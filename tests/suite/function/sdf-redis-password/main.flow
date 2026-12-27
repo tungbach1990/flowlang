@@ -1,0 +1,3 @@
+use redis
+
+redis.connect("redis://:hunter2@localhost:6379")?

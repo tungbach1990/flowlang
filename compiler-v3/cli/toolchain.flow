@@ -1,0 +1,501 @@
+// Bộ dịch mã máy của bản phát hành (`specs/toolchain.md` §1): Flow tự tải đúng phiên bản đã ghim vào
+// cache riêng, không dùng Rust có sẵn trên máy. Mọi tệp chạy được tải về đều phải khớp SHA-256 ghim
+// ở đây trước khi chạy; phần còn lại do `rustup` tự kiểm theo manifest của nó.
+
+use fs
+use log
+use os
+use process
+
+/// Phiên bản Rust ghim: khớp `rust-toolchain.toml` (đổi thì sửa `specs/toolchain.md` §2 trước).
+fn rust_version() -> string {
+    return "1.90.0"
+}
+
+/// Tên thư mục cài. Đổi bất kỳ thành phần ghim nào (Rust, bộ công cụ C) thì tăng hậu tố `-rN`:
+/// tên mới nghĩa là cài mới, không bao giờ trộn hai bản.
+fn install_id() -> string {
+    return rust_version() + "-r1"
+}
+
+/// Phiên bản `wasm-bindgen`: phải khớp **đúng** version crate trong `runtime.lock`.
+fn bindgen_version() -> string {
+    return "0.2.130"
+}
+
+/// Bộ dịch đã sẵn sàng: đường dẫn `cargo` và biến môi trường phải đặt khi gọi nó.
+record Toolchain {
+    cargo: string,
+    env: map<string, string>,
+}
+
+record Download {
+    url: string,
+    sha256: string,
+}
+
+record Host {
+    triple: string,
+    exe: string,
+    rustup: Download,
+    bindgen: Download,
+}
+
+fn host() -> result<Host, error> {
+    let platform = os.platform()
+    let rustup_base = "https://static.rust-lang.org/rustup/archive/1.29.4/"
+    let bindgen_base = "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-"
+    if platform == "windows-x64" {
+        // `-gnu`: không bắt người dùng cài Visual Studio như `-msvc`.
+        return ok(Host {
+                triple: "x86_64-pc-windows-gnu",
+                exe: ".exe",
+                rustup: Download {
+                    url: rustup_base + "x86_64-pc-windows-gnu/rustup-init.exe",
+                    sha256: "3363f8d4543cb7fc4fccd01acfd3cab48d17d6c2243e4fd8e8cc82db71ad5def",
+                },
+                bindgen: Download {
+                    url: bindgen_base + "x86_64-pc-windows-msvc.tar.gz",
+                    sha256: "844d23f1b56097549b936dd2e0d561fadebc1e8c9e985d5068b6b919654104ad",
+                },
+            })
+    }
+    if platform == "linux-x64" {
+        return ok(Host {
+                triple: "x86_64-unknown-linux-gnu",
+                exe: "",
+                rustup: Download {
+                    url: rustup_base + "x86_64-unknown-linux-gnu/rustup-init",
+                    sha256: "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13",
+                },
+                bindgen: Download {
+                    url: bindgen_base + "x86_64-unknown-linux-musl.tar.gz",
+                    sha256: "9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f",
+                },
+            })
+    }
+    return err("E5001: Flow chưa có bộ dịch mã máy cho nền " + platform + " — cài Rust " + rust_version() + " rồi đặt FLOW_TOOLCHAIN")
+}
+
+/// Bộ công cụ C cho Windows: `ring` cần trình biên dịch C, nhiều crate cần `dlltool`, và linker kèm
+/// Rust không đọc được đường dẫn ngoài ANSI (tên người dùng tiếng Việt) còn bộ này thì được.
+fn c_tools() -> Download {
+    return Download {
+        url: "https://github.com/skeeto/w64devkit/releases/download/v2.12.1/w64devkit-x64-2.12.1.7z.exe",
+        sha256: "4b83a2d99084cd47a63d7845cfcf6cb21423a2b941ef59f7b17d152d82e3333a",
+    }
+}
+
+fn is_windows() -> bool {
+    return os.platform() == "windows-x64"
+}
+
+fn on_path(name: string) -> bool {
+    let found = process.which(name)
+    if let program = found {
+        return len(program) > 0
+    }
+    return false
+}
+
+fn powershell(script: string, env: map<string, string>, stream: bool) -> result<ProcessResult, error> {
+    return process.run("powershell", args: ["-NoProfile", "-NonInteractive", "-Command", script], timeout: 5m, env: env, stream: stream)
+}
+
+/// Báo tiến độ ra **stderr**: stdout của `flow run` chỉ được có output của chương trình.
+fn say(text: string) -> result<unit, error> {
+    var env: map<string, string> = {}
+    map.insert(env, "FLOW_SAY", "flow: " + text)
+    if is_windows() {
+        // Console Windows cần bảng mã UTF-8 để in tiếng Việt; trả lại bảng mã cũ sau khi in.
+        let script = "$o=[Console]::OutputEncoding; try{[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)}catch{}; [Console]::Error.WriteLine($env:FLOW_SAY); try{[Console]::OutputEncoding=$o}catch{}"
+        powershell(script, env, true)?
+    } else {
+        process.run("sh", args: ["-c", "printf '%s\\n' \"$FLOW_SAY\" >&2"], env: env, stream: true)?
+    }
+    return ok(())
+}
+
+/// SHA-256 của file, hex thường. Chỉ gọi lớp .NET: `Get-FileHash` là lệnh của một module, không nạp
+/// được khi `PSModulePath` kế thừa từ PowerShell 7.
+fn file_sha256(path: string) -> result<string, error> {
+    var env: map<string, string> = {}
+    map.insert(env, "FLOW_FILE", clone(path))
+    var out = ""
+    if is_windows() {
+        let script = "$ErrorActionPreference='Stop'; $f=[IO.File]::OpenRead($env:FLOW_FILE); $h=[Security.Cryptography.SHA256]::Create().ComputeHash($f); $f.Close(); [BitConverter]::ToString($h).Replace('-','').ToLower()"
+        let ran = powershell(script, env, false)?
+        out = ran.stdout
+    } else {
+        let ran = process.run("sha256sum", args: [path], timeout: 5m)?
+        out = str.split(ran.stdout, " ")[0]
+    }
+    return ok(str.trim(out))
+}
+
+/// Tải `item` về `dest`; hash lệch thì xoá và báo lỗi, không bao giờ để lại tệp chưa xác minh.
+fn fetch(item: Download, dest: string) -> result<unit, error> {
+    var args: list<string> = ["-fsSL", "--retry", "3", "--proto", "=https", "--proto-redir", "=https", "-o", clone(dest)]
+    if is_windows() {
+        // Mạng công ty hay chặn máy chủ thu hồi chứng chỉ; nội dung vẫn được bảo đảm bằng hash ghim.
+        list.push(args, "--ssl-no-revoke")
+    }
+    list.push(args, clone(item.url))
+    if !on_path("curl") {
+        return err("E5001: cần `curl` để tải bộ dịch mã máy — cài curl, hoặc cài Rust " + rust_version() + " rồi đặt FLOW_TOOLCHAIN")
+    }
+    let ran = process.run("curl", args: args, timeout: 30m)?
+    if ran.exit_code != 0 {
+        return err("E5001: không tải được " + item.url + " (" + str.trim(ran.stderr) + ") — kiểm tra mạng/proxy (HTTPS_PROXY) rồi chạy lại")
+    }
+    let actual = file_sha256(clone(dest))?
+    if actual != item.sha256 {
+        fs.delete([dest], limit: 1, dry_run: false)?
+        return err("E5001: tệp tải về không đúng bản đã ghim: " + item.url + " (SHA-256 " + actual + ", cần " + item.sha256 + ")")
+    }
+    return ok(())
+}
+
+/// Bộ công cụ C đọc được đường dẫn này: chỉ chữ cái ASCII, chữ số và vài dấu. `dlltool` gọi `as` mà
+/// không bọc nháy nên dấu cách cũng hỏng, không riêng chữ có dấu.
+fn tools_can_read(text: string) -> bool {
+    let safe = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.:/\\"
+    for c in str.chars(text) {
+        if !str.contains(safe, c) {
+            return false
+        }
+    }
+    return true
+}
+
+/// Cache dùng được cho bộ công cụ C (`tools_can_read`; `gcc` còn tự đổi tên ngắn 8.3 về tên thật nên
+/// không lách bằng cách đó được). Tên người dùng Windows có dấu hoặc dấu cách thì dùng
+/// `%ProgramData%\flow-<SID>`: chỉ người này có quyền, và phải do chính họ (hoặc Administrators) sở
+/// hữu — người khác trên máy tạo sẵn thư mục đó để cài tệp độc thì bị từ chối.
+/// Kết quả ghi lại ở `<dir>/cache-dir.txt` để lần sau khỏi gọi PowerShell.
+fn usable_cache(dir: string) -> result<string, error> {
+    if !is_windows() || tools_can_read(clone(dir)) {
+        return ok(dir)
+    }
+    let pointer = path.join([clone(dir), "cache-dir.txt"])
+    if fs.exists(clone(pointer))? {
+        let known = str.trim(fs.read_text(clone(pointer))?)
+        if len(known) > 0 && fs.exists(clone(known))? {
+            return ok(known)
+        }
+    }
+    let script = "$ErrorActionPreference='Stop'; $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User; $dir=[IO.Path]::Combine($env:ProgramData,'flow-'+$sid.Value); $acl=[Security.AccessControl.DirectorySecurity]::new(); $acl.SetAccessRuleProtection($true,$false); foreach($id in $sid.Value,'S-1-5-18','S-1-5-32-544'){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($id),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}; if(![IO.Directory]::Exists($dir)){[void][IO.Directory]::CreateDirectory($dir,$acl)}; $owner=[IO.Directory]::GetAccessControl($dir).GetOwner([Security.Principal.SecurityIdentifier]).Value; if($owner -ne $sid.Value -and $owner -ne 'S-1-5-32-544'){exit 3}; [Console]::Out.Write($dir)"
+    let env: map<string, string> = {}
+    let ran = powershell(script, env, false)?
+    let chosen = str.trim(ran.stdout)
+    if ran.exit_code != 0 || len(chosen) == 0 || !tools_can_read(clone(chosen)) {
+        return err("E5001: thư mục cache " + dir + " có dấu cách hoặc chữ có dấu mà không tạo được chỗ thay thế trong ProgramData (mã " + str(ran.exit_code) + ") " + str.trim(ran.stderr))
+    }
+    fs.mkdir(clone(dir), parents: true)?
+    fs.write_text(pointer, clone(chosen) + "\n", overwrite: true)?
+    return ok(chosen)
+}
+
+/// Giữ khoá cài đặt `lock` (tệp chứa pid của tiến trình `flow` đang cài). Hai lần `flow run` đầu tiên
+/// chạy song song thì một bên cài, bên kia chờ; khoá của tiến trình đã chết được dọn.
+fn acquire(lock: string) -> result<unit, error> {
+    var env: map<string, string> = {}
+    map.insert(env, "FLOW_LOCK", clone(lock))
+    var told = false
+    var empty = 0
+    while true {
+        var code = 0
+        if is_windows() {
+            let script = "$ErrorActionPreference='Stop'; $p=([wmi]\"Win32_Process.Handle='$PID'\").ParentProcessId; $b=[Text.Encoding]::ASCII.GetBytes(\"$p\"); try{$f=[IO.File]::Open($env:FLOW_LOCK,'CreateNew','Write','Read')}catch{exit 3}; $f.Write($b,0,$b.Length); $f.Close()"
+            let ran = powershell(script, clone(env), false)?
+            code = ran.exit_code
+        } else {
+            let ran = process.run("sh", args: ["-c", "set -C; echo $PPID > \"$FLOW_LOCK\""], env: clone(env))?
+            code = ran.exit_code
+        }
+        if code == 0 {
+            return ok(())
+        }
+        if !fs.exists(clone(lock))? {
+            return err("E5001: không tạo được " + lock + " (mã " + str(code) + ") — kiểm tra quyền ghi thư mục này")
+        }
+        var owner = 0
+        try {
+            owner = int(str.trim(fs.read_text(clone(lock))?))?
+        } catch e {
+            // Bên kia vừa tạo tệp, chưa kịp ghi pid; nếu cứ trống mãi thì coi như đã chết.
+            owner = 0
+            empty += 1
+        }
+        if (owner > 0 && !process.exists(owner)) || empty > 5 {
+            fs.delete([clone(lock)], limit: 1, dry_run: false)?
+            empty = 0
+        } else {
+            if !told {
+                say("một tiến trình flow khác đang cài bộ dịch mã máy, đang chờ…")?
+                told = true
+            }
+            sleep(2s)
+        }
+    }
+    return ok(())
+}
+
+fn release(lock: string) {
+    try {
+        fs.delete([lock], limit: 1, dry_run: false)?
+    } catch e {
+        // Khoá còn sót không gây hại: lần sau thấy pid đã chết thì tự dọn.
+        log.warn("không xoá được khoá cài đặt: " + e.message)
+    }
+}
+
+fn root_dir(cache: string) -> string {
+    return path.join([cache, "toolchain", install_id()])
+}
+
+fn sysroot(root: string, target: Host) -> string {
+    return path.join([root, "rustup", "toolchains", rust_version() + "-" + target.triple])
+}
+
+fn describe(root: string, target: Host) -> Toolchain {
+    let bin = path.join([sysroot(clone(root), clone(target)), "bin"])
+    var env: map<string, string> = {}
+    map.insert(env, "RUSTC", path.join([clone(bin), "rustc" + target.exe]))
+    // Cache crate riêng: `~/.cargo/config.toml` của người dùng có thể đổi linker hay registry.
+    map.insert(env, "CARGO_HOME", path.join([clone(root), "cargo"]))
+    if is_windows() {
+        // Linker đọc tệp tạm của rustc; `%TEMP%` có thể chứa dấu cách hoặc chữ có dấu.
+        let temp = path.join([clone(root), "tmp"])
+        map.insert(env, "TEMP", clone(temp))
+        map.insert(env, "TMP", temp)
+        let tools = path.join([root, "w64devkit", "bin"])
+        map.insert(env, "CC_x86_64_pc_windows_gnu", path.join([clone(tools), "gcc.exe"]))
+        map.insert(env, "AR_x86_64_pc_windows_gnu", path.join([clone(tools), "ar.exe"]))
+        map.insert(env, "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER", path.join([clone(tools), "gcc.exe"]))
+        map.insert(env, "CARGO_ENCODED_RUSTFLAGS", "-Cdlltool=" + path.join([tools, "dlltool.exe"]))
+    }
+    return Toolchain { cargo: path.join([bin, "cargo" + target.exe]), env: env }
+}
+
+fn rustup(root: string, target: Host, args: list<string>) -> result<unit, error> {
+    var env: map<string, string> = {}
+    map.insert(env, "RUSTUP_HOME", path.join([clone(root), "rustup"]))
+    map.insert(env, "CARGO_HOME", path.join([clone(root), "cargo"]))
+    let program = path.join([root, "rustup" + target.exe])
+    let ran = process.run(program, args: args, timeout: 60m, env: env)?
+    if ran.exit_code != 0 {
+        return err("E5001: cài bộ dịch mã máy thất bại (rustup, mã " + str(ran.exit_code) + "): " + str.trim(ran.stderr))
+    }
+    return ok(())
+}
+
+/// Giải nén đúng phần cần của bộ công cụ C. `tar` của Windows 10 bản cũ không đọc được 7z: khi đó cho
+/// tệp tự giải nén chạy (đã xác minh hash).
+fn unpack_c_tools(archive: string, root: string) -> result<unit, error> {
+    var args: list<string> = ["-xf", clone(archive), "-C", clone(root)]
+    for name in ["bin/gcc.exe", "bin/as.exe", "bin/ld.exe", "bin/ar.exe", "bin/dlltool.exe", "libexec", "lib", "include", "COPYING.MinGW-w64-runtime.txt"] {
+        list.push(args, "w64devkit/" + name)
+    }
+    var unpacked = false
+    try {
+        let ran = process.run("tar", args: args, timeout: 10m)?
+        unpacked = ran.exit_code == 0
+    } catch e {
+        unpacked = false
+    }
+    if !unpacked {
+        let ran = process.run(archive, args: ["-y", "-o" + root], timeout: 10m)?
+        if ran.exit_code != 0 {
+            return err("E5001: không giải nén được bộ công cụ C (mã " + str(ran.exit_code) + ")")
+        }
+    }
+    // `libgcc.a` của bộ này đã gồm phần `libgcc_eh`, nhưng rustc vẫn đòi `-lgcc_eh`: thêm kho rỗng.
+    let made = process.run(path.join([clone(root), "w64devkit", "bin", "ar.exe"]), args: ["cr", path.join([root, "w64devkit", "lib", "libgcc_eh.a"])], timeout: 1m)?
+    if made.exit_code != 0 {
+        return err("E5001: không chuẩn bị được bộ công cụ C: " + str.trim(made.stderr))
+    }
+    return ok(())
+}
+
+fn expect_runs(program: string, args: list<string>, want: string) -> result<unit, error> {
+    let ran = process.run(clone(program), args: args, timeout: 2m)?
+    if ran.exit_code != 0 || !str.contains(clone(ran.stdout), want) {
+        return err("E5001: vừa cài xong nhưng không chạy được " + program + ": " + str.trim(ran.stderr))
+    }
+    return ok(())
+}
+
+fn install(root: string, target: Host) -> result<unit, error> {
+    if fs.exists(clone(root))? {
+        // Lần cài trước bị ngắt giữa chừng: làm lại từ đầu, không đoán phần nào còn dùng được.
+        fs.delete([clone(root)], limit: 1, dry_run: false)?
+    }
+    fs.mkdir(path.join([clone(root), "tmp"]), parents: true)?
+    var size = "khoảng 145 MB"
+    if is_windows() {
+        size = "khoảng 230 MB"
+    } else if !on_path("cc") {
+        return err("E5001: cần trình biên dịch C của hệ thống (`cc`) — ví dụ `sudo apt install build-essential`, rồi chạy lại")
+    }
+    say("lần đầu build trên máy này, đang tải bộ dịch mã máy (" + size + ", chỉ một lần) vào " + root)?
+    let program = path.join([clone(root), "rustup" + target.exe])
+    fetch(clone(target.rustup), clone(program))?
+    if !is_windows() {
+        process.run("chmod", args: ["755", clone(program)])?
+    }
+    // Chạy dưới tên `rustup`, không phải `rustup-init`: không tự cài, không sửa PATH hay registry.
+    rustup(clone(root), clone(target), ["toolchain", "install", rust_version() + "-" + target.triple, "--profile", "minimal", "--no-self-update"])?
+    let ready = describe(clone(root), clone(target))
+    if is_windows() {
+        say("đang tải bộ công cụ C…")?
+        let archive = path.join([clone(root), "w64devkit.exe"])
+        fetch(c_tools(), clone(archive))?
+        unpack_c_tools(clone(archive), clone(root))?
+        fs.delete([archive], limit: 1, dry_run: false)?
+        expect_runs(path.join([clone(root), "w64devkit", "bin", "gcc.exe"]), ["--version"], "GCC")?
+    }
+    expect_runs(clone(ready.cargo), ["--version"], "cargo " + rust_version())?
+    expect_runs(path.join([sysroot(clone(root), clone(target)), "bin", "rustc" + target.exe]), ["--version"], "rustc " + rust_version())?
+    // Ghi sau cùng: có tệp này nghĩa là cài trọn vẹn.
+    fs.write_text(path.join([root, "ready"]), rust_version() + "\n", overwrite: true)?
+    say("đã cài xong bộ dịch mã máy")?
+    return ok(())
+}
+
+fn is_ready(root: string, target: Host) -> result<bool, error> {
+    let tools = describe(clone(root), target)
+    return ok(fs.exists(path.join([root, "ready"]))? && fs.exists(tools.cargo)?)
+}
+
+fn offline_error(what: string) -> string {
+    return "E5001: máy này chưa có " + what + " mà đang chạy offline — chạy lại một lần có mạng (bỏ --offline/FLOW_OFFLINE), hoặc đặt FLOW_TOOLCHAIN"
+}
+
+/// Bộ dịch do Flow quản lý; tải và cài nếu chưa có.
+fn managed(cache: string, offline: bool) -> result<Toolchain, error> {
+    let target = host()?
+    let root = root_dir(clone(cache))
+    if is_ready(clone(root), clone(target))? {
+        return ok(describe(root, target))
+    }
+    if offline {
+        return err(offline_error("bộ dịch mã máy"))
+    }
+    let base = path.join([cache, "toolchain"])
+    fs.mkdir(clone(base), parents: true)?
+    let lock = path.join([base, install_id() + ".lock"])
+    acquire(clone(lock))?
+    var failure = ""
+    try {
+        // Có thể tiến trình khác vừa cài xong trong lúc mình chờ khoá.
+        if !is_ready(clone(root), clone(target))? {
+            install(clone(root), clone(target))?
+        }
+    } catch e {
+        failure = e.message
+    }
+    release(lock)
+    if len(failure) > 0 {
+        return err(failure)
+    }
+    return ok(describe(root, target))
+}
+
+/// Thêm nền web (`wasm32-unknown-unknown`) vào bộ dịch do Flow quản lý.
+fn add_wasm_target(cache: string, offline: bool) -> result<unit, error> {
+    let target = host()?
+    let root = root_dir(clone(cache))
+    let marker = path.join([clone(root), "ready-web"])
+    if fs.exists(clone(marker))? {
+        return ok(())
+    }
+    if offline {
+        return err(offline_error("phần build cho web"))
+    }
+    let lock = path.join([cache, "toolchain", install_id() + ".lock"])
+    acquire(clone(lock))?
+    var failure = ""
+    try {
+        if !fs.exists(clone(marker))? {
+            say("đang tải phần build cho web (chỉ một lần)…")?
+            rustup(clone(root), clone(target), ["target", "add", "wasm32-unknown-unknown", "--toolchain", rust_version() + "-" + target.triple])?
+            fs.write_text(marker, "wasm32-unknown-unknown\n", overwrite: true)?
+        }
+    } catch e {
+        failure = e.message
+    }
+    release(lock)
+    if len(failure) > 0 {
+        return err(failure)
+    }
+    return ok(())
+}
+
+fn bindgen_matches(program: string) -> bool {
+    var same = false
+    try {
+        let ran = process.run(program, args: ["--version"], timeout: 1m)?
+        same = str.trim(ran.stdout) == "wasm-bindgen " + bindgen_version()
+    } catch e {
+        same = false
+    }
+    return same
+}
+
+/// `wasm-bindgen` đúng phiên bản: `FLOW_WASM_BINDGEN` → PATH (nếu đúng bản) → cache → tải về cache.
+fn wasm_bindgen(cache: string, offline: bool) -> result<string, error> {
+    var chosen = ""
+    try {
+        chosen = os.env.get("FLOW_WASM_BINDGEN")?
+    } catch e {
+        chosen = ""
+    }
+    if len(chosen) > 0 {
+        if fs.exists(clone(chosen))? {
+            return ok(chosen)
+        }
+        return err("E5001: FLOW_WASM_BINDGEN không phải file: " + chosen)
+    }
+    let found = process.which("wasm-bindgen")
+    if let program = found {
+        if bindgen_matches(clone(program)) {
+            return ok(program)
+        }
+    }
+    let target = host()?
+    let dir = path.join([clone(cache), "wasm-bindgen-" + bindgen_version(), "bin"])
+    let program = path.join([clone(dir), "wasm-bindgen" + target.exe])
+    if fs.exists(clone(program))? {
+        return ok(program)
+    }
+    if offline {
+        return err(offline_error("wasm-bindgen " + bindgen_version()))
+    }
+    fs.mkdir(clone(dir), parents: true)?
+    let lock = path.join([clone(dir), "install.lock"])
+    acquire(clone(lock))?
+    var failure = ""
+    try {
+        if !fs.exists(clone(program))? {
+            say("đang tải wasm-bindgen " + bindgen_version() + " (khoảng 8 MB, chỉ một lần)…")?
+            let archive = path.join([clone(dir), "wasm-bindgen.tar.gz"])
+            fetch(clone(target.bindgen), clone(archive))?
+            // Trong gói: `<tên gói>/wasm-bindgen[.exe]`.
+            let ran = process.run("tar", args: ["-xzf", clone(archive), "-C", clone(dir), "--strip-components", "1"], timeout: 5m)?
+            fs.delete([archive], limit: 1, dry_run: false)?
+            if ran.exit_code != 0 || !bindgen_matches(clone(program)) {
+                failure = "E5001: không giải nén được wasm-bindgen: " + str.trim(ran.stderr)
+                // Còn tệp này thì lần sau sẽ tưởng là đã cài xong.
+                fs.delete([clone(program)], limit: 1, dry_run: false)?
+            }
+        }
+    } catch e {
+        failure = e.message
+    }
+    release(lock)
+    if len(failure) > 0 {
+        return err(failure)
+    }
+    return ok(program)
+}

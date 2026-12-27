@@ -1,0 +1,7 @@
+// expect: E2003
+// flowc: E2003
+//
+// some(none()) bỏ làm statement: trước đây check sạch, rustc E0282.
+
+some(none())
+print("ok")

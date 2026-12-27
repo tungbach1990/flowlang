@@ -1,0 +1,14 @@
+// expect: ok
+// flowc: ok
+//
+// parallel trong hàm trả result: item lỗi trả Err hợp lệ.
+
+fn f() -> result<unit, error> {
+    parallel x in [1, 2] limit 2 {
+        print(str(x))
+    }
+    return ok(())
+}
+
+f()
+print("ok")

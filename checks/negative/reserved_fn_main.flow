@@ -1,0 +1,10 @@
+// expect: E2006
+// flowc: E2006
+//
+// Hàm người dùng tên `main` trùng `fn main()` do codegen sinh cho chương trình.
+
+fn main() -> int {
+    return 1
+}
+
+print(str(main()))

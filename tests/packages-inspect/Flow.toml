@@ -1,0 +1,8 @@
+[project]
+name = "insp"
+
+[dependencies]
+f = "pk/f"
+
+[permissions]
+"fs.read" = ["data/**"]

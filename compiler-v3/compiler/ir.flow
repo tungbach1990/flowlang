@@ -1,0 +1,375 @@
+// IR — dạng text chuẩn hoá sau check, viết bằng Flow.
+//
+// **Bản này in chi tiết bằng bản seed Rust** (`crates/flow-compiler/src/ir.rs`): mỗi câu một dòng,
+// biểu thức in đầy đủ (`call print(...)`, `(a + b)`, `[1, 2]`, `X { a: 1 }`, …). Nhờ vậy
+// `flow emit --ir` cho **cùng byte** dù chạy qua seed hay `flowc` (P1.4, docs/bootstrap.md §7).
+//
+// Số được in theo Rust `{}`: `1.0` → `1`, nên phải parse text rồi `str(...)` lại.
+
+use compiler.ast
+
+fn line(level: int, text: string) -> string {
+    var pad = ""
+    var i = 0
+    while i < level {
+        pad = pad + "  "
+        i += 1
+    }
+    return pad + text + "\n"
+}
+
+fn join(items: list<string>, separator: string) -> string {
+    var out = ""
+    var first = true
+    for item in items {
+        if !first {
+            out = out + separator
+        }
+        out = out + item
+        first = false
+    }
+    return out
+}
+
+/// Chuỗi trong dấu nháy kép, escape như Rust `{:?}` (dùng cho literal và pattern).
+fn quote(text: string) -> string {
+    var out = "\""
+    for ch in str.chars(clone(text)) {
+        if ch == "\"" {
+            out = out + "\\\""
+        } else if ch == "\\" {
+            out = out + "\\\\"
+        } else if ch == "\n" {
+            out = out + "\\n"
+        } else if ch == "\t" {
+            out = out + "\\t"
+        } else if ch == "\r" {
+            out = out + "\\r"
+        } else {
+            out = out + ch
+        }
+    }
+    return out + "\""
+}
+
+// Số in **nguyên văn nguồn** (`1.0` giữ là `1.0`), khác seed Rust (`1.0` → `1`). Ghi ở
+// specs/bootstrap-gaps.md; đổi khi cần parity tuyệt đối.
+
+fn place_text(place: Place, program: Program) -> string {
+    var out = clone(place.base)
+    for step in place.steps {
+        // Không viết `out + match … { }`: parser của seed **từ chối** (E1001) trong khi flowc chấp
+        // nhận — xem specs/bootstrap-gaps.md. Gán vào biến rồi cộng thì cả hai đều đúng.
+        let rendered = match step {
+            PlaceStep.Field(name) => "." + name,
+            PlaceStep.Index(expr) => "[" + expr_text(clone(program), expr) + "]",
+        }
+        out = out + rendered
+    }
+    return out
+}
+
+fn bool_text(flag: bool) -> string {
+    if flag {
+        return "true"
+    }
+    return "false"
+}
+
+fn pattern_text(pattern: Pattern) -> string {
+    return match pattern {
+        Pattern.Wild => "_",
+        Pattern.Bind(name) => name,
+        Pattern.IntLit(text) => text,
+        Pattern.StrLit(text) => quote(clone(text)),
+        Pattern.BoolLit(flag) => bool_text(flag),
+        Pattern.Variant(enum_name, variant, bindings) => variant_text(clone(enum_name), clone(variant), bindings),
+    }
+}
+
+fn variant_text(enum_name: string, variant: string, bindings: list<string>) -> string {
+    if len(clone(bindings)) == 0 {
+        return enum_name + "." + variant
+    }
+    return enum_name + "." + variant + "(" + join(clone(bindings), ", ") + ")"
+}
+
+fn args_text(program: Program, args: list<Arg>) -> string {
+    var out: list<string> = []
+    for arg in args {
+        if arg.name == "" {
+            list.push(out, expr_text(clone(program), arg.value))
+        } else {
+            list.push(out, arg.name + ": " + expr_text(clone(program), arg.value))
+        }
+    }
+    return join(out, ", ")
+}
+
+fn inits_text(program: Program, fields: list<Init>) -> string {
+    var out: list<string> = []
+    for field in fields {
+        list.push(out, field.name + ": " + expr_text(clone(program), field.value))
+    }
+    return join(out, ", ")
+}
+
+fn map_text(program: Program, keys: list<string>, values: list<int>) -> string {
+    var out: list<string> = []
+    var i = 0
+    for value in values {
+        list.push(out, quote(clone(keys[i])) + ": " + expr_text(clone(program), value))
+        i += 1
+    }
+    return join(out, ", ")
+}
+
+fn arms_text(program: Program, arms: list<Arm>) -> string {
+    var out: list<string> = []
+    for arm in arms {
+        list.push(out, pattern_text(clone(arm.pattern)) + " => " + expr_text(clone(program), arm.body))
+    }
+    return join(out, ", ")
+}
+
+fn list_text(program: Program, items: list<int>) -> string {
+    var out: list<string> = []
+    for item in items {
+        list.push(out, expr_text(clone(program), item))
+    }
+    return join(out, ", ")
+}
+
+fn expr_text(program: Program, id: int) -> string {
+    if id < 0 {
+        return ""
+    }
+    return match program.exprs[id].kind {
+        ExprKind.IntLit(text) => text,
+        ExprKind.FloatLit(text) => float_text(clone(text)),
+        ExprKind.StrLit(text) => quote(clone(text)),
+        ExprKind.BoolLit(flag) => bool_text(flag),
+        ExprKind.DurationLit(text) => duration_text(clone(text)) + "ms",
+        ExprKind.UnitLit => "()",
+        ExprKind.Path(parts) => join(clone(parts), "."),
+        ExprKind.Binary(op, left, right) => "(" + expr_text(clone(program), left) + " " + op + " " + expr_text(clone(program), right) + ")",
+        ExprKind.Unary(op, inner) => "(" + op + expr_text(clone(program), inner) + ")",
+        ExprKind.Call(callee, args) => "call " + join(clone(callee), ".") + "(" + args_text(clone(program), args) + ")",
+        ExprKind.ListLit(items) => "[" + list_text(clone(program), items) + "]",
+        ExprKind.MapLit(keys, values) => "{" + map_text(clone(program), keys, values) + "}",
+        ExprKind.RecordLit(name, fields) => name + " { " + inits_text(clone(program), fields) + " }",
+        ExprKind.Field(base, name) => expr_text(clone(program), base) + "." + name,
+        ExprKind.Index(base, index) => expr_text(clone(program), base) + "[" + expr_text(clone(program), index) + "]",
+        ExprKind.Lambda(param, body) => param + " => " + expr_text(clone(program), body),
+        ExprKind.TryExpr(inner) => expr_text(clone(program), inner) + "?",
+        ExprKind.Match(scrutinee, arms) => "match " + expr_text(clone(program), scrutinee) + " { " + arms_text(clone(program), arms) + " }",
+    }
+}
+
+fn block_text(program: Program, ids: list<int>, level: int) -> string {
+    var out = ""
+    for id in ids {
+        out = out + stmt_text(clone(program), id, level)
+    }
+    return out
+}
+
+fn else_text(program: Program, otherwise: list<int>, level: int) -> string {
+    if len(clone(otherwise)) == 0 {
+        return ""
+    }
+    return line(level, "else") + block_text(clone(program), otherwise, level + 1)
+}
+
+fn stmt_text(program: Program, id: int, level: int) -> string {
+    if id < 0 {
+        return ""
+    }
+    let kind = program.stmt_nodes[id].kind
+    return match kind {
+        StmtKind.Let(mutable, name, ty, value) => let_text(clone(program), level, mutable, name, ty, value),
+        StmtKind.Assign(place, op, value) => line(level, "set " + place_text(clone(place), clone(program)) + " " + op + " " + expr_text(clone(program), value)),
+        StmtKind.If(cond, then, otherwise) => line(level, "if " + expr_text(clone(program), cond)) + block_text(clone(program), then, level + 1) + else_text(clone(program), otherwise, level),
+        StmtKind.IfLet(name, scrutinee, then, otherwise) => line(level, "if let " + name + " = " + expr_text(clone(program), scrutinee)) + block_text(clone(program), then, level + 1) + else_text(clone(program), otherwise, level),
+        StmtKind.While(cond, body) => line(level, "while " + expr_text(clone(program), cond)) + block_text(clone(program), body, level + 1),
+        StmtKind.For(var_name, iter, body) => line(level, "for " + var_name + " in " + expr_text(clone(program), iter)) + block_text(clone(program), body, level + 1),
+        StmtKind.Every(interval, body) => line(level, "every " + expr_text(clone(program), interval)) + block_text(clone(program), body, level + 1),
+        StmtKind.Parallel(var_name, iter, limit, body) => line(level, "parallel " + var_name + " in " + expr_text(clone(program), iter) + " limit " + str(limit)) + block_text(clone(program), body, level + 1),
+        StmtKind.Try(body, catch_name, catch_body) => try_text(clone(program), level, body, catch_name, catch_body),
+        StmtKind.Return(value) => return_text(clone(program), level, value),
+        StmtKind.Break => line(level, "break"),
+        StmtKind.Continue => line(level, "continue"),
+        StmtKind.ExprStmt(value) => line(level, "expr " + expr_text(clone(program), value)),
+    }
+}
+
+fn let_text(program: Program, level: int, mutable: bool, name: string, ty: string, value: int) -> string {
+    var kind = "let"
+    if mutable {
+        kind = "var"
+    }
+    var annotation = ""
+    if ty != "" {
+        annotation = ": " + ty_text(clone(ty))
+    }
+    return line(level, kind + " " + name + annotation + " = " + expr_text(clone(program), value))
+}
+
+fn return_text(program: Program, level: int, value: int) -> string {
+    if value < 0 {
+        return line(level, "return")
+    }
+    return line(level, "return " + expr_text(clone(program), value))
+}
+
+fn try_text(program: Program, level: int, body: list<int>, catch_name: string, catch_body: list<int>) -> string {
+    var out = line(level, "try") + block_text(clone(program), body, level + 1)
+    if catch_name != "" {
+        out = out + line(level, "catch " + catch_name) + block_text(clone(program), catch_body, level + 1)
+    }
+    return out
+}
+
+fn param_text(params: list<Param>) -> string {
+    var out: list<string> = []
+    for param in params {
+        list.push(out, param.name + ": " + ty_text(clone(param.ty)))
+    }
+    return join(out, ", ")
+}
+
+fn project_text(project: Project) -> string {
+    if len(clone(project.units)) == 0 {
+        return text(project.entry)
+    }
+    // Seed **gộp** module vào chương trình: `use` của entry trước, rồi khai báo của từng unit, rồi
+    // khai báo + thân của entry. Làm y vậy để IR khớp từng byte (specs/bootstrap-gaps.md).
+    var out = uses_text(clone(project.entry))
+    for unit in project.units {
+        out = out + decls_text(clone(unit.program))
+    }
+    out = out + decls_text(clone(project.entry))
+    return out + block_text(clone(project.entry), project.entry.stmts, 0)
+}
+
+fn uses_text(program: Program) -> string {
+    var out = ""
+    for use_decl in program.uses {
+        out = out + line(0, "use " + join(clone(use_decl.path), "."))
+    }
+    return out
+}
+
+fn decls_text(program: Program) -> string {
+    var out = ""
+    for decl in program.enums {
+        out = out + line(0, "enum " + decl.name)
+        for variant in decl.variants {
+            out = out + variant_line(clone(variant), 1)
+        }
+    }
+    for decl in program.records {
+        out = out + line(0, "record " + decl.name)
+        for field in decl.fields {
+            out = out + line(1, "field " + field.name + ": " + ty_text(clone(field.ty)))
+        }
+    }
+    for decl in program.jobs {
+        out = out + line(0, job_head(clone(decl)))
+    }
+    for decl in program.fns {
+        out = out + line(0, "fn " + decl.name + "(" + param_text(clone(decl.params)) + ")" + return_type_text(clone(decl.ret)))
+        out = out + block_text(clone(program), clone(decl.body), 1)
+    }
+    for decl in program.jobs {
+        out = out + line(0, "fn job__" + decl.name + "() -> result<unit, error>")
+        out = out + block_text(clone(program), clone(decl.body), 1)
+    }
+    return out
+}
+
+fn text(program: Program) -> string {
+    return uses_text(clone(program)) + decls_text(clone(program)) + block_text(clone(program), program.stmts, 0)
+}
+
+fn return_type_text(ret: string) -> string {
+    if ret == "" {
+        return ""
+    }
+    return " -> " + ty_text(clone(ret))
+}
+
+fn variant_line(variant: Variant, level: int) -> string {
+    if len(clone(variant.fields)) == 0 {
+        return line(level, "variant " + variant.name)
+    }
+    var fields: list<string> = []
+    for field in variant.fields {
+        list.push(fields, field.name + ": " + ty_text(clone(field.ty)))
+    }
+    return line(level, "variant " + variant.name + "(" + join(fields, ", ") + ")")
+}
+/// `every 30s` → `job <tên> every 30000ms`; `cron "..."` → `job <tên> cron "..."` (khớp seed).
+fn job_head(decl: JobDecl) -> string {
+    if decl.schedule == "every" {
+        return "job " + decl.name + " every " + duration_text(clone(decl.interval_text)) + "ms"
+    }
+    return "job " + decl.name + " cron " + quote(clone(decl.cron))
+}
+
+/// Thời lượng theo mili-giây như seed: `2s` → `2000`, `1500ms` → `1500`, `1m` → `60000`.
+fn duration_text(text: string) -> string {
+    // Nhân bằng cách **nối số 0** (thời lượng luôn là số nguyên) — không cần parse, nên hàm này
+    // không phải `result` và in được trong mọi ngữ cảnh.
+    var body = clone(text)
+    var zeros = ""
+    if str.contains(clone(body), "ms") {
+        body = str.replace(clone(body), "ms", "")
+    } else if str.contains(clone(body), "s") {
+        body = str.replace(clone(body), "s", "")
+        zeros = "000"
+    } else if str.contains(clone(body), "m") {
+        body = str.replace(clone(body), "m", "")
+        zeros = "00000"
+    } else if str.contains(clone(body), "h") {
+        body = str.replace(clone(body), "h", "")
+        zeros = "0000000"
+    }
+    return body + zeros
+}
+/// Kiểu theo dạng seed (`show`): có **một dấu cách** sau dấu phẩy trong `map<string, int>`.
+fn ty_text(ty: string) -> string {
+    var out = ""
+    var prev = ""
+    for ch in str.chars(clone(ty)) {
+        if ch == "," && prev != " " {
+            out = out + ", "
+        } else {
+            out = out + ch
+        }
+        prev = ch
+    }
+    return out
+}
+/// Số thực theo dạng seed (`{}` của Rust): `0.0` → `0`, `2.50` → `2.5`. Chỉ cắt hậu tố, không
+/// parse — nên hàm này không phải `result` và in được ở mọi ngữ cảnh.
+fn float_text(text: string) -> string {
+    if !str.contains(clone(text), ".") {
+        return clone(text)
+    }
+    let chars = str.chars(clone(text))
+    var end = len(clone(chars))
+    while end > 0 && chars[end - 1] == "0" {
+        end -= 1
+    }
+    if end > 0 && chars[end - 1] == "." {
+        end -= 1
+    }
+    var out = ""
+    var i = 0
+    while i < end {
+        out = out + chars[i]
+        i += 1
+    }
+    return out
+}

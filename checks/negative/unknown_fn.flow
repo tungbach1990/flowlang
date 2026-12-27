@@ -1,0 +1,4 @@
+// expect: E2001
+// flowc: E2001
+
+print(nope(1))

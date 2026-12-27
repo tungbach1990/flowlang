@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// Annotation `let` có kiểu không tồn tại; initializer lấy từ `map.get` (kiểu nội bộ là `unknown`)
+// che mất lỗi trước đây nên check sạch còn rustc báo E0412.
+
+let m: map<string, int> = {}
+if let v = map.get(m, "k") {
+    let x: NoSuchType = v
+    print("x")
+}

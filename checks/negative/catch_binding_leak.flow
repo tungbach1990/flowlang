@@ -1,0 +1,11 @@
+// expect: E2001
+// flowc: E2001
+//
+// Biến catch không được rò ra sau khối try/catch (trước đây check sạch, rustc E0425).
+
+try {
+    print("a")
+} catch e {
+    print(e.message)
+}
+print(str(e))

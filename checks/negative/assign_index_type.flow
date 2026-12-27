@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// Gán qua index sai kiểu: `xs["a"] = 3` trước đây check sạch, rustc báo E0605.
+
+var xs = [1, 2]
+xs["a"] = 3
+print("ok")

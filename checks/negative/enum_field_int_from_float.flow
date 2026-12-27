@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// Field variant enum không ép ngầm float → int.
+
+enum E {
+    A(x: int),
+}
+
+let e = E.A(1.0)
+print("ok")

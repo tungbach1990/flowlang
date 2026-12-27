@@ -1,0 +1,688 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flow APM</title>
+<style>
+  :root {
+    --bg: #0b0f14; --panel: #111820; --line: #1f2a37; --line-soft: #17202b;
+    --text: #d7e0ea; --muted: #8b9bb0; --accent: #2dd4bf; --warn: #f59e0b; --bad: #ef4444;
+    --http: #38bdf8; --fs: #a78bfa; --json: #fbbf24; --os: #94a3b8; --log: #64748b;
+    --process: #f472b6; --print: #22c55e; --job: #f59e0b; --gui: #ef4444; --run: #2dd4bf;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 13px/1.45 ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif; }
+  code, .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; }
+  .top { display: flex; align-items: center; gap: 16px; padding: 10px 16px;
+    border-bottom: 1px solid var(--line); background: #0d131a; position: sticky; top: 0; z-index: 5; }
+  .brand { font-weight: 650; letter-spacing: .2px; }
+  .brand .sub { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 8px; }
+  .hdr-right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+  .muted { color: var(--muted); }
+  .pill { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line);
+    background: #0f1720; font-size: 12px; }
+  .pill.ok { border-color: #14532d; background: #052e16; color: #86efac; }
+  .pill.bad { border-color: #7f1d1d; background: #2a0d0d; color: #fca5a5; }
+  button, .chk { background: #0f1720; color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 4px 8px; font-size: 12px; cursor: pointer; }
+  button:hover { border-color: #334155; }
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px; padding: 12px 16px; }
+  .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .kpi .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; }
+  .kpi .value { font-size: 22px; font-weight: 650; margin-top: 2px; }
+  .kpi .note { color: var(--muted); font-size: 11px; }
+  main { display: grid; grid-template-columns: minmax(380px, 1.1fr) minmax(420px, 1.3fr) 320px;
+    gap: 10px; padding: 0 16px 16px; align-items: start; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .panel h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .7px; color: #b7c3d0;
+    margin: 0 0 8px; display: flex; align-items: baseline; gap: 8px; }
+  .panel h2 .hint { text-transform: none; letter-spacing: 0; color: var(--muted);
+    font-size: 11px; font-weight: 400; }
+  .scroll { max-height: 520px; overflow: auto; }
+  .filters { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .filters input[type=text] { flex: 1; background: #0b1118; border: 1px solid var(--line);
+    color: var(--text); border-radius: 6px; padding: 5px 8px; font-size: 12px; }
+  table.tbl { width: 100%; border-collapse: collapse; }
+  table.tbl th { text-align: left; font-weight: 500; color: var(--muted); font-size: 11px;
+    border-bottom: 1px solid var(--line); padding: 4px 6px; white-space: nowrap; }
+  table.tbl td { padding: 5px 6px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+  table.tbl tr.row { cursor: pointer; }
+  table.tbl tr.row:hover td { background: #0f1721; }
+  table.tbl tr.row.sel td { background: #10212b; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .badge { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px;
+    border: 1px solid currentColor; }
+  .st-ok { color: #86efac; } .st-error { color: #fca5a5; } .st-aborted { color: #fcd34d; }
+  .empty { color: var(--muted); font-size: 12px; margin: 10px 2px; }
+  .detail .head { display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline;
+    color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+  .detail .head b { color: var(--text); font-size: 13px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 10px; font-size: 11px; color: var(--muted); }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
+  .wf { display: flex; flex-direction: column; gap: 2px; }
+  .wf-row { display: grid; grid-template-columns: minmax(210px, 46%) 1fr 78px; gap: 8px;
+    align-items: center; padding: 3px 4px; border-radius: 5px; cursor: pointer; }
+  .wf-row:hover { background: #0f1721; }
+  .wf-row .lbl { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .wf-row .lbl .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+  .wf-row .lbl .ty { font-size: 10px; padding: 0 4px; border-radius: 3px; border: 1px solid currentColor; }
+  .wf-track { position: relative; height: 16px; background: #0b1118; border-radius: 3px; overflow: hidden; }
+  .wf-bar { position: absolute; top: 3px; height: 10px; border-radius: 2px; min-width: 2px; }
+  .wf-bar.err { box-shadow: 0 0 0 1px #ef4444 inset; }
+  .wf-dur { text-align: right; font-variant-numeric: tabular-nums; color: #cbd5e1; line-height: 1.15; }
+  .wf-dur .sub { font-size: 10px; color: var(--muted); }
+  .tags { display: inline-flex; gap: 3px; margin-left: 2px; }
+  .tag { font-size: 9px; padding: 0 3px; border: 1px solid currentColor; border-radius: 3px; opacity: .95; }
+  .meta { grid-column: 1 / -1; background: #0b1118; border: 1px solid var(--line-soft);
+    border-radius: 6px; padding: 8px; margin: 2px 0 6px; }
+  .meta table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .meta td { padding: 2px 6px; border-bottom: 1px dashed var(--line-soft); vertical-align: top; }
+  .meta td.k { color: var(--muted); width: 130px; }
+  .bars { display: flex; align-items: flex-end; gap: 2px; height: 64px; margin: 6px 0 4px; }
+  .bars div { flex: 1; background: #1d4ed8; border-radius: 2px 2px 0 0; min-height: 1px; }
+  .bars div.hot { background: #f59e0b; }
+  .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; }
+  .side h2:not(:first-child) { margin-top: 14px; }
+  .kv { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; font-size: 12px; }
+  .kv .k { color: var(--muted); }
+  .sr { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #22c55e; }
+  .dot.bad { background: #ef4444; }
+  footer { color: var(--muted); font-size: 11px; padding: 0 16px 16px; }
+  @media (max-width: 1200px) {
+    main { grid-template-columns: 1fr; }
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">◈ Flow APM <span class="sub">Application Runtime V1 · span viewer</span></div>
+  <div class="hdr-right">
+    <span id="phase" class="pill">…</span>
+    <span class="muted" id="uptime"></span>
+    <label class="chk"><input type="checkbox" id="auto" checked> tự làm mới 2s</label>
+    <button id="refresh" title="làm mới ngay">↻</button>
+  </div>
+</header>
+
+<section class="kpis" id="kpis"></section>
+
+<main>
+  <section class="panel traces">
+    <h2>Traces <span class="hint">mỗi dòng = một lần chạy; bấm để xem waterfall</span></h2>
+    <div class="filters">
+      <input type="text" id="q" placeholder="lọc theo tên, ví dụ: http, fs, job">
+      <label class="chk"><input type="checkbox" id="onlyErr"> chỉ trace lỗi</label>
+    </div>
+    <div class="scroll">
+    <table class="tbl">
+      <thead><tr>
+        <th>Lúc</th><th>Loại</th><th>Tên</th>
+        <th class="num">Thời gian</th><th class="num">Span</th><th>Kết quả</th>
+      </tr></thead>
+      <tbody id="traceBody"></tbody>
+    </table>
+    </div>
+    <p class="empty" id="traceEmpty">Chưa có trace. Gọi API (ví dụ <code>http://127.0.0.1:8080/hello</code>) rồi bấm ↻.</p>
+  </section>
+
+  <section class="panel detail">
+    <h2>Trace <span class="hint">waterfall: thanh càng dài càng chậm, thụt lề = span con</span></h2>
+    <div class="head" id="detailHead"></div>
+    <div class="legend" id="legend"></div>
+  <p class="empty" style="margin:0 0 8px" id="attrNote">cpu = CPU time thật của thread; span ngắn hơn 20 ms hiện <code>cpu —</code> (đồng hồ thread Windows ~15,6 ms) nên "chờ" là <b>chặn trên</b>. ram = byte cấp phát thật trong span. Nguồn "chờ" quy theo loại API (disk/net/proc/khác).</p>
+    <div class="wf" id="wf"></div>
+    <p class="empty" id="detailEmpty">Chọn một trace ở bảng bên trái để xem các span lồng nhau.</p>
+  </section>
+
+  <aside class="panel side">
+    <h2>Phân bố độ trễ <span class="hint">p95</span></h2>
+    <div class="bars" id="hist"></div>
+    <div class="axis"><span id="histMin">0</span><span id="histMax">…</span></div>
+    <h2>Chờ theo nguồn <span class="hint">chỉ span lá</span></h2>
+    <div class="kv" id="waitSum"></div>
+    <h2>API</h2>
+    <table class="tbl"><thead><tr>
+      <th>Tên</th><th class="num">Gọi</th><th class="num">Lỗi</th><th class="num">p95</th>
+    </tr></thead><tbody id="apiBody"></tbody></table>
+    <h2>Service &amp; job</h2>
+    <div class="kv" id="svc"></div>
+    <h2>Exporter</h2>
+    <div class="kv" id="exp"></div>
+  </aside>
+</main>
+<footer>Dữ liệu: <code>/api/metrics</code> + <code>/api/traces</code> · span lấy từ ring trong bộ nhớ (10.000 span / 32 MiB)</footer>
+
+<script>
+"use strict";
+const TYPE_COLORS = {
+  request: "#38bdf8", http: "#38bdf8", fs: "#a78bfa", json: "#fbbf24", os: "#94a3b8",
+  log: "#64748b", process: "#f472b6", print: "#22c55e", job: "#f59e0b", gui: "#ef4444",
+  run: "#2dd4bf", script: "#2dd4bf", phase: "#7c9cb5"
+};
+
+/* Tài nguyên: gắn nhãn theo LOẠI THAO TÁC (suy ra từ tên API), không phải số đo.
+   Số đo thật duy nhất là CPU time (cpu_us); chênh dur_us - cpu_us = thời gian bị chặn. */
+const RESOURCES = {
+  disk: { label: "disk", color: "#f59e0b", title: "đọc/ghi đĩa" },
+  net: { label: "net", color: "#38bdf8", title: "mạng / chờ client" },
+  cpu: { label: "cpu", color: "#a78bfa", title: "tính toán" },
+  ram: { label: "ram", color: "#f472b6", title: "cấp phát bộ nhớ" },
+  io: { label: "io", color: "#94a3b8", title: "ghi log/console" },
+  proc: { label: "proc", color: "#fb7185", title: "tiến trình con / tra PATH" },
+};
+/* Mỗi span CHẠM nhiều tài nguyên: đĩa (đọc/ghi), mạng, cpu (tính toán), ram (cấp phát),
+   io (console), proc (tiến trình con). Nhãn theo loại API + ngữ cảnh runtime
+   (stderr ghi ra file ⇒ log/print chạm disk). Đây là "chạm gì", không phải số đo. */
+/* Quy "thời gian chờ" (dur - cpu) về MỘT nguồn chính, để trả lời "chậm vì đâu":
+   fs.* + log→file = disk; http/phase = net; process.* = proc; còn lại = other (khoá/scheduler). */
+function waitSource(span) {
+  const name = span.name || "";
+  const stderrFile = (state.metrics && state.metrics.build && state.metrics.build.stderr_target) === "file";
+  if (/^fs\./.test(name)) return "disk";
+  if (/^(log|print)/.test(name)) return stderrFile ? "disk" : "io";
+  if (/^(http|net)\./.test(name) || /^phase\.(wait_client|read_request|write_response)$/.test(name)) return "net";
+  if (/^process\./.test(name)) return "proc";
+  return "other";
+}
+const WAIT_LABEL = { disk: "chờ disk", net: "chờ net", proc: "chờ proc", io: "chờ io", other: "chờ khác" };
+
+function resourcesOf(span) {
+  const stderrFile = (state.metrics && state.metrics.build && state.metrics.build.stderr_target) === "file";
+  const name = span.name || "";
+  const out = [];
+  const add = (...keys) => keys.forEach((key) => { if (!out.includes(key)) out.push(key); });
+  if (name === "phase.wait_client" || name === "phase.read_request" || name === "phase.write_response") add("net", "ram");
+  if (name === "phase.handler") add();
+  if (/^fs\./.test(name)) add("disk", "ram");
+  if (/^json\./.test(name)) add("cpu", "ram");
+  if (/^(http|net)\./.test(name)) add("net", "ram");
+  if (/^process\./.test(name)) add("proc", "cpu", "disk", "ram");
+  if (/^os\./.test(name)) add("cpu", "ram");
+  if (/^(log|print)/.test(name)) {
+    add("io", "ram");            // format + cấp phát chuỗi
+    if (stderrFile) add("disk"); // stderr bị redirect ra file ⇒ ghi đĩa thật
+  }
+  if (/^(gui|desktop|vision)\./.test(name)) add("cpu", "ram");
+  return out;
+}
+
+function resourceChips(span) {
+  const box = text("span", null, "tags");
+  for (const key of resourcesOf(span)) {
+    const meta = RESOURCES[key];
+    if (!meta) continue;
+    const chip = text("span", meta.label, "tag");
+    chip.style.color = meta.color;
+    chip.style.borderColor = meta.color;
+    chip.title = "chạm " + meta.title + " (phân loại theo API, không phải số đo)";
+    box.append(chip);
+  }
+  return box;
+}
+
+const el = (id) => document.getElementById(id);
+const text = (tag, value, cls) => {
+  const node = document.createElement(tag);
+  if (value !== undefined && value !== null) node.textContent = String(value);
+  if (cls) node.className = cls;
+  return node;
+};
+const clear = (node) => { while (node.firstChild) node.removeChild(node.firstChild); };
+
+function typeOf(span) {
+  if (span.kind !== "api") return span.kind;
+  const base = (span.name || "").split(".")[0];
+  return base || "api";
+}
+function colorOf(span) { return TYPE_COLORS[typeOf(span)] || "#94a3b8"; }
+
+function fmtBytes(bytes) {
+  if (!bytes) return "0 B";
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+  return (bytes / 1024 / 1024).toFixed(1) + " MB";
+}
+
+function fmtDur(us) {
+  if (us === null || us === undefined) return "—";
+  if (us < 1000) return us + " µs";
+  if (us < 1e6) return (us / 1000).toFixed(us < 1e4 ? 2 : 1) + " ms";
+  return (us / 1e6).toFixed(2) + " s";
+}
+function fmtAgo(ms) {
+  if (!ms) return "—";
+  const delta = Date.now() - ms;
+  if (delta < 1000) return "vừa xong";
+  if (delta < 60000) return Math.round(delta / 1000) + "s trước";
+  if (delta < 3600000) return Math.round(delta / 60000) + " phút trước";
+  return new Date(ms).toLocaleTimeString("vi-VN");
+}
+function pct(part, total) {
+  if (!total) return 0;
+  return Math.max(0, Math.min(100, (part / total) * 100));
+}
+
+const state = { metrics: null, traces: [], selected: null, open: null };
+
+async function load() {
+  try {
+    const [m, t] = await Promise.all([
+      fetch("/api/metrics", { cache: "no-store" }).then((r) => r.json()),
+      fetch("/api/traces?limit=40", { cache: "no-store" }).then((r) => r.json()),
+    ]);
+    state.metrics = m;
+    state.traces = (t && t.traces) || [];
+    const exists = state.traces.some((trace) => trace.trace === state.selected);
+    if (!exists) {
+      const first = state.traces.find((trace) => !trace.partial) || state.traces[0];
+      state.selected = first ? first.trace : null;
+      state.open = null;
+    }
+    render();
+  } catch (error) {
+    el("phase").textContent = "mất kết nối";
+    el("phase").className = "pill bad";
+  }
+}
+
+/* ---------- KPI + panel phải ---------- */
+/* Kibana đo latency ở mức TRANSACTION: dùng độ dài span gốc của trace. */
+function processingUs(trace) {
+  const spans = trace.spans || [];
+  const wait = spans.find((span) => span.name === "phase.wait_client");
+  const waitUs = wait ? wait.dur_us : 0;
+  return Math.max(0, (trace.dur_us || 0) - waitUs);
+}
+
+function rootStats() {
+  const durations = state.traces
+    .filter((trace) => !trace.partial && (trace.dur_us || 0) > 0)
+    .map((trace) => processingUs(trace))
+    .sort((a, b) => a - b);
+  const at = (q) => (durations.length ? durations[Math.min(durations.length - 1,
+    Math.floor(q * durations.length))] : null);
+  return { count: durations.length, p50: at(0.5), p95: at(0.95), p99: at(0.99), max: at(1) };
+}
+
+function mergedPercentile(apis, q) {
+  const bounds = new Map();
+  for (const api of Object.values(apis || {})) {
+    const buckets = (api.duration && api.duration.buckets_seconds) || {};
+    for (const [edge, count] of Object.entries(buckets)) {
+      bounds.set(Number(edge), (bounds.get(Number(edge)) || 0) + Number(count));
+    }
+  }
+  const total = [...bounds.values()].reduce((a, b) => a + b, 0);
+  if (!total) return null;
+  const edges = [...bounds.keys()].sort((a, b) => a - b);
+  let seen = 0;
+  for (const edge of edges) {
+    seen += bounds.get(edge);
+    if (seen / total >= q) return edge;
+  }
+  return edges[edges.length - 1];
+}
+
+function renderKpis() {
+  const box = el("kpis");
+  clear(box);
+  const m = state.metrics || {};
+  const spans = m.spans || {};
+  const errors = m.errors || {};
+  const apis = m.apis || {};
+  const uptime = (m.process && m.process.uptime_s) || 0;
+  const calls = Object.values(apis).reduce((sum, api) => sum + (api.calls || 0), 0);
+  const errs = Object.values(apis).reduce((sum, api) => sum + (api.errors || 0), 0);
+  const stats = rootStats();
+  const cards = [
+    ["Throughput", stats.count ? (stats.count / Math.max(uptime, 1)).toFixed(2) + " trace/s" : "0",
+      stats.count + " trace trong " + uptime + "s · " + calls + " lời gọi API"],
+    ["Độ trễ p95", stats.p95 === null ? "—" : fmtDur(stats.p95),
+      stats.p95 === null ? "chưa có trace" : "xử lý (bỏ chờ client) · p50 " + fmtDur(stats.p50) + " · p99 " + fmtDur(stats.p99)],
+    ["Tỉ lệ lỗi", calls ? ((errs / calls) * 100).toFixed(1) + " %" : "0 %",
+      errs + " lỗi / " + calls + " lời gọi"],
+    ["Span đang mở", spans.active ?? 0,
+      "gồm span gốc của phiên chạy · " + (spans.total ?? 0) + " span đã ghi · " + (spans.evicted ?? 0) + " bị đẩy khỏi ring"],
+  ];
+  for (const [label, value, note] of cards) {
+    const card = text("div", null, "kpi");
+    card.append(text("div", label, "label"), text("div", value, "value"), text("div", note, "note"));
+    box.append(card);
+  }
+
+  const phase = (m.lifecycle && m.lifecycle.phase) || "?";
+  const ready = m.lifecycle && m.lifecycle.ready;
+  el("phase").textContent = phase + (ready ? " · ready" : "");
+  el("phase").className = "pill " + (ready ? "ok" : "bad");
+  el("uptime").textContent = "uptime " + uptime + "s";
+}
+
+function renderHistogram() {
+  const box = el("hist");
+  clear(box);
+  // Log-bucket độ dài trace (1µs → 10s), giống biểu đồ latency của Kibana.
+  const edges = [10, 30, 100, 300, 1000, 3000, 10000, 30000, 100000, 300000, 1000000, 3000000, 10000000];
+  const counts = edges.map(() => 0);
+  for (const trace of state.traces) {
+    if (trace.partial) continue;
+    const index = edges.findIndex((edge) => processingUs(trace) <= edge);
+    counts[index === -1 ? counts.length - 1 : index] += 1;
+  }
+  const max = Math.max(...counts, 1);
+  const stats = rootStats();
+  edges.forEach((edge, index) => {
+    const bar = text("div");
+    bar.style.height = Math.max(1, Math.round((counts[index] / max) * 64)) + "px";
+    if (stats.p95 !== null && edge >= stats.p95 && counts[index] > 0) bar.className = "hot";
+    bar.title = "≤ " + fmtDur(edge) + ": " + counts[index] + " trace";
+    box.append(bar);
+  });
+  el("histMin").textContent = fmtDur(10);
+  el("histMax").textContent = fmtDur(10000000);
+}
+
+function renderWaitSummary() {
+  const box = el("waitSum");
+  clear(box);
+  const totals = { disk: 0, net: 0, proc: 0, io: 0, other: 0 };
+  for (const trace of state.traces) {
+    if (trace.partial) continue;
+    const spans = trace.spans || [];
+    const parents = new Set(spans.map((span) => span.parent).filter((value) => value !== null));
+    for (const span of spans) {
+      // Chỉ span lá: span cha đã bao gồm thời gian của con, cộng nữa là đếm trùng.
+      if (parents.has(span.seq)) continue;
+      const blocked = Math.max(0, (span.dur_us || 0) - (span.cpu_us || 0));
+      totals[waitSource(span)] += blocked;
+    }
+  }
+  const total = Object.values(totals).reduce((a, b) => a + b, 0);
+  if (!total) {
+    box.append(text("span", "chưa có dữ liệu", "k"));
+    box.append(text("span", "—"));
+    return;
+  }
+  for (const [key, value] of Object.entries(totals)) {
+    if (!value) continue;
+    box.append(text("span", WAIT_LABEL[key], "k"));
+    box.append(text("span", fmtDur(value) + " · " + Math.round((value / total) * 100) + "%"));
+  }
+}
+
+function renderApis() {
+  const body = el("apiBody");
+  clear(body);
+  const apis = (state.metrics && state.metrics.apis) || {};
+  const rows = Object.entries(apis)
+    .sort((a, b) => (b[1].calls || 0) - (a[1].calls || 0))
+    .slice(0, 12);
+  if (!rows.length) {
+    const tr = document.createElement("tr");
+    const td = text("td", "chưa có lời gọi nào", "empty");
+    td.colSpan = 4;
+    tr.append(td);
+    body.append(tr);
+    return;
+  }
+  for (const [id, api] of rows) {
+    const tr = document.createElement("tr");
+    tr.append(
+      text("td", id, "mono"),
+      text("td", api.calls ?? 0, "num"),
+      text("td", api.errors ?? 0, "num" + (api.errors ? " st-error" : "")),
+      text("td", fmtDur((api.duration && api.duration.p95_ms) * 1000), "num"),
+    );
+    tr.title = "max " + fmtDur((api.duration && api.duration.max_us) || 0);
+    body.append(tr);
+  }
+}
+
+function renderSide() {
+  const m = state.metrics || {};
+  const svc = el("svc");
+  clear(svc);
+  const services = m.services || [];
+  if (!services.length) {
+    svc.append(text("span", "không có service nào (script chạy một phát)", "muted"));
+  }
+  for (const service of services) {
+    const row = text("div", null, "sr");
+    row.append(text("span", null, "dot" + (service.healthy ? "" : " bad")));
+    row.append(text("span", service.name + " · " + service.kind));
+    svc.append(row);
+    svc.append(text("span", ""));
+  }
+  const jobs = m.jobs || {};
+  for (const [name, job] of Object.entries(jobs)) {
+    svc.append(text("span", name, "k"));
+    svc.append(text("span", "chạy " + job.runs + " · lỗi " + job.errors + " · bỏ nhịp " + job.missed));
+  }
+
+  const exp = el("exp");
+  clear(exp);
+  const exporter = m.exporter || {};
+  const pairs = [
+    ["hàng đợi", (exporter.queue_size ?? 0) + " / " + (exporter.capacity ?? 0)],
+    ["đã ghi", exporter.written_total ?? 0],
+    ["bị bỏ", exporter.dropped_total ?? 0],
+    ["trạng thái", exporter.degraded ? "degraded" : "ok"],
+  ];
+  for (const [k, v] of pairs) {
+    exp.append(text("span", k, "k"));
+    exp.append(text("span", v));
+  }
+}
+
+/* ---------- traces ---------- */
+function traceErrorCount(trace) {
+  return (trace.spans || []).filter((span) => span.status === "error").length;
+}
+
+function renderTraces() {
+  const body = el("traceBody");
+  clear(body);
+  const query = el("q").value.trim().toLowerCase();
+  const onlyErr = el("onlyErr").checked;
+  const running = state.traces.filter((trace) => trace.partial).length;
+  el("traceEmpty").textContent = running
+    ? running + " trace đang chạy (chưa có span gốc) — sẽ hiện khi kết thúc."
+    : "Chưa có trace. Gọi API (ví dụ http://127.0.0.1:8080/hello) rồi bấm ↻.";
+  const list = state.traces.filter((trace) => {
+    if (trace.partial) return false; // trace đang chạy: Kibana cũng chỉ hiện sau khi kết thúc
+    if (onlyErr && traceErrorCount(trace) === 0) return false;
+    if (!query) return true;
+    return (trace.spans || []).some((span) => (span.name || "").toLowerCase().includes(query));
+  });
+  el("traceEmpty").style.display = list.length && !running ? "none" : "block";
+  el("traceEmpty").style.color = running && !list.length ? "var(--muted)" : "";
+  for (const trace of list) {
+    const tr = document.createElement("tr");
+    tr.className = "row" + (state.selected === trace.trace ? " sel" : "");
+    const errs = traceErrorCount(trace);
+    tr.append(
+      text("td", fmtAgo(trace.start_ms), "muted"),
+      text("td", trace.kind || "?", "mono"),
+      text("td", trace.partial ? trace.root + " (thiếu gốc)" : trace.root, "mono"),
+      (() => {
+        const cell = text("td", null, "num");
+        cell.append(text("div", fmtDur(processingUs(trace))));
+        const wait = (trace.dur_us || 0) - processingUs(trace);
+        if (wait > 0) cell.append(text("div", "+" + fmtDur(wait) + " chờ client", "sub"));
+        return cell;
+      })(),
+      text("td", (trace.spans || []).length, "num"),
+      text("td", errs ? errs + " lỗi" : "ok", errs ? "st-error" : "st-ok"),
+    );
+    tr.addEventListener("click", () => {
+      state.selected = trace.trace;
+      state.open = null;
+      renderTraces();
+      renderDetail();
+    });
+    body.append(tr);
+  }
+}
+
+function depthOf(span, bySeq) {
+  let depth = 0;
+  let parent = span.parent;
+  while (parent !== null && parent !== undefined && bySeq.has(parent) && depth < 32) {
+    depth += 1;
+    parent = bySeq.get(parent).parent;
+  }
+  return depth;
+}
+
+function renderDetail() {
+  const head = el("detailHead");
+  const wf = el("wf");
+  const legend = el("legend");
+  clear(head); clear(wf); clear(legend);
+  const trace = state.traces.find((item) => item.trace === state.selected);
+  el("detailEmpty").style.display = trace ? "none" : "block";
+  if (!trace) return;
+
+  const spans = (trace.spans || []).slice().sort((a, b) => (a.start_us - b.start_us) || (a.seq - b.seq));
+  const total = Math.max(trace.dur_us || 0, ...spans.map((s) => (s.start_us || 0) + (s.dur_us || 0)), 1);
+  const errs = traceErrorCount(trace);
+  head.append(
+    text("b", "Trace #" + trace.trace),
+    text("span", fmtDur(trace.dur_us) + " · " + spans.length + " span · " + (errs ? errs + " lỗi" : "không lỗi")),
+    text("span", "gốc: " + trace.root + " (" + (trace.kind || "?") + ")"),
+  );
+  if (trace.partial) head.append(text("span", "⚠ trace bị cắt (root đã bị đẩy khỏi ring)", "st-aborted"));
+  // HTTP: thời gian client chờ trước khi gửi byte đầu KHÔNG nằm trong latency của Flow.
+  const root = spans.find((span) => span.parent === null);
+  const waitSpan = spans.find((span) => span.name === "phase.wait_client");
+  const wait = waitSpan ? waitSpan.dur_us : 0;
+  if (wait) {
+    head.append(text("span", "xử lý " + fmtDur(Math.max(0, (root.dur_us || 0) - wait)) +
+      " · chờ client " + fmtDur(wait) + " (không tính vào latency)", "muted"));
+  }
+
+  const types = [...new Set(spans.map(typeOf))];
+  for (const type of types) {
+    const item = text("span", null, "sr");
+    const dot = text("i");
+    dot.style.background = TYPE_COLORS[type] || "#94a3b8";
+    item.append(dot, text("span", type));
+    legend.append(item);
+  }
+  // Tài nguyên: nhãn suy ra từ loại API (không phải số đo) — legend ngay trong panel trace.
+  const sep = text("span", "·", "muted");
+  legend.append(sep);
+  renderResourceLegend(legend);
+
+  const bySeq = new Map(spans.map((span) => [span.seq, span]));
+  for (const span of spans) {
+    const depth = depthOf(span, bySeq);
+    const row = text("div", null, "wf-row");
+    row.style.paddingLeft = 4 + depth * 14 + "px";
+
+    const label = text("div", null, "lbl");
+    const type = text("span", typeOf(span), "ty");
+    type.style.color = colorOf(span);
+    if (depth > 0) label.append(text("span", "↳", "muted"));
+    const label_text = span.kind === "phase" ? span.name.replace(/^phase\./, "") : span.name;
+    label.append(type, text("span", label_text, "nm mono"), resourceChips(span));
+    row.append(label);
+
+    const track = text("div", null, "wf-track");
+    const bar = text("div", null, "wf-bar" + (span.status !== "ok" ? " err" : ""));
+    bar.style.left = pct(span.start_us || 0, total) + "%";
+    bar.style.width = Math.max(0.6, pct(span.dur_us || 0, total)) + "%";
+    bar.style.background = colorOf(span);
+    bar.title = span.name + " · " + fmtDur(span.dur_us) + " · bắt đầu +" + fmtDur(span.start_us || 0);
+    track.append(bar);
+    const durCell = text("div", null, "wf-dur");
+    durCell.append(text("div", fmtDur(span.dur_us)));
+    // Windows cập nhật CPU time của thread theo nhịp ~15,6 ms: span ngắn hơn thì số đo là 0,
+    // hiển thị "—" thay vì bịa "cpu 0".
+    const measurable = (span.dur_us || 0) >= 20000 && (span.cpu_us || 0) > 0;
+    const blocked = Math.max(0, (span.dur_us || 0) - (span.cpu_us || 0));
+    const source = waitSource(span);
+    const isContainer = spans.some((other) => other.parent === span.seq);
+    const ram = span.alloc_bytes ? " · ram " + fmtBytes(span.alloc_bytes) + " (" + span.alloc_count + ")" : "";
+    const cpuText = measurable ? "cpu " + fmtDur(span.cpu_us) : "cpu —";
+    const sub = isContainer
+      ? cpuText + " · tổng hợp từ span con" + ram
+      : cpuText + " · " + WAIT_LABEL[source] + " " + fmtDur(blocked) + ram;
+    const subNode = text("div", sub, "sub");
+    subNode.title = "cpu = CPU time thread (~15,6 ms trên Windows) · chờ = dur - cpu, quy theo nguồn của API · ram = byte cấp phát trong span";
+    durCell.append(subNode);
+    row.append(track, durCell);
+
+    row.addEventListener("click", (event) => {
+      event.stopPropagation();
+      state.open = state.open === span.seq ? null : span.seq;
+      renderDetail();
+    });
+    wf.append(row);
+
+    if (state.open === span.seq) {
+      const meta = text("div", null, "meta");
+      const table = document.createElement("table");
+      const rows = [
+        ["seq", span.seq],
+        ["parent", span.parent === null ? "— (gốc)" : span.parent],
+        ["loại", span.kind + " / " + typeOf(span)],
+        ["thread", span.thread],
+        ["bắt đầu", "+" + fmtDur(span.start_us || 0) + " tính từ gốc trace"],
+        ["thời gian", fmtDur(span.dur_us)],
+        ["kết quả", span.status + (span.code ? " (" + span.code + ")" : "")],
+      ];
+      for (const [key, value] of rows) {
+        const tr = document.createElement("tr");
+        tr.append(text("td", key, "k"), text("td", value, "mono"));
+        table.append(tr);
+      }
+      const fields = Object.entries(span.fields || {});
+      if (fields.length) {
+        const tr = document.createElement("tr");
+        tr.append(text("td", "fields", "k"));
+        const cell = document.createElement("td");
+        cell.className = "mono";
+        cell.textContent = fields.map(([k, v]) => k + "=" + v).join("  ");
+        tr.append(cell);
+        table.append(tr);
+      }
+      meta.append(table);
+      wf.append(meta);
+    }
+  }
+}
+
+function renderResourceLegend(box) {
+  for (const meta of Object.values(RESOURCES)) {
+    const item = text("span", null, "sr");
+    const chip = text("span", meta.label, "tag");
+    chip.style.color = meta.color;
+    chip.style.borderColor = meta.color;
+    item.append(chip, text("span", meta.title));
+    box.append(item);
+  }
+}
+
+function render() {
+  renderKpis();
+  renderWaitSummary();
+  renderHistogram();
+  renderApis();
+  renderSide();
+  renderTraces();
+  renderDetail();
+}
+
+el("refresh").addEventListener("click", load);
+el("q").addEventListener("input", renderTraces);
+el("onlyErr").addEventListener("change", renderTraces);
+setInterval(() => { if (el("auto").checked) load(); }, 2000);
+load();
+</script>
+</body>
+</html>

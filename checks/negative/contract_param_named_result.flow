@@ -1,0 +1,7 @@
+// expect: E2024
+fn f(result: int) -> int
+    ensures result > 0
+{
+    return result
+}
+print(f(1))

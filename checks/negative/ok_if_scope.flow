@@ -1,0 +1,14 @@
+// expect: ok
+// flowc: ok
+//
+// Biến ngoài bị shadow trong nhánh if vẫn còn sau khối.
+
+let x = 10
+if true {
+    let x = 1
+    print(str(x))
+} else {
+    let x = 2
+    print(str(x))
+}
+print(str(x))

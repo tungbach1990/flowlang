@@ -1,0 +1,15 @@
+// expect: E2006
+// flowc: E2006
+//
+// hai `fn` cùng tên — Rust báo E0428 (`defined multiple times`). `check` sạch mà `build` hỏng là phá bất biến check ⇒ build
+// (docs/review20261213.md §2.1) — đo được bằng lô 18 ca dò ngày 2026-12-14.
+
+fn f() -> int {
+    return 1
+}
+
+fn f() -> int {
+    return 2
+}
+
+print(str(f()))

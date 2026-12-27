@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// hai tham số cùng tên — Rust báo E0415 (`bound more than once`). `check` sạch mà `build` hỏng là phá bất biến check ⇒ build
+// (docs/review20261213.md §2.1) — đo được bằng lô 18 ca dò ngày 2026-12-14.
+
+fn f(a: int, a: int) -> int {
+    return a
+}
+
+print(str(f(1, 2)))

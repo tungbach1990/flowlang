@@ -1,0 +1,4459 @@
+// Codegen Rust V2 — port từ compiler Rust, viết bằng Flow (B3).
+//
+// Đã port: header/enum/record, fn/main, let/gán, if/while/for/if let,
+// return/break/continue, literal, path, binary/unary, call (user fn, enum
+// constructor, list/map HOF, print/str/len/min/max/abs/round/clone/ok/err/some/
+// none/sleep/now), list/map/record literal, field/index, match.
+// Chưa port: try/catch statement, every/parallel/job, module API (fs/os/...),
+// lambda ngoài HOF. Gặp thì báo lỗi rõ.
+
+use compiler.api_table
+use compiler.ast
+use compiler.contract
+use compiler.load
+use compiler.registry_data
+
+record G {
+    exprs: list<Expr>,
+    stmt_nodes: list<Stmt>,
+    fns: map<string, string>,
+    enums: map<string, string>,
+    enum_names: map<string, string>,
+    records: map<string, string>,
+    record_order: map<string, string>,
+    env: map<string, string>,
+    out: string,
+    async_fns: list<string>,
+    in_async: bool,
+    /// Đang phát cho wasm: `parallel` chạy tuần tự (specs/wasm.md §2).
+    wasm: bool,
+    /// Tham số `inout` của hàm đang phát: đọc/ghi phải deref (`*a`).
+    inouts: map<string, bool>,
+    /// Tham số `borrow` (phát `&T`) của hàm đang sinh.
+    borrows: map<string, bool>,
+    /// Field tự tham chiếu của enum: "Enum.Variant" -> chỉ số field bị bọc `Box` ("0,1").
+    enum_boxed: map<string, string>,
+    /// Kiểu trả về của hàm đang phát (`unit` cho top-level) — dùng cho `fail` (`fail::<RET>`).
+    ret: string,
+    /// Bảng API sinh từ registry (dựng một lần trong `emit_project`, khoá cả id đầy đủ và tên bỏ `core.`).
+    api_specs: map<string, ApiSpec>,
+    /// Bảng kiểu opaque -> đường dẫn Rust (dựng một lần trong `emit_project`).
+    opaque_rust: map<string, string>,
+}
+
+record EE {
+    text: string,
+    ty: string,
+    g: G,
+}
+
+// ---------------------------------------------------------------- async ẩn (M4a)
+// Chỉ chạy khi Program.has_async (parser đặt cờ) để compiler-src không trả giá O(n²).
+// Move semantics của Flow buộc clone arena theo node; chương trình async của người dùng
+// thường nhỏ nên chấp nhận (xem docs/async-core-progress.md).
+record Arena {
+    exprs: list<Expr>,
+    stmt_nodes: list<Stmt>,
+    known: list<string>,
+}
+
+fn async_api(name: string) -> bool {
+    // `fs.*` **không** nằm ở đây: nó đồng bộ trong `flow-std`, và handler của `http.serve` bắt buộc
+    // là `fn` đồng bộ — nếu fs là async thì không viết được web app có lưu trữ (xem demos/pm-web).
+    return name == "sleep" || name == "http.get" || name == "http.post" || name == "process.run"
+}
+
+fn list_has(borrow items: list<string>, value: string) -> bool {
+    for item in items {
+        if item == value {
+            return true
+        }
+    }
+    return false
+}
+
+// --- Thăm dò "thân hàm có async không" -------------------------------------
+//
+// Bản cũ nhận `Arena` và `clone(a)` **mỗi node** (arena = cả list Expr + Stmt của chương
+// trình) ⇒ O(số node × kích thước chương trình) mỗi hàm, tổng là bậc hai theo kích thước file.
+// Bản này **chuyển** `Arena` qua đệ quy (`Walk` trả lại arena) — move chỉ là 3 con trỏ, không
+// chép dữ liệu — nên chi phí còn O(số node) cho mỗi lần thăm dò.
+
+record Walk {
+    found: bool,
+    a: Arena,
+}
+
+
+fn walk_expr(a: Arena, id: int) -> Walk {
+    let node = a.exprs[id]
+    return match node.kind {
+        ExprKind.Call(callee, args) => walk_args(a, callee, args),
+        ExprKind.Binary(op, left, right) => walk_two(a, left, right),
+        ExprKind.Unary(op, inner) => walk_expr(a, inner),
+        ExprKind.ListLit(items) => walk_ids(a, items),
+        ExprKind.MapLit(keys, values) => walk_ids(a, values),
+        ExprKind.RecordLit(name, fields) => walk_inits(a, fields),
+        ExprKind.Field(base, name) => walk_expr(a, base),
+        ExprKind.Index(base, index) => walk_two(a, base, index),
+        ExprKind.Lambda(param, body) => walk_expr(a, body),
+        ExprKind.TryExpr(inner) => walk_expr(a, inner),
+        ExprKind.Match(scrutinee, arms) => walk_match(a, scrutinee, arms),
+        _ => Walk { found: false, a: a },
+    }
+}
+
+fn walk_two(a: Arena, left: int, right: int) -> Walk {
+    let first = walk_expr(a, left)
+    if first.found {
+        return first
+    }
+    return walk_expr(first.a, right)
+}
+
+fn walk_ids(a: Arena, ids: list<int>) -> Walk {
+    var current = a
+    for id in ids {
+        let step = walk_expr(current, id)
+        if step.found {
+            return step
+        }
+        current = step.a
+    }
+    return Walk { found: false, a: current }
+}
+
+fn walk_inits(a: Arena, fields: list<Init>) -> Walk {
+    var current = a
+    for field in fields {
+        let step = walk_expr(current, field.value)
+        if step.found {
+            return step
+        }
+        current = step.a
+    }
+    return Walk { found: false, a: current }
+}
+
+fn walk_arms(a: Arena, arms: list<Arm>) -> Walk {
+    var current = a
+    for arm in arms {
+        let step = walk_expr(current, arm.body)
+        if step.found {
+            return step
+        }
+        current = step.a
+    }
+    return Walk { found: false, a: current }
+}
+
+fn walk_match(a: Arena, scrutinee: int, arms: list<Arm>) -> Walk {
+    let first = walk_expr(a, scrutinee)
+    if first.found {
+        return first
+    }
+    return walk_arms(first.a, arms)
+}
+
+fn walk_args(a: Arena, callee: list<string>, args: list<Arg>) -> Walk {
+    var current = a
+    if call_is_async(current.known, clone(callee)) {
+        return Walk { found: true, a: current }
+    }
+    for arg in args {
+        let step = walk_expr(current, arg.value)
+        if step.found {
+            return step
+        }
+        current = step.a
+    }
+    return Walk { found: false, a: current }
+}
+
+fn walk_stmts(a: Arena, ids: list<int>) -> Walk {
+    var current = a
+    for id in ids {
+        let step = walk_stmt(current, id)
+        if step.found {
+            return step
+        }
+        current = step.a
+    }
+    return Walk { found: false, a: current }
+}
+
+fn walk_stmt(a: Arena, id: int) -> Walk {
+    // `id < 0` = câu không có biểu thức (vd `return` trần dùng `-1`). Thiếu kiểm này thì walk async
+    // panic `index out of bounds: … 18446744073709551615` với hàm đệ quy có `return` trần + `sleep`
+    // (specs/bootstrap-gaps.md, lượt 96–97).
+    if id < 0 || id >= len(a.stmt_nodes) {
+        return Walk { found: false, a: a }
+    }
+    let node = a.stmt_nodes[id]
+    return match node.kind {
+        StmtKind.Let(mutable, name, ty, value) => walk_expr(a, value),
+        StmtKind.Assign(place, op, value) => walk_expr(a, value),
+        StmtKind.If(cond, then, otherwise) => walk_cond_then_else(a, cond, then, otherwise),
+        StmtKind.IfLet(name, scrutinee, then, otherwise) => walk_cond_then_else(a, scrutinee, then, otherwise),
+        StmtKind.While(cond, body) => walk_cond_body(a, cond, body),
+        StmtKind.For(var_name, iter, body) => walk_cond_body(a, iter, body),
+        StmtKind.Every(interval, body) => walk_cond_body(a, interval, body),
+        StmtKind.Parallel(var_name, iter, limit, body) => walk_cond_body(a, iter, body),
+        StmtKind.Try(body, catch_name, catch_body) => walk_try(a, body, catch_body),
+        StmtKind.Return(value) => walk_value(a, value),
+        StmtKind.ExprStmt(value) => walk_value(a, value),
+        _ => Walk { found: false, a: a },
+    }
+}
+
+/// Như `walk_expr` nhưng chịu được `-1` (câu không có biểu thức).
+fn walk_value(a: Arena, id: int) -> Walk {
+    if id < 0 {
+        return Walk { found: false, a: a }
+    }
+    return walk_expr(a, id)
+}
+
+fn walk_cond_body(a: Arena, cond: int, body: list<int>) -> Walk {
+    let first = walk_expr(a, cond)
+    if first.found {
+        return first
+    }
+    return walk_stmts(first.a, body)
+}
+
+fn walk_cond_then_else(a: Arena, cond: int, then: list<int>, otherwise: list<int>) -> Walk {
+    let first = walk_expr(a, cond)
+    if first.found {
+        return first
+    }
+    let second = walk_stmts(first.a, then)
+    if second.found {
+        return second
+    }
+    return walk_stmts(second.a, otherwise)
+}
+
+fn walk_try(a: Arena, body: list<int>, catch_body: list<int>) -> Walk {
+    let first = walk_stmts(a, body)
+    if first.found {
+        return first
+    }
+    return walk_stmts(first.a, catch_body)
+}
+
+/// `g` được mượn (chỉ clone ba list một lần cho mỗi lần gọi) — bản cũ clone cả `G`
+/// (gồm cả `out` và mọi bảng map).
+fn body_is_async(borrow g: G, ids: list<int>) -> bool {
+    let arena = Arena {
+        exprs: clone(g.exprs),
+        stmt_nodes: clone(g.stmt_nodes),
+        known: clone(g.async_fns),
+    }
+    return walk_stmts(arena, ids).found
+}
+
+/// Lời gọi này có phải API async (hoặc hàm đã biết là async) không. Việc thăm đối số do
+/// `walk_args` làm, nên ở đây chỉ xét tên.
+fn call_is_async(borrow known: list<string>, callee: list<string>) -> bool {
+    let name = join_path(callee)
+    return async_api(name) || list_has(known, name)
+}
+
+fn collect_async(entry: Program, units: list<Unit>) -> list<string> {
+    var known: list<string> = []
+    var changed = true
+    while changed {
+        changed = false
+        var entry_arena = Arena {
+            exprs: clone(entry.exprs),
+            stmt_nodes: clone(entry.stmt_nodes),
+            known: clone(known),
+        }
+        for decl in entry.fns {
+            if !list_has(known, decl.name) {
+                let walked = walk_stmts(entry_arena, clone(decl.body))
+                entry_arena = walked.a
+                if walked.found {
+                    list.push(known, decl.name)
+                    changed = true
+                }
+            }
+        }
+        for unit in clone(units) {
+            var arena = Arena {
+                exprs: clone(unit.program.exprs),
+                stmt_nodes: clone(unit.program.stmt_nodes),
+                known: clone(known),
+            }
+            for decl in unit.program.fns {
+                if !list_has(known, decl.name) {
+                    let walked = walk_stmts(arena, clone(decl.body))
+                    arena = walked.a
+                    if walked.found {
+                        list.push(known, decl.name)
+                        changed = true
+                    }
+                }
+            }
+        }
+    }
+    return known
+}
+
+record PlaceText {
+    text: string,
+    g: G,
+}
+
+record LambdaParts {
+    param: string,
+    body: int,
+}
+
+fn header() -> string {
+    return header_with(false)
+}
+
+fn header_with(allow_non_camel: bool) -> string {
+    var out = "// @generated by flow — không sửa tay\n"
+    out = out + "#![deny(unused_must_use)]\n"
+    out = out + "#![allow(unconditional_panic, arithmetic_overflow)]\n"
+    out = out + "#![allow(dead_code, unused_imports, unused_mut, unused_variables, unused_parens, non_snake_case, while_true)]\n"
+    if allow_non_camel {
+        out = out + "#![allow(non_camel_case_types)]\n"
+    }
+    out = out + "use flow_core::{FlowError, FlowResult};\n"
+    out = out + "use flow_core::flow_string::{ToFlow, ToRust};\n"
+    out = out + "thread_local! { static __FLOW_LINE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }\n"
+    out = out + "fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {\n"
+    out = out + "    match result {\n"
+    out = out + "        Err(e) if e.code == \"E4005\" || e.message.contains(\"index out of bounds\") => {\n"
+    out = out + "            let line = __FLOW_LINE.with(|c| c.get());\n"
+    out = out + "            if line > 0 { Err(FlowError::new(e.code.as_str(), format!(\"{} (dòng {})\", e.message, line))) } else { Err(e) }\n"
+    out = out + "        }\n"
+    out = out + "        other => other,\n"
+    out = out + "    }\n"
+    out = out + "}\n\n"
+    return out
+}
+
+fn indent(level: int) -> string {
+    var out = ""
+    var i = 0
+    while i < level {
+        out = out + "    "
+        i += 1
+    }
+    return out
+}
+
+fn escape_str(text: string) -> string {
+    var out = text
+    out = str.replace(out, "\\", "\\\\")
+    out = str.replace(out, "\"", "\\\"")
+    out = str.replace(out, "\n", "\\n")
+    out = str.replace(out, "\r", "\\r")
+    out = str.replace(out, "\t", "\\t")
+    return out
+}
+
+fn starts(text: string, prefix: string) -> bool {
+    if len(text) < len(prefix) {
+        return false
+    }
+    var i = 0
+    while i < len(prefix) {
+        let a = str.char_at(text, i)
+        let b = str.char_at(prefix, i)
+        if let left = a {
+            if let right = b {
+                if left != right {
+                    return false
+                }
+            } else {
+                return false
+            }
+        } else {
+            return false
+        }
+        i += 1
+    }
+    return true
+}
+
+fn inner_of(ty: string, prefix: string) -> result<string, error> {
+    let start = len(prefix) + 1
+    return str.substring(ty, start, len(ty) - 1)
+}
+
+fn opaque_rust_map() -> map<string, string> {
+    var out: map<string, string> = {}
+    for item in registry_data.types() {
+        if map.get(out, item.name) == none() {
+            map.insert(out, item.name, item.rust)
+        }
+    }
+    return out
+}
+
+fn rust_ty_with(borrow opaque_rust: map<string, string>, ty: string) -> result<string, error> {
+    if ty == "int" || ty == "datetime" {
+        return ok("i64")
+    }
+    if ty == "float" {
+        return ok("f64")
+    }
+    if ty == "bool" {
+        return ok("bool")
+    }
+    if ty == "string" {
+        return ok("flow_core::FlowString")
+    }
+    if ty == "bytes" {
+        return ok("Vec<u8>")
+    }
+    if ty == "unit" {
+        return ok("()")
+    }
+    if ty == "duration" {
+        return ok("std::time::Duration")
+    }
+    if ty == "error" {
+        return ok("FlowError")
+    }
+    if ty == "unknown" || ty == "" {
+        return ok("()")
+    }
+    if starts(ty, "fn(") {
+        // `fn(T) -> U` → `fn(T_rust) -> U_rust` (function pointer). Tham số handler của
+        // `web.loop` cũng là kiểu này nhưng truyền **tên hàm** — Rust nhận fn item, vẫn khớp.
+        if str.contains(clone(ty), "->") {
+            let open = 3
+            let inner = str.substring(clone(ty), open, len(clone(ty)))?
+            let parts = str.split(clone(inner), ")->")
+            if len(parts) == 2 {
+                let arg_rust = rust_ty_with(opaque_rust, str.trim(clone(parts[0])))?
+                let ret_rust = rust_ty_with(opaque_rust, str.trim(clone(parts[1])))?
+                return ok("fn(" + arg_rust + ") -> " + ret_rust)
+            }
+        }
+        return ok("()")
+    }
+    if starts(ty, "list<") {
+        return ok("Vec<" + rust_ty_with(opaque_rust, inner_of(ty, "list")?)? + ">")
+    }
+    if starts(ty, "map<") {
+        let inner = inner_of(ty, "map")?
+        // Flow chỉ có `map<string, T>`; cắt tiền tố `string,` thay vì split theo dấu phẩy
+        // (split hỏng với `map<string, map<string, int>>`).
+        var value_ty = inner
+        if starts(clone(inner), "string,") {
+            value_ty = str.substring(clone(inner), 7, len(inner))?
+        }
+        return ok("std::collections::BTreeMap<flow_core::FlowString, " + rust_ty_with(opaque_rust, str.trim(value_ty))? + ">")
+    }
+    if starts(ty, "option<") {
+        return ok("Option<" + rust_ty_with(opaque_rust, inner_of(ty, "option")?)? + ">")
+    }
+    if starts(ty, "result<") {
+        var inner = inner_of(ty, "result")?
+        // Cắt hậu tố lỗi thay vì split: payload có thể chứa dấu phẩy (`map<string, int>`).
+        if ends(clone(inner), ", error") {
+            inner = str.substring(clone(inner), 0, len(inner) - 7)?
+        } else if ends(clone(inner), ",error") {
+            inner = str.substring(clone(inner), 0, len(inner) - 6)?
+        }
+        return ok("flow_core::FlowResult<" + rust_ty_with(opaque_rust, str.trim(inner))? + ">")
+    }
+    // Kiểu opaque: nguồn sự thật là `registry/types.toml` (dựng một lần vào `opaque_rust`).
+    if let rust = map.get(opaque_rust, ty) {
+        return ok(rust)
+    }
+    return ok(ty)
+}
+
+fn rust_ty(ty: string) -> result<string, error> {
+    if ty == "int" || ty == "datetime" {
+        return ok("i64")
+    }
+    if ty == "float" {
+        return ok("f64")
+    }
+    if ty == "bool" {
+        return ok("bool")
+    }
+    if ty == "string" {
+        return ok("flow_core::FlowString")
+    }
+    if ty == "bytes" {
+        return ok("Vec<u8>")
+    }
+    if ty == "unit" {
+        return ok("()")
+    }
+    if ty == "duration" {
+        return ok("std::time::Duration")
+    }
+    if ty == "error" {
+        return ok("FlowError")
+    }
+    if ty == "unknown" || ty == "" {
+        return ok("()")
+    }
+    if starts(ty, "fn(") {
+        if str.contains(clone(ty), "->") {
+            let open = 3
+            let inner = str.substring(clone(ty), open, len(clone(ty)))?
+            let parts = str.split(clone(inner), ")->")
+            if len(parts) == 2 {
+                let arg_rust = rust_ty(str.trim(clone(parts[0])))?
+                let ret_rust = rust_ty(str.trim(clone(parts[1])))?
+                return ok("fn(" + arg_rust + ") -> " + ret_rust)
+            }
+        }
+        return ok("()")
+    }
+    if starts(ty, "list<") {
+        return ok("Vec<" + rust_ty(inner_of(ty, "list")?)? + ">")
+    }
+    if starts(ty, "map<") {
+        let inner = inner_of(ty, "map")?
+        var value_ty = inner
+        if starts(clone(inner), "string,") {
+            value_ty = str.substring(clone(inner), 7, len(inner))?
+        }
+        return ok("std::collections::BTreeMap<flow_core::FlowString, " + rust_ty(str.trim(value_ty))? + ">")
+    }
+    if starts(ty, "option<") {
+        return ok("Option<" + rust_ty(inner_of(ty, "option")?)? + ">")
+    }
+    if starts(ty, "result<") {
+        var inner = inner_of(ty, "result")?
+        if ends(clone(inner), ", error") {
+            inner = str.substring(clone(inner), 0, len(inner) - 7)?
+        } else if ends(clone(inner), ",error") {
+            inner = str.substring(clone(inner), 0, len(inner) - 6)?
+        }
+        return ok("flow_core::FlowResult<" + rust_ty(str.trim(inner))? + ">")
+    }
+    // Kiểu opaque: nguồn sự thật là `registry/types.toml` (sinh vào `registry_data.types()`).
+    for item in registry_data.types() {
+        if item.name == ty {
+            return ok(item.rust)
+        }
+    }
+    return ok(ty)
+}
+
+fn fn_map(fns: list<FnDecl>) -> map<string, string> {
+    var out: map<string, string> = {}
+    for decl in fns {
+        map.insert(out, decl.name, join_text(params_ty(decl.params), ";") + "|" + decl.ret)
+    }
+    return out
+}
+
+fn params_ty(params: list<Param>) -> list<string> {
+    var out: list<string> = []
+    for param in params {
+        // `borrow` đánh dấu bằng tiền tố `&` trong chuỗi chữ ký: loại Flow không bao giờ bắt
+        // đầu bằng `&`, nên chỗ phát lời gọi nhận ra ngay (specs/language.md §4.2).
+        var ty = param.ty
+        if param.borrow {
+            ty = "&" + ty
+        }
+        list.push(out, ty)
+    }
+    return out
+}
+
+fn join_names(items: list<string>) -> string {
+    var out = ""
+    var first = true
+    for item in items {
+        if first {
+            out = item
+            first = false
+        } else {
+            out = out + "," + item
+        }
+    }
+    return out
+}
+
+/// Field nào của variant bị bọc `Box` (tự tham chiếu trực tiếp): "Enum.Variant" -> "0,1".
+fn enum_boxed_map(enums: list<EnumDecl>) -> map<string, string> {
+    var out: map<string, string> = {}
+    for decl in enums {
+        for variant in decl.variants {
+            var indexes: list<string> = []
+            var index = 0
+            for field in variant.fields {
+                if field.ty == decl.name {
+                    list.push(indexes, str(index))
+                }
+                index += 1
+            }
+            if len(indexes) > 0 {
+                map.insert(out, decl.name + "." + variant.name, join_text(indexes, ","))
+            }
+        }
+    }
+    return out
+}
+
+fn enum_map(enums: list<EnumDecl>) -> map<string, string> {
+    var out: map<string, string> = {}
+    for decl in enums {
+        for variant in decl.variants {
+            var names: list<string> = []
+            for field in variant.fields {
+                list.push(names, field.name)
+            }
+            map.insert(out, decl.name + "." + variant.name, join_names(names))
+        }
+    }
+    return out
+}
+
+fn enum_name_map(enums: list<EnumDecl>) -> map<string, string> {
+    var out: map<string, string> = {}
+    for decl in enums {
+        map.insert(out, decl.name, "1")
+    }
+    return out
+}
+
+fn record_map(records: list<RecordDecl>) -> map<string, string> {
+    var out: map<string, string> = {}
+    for decl in records {
+        for field in decl.fields {
+            map.insert(out, decl.name + "." + field.name, field.ty)
+        }
+    }
+    return out
+}
+
+/// Field của record opaque (Rust thật là `String`/container); codegen đọc qua `.to_flow()`.
+fn external_field_name_ty(field: string) -> string {
+    if field == "message" || field == "code" || field == "body" || field == "method" || field == "path" || field == "query" || field == "stdout" || field == "stderr" || field == "title" || field == "kind" || field == "id" {
+        return "string"
+    }
+    if field == "status" || field == "exit_code" || field == "count" || field == "pid" || field == "x" || field == "y" || field == "width" || field == "height" {
+        return "int"
+    }
+    if field == "score" {
+        return "float"
+    }
+    if field == "dry_run" {
+        return "bool"
+    }
+    if field == "headers" {
+        return "map<string, string>"
+    }
+    if field == "paths" {
+        return "list<string>"
+    }
+    return ""
+}
+fn external_field_ty(base: string, field: string) -> string {
+    if base == "error" {
+        if field == "message" || field == "code" {
+            return "string"
+        }
+        return ""
+    }
+    if base == "HttpResponse" {
+        if field == "status" {
+            return "int"
+        }
+        if field == "body" {
+            return "string"
+        }
+        if field == "headers" {
+            return "map<string, string>"
+        }
+    }
+    if base == "HttpRequest" {
+        if field == "method" || field == "path" || field == "query" || field == "body" {
+            return "string"
+        }
+        if field == "headers" {
+            return "map<string, string>"
+        }
+    }
+    if base == "ProcessResult" {
+        if field == "exit_code" {
+            return "int"
+        }
+        if field == "stdout" || field == "stderr" {
+            return "string"
+        }
+    }
+    if base == "DeleteReport" {
+        if field == "paths" {
+            return "list<string>"
+        }
+        if field == "count" {
+            return "int"
+        }
+        if field == "dry_run" {
+            return "bool"
+        }
+    }
+    if base == "Window" {
+        if field == "title" {
+            return "string"
+        }
+        if field == "pid" || field == "x" || field == "y" || field == "width" || field == "height" {
+            return "int"
+        }
+    }
+    if base == "WindowInfo" {
+        if field == "title" {
+            return "string"
+        }
+        if field == "pid" {
+            return "int"
+        }
+    }
+    if base == "GuiEvent" {
+        if field == "kind" || field == "id" {
+            return "string"
+        }
+    }
+    if base == "Frame" {
+        if field == "width" || field == "height" {
+            return "int"
+        }
+    }
+    if base == "Match" {
+        if field == "x" || field == "y" || field == "width" || field == "height" {
+            return "int"
+        }
+        if field == "score" {
+            return "float"
+        }
+    }
+    if base == "Point" {
+        if field == "x" || field == "y" {
+            return "int"
+        }
+    }
+    return ""
+}
+
+fn record_order_map(records: list<RecordDecl>) -> map<string, string> {
+    var out: map<string, string> = {}
+    for decl in records {
+        var names: list<string> = []
+        for field in decl.fields {
+            list.push(names, field.name)
+        }
+        map.insert(out, decl.name, join_names(names))
+    }
+    return out
+}
+
+fn sig_params(raw: string) -> list<string> {
+    let halves = str.split(raw, "|")
+    if len(halves) != 2 || halves[0] == "" {
+        return []
+    }
+    return str.split(halves[0], ";")
+}
+
+fn sig_ret(raw: string) -> string {
+    let halves = str.split(raw, "|")
+    if len(halves) != 2 {
+        return "unit"
+    }
+    return halves[1]
+}
+
+fn append(g: G, text: string) -> G {
+    var next = g
+    next.out = next.out + text
+    return next
+}
+
+// Kiểu `Copy` của Rust: đọc ra dùng thẳng, không clone (mirror `is_copy_ty` seed).
+fn as_copy_ty(ty: string) -> bool {
+    return match ty {
+        "int" => true,
+        "float" => true,
+        "bool" => true,
+        "unit" => true,
+        "duration" => true,
+        "datetime" => true,
+        _ => false,
+    }
+}
+
+// Chuỗi place có đi qua index không (`xs[0].items` có, `r.items` không): Rust không
+// cho move ra khỏi index nên chuỗi có index phải copy (mirror `chain_has_index` seed).
+/// Kết quả thăm dò kèm `G` đã đi qua (thay `clone(g)` mỗi lần đọc field — chép cả arena + `out`).
+record Probe {
+    found: bool,
+    g: G,
+}
+
+fn expr_has_index(g: G, id: int) -> Probe {
+    return match g.exprs[id].kind {
+        ExprKind.Index(_, _) => Probe { found: true, g: g },
+        ExprKind.Field(base, _) => expr_has_index(g, base),
+        _ => Probe { found: false, g: g },
+    }
+}
+
+/// Kiểu mà checker coi là **giá trị** (đọc xong vẫn dùng lại được) nhưng Rust không coi là `Copy`:
+/// đọc ở ngữ cảnh giá trị phải `.clone()`, nếu không rustc báo E0382/E0507. `option<X>` theo `X`, kể cả
+/// X là `int`: tham số được mượn là `&Option<i64>`, không clone thì `if let` cho ra `&i64` (E0308).
+fn type_clone(borrow enum_names: map<string, string>, ty: string) -> bool {
+    if ty == "string" || ty == "error" {
+        return true
+    }
+    if starts(clone(ty), "option<") {
+        let payload = str.trim(str.replace(str.replace(ty, "option<", ""), ">", ""))
+        if payload == "int" || payload == "float" || payload == "bool" || payload == "duration" || payload == "datetime" {
+            return true
+        }
+        return payload == "string" || payload == "error" || map.get(enum_names, payload) != none()
+    }
+    return map.get(enum_names, ty) != none()
+}
+
+// Seed in số thực bằng Display của Rust (`0.0` thành `0`, `3.5` giữ nguyên). Phải ra
+// đúng chuỗi đó, nếu không hai compiler sinh Rust khác nhau trên cùng source.
+fn float_text(text: string) -> string {
+    let parsed: result<float, error> = float(text)
+    var out = text
+    try {
+        out = str(parsed?)
+    } catch e {
+        out = text
+    }
+    return out
+}
+fn emit_expr(g: G, id: int) -> result<EE, error> {
+    let node = g.exprs[id]
+    return match node.kind {
+        ExprKind.IntLit(text) => ok(EE { text: text + "i64", ty: "int", g: g }),
+        ExprKind.FloatLit(text) => ok(EE { text: float_text(text) + "f64", ty: "float", g: g }),
+        ExprKind.BoolLit(flag) => ok(EE { text: str(flag), ty: "bool", g: g }),
+        ExprKind.StrLit(text) => ok(EE { text: "flow_core::FlowString::from(\"" + escape_str(text) + "\")", ty: "string", g: g }),
+        ExprKind.DurationLit(text) => ok(EE { text: "std::time::Duration::from_millis(" + str(duration_millis(text)?) + "u64)", ty: "duration", g: g }),
+        ExprKind.UnitLit => ok(EE { text: "()", ty: "unit", g: g }),
+        ExprKind.Path(parts) => emit_path(g, parts),
+        ExprKind.Binary(op, left, right) => emit_binary(g, op, left, right),
+        ExprKind.Unary(op, inner) => emit_unary(g, op, inner),
+        ExprKind.Call(callee, args) => emit_call(g, callee, args),
+        ExprKind.TryExpr(inner) => emit_try(g, inner),
+        ExprKind.ListLit(items) => emit_list(g, items),
+        ExprKind.MapLit(keys, values) => emit_map_lit(g, keys, values),
+        ExprKind.RecordLit(name, fields) => emit_record_lit(g, name, fields),
+        ExprKind.Field(base, name) => emit_field(g, base, name),
+        ExprKind.Index(base, index) => emit_index(g, base, index),
+        ExprKind.Lambda(param, body_id) => emit_lambda_value(g, param, body_id),
+        ExprKind.Match(scrutinee, arms) => emit_match(g, scrutinee, arms),
+    }
+}
+
+/// Đường dẫn `a.b.c` dạng Rust; gốc là biến `result` thì thành `a?.b.c` (tự unwrap, spec §5).
+fn path_text(parts: list<string>, root_ty: string) -> string {
+    if len(parts) > 1 && starts(root_ty, "result<") {
+        var names = parts
+        names[0] = names[0] + "?"
+        return join_path(names)
+    }
+    return join_path(parts)
+}
+
+/// Kiểu của gốc đường dẫn sau khi tự unwrap.
+fn path_root_ty(root_ty: string) -> result<string, error> {
+    if !starts(clone(root_ty), "result<") {
+        return ok(root_ty)
+    }
+    return result_payload(root_ty)
+}
+
+fn emit_path(g: G, parts: list<string>) -> result<EE, error> {
+    if len(parts) == 1 {
+        var ty = "unknown"
+        if let known = map.get(g.env, parts[0]) {
+            ty = known
+        }
+        // Tên hàm top-level dùng làm handler (`web.loop(game, step)`): giữ nguyên tên,
+        // Rust nhận function item — không clone, không phải biến.
+        if map.get(g.env, parts[0]) == none() && map.get(g.fns, parts[0]) != none() {
+            if let sig = map.get(g.fns, parts[0]) {
+                return ok(EE { text: parts[0], ty: fn_value_ty(sig), g: g })
+            }
+            return ok(EE { text: parts[0], ty: "unknown", g: g })
+        }
+        var text = parts[0]
+        if map.get(g.inouts, parts[0]) != none() {
+            // Tham số `inout`: đọc giá trị qua deref (`(*a)`), rồi clone theo kiểu như thường.
+            text = "(*" + parts[0] + ")"
+        }
+        if type_clone(g.enum_names, ty) {
+            text = text + ".clone()"
+        }
+        return ok(EE { text: text, ty: ty, g: g })
+    }
+    if len(parts) == 2 && map.get(g.enums, parts[0] + "." + parts[1]) != none() {
+        return ok(EE { text: parts[0] + "::" + parts[1], ty: parts[0], g: g })
+    }
+    var base_ty = "unknown"
+    if let known = map.get(g.env, parts[0]) {
+        base_ty = known
+    }
+    var ty = path_root_ty(clone(base_ty))?
+    var wrap_flow = false
+    var i = 1
+    while i < len(parts) {
+        var next_ty = "unknown"
+        wrap_flow = false
+        if let field_ty = map.get(g.records, ty + "." + parts[i]) {
+            next_ty = field_ty
+        } else {
+            var ext = external_field_ty(clone(ty), clone(parts[i]))
+            if ext == "" {
+                ext = external_field_name_ty(clone(parts[i]))
+            }
+            if ext != "" {
+                next_ty = ext
+                wrap_flow = true
+            }
+        }
+        ty = next_ty
+        i += 1
+    }
+    var text = path_text(parts, base_ty)
+    if wrap_flow {
+        text = text + ".clone().to_flow()"
+    }
+    if type_clone(g.enum_names, ty) {
+        text = text + ".clone()"
+    }
+    return ok(EE { text: text, ty: ty, g: g })
+}
+
+// Ngữ cảnh mượn: không clone string/enum khi đọc place. `PartialEq`, `format!`,
+// `println!`, `len` đều nhận tham chiếu nên bản sao ở đó là thừa
+// (specs/types.md §4: đọc là borrow). Mirror của emit_place bên compiler seed.
+fn emit_ref(g: G, id: int) -> result<EE, error> {
+    let node = g.exprs[id]
+    return match node.kind {
+        ExprKind.Path(parts) => emit_path_ref(g, parts),
+        ExprKind.Field(base, name) => emit_field_ref(g, base, name),
+        ExprKind.Index(base, index) => emit_index_ref(g, base, index),
+        _ => emit_expr(g, id),
+    }
+}
+
+fn emit_path_ref(g: G, parts: list<string>) -> result<EE, error> {
+    if len(parts) == 2 && map.get(g.enums, parts[0] + "." + parts[1]) != none() {
+        return ok(EE { text: parts[0] + "::" + parts[1], ty: parts[0], g: g })
+    }
+    var base_ty = "unknown"
+    if let known = map.get(g.env, parts[0]) {
+        base_ty = known
+    }
+    var ty = clone(base_ty)
+    if len(parts) > 1 {
+        ty = path_root_ty(clone(base_ty))?
+    }
+    var wrap_flow = false
+    var i = 1
+    while i < len(parts) {
+        var next_ty = "unknown"
+        wrap_flow = false
+        if let field_ty = map.get(g.records, ty + "." + parts[i]) {
+            next_ty = field_ty
+        } else {
+            var ext = external_field_ty(clone(ty), clone(parts[i]))
+            if ext == "" {
+                ext = external_field_name_ty(clone(parts[i]))
+            }
+            if ext != "" {
+                next_ty = ext
+                wrap_flow = true
+            }
+        }
+        ty = next_ty
+        i += 1
+    }
+    var text = path_text(parts, base_ty)
+    if wrap_flow {
+        text = text + ".clone().to_flow()"
+    }
+    return ok(EE { text: text, ty: ty, g: g })
+}
+
+fn emit_field_ref(g: G, base: int, name: string) -> result<EE, error> {
+    // Ngữ cảnh mượn: place thuần, không clone (mirror `emit_expr_ref` seed).
+    return emit_field_place(g, base, name)
+}
+
+fn emit_index_ref(g: G, base: int, index: int) -> result<EE, error> {
+    return emit_index_place(g, base, index)
+}
+fn join_path(parts: list<string>) -> string {
+    var out = ""
+    var first = true
+    for part in parts {
+        if first {
+            out = part
+            first = false
+        } else {
+            out = out + "." + part
+        }
+    }
+    return out
+}
+
+record ConcatPiece {
+    text: string,
+    ty: string,
+    parts: list<string>,
+    safe: bool,
+    g: G,
+}
+
+fn concat_parts_text(parts: list<string>) -> string {
+    var placeholders = ""
+    var args = ""
+    var index = 0
+    for part in parts {
+        placeholders = placeholders + "{}"
+        if index > 0 {
+            args = args + ", "
+        }
+        args = args + part
+        index += 1
+    }
+    return "flow_core::FlowString::from(format!(\"" + placeholders + "\", " + args + "))"
+}
+
+fn add_atom_safe(borrow g: G, id: int) -> bool {
+    return match g.exprs[id].kind {
+        ExprKind.StrLit(_) => true,
+        ExprKind.Call(_, _) => true,
+        ExprKind.IntLit(_) => true,
+        ExprKind.FloatLit(_) => true,
+        ExprKind.BoolLit(_) => true,
+        _ => false,
+    }
+}
+
+fn emit_add_atom(g: G, id: int) -> result<ConcatPiece, error> {
+    let safe = add_atom_safe(g, id)
+    let value = unwrap_value(emit_ref(g, id)?)?
+    var parts: list<string> = []
+    list.push(parts, clone(value.text))
+    return ok(ConcatPiece { text: value.text, ty: value.ty, parts: parts, safe: safe, g: value.g })
+}
+
+fn emit_add_piece(g: G, id: int) -> result<ConcatPiece, error> {
+    let kind = clone(g.exprs[id].kind)
+    return match kind {
+        ExprKind.Binary(op, left, right) => emit_add_if_plus(g, id, op, left, right),
+        _ => emit_add_atom(g, id),
+    }
+}
+
+fn emit_add_if_plus(g: G, id: int, op: string, left: int, right: int) -> result<ConcatPiece, error> {
+    if op != "+" {
+        return emit_add_atom(g, id)
+    }
+    let lp = emit_add_piece(g, left)?
+    let rp = emit_add_piece(lp.g, right)?
+    let ty = binary_ty("+", lp.ty, rp.ty)
+    if ty != "string" {
+        let text = "(" + lp.text + " + " + rp.text + ")"
+        var parts: list<string> = []
+        list.push(parts, clone(text))
+        return ok(ConcatPiece { text: text, ty: ty, parts: parts, safe: true, g: rp.g })
+    }
+    if !lp.safe || !rp.safe {
+        let text = "flow_core::FlowString::from(format!(\"{}{}\", " + lp.text + ", " + rp.text + "))"
+        var parts: list<string> = []
+        list.push(parts, clone(text))
+        return ok(ConcatPiece { text: text, ty: "string", parts: parts, safe: false, g: rp.g })
+    }
+    var parts: list<string> = []
+    if lp.ty == "string" && lp.safe {
+        for part in lp.parts {
+            list.push(parts, clone(part))
+        }
+    } else {
+        list.push(parts, clone(lp.text))
+    }
+    if rp.ty == "string" && rp.safe {
+        for part in rp.parts {
+            list.push(parts, clone(part))
+        }
+    } else {
+        list.push(parts, clone(rp.text))
+    }
+    return ok(ConcatPiece { text: concat_parts_text(clone(parts)), ty: "string", parts: parts, safe: true, g: rp.g })
+}
+
+fn emit_binary(g: G, op: string, left: int, right: int) -> result<EE, error> {
+    if op == "+" {
+        let piece = emit_add_if_plus(g, left, "+", left, right)?
+        return ok(EE { text: piece.text, ty: piece.ty, g: piece.g })
+    }
+    // Toán hạng cần **giá trị**: nếu là `result` thì chèn `?` (seed desugar ở mọi vị trí).
+    let lhs = unwrap_value(emit_ref(g, left)?)?
+    var lhs_text = lhs.text
+    let lhs_ty = lhs.ty
+    let rhs = unwrap_value(emit_ref(lhs.g, right)?)?
+    var rhs_text = rhs.text
+    let lhs_ref = is_borrow_param(rhs.g, left)
+    let rhs_ref = is_borrow_param(rhs.g, right)
+    // Rust không so được `&T` với `T`: một vế là tham số `borrow` thì lấy giá trị sau con trỏ.
+    let logic = op == "&&" || op == "||"
+    if lhs_ref && (logic || (is_compare(op) && !rhs_ref)) {
+        lhs_text = "*" + lhs_text
+    }
+    if rhs_ref && (logic || (is_compare(op) && !lhs_ref)) {
+        rhs_text = "*" + rhs_text
+    }
+    return ok(EE { text: "(" + lhs_text + " " + op + " " + rhs_text + ")", ty: binary_ty(op, lhs_ty, rhs.ty), g: rhs.g })
+}
+
+fn is_compare(op: string) -> bool {
+    return op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">="
+}
+
+/// Biểu thức là đúng tên một tham số `borrow` (phát ra `&T`).
+fn is_borrow_param(borrow g: G, id: int) -> bool {
+    return match clone(g.exprs[id].kind) {
+        ExprKind.Path(parts) => len(parts) == 1 && map.get(g.borrows, clone(parts[0])) == some(true),
+        _ => false,
+    }
+}
+
+fn binary_ty(op: string, left: string, right: string) -> string {
+    if op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>" {
+        return "int"
+    }
+    if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" {
+        return "bool"
+    }
+    if op == "&&" || op == "||" {
+        return "bool"
+    }
+    if op == "+" && (left == "string" || right == "string") {
+        return "string"
+    }
+    if left == "float" || right == "float" {
+        return "float"
+    }
+    return "int"
+}
+
+fn emit_unary(g: G, op: string, inner: int) -> result<EE, error> {
+    // `!`/`-` cần **giá trị**: operand là `result` thì chèn `?` (seed desugar ở mọi vị trí).
+    let value = unwrap_value(emit_expr(g, inner)?)?
+    if op == "!" {
+        return ok(EE { text: "(!" + value.text + ")", ty: "bool", g: value.g })
+    }
+    return ok(EE { text: "(-" + value.text + ")", ty: value.ty, g: value.g })
+}
+
+/// Thêm tên cục bộ vào `env`; tên trùng tham số `borrow` thì che tham số đó.
+fn bind_local(g: G, name: string, ty: string) -> G {
+    var out = g
+    if map.has(out.borrows, clone(name)) {
+        map.insert(out.borrows, clone(name), false)
+    }
+    map.insert(out.env, name, ty)
+    return out
+}
+
+/// Biểu thức có thêm tên `name` (tham số lambda), chỉ sống trong biểu thức để không rò ra `env`.
+fn emit_expr_bound(g: G, name: string, ty: string, id: int) -> result<EE, error> {
+    let outer = clone(g.env)
+    let outer_borrows = clone(g.borrows)
+    let body_g = bind_local(g, name, ty)
+    let body = emit_expr(body_g, id)?
+    let text = body.text
+    let ty_out = body.ty
+    var out_g = body.g
+    out_g.env = outer
+    out_g.borrows = outer_borrows
+    return ok(EE { text: text, ty: ty_out, g: out_g })
+}
+
+/// Lambda dùng như **giá trị** (không phải đối số `list.map`): phát closure `|x| body`.
+/// Rust suy kiểu tham số từ ngữ cảnh (`let f: fn(int)->int = x => x + 1` hoặc tham số kiểu
+/// `fn(int)->int`), nên **phải có ngữ cảnh kiểu** — không có thì rustc báo không suy được.
+fn emit_lambda_value(g: G, param: string, body_id: int) -> result<EE, error> {
+    let body = emit_expr_bound(g, clone(param), "unknown", body_id)?
+    return ok(EE { text: "|" + param + "| { " + body.text + " }", ty: "fn(unknown)->unknown", g: body.g })
+}
+
+fn emit_try(g: G, inner: int) -> result<EE, error> {
+    let value = emit_expr(g, inner)?
+    // Gộp hằng số (`int(2.9)` → `(2.9f64 as i64)`, ty `int`) đã là giá trị **tổng**, nên `?` không
+    // áp được. Nhưng lời gọi API có kiểu codegen là **`unknown`** (dispatch đổi `result<…>` thành
+    // `unknown`) trong khi Rust vẫn trả `Result` — nên chỉ bỏ `?` khi kiểu **đã biết** và khác
+    // result; `unknown` thì giữ `?`.
+    if value.ty != "unknown" && !starts(clone(value.ty), "result<") {
+        return ok(value)
+    }
+    var ty = "unknown"
+    if starts(value.ty, "result<") {
+        // Dùng `result_payload` (cắt hậu tố `, error`), **không** split theo dấu phẩy:
+        // payload `list<map<string, string>>` có dấu phẩy bên trong.
+        let payload = result_payload(clone(value.ty))?
+        if payload != "" {
+            ty = payload
+        }
+    }
+    return ok(EE { text: value.text + "?", ty: ty, g: value.g })
+}
+
+fn scale_millis(text: string, value: int, factor: int) -> result<int, error> {
+    if value > 9223372036854775807 / factor {
+        return err("E2003: hằng duration '" + text + "' quá lớn (tối đa ~292 triệu năm tính bằng ms)")
+    }
+    return ok(value * factor)
+}
+
+fn duration_millis(text: string) -> result<int, error> {
+    if len(text) > 2 && str.substring(text, len(text) - 2, len(text))? == "ms" {
+        return ok(int(str.substring(text, 0, len(text) - 2)?)?)
+    }
+    let unit = str.substring(text, len(text) - 1, len(text))?
+    let value = int(str.substring(text, 0, len(text) - 1)?)?
+    if unit == "s" {
+        return scale_millis(clone(text), value, 1000)
+    }
+    if unit == "m" {
+        return scale_millis(clone(text), value, 60000)
+    }
+    if unit == "h" {
+        return scale_millis(clone(text), value, 3600000)
+    }
+    if unit == "d" {
+        return scale_millis(clone(text), value, 86400000)
+    }
+    return ok(value)
+}
+
+fn emit_list(g: G, items: list<int>) -> result<EE, error> {
+    var rendered: list<string> = []
+    var current = g
+    var elem = "unknown"
+    var first = true
+    for item in items {
+        let value = unwrap_value(emit_expr(current, item)?)?
+        if first {
+            elem = value.ty
+            first = false
+        }
+        list.push(rendered, value.text)
+        current = value.g
+    }
+    return ok(EE { text: "vec![" + join_text(rendered, ", ") + "]", ty: "list<" + elem + ">", g: current })
+}
+
+fn emit_map_lit(g: G, keys: list<string>, values: list<int>) -> result<EE, error> {
+    if len(values) == 0 {
+        return ok(EE { text: "std::collections::BTreeMap::new()", ty: "map<unknown>", g: g })
+    }
+    var rendered: list<string> = []
+    var current = g
+    var index = 0
+    var elem = "unknown"
+    for value_id in values {
+        let value = unwrap_value(emit_expr(current, value_id)?)?
+        list.push(rendered, "(flow_core::FlowString::from(\"" + escape_str(keys[index]) + "\"), " + value.text + ")")
+        if index == 0 {
+            elem = value.ty
+        }
+        current = value.g
+        index += 1
+    }
+    return ok(EE { text: "std::collections::BTreeMap::from([" + join_text(rendered, ", ") + "])", ty: "map<" + elem + ">", g: current })
+}
+
+fn emit_record_lit(g: G, name: string, fields: list<Init>) -> result<EE, error> {
+    var current = g
+    var parts: list<string> = []
+    var order = map.get(current.record_order, name)
+    if let names = order {
+        var items = str.split(names, ",")
+        for field_name in items {
+            var expr_id = -1
+            var j = 0
+            while j < len(fields) {
+                if fields[j].name == field_name {
+                    expr_id = fields[j].value
+                }
+                j += 1
+            }
+            if expr_id >= 0 {
+                let value = unwrap_value(emit_expr(current, expr_id)?)?
+                list.push(parts, field_name + ": " + value.text)
+                current = value.g
+            }
+        }
+    }
+    return ok(EE { text: name + " { " + join_text(parts, ", ") + " }", ty: name, g: current })
+}
+
+// Emit một biểu thức như *place*: không clone ở bất kỳ cấp nào (mirror `emit_place`
+// bên compiler seed). Dùng cho base của field/index.
+fn emit_place_expr(g: G, id: int) -> result<EE, error> {
+    let node = g.exprs[id]
+    return match node.kind {
+        ExprKind.Path(parts) => emit_path_ref(g, parts),
+        ExprKind.Field(base, name) => emit_field_place(g, base, name),
+        ExprKind.Index(base, index) => emit_index_place(g, base, index),
+        _ => emit_expr(g, id),
+    }
+}
+
+fn emit_field_place(g: G, base: int, name: string) -> result<EE, error> {
+    let value = unwrap_value(emit_place_expr(g, base)?)?
+    var ty = "unknown"
+    var text = value.text + "." + name
+    if let known = map.get(value.g.records, value.ty + "." + name) {
+        ty = known
+    } else {
+        var ext = external_field_ty(clone(value.ty), clone(name))
+        if ext == "" {
+            ext = external_field_name_ty(clone(name))
+        }
+        if ext != "" {
+            ty = ext
+            text = text + ".clone().to_flow()"
+        }
+    }
+    return ok(EE { text: text, ty: ty, g: value.g })
+}
+
+fn emit_index_place(g: G, base: int, index: int) -> result<EE, error> {
+    let value = unwrap_value(emit_place_expr(g, base)?)?
+    let index_value = unwrap_value(emit_expr(value.g, index)?)?
+    var elem = "unknown"
+    if starts(value.ty, "list<") {
+        elem = str.substring(value.ty, 5, len(value.ty) - 1)?
+    }
+    return ok(EE { text: value.text + "[" + index_value.text + " as usize]", ty: elem, g: index_value.g })
+}
+
+fn emit_field(g: G, base: int, name: string) -> result<EE, error> {
+    let value = emit_field_place(g, base, name)?
+    var text = value.text
+    // string/enum: value semantics; kiểu move: move được trừ khi chuỗi có index.
+    let need_clone = type_clone(value.g.enum_names, clone(value.ty))
+    var has_index = false
+    var next_g = value.g
+    if !need_clone && !as_copy_ty(clone(value.ty)) {
+        let probe = expr_has_index(next_g, base)
+        has_index = probe.found
+        next_g = probe.g
+    }
+    if need_clone || has_index {
+        text = text + ".clone()"
+    }
+    return ok(EE { text: text, ty: value.ty, g: next_g })
+}
+
+fn emit_index(g: G, base: int, index: int) -> result<EE, error> {
+    let value = emit_index_place(g, base, index)?
+    var text = value.text
+    // Không move ra khỏi index được: phần tử không Copy là copy.
+    if !as_copy_ty(value.ty) {
+        text = text + ".clone()"
+    }
+    return ok(EE { text: text, ty: value.ty, g: value.g })
+}
+
+/// Tiền tố mở hộp cho một nhánh `Variant(f1, f2)`: `let l = *l; ` cho field bị `Box`.
+fn arm_unwrap(borrow enum_boxed: map<string, string>, pattern: Pattern) -> string {
+    return match pattern {
+        Pattern.Variant(enum_name, variant, bindings) => unwrap_bindings(enum_boxed, enum_name, variant, bindings),
+        _ => "",
+    }
+}
+
+fn unwrap_bindings(borrow enum_boxed: map<string, string>, enum_name: string, variant: string, bindings: list<string>) -> string {
+    var out = ""
+    if let raw_boxed = map.get(enum_boxed, enum_name + "." + variant) {
+        let boxed = str.split(raw_boxed, ",")
+        var position = 0
+        for binding in bindings {
+            let here = str(position)
+            for index_text in boxed {
+                if clone(index_text) == here {
+                    out = out + "let " + binding + " = *" + binding + "; "
+                }
+            }
+            position += 1
+        }
+    }
+    return out
+}
+
+fn emit_match(g: G, scrutinee: int, arms: list<Arm>) -> result<EE, error> {
+    let scrut_value = unwrap_value(emit_expr(g, scrutinee)?)?
+    var scrut = scrut_value.text
+    if scrut_value.ty == "string" {
+        scrut = scrut + ".as_str()"
+    }
+    var out = "match " + scrut + " {\n"
+    var current = scrut_value.g
+    var result_ty = "unknown"
+    var first = true
+    for arm in arms {
+        let pattern = pattern_text(current.enums, arm.pattern)
+        // Field đệ quy bind ra `Box<Enum>`: mở hộp ngay đầu nhánh (`let l = *l;`), rồi dùng như cũ.
+        // Tính **trước** `emit_expr` vì nó move `current`, và tên sinh ra thuộc `pattern` cũ.
+        let unwrap = arm_unwrap(current.enum_boxed, clone(arm.pattern))
+        let body = emit_expr(current, arm.body)?
+        if len(unwrap) > 0 {
+            out = out + "        " + pattern + " => { " + unwrap + body.text + " },\n"
+        } else {
+            out = out + "        " + pattern + " => " + body.text + ",\n"
+        }
+        if first {
+            result_ty = body.ty
+            first = false
+        }
+        current = body.g
+    }
+    out = out + "    }"
+    return ok(EE { text: out, ty: result_ty, g: current })
+}
+
+fn pattern_text(borrow enums: map<string, string>, pattern: Pattern) -> string {
+    return match pattern {
+        Pattern.Wild => "_",
+        Pattern.Bind(name) => name,
+        Pattern.IntLit(text) => text + "i64",
+        Pattern.StrLit(text) => "\"" + escape_str(text) + "\"",
+        Pattern.BoolLit(flag) => str(flag),
+        Pattern.Variant(enum_name, variant, bindings) => variant_pattern(enums, enum_name, variant, bindings),
+    }
+}
+
+fn variant_pattern(borrow enums: map<string, string>, enum_name: string, variant: string, bindings: list<string>) -> string {
+    if len(bindings) == 0 {
+        return enum_name + "::" + variant
+    }
+    var names: list<string> = []
+    if let raw = map.get(enums, enum_name + "." + variant) {
+        names = str.split(raw, ",")
+    }
+    var parts: list<string> = []
+    var index = 0
+    for binding in bindings {
+        var field = "f" + str(index)
+        if index < len(names) {
+            field = names[index]
+        }
+        list.push(parts, field + ": " + binding)
+        index += 1
+    }
+    return enum_name + "::" + variant + " { " + join_text(parts, ", ") + " }"
+}
+
+record Rendered {
+    texts: list<string>,
+    tys: list<string>,
+    names: list<string>,
+    g: G,
+}
+
+fn render_args(g: G, args: list<Arg>) -> result<Rendered, error> {
+    var texts: list<string> = []
+    var tys: list<string> = []
+    var names: list<string> = []
+    var current = g
+    for arg in args {
+        let value = unwrap_value(emit_expr(current, arg.value)?)?
+        var text = value.text
+        if arg.ref_mut {
+            // `f(inout x)` phát `f(&mut x)`; `f(inout r.f)` phát `f(&mut r.f)`.
+            text = "&mut " + text
+        }
+        list.push(texts, text)
+        list.push(tys, value.ty)
+        list.push(names, arg.name)
+        current = value.g
+    }
+    return ok(Rendered { texts: texts, tys: tys, names: names, g: current })
+}
+
+fn pick(borrow texts: list<string>, borrow names: list<string>, target: string, pos: int) -> string {
+    var i = 0
+    while i < len(names) {
+        if names[i] == target {
+            return texts[i]
+        }
+        i += 1
+    }
+    var seen = 0
+    i = 0
+    while i < len(names) {
+        if names[i] == "" {
+            if seen == pos {
+                return texts[i]
+            }
+            seen += 1
+        }
+        i += 1
+    }
+    return ""
+}
+
+fn pick_ty(borrow tys: list<string>, borrow names: list<string>, target: string, pos: int) -> string {
+    var i = 0
+    while i < len(names) {
+        if names[i] == target {
+            return tys[i]
+        }
+        i += 1
+    }
+    var seen = 0
+    i = 0
+    while i < len(names) {
+        if names[i] == "" {
+            if seen == pos {
+                return tys[i]
+            }
+            seen += 1
+        }
+        i += 1
+    }
+    return "unknown"
+}
+
+fn or_default(value: string, fallback: string) -> string {
+    if value == "" {
+        return fallback
+    }
+    return value
+}
+
+fn module_prefix(name: string) -> string {
+    let parts = str.split(name, ".")
+    return parts[0]
+}
+
+fn module_ret(name: string) -> string {
+    return match name {
+        "fs.read_text" => "result<string,error>",
+        "fs.write_text" => "result<unit,error>",
+        "fs.append_text" => "result<unit,error>",
+        "fs.exists" => "result<bool,error>",
+        "fs.list" => "result<list<string>,error>",
+        "fs.find" => "result<list<string>,error>",
+        "fs.delete" => "result<DeleteReport,error>",
+        "fs.copy" => "result<unit,error>",
+        "json.parse" => "result<JsonValue,error>",
+        "json.stringify" => "string",
+        "json.get_at" => "option<JsonValue>",
+        "log.debug" => "unit",
+        "log.info" => "unit",
+        "log.warn" => "unit",
+        "log.error" => "unit",
+        "http.get" => "result<HttpResponse,error>",
+        "http.post" => "result<HttpResponse,error>",
+        "http.download" => "result<unit,error>",
+        "http.serve" => "result<unit,error>",
+        "http.response" => "result<HttpResponse,error>",
+        "lifecycle.ready" => "result<unit,error>",
+        "process.run" => "result<ProcessResult,error>",
+        "process.which" => "option<string>",
+        "os.args" => "list<string>",
+        "os.platform" => "string",
+        "os.hostname" => "result<string,error>",
+        "os.exe_path" => "result<string,error>",
+        "os.cwd" => "result<string,error>",
+        "os.env.get" => "result<string,error>",
+        "desktop.window" => "result<Window,error>",
+        "desktop.windows" => "result<list<WindowInfo>,error>",
+        "desktop.foreground" => "result<Window,error>",
+        "desktop.focus" => "result<unit,error>",
+        "desktop.click" => "result<unit,error>",
+        "desktop.move" => "result<unit,error>",
+        "desktop.key_press" => "result<unit,error>",
+        "desktop.type_text" => "result<unit,error>",
+        "vision.capture" => "result<Frame,error>",
+        "vision.find" => "result<option<Match>,error>",
+        "vision.pixel_search" => "result<option<Point>,error>",
+        "vision.save" => "result<unit,error>",
+        "gui.msgbox" => "result<string,error>",
+        "gui.inputbox" => "result<option<string>,error>",
+        "gui.open_file" => "result<option<string>,error>",
+        "gui.save_file" => "result<option<string>,error>",
+        "gui.pick_folder" => "result<option<string>,error>",
+        "gui.window" => "result<GuiWindow,error>",
+        "gui.label" => "result<GuiControl,error>",
+        "gui.input" => "result<GuiControl,error>",
+        "gui.button" => "result<GuiControl,error>",
+        "gui.show" => "result<unit,error>",
+        "gui.close" => "result<unit,error>",
+        "gui.text" => "result<string,error>",
+        "gui.set_text" => "result<unit,error>",
+        "gui.set_enabled" => "result<unit,error>",
+        "gui.next_event" => "result<GuiEvent,error>",
+        _ => "unknown",
+    }
+}
+
+fn empty_headers() -> string {
+    return "std::collections::BTreeMap::<String, String>::new()"
+}
+
+/// Bảng API dựng một lần từ `api_table.api_specs()`; giữ đúng luật "mục đầu tiên thắng"
+/// của `api_spec` cho cả id đầy đủ và tên ngắn bỏ tiền tố `core.`.
+fn api_specs_map() -> map<string, ApiSpec> {
+    var out: map<string, ApiSpec> = {}
+    for spec in api_table.api_specs() {
+        if map.get(out, spec.id) == none() {
+            map.insert(out, clone(spec.id), clone(spec))
+        }
+        if starts(clone(spec.id), "core.") {
+            let parts = str.split(clone(spec.id), ".")
+            var short = ""
+            var seen = 0
+            for part in parts {
+                if seen > 0 {
+                    if len(short) > 0 {
+                        short = short + "." + part
+                    } else {
+                        short = clone(part)
+                    }
+                }
+                seen += 1
+            }
+            if len(short) > 0 && map.get(out, short) == none() {
+                map.insert(out, short, spec)
+            }
+        }
+    }
+    return out
+}
+
+/// Tìm API trong bảng sinh từ registry (`api_table.flow`).
+fn api_spec(name: string) -> option<ApiSpec> {
+    // API `core.*` được gọi không kèm tiền tố (`list.sort` ↔ `core.list.sort`).
+    let prefixed = "core." + name
+    for spec in api_table.api_specs() {
+        if spec.id == name || spec.id == prefixed {
+            return some(spec)
+        }
+    }
+    return none()
+}
+
+/// Lời gọi API khai trong registry: `{rust}(&a, b, …)` theo `pass`, bọc observability
+/// theo kiểu trả (giống bảng tay của seed).
+// --- Hoist `?` trong đối số của API (E5003) --------------------------------
+//
+// `call_unit`/`call_value` nhận closure trả `()`/`T`, nên `?` trong **đối số** của chúng là lỗi
+// Rust (E0277). Cách sửa: nếu chuỗi lời gọi có `?`, tách lời gọi thành tên + đối số và phát
+//   { let __flow_a0 = <arg0>; … flow_core::obs::call_unit("id", || f(__flow_a0, …)) }
+// Hoist **mọi** đối số theo thứ tự để giữ thứ tự đánh giá (`specs/language.md` §9); đối số
+// `&x`/`&mut x` hoist nguyên văn nên ngữ nghĩa mượn không đổi.
+// Mirror `split_top_call`/`obs_wrap_hoisted` của seed (`crates/flow-compiler/src/codegen.rs`).
+
+record TopCall {
+    head: string,
+    args: list<string>,
+    suffix: string,
+}
+
+/// Tách `f(a, b)` ở mức ngoài cùng, bỏ qua dấu phẩy trong ngoặc/chuỗi.
+fn split_top_call(code: string) -> result<TopCall, error> {
+    let chars = str.chars(clone(code))
+    let total = len(chars)
+    var index = 0
+    var depth = 0
+    var in_str = false
+    var escape = false
+    var open = -1
+    var close = -1
+    while index < total {
+        let c = chars[index]
+        if in_str {
+            if escape {
+                escape = false
+            } else if c == "\\" {
+                escape = true
+            } else if c == "\"" {
+                in_str = false
+            }
+            index += 1
+            continue
+        }
+        if c == "\"" {
+            in_str = true
+            index += 1
+            continue
+        }
+        let opens = c == "(" || c == "[" || c == "{"
+        let closes = c == ")" || c == "]" || c == "}"
+        if opens {
+            depth += 1
+            if c == "(" && open < 0 {
+                open = index
+            }
+        }
+        if closes {
+            depth -= 1
+            if c == ")" && depth == 0 && open >= 0 {
+                close = index
+                index = total
+                continue
+            }
+        }
+        index += 1
+    }
+    if open < 0 || close < 0 {
+        return ok(TopCall { head: clone(code), args: [], suffix: "" })
+    }
+    let head = str.substring(clone(code), 0, open)?
+    let body = str.substring(clone(code), open + 1, close)?
+    let suffix = str.substring(clone(code), close + 1, len(code))?
+    var args: list<string> = []
+    var current = ""
+    var arg_depth = 0
+    var arg_str = false
+    var arg_escape = false
+    for c in str.chars(clone(body)) {
+        if arg_str {
+            current = current + c
+            if arg_escape {
+                arg_escape = false
+            } else if c == "\\" {
+                arg_escape = true
+            } else if c == "\"" {
+                arg_str = false
+            }
+            continue
+        }
+        if c == "\"" {
+            arg_str = true
+            current = current + c
+            continue
+        }
+        if c == "(" || c == "[" || c == "{" {
+            arg_depth += 1
+        }
+        if c == ")" || c == "]" || c == "}" {
+            arg_depth -= 1
+        }
+        if c == "," && arg_depth == 0 {
+            list.push(args, str.trim(clone(current)))
+            current = ""
+            continue
+        }
+        current = current + c
+    }
+    let tail = str.trim(clone(current))
+    if len(tail) > 0 {
+        list.push(args, tail)
+    }
+    return ok(TopCall { head: head, args: args, suffix: suffix })
+}
+
+/// Bọc lời gọi API trong wrapper obs, hoist đối số khi cần (xem đầu mục).
+fn obs_wrap_hoisted(id: string, wrapper: string, call: string) -> string {
+    let plain = "flow_core::obs::" + wrapper + "(\"" + id + "\", || " + clone(call) + ")"
+    if !str.contains(clone(call), "?") {
+        return plain
+    }
+    var split = TopCall { head: clone(call), args: [], suffix: "" }
+    var parsed = false
+    try {
+        split = split_top_call(clone(call))?
+        parsed = true
+    } catch e {
+        parsed = false
+    }
+    if !parsed || len(split.args) == 0 {
+        return plain
+    }
+    var lets = ""
+    var pieces: list<string> = []
+    var index = 0
+    for arg in split.args {
+        let name = "__flow_a" + str(index)
+        lets = lets + "let " + name + " = " + arg + "; "
+        list.push(pieces, name)
+        index += 1
+    }
+    let joined = str.join(clone(pieces), ", ")
+    return "{ " + lets + "flow_core::obs::" + wrapper + "(\"" + id + "\", || " + split.head + "(" + joined + ")" + split.suffix + ") }"
+}
+
+fn string_boundary_ty(ty: string) -> bool {
+    return ty == "string" || ty == "list<string>" || ty == "map<string, string>" || ty == "map<string,string>" || ty == "option<string>" || ty == "result<string, error>" || ty == "result<string,error>"
+}
+
+fn emit_registry_call(borrow texts: list<string>, borrow names: list<string>, borrow spec: ApiSpec) -> string {
+    var pieces: list<string> = []
+    var index = 0
+    for param in spec.params {
+        var piece = pick(texts, names, param.name, index)
+        if piece == "" {
+            // Tham số không truyền: dùng default từ registry (bảng sinh ra đã là biểu thức Rust).
+            piece = param.default
+        }
+        if string_boundary_ty(clone(param.ty)) && !(spec.id == "pg.transaction" && param.name == "handler") && !(spec.id == "web.loop" && param.name == "update") && !(spec.id == "thread.submit" && param.name == "worker") {
+            piece = piece + ".to_rust()"
+        }
+        if param.pass == "ref" {
+            piece = "&" + piece
+        } else if param.pass == "mut" {
+            piece = "&mut " + piece
+        }
+        list.push(pieces, piece)
+        index += 1
+    }
+    var joined = ""
+    var first = true
+    for piece in pieces {
+        if first {
+            joined = piece
+            first = false
+        } else {
+            joined = joined + ", " + piece
+        }
+    }
+    let call = spec.rust + "(" + joined + ")"
+    var result = ""
+    if spec.returns == "unit" {
+        result = obs_wrap_hoisted(clone(spec.id), "call_unit", call)
+    } else if str.contains(spec.returns, "result<") {
+        result = "flow_core::obs::call_result(\"" + spec.id + "\", || " + call + ")"
+    } else {
+        result = obs_wrap_hoisted(clone(spec.id), "call_value", call)
+    }
+    if str.contains(clone(spec.returns), "string") {
+        result = result + ".to_flow()"
+    }
+    return result
+}
+fn emit_module_call(g: G, name: string, args: list<Arg>) -> result<EE, error> {
+    let rendered = render_args(g, args)?
+    let texts = rendered.texts
+    let tys = rendered.tys
+    let names = rendered.names
+    // API mới: bảng sinh từ registry (api_table.flow) — không cần arm tay.
+    if let spec = map.get(rendered.g.api_specs, name) {
+        let code = emit_registry_call(texts, names, spec)
+        return ok(EE { text: code, ty: "unknown", g: rendered.g })
+    }
+    var text = ""
+    if name == "fs.read_text_async" {
+        text = "flow_std::fs::read_text_async(&" + pick(texts, names, "path", 0) + ")"
+    } else if name == "fs.write_text_async" {
+        text = "flow_std::fs::write_text_async(&" + pick(texts, names, "path", 0) + ", &" + pick(texts, names, "content", 1) + ", " + or_default(pick(texts, names, "overwrite", 2), "false") + ")"
+    } else if name == "fs.append_text_async" {
+        text = "flow_std::fs::append_text_async(&" + pick(texts, names, "path", 0) + ", &" + pick(texts, names, "content", 1) + ")"
+    } else if name == "fs.read_text" {
+        text = "flow_std::fs::read_text(&" + pick(texts, names, "path", 0) + ")"
+    } else if name == "fs.write_text" {
+        text = "flow_std::fs::write_text(&" + pick(texts, names, "path", 0) + ", &" + pick(texts, names, "content", 1) + ", " + or_default(pick(texts, names, "overwrite", 2), "false") + ")"
+    } else if name == "fs.append_text" {
+        text = "flow_std::fs::append_text(&" + pick(texts, names, "path", 0) + ", &" + pick(texts, names, "content", 1) + ")"
+    } else if name == "fs.exists" {
+        text = "flow_std::fs::exists(&" + pick(texts, names, "path", 0) + ")"
+    } else if name == "fs.list" {
+        text = "flow_std::fs::list(&" + pick(texts, names, "dir", 0) + ")"
+    } else if name == "fs.find" {
+        text = "flow_std::fs::find(&" + pick(texts, names, "root", 0) + ", &" + pick(texts, names, "glob", 1) + ", " + or_default(pick(texts, names, "older_than", 2), "std::time::Duration::ZERO") + ", " + or_default(pick(texts, names, "limit", 3), "10000i64") + ")"
+    } else if name == "fs.delete" {
+        let path_text = pick(texts, names, "paths", 0)
+        let path_ty = pick_ty(tys, names, "paths", 0)
+        var paths = "&(" + path_text + ").to_rust()"
+        if path_ty == "string" {
+            paths = "std::slice::from_ref(&(" + path_text + ").to_rust())"
+        }
+        text = "flow_std::fs::delete(" + paths + ", " + or_default(pick(texts, names, "limit", 1), "1000i64") + ", " + or_default(pick(texts, names, "dry_run", 2), "true") + ")"
+    } else if name == "fs.copy" {
+        text = "flow_std::fs::copy(&" + pick(texts, names, "from", 0) + ", &" + pick(texts, names, "to", 1) + ", " + or_default(pick(texts, names, "overwrite", 2), "false") + ")"
+    } else if name == "process.run_async" {
+        let cmd = pick(texts, names, "cmd", 0)
+        let call_args = or_default(pick(texts, names, "args", 1), "Vec::<String>::new()")
+        let cwd = pick(texts, names, "cwd", 2)
+        var cwd_code = "None"
+        if cwd != "" {
+            cwd_code = "Some(" + cwd + ".as_str())"
+        }
+        let timeout = or_default(pick(texts, names, "timeout", 3), "std::time::Duration::ZERO")
+        let env_map = or_default(pick(texts, names, "env", 4), "std::collections::BTreeMap::<String, String>::new()")
+        let stream = or_default(pick(texts, names, "stream", 5), "false")
+        text = "flow_std::process::run_async(&" + cmd + ", &" + call_args + ".to_rust(), " + cwd_code + ", " + timeout + ", &" + env_map + ".to_rust(), " + stream + ")"
+    } else if name == "process.run" {
+        let cmd = pick(texts, names, "cmd", 0)
+        let call_args = or_default(pick(texts, names, "args", 1), "Vec::<String>::new()")
+        let cwd = pick(texts, names, "cwd", 2)
+        var cwd_code = "None"
+        if cwd != "" {
+            cwd_code = "Some(" + cwd + ".as_str())"
+        }
+        let timeout = or_default(pick(texts, names, "timeout", 3), "std::time::Duration::ZERO")
+        let env_map = or_default(pick(texts, names, "env", 4), "std::collections::BTreeMap::<String, String>::new()")
+        let stream = or_default(pick(texts, names, "stream", 5), "false")
+        text = "flow_std::process::run(&" + cmd + ", &" + call_args + ".to_rust(), " + cwd_code + ", " + timeout + ", &" + env_map + ".to_rust(), " + stream + ")"
+    } else if name == "process.which" {
+        text = "flow_std::process::which(&" + pick(texts, names, "cmd", 0) + ")"
+    } else if name == "os.env.get" {
+        text = "flow_std::os::env_get(&" + pick(texts, names, "name", 0) + ")"
+    } else if name == "os.args" {
+        text = "flow_std::os::args()"
+    } else if name == "os.platform" {
+        text = "flow_std::os::platform()"
+    } else if name == "os.hostname" {
+        text = "flow_std::os::hostname()"
+    } else if name == "os.exe_path" {
+        text = "flow_std::os::exe_path()"
+    } else if name == "os.cwd" {
+        text = "flow_std::os::cwd()"
+    } else if name == "json.parse" {
+        text = "flow_std::json::parse(&" + pick(texts, names, "text", 0) + ")"
+    } else if name == "json.stringify" {
+        text = "flow_std::json::stringify(&" + pick(texts, names, "value", 0) + ")"
+    } else if name == "json.get_at" {
+        text = "flow_std::json::get_at(&" + pick(texts, names, "value", 0) + ", &" + pick(texts, names, "path", 1) + ")"
+    } else if name == "log.debug" || name == "log.info" || name == "log.warn" || name == "log.error" {
+        var level = "info"
+        if name == "log.debug" {
+            level = "debug"
+        }
+        if name == "log.warn" {
+            level = "warn"
+        }
+        if name == "log.error" {
+            level = "error"
+        }
+        let fields = or_default(pick(texts, names, "fields", 1), "std::collections::BTreeMap::<String, String>::new()")
+        text = "flow_core::log_event(\"" + level + "\", &" + pick(texts, names, "message", 0) + ", &(" + fields + ").to_rust())"
+    } else if name == "http.get_async" {
+        text = "flow_std::http::get_async(&" + pick(texts, names, "url", 0) + ", " + or_default(pick(texts, names, "timeout", 1), "std::time::Duration::from_millis(5000u64)") + ", " + or_default(pick(texts, names, "retries", 2), "0i64") + ", &(" + or_default(pick(texts, names, "headers", 3), empty_headers()) + ").to_rust())"
+    } else if name == "http.post_async" {
+        text = "flow_std::http::post_async(&" + pick(texts, names, "url", 0) + ", &" + or_default(pick(texts, names, "body", 1), "String::new()") + ", &" + or_default(pick(texts, names, "content_type", 2), "String::from(\"application/json\")") + ", " + or_default(pick(texts, names, "timeout", 3), "std::time::Duration::from_millis(5000u64)") + ", " + or_default(pick(texts, names, "retries", 4), "0i64") + ", &(" + or_default(pick(texts, names, "headers", 5), empty_headers()) + ").to_rust())"
+    } else if name == "http.get" {
+        text = "flow_std::http::get(&" + pick(texts, names, "url", 0) + ", " + or_default(pick(texts, names, "timeout", 1), "std::time::Duration::from_millis(5000u64)") + ", " + or_default(pick(texts, names, "retries", 2), "0i64") + ", &(" + or_default(pick(texts, names, "headers", 3), empty_headers()) + ").to_rust())"
+    } else if name == "http.post" {
+        text = "flow_std::http::post(&" + pick(texts, names, "url", 0) + ", &" + or_default(pick(texts, names, "body", 1), "String::new()") + ", &" + or_default(pick(texts, names, "content_type", 2), "String::from(\"application/json\")") + ", " + or_default(pick(texts, names, "timeout", 3), "std::time::Duration::from_millis(5000u64)") + ", " + or_default(pick(texts, names, "retries", 4), "0i64") + ", &(" + or_default(pick(texts, names, "headers", 5), empty_headers()) + ").to_rust())"
+    } else if name == "http.download" {
+        text = "flow_std::http::download(&" + pick(texts, names, "url", 0) + ", &" + pick(texts, names, "dest", 1) + ", " + or_default(pick(texts, names, "timeout", 2), "std::time::Duration::from_millis(30000u64)") + ", " + or_default(pick(texts, names, "overwrite", 3), "false") + ")"
+    } else if name == "http.serve" {
+        text = "flow_std::http::serve(&" + pick(texts, names, "address", 0) + ", " + pick(texts, names, "handler", 1) + ", " + or_default(pick(texts, names, "threads", 2), "1i64") + ", &" + or_default(pick(texts, names, "name", 3), "String::from(\"default\")") + ")"
+    } else if name == "http.response" {
+        text = "flow_std::http::response(" + or_default(pick(texts, names, "status", 0), "200i64") + ", &" + or_default(pick(texts, names, "body", 1), "String::new()") + ", &(" + or_default(pick(texts, names, "headers", 2), empty_headers()) + ").to_rust())"
+    } else if name == "lifecycle.ready" {
+        text = "flow_core::runtime::ready()"
+    } else {
+        return err("B3 chưa hỗ trợ module API '" + name + "'")
+    }
+    var ret_name = name
+    if name == "http.get_async" {
+        ret_name = "http.get"
+    }
+    if name == "http.post_async" {
+        ret_name = "http.post"
+    }
+    if name == "process.run_async" {
+        ret_name = "process.run"
+    }
+    if name == "fs.read_text_async" {
+        ret_name = "fs.read_text"
+    }
+    if name == "fs.write_text_async" {
+        ret_name = "fs.write_text"
+    }
+    if name == "fs.append_text_async" {
+        ret_name = "fs.append_text"
+    }
+    let result_ty = module_ret(ret_name)
+    var result = obs_wrap(name, text)
+    if str.contains(clone(result_ty), "string") {
+        result = result + ".to_flow()"
+    }
+    return ok(EE { text: result, ty: result_ty, g: rendered.g })
+}
+
+/// Bọc lời gọi module trong span bắt buộc (M4). Cùng quy tắc với Rust seed.
+fn obs_wrap(name: string, code: string) -> string {
+    if name == "http.get_async" {
+        return "flow_core::obs::call_result_async(\"http.get\", async { flow_core::runtime::cancellable(async { " + code + ".await }).await }).await"
+    }
+    if name == "http.post_async" {
+        return "flow_core::obs::call_result_async(\"http.post\", async { flow_core::runtime::cancellable(async { " + code + ".await }).await }).await"
+    }
+    if name == "process.run_async" {
+        return "flow_core::obs::call_result_async(\"process.run\", async { flow_core::runtime::cancellable(async { " + code + ".await }).await }).await"
+    }
+    if name == "fs.read_text_async" {
+        return "flow_core::obs::call_result_async(\"fs.read_text\", async { flow_core::runtime::cancellable(async { " + code + ".await }).await }).await"
+    }
+    if name == "fs.write_text_async" {
+        return "flow_core::obs::call_result_async(\"fs.write_text\", async { flow_core::runtime::cancellable(async { " + code + ".await }).await }).await"
+    }
+    if name == "fs.append_text_async" {
+        return "flow_core::obs::call_result_async(\"fs.append_text\", async { flow_core::runtime::cancellable(async { " + code + ".await }).await }).await"
+    }
+    if name == "log.debug" || name == "log.info" || name == "log.warn" || name == "log.error" {
+        return obs_wrap_hoisted(clone(name), "call_unit", code)
+    }
+    if name == "json.stringify" || name == "json.get_at" || name == "os.args" || name == "os.platform" || name == "process.which" {
+        return obs_wrap_hoisted(clone(name), "call_value", code)
+    }
+    return "flow_core::obs::call_result(\"" + name + "\", || " + code + ")"
+}
+fn place_arg(kind: ExprKind) -> result<string, error> {
+    return match kind {
+        ExprKind.Path(parts) => ok(join_path(parts)),
+        _ => err("B3: place không hỗ trợ ở đây"),
+    }
+}
+
+/// `region` optional: có thì `Some(&x)`, không thì `None` (khớp seed).
+fn optional_some(text: string) -> string {
+    if text == "" {
+        return "None"
+    }
+    return "Some((" + text + ").as_str())"
+}
+
+/// `fn(T)->U` → `U` (rỗng nếu không phải kiểu hàm).
+fn fn_ret_of(ty: string) -> string {
+    let parts = str.split(clone(ty), ")->")
+    if len(parts) < 2 {
+        return "unknown"
+    }
+    return str.trim(clone(parts[len(parts) - 1]))
+}
+
+/// Chữ ký `params|ret` của hàm top-level → `fn(T)->U` nếu đúng **một** tham số thường.
+fn fn_value_ty(sig: string) -> string {
+    let parts = str.split(clone(sig), "|")
+    if len(parts) < 2 {
+        return "unknown"
+    }
+    let params = str.split(clone(parts[0]), ";")
+    if len(params) != 1 {
+        return "unknown"
+    }
+    let param = str.trim(clone(params[0]))
+    if starts(clone(param), "&") || starts(clone(param), "*") {
+        return "unknown"
+    }
+    return "fn(" + param + ")->" + str.trim(clone(parts[1]))
+}
+
+/// Thế kiểu `T` trong kiểu trả về của API `dispatch = "registry"` từ kiểu đối số cụ thể.
+fn subst_registry_ret(name: string, spec_ret: string, borrow arg_tys: list<string>) -> result<string, error> {
+    if (name == "list.sort" || name == "list.concat" || name == "list.reverse") && len(arg_tys) > 0 {
+        if starts(clone(arg_tys[0]), "list<") && !str.contains(clone(arg_tys[0]), "unknown") {
+            return ok(clone(arg_tys[0]))
+        }
+        if name == "list.concat" && len(arg_tys) > 1 && starts(clone(arg_tys[1]), "list<") && !str.contains(clone(arg_tys[1]), "unknown") {
+            return ok(clone(arg_tys[1]))
+        }
+    }
+    if name == "list.slice" && len(arg_tys) > 0 {
+        if starts(clone(arg_tys[0]), "list<") && !str.contains(clone(arg_tys[0]), "unknown") {
+            return ok("result<" + clone(arg_tys[0]) + ",error>")
+        }
+    }
+    if name == "map.remove" && len(arg_tys) > 0 && starts(clone(arg_tys[0]), "map<") {
+        let inner = inner_of(clone(arg_tys[0]), "map")?
+        var val_ty = inner
+        if starts(clone(val_ty), "string,") {
+            val_ty = str.substring(clone(val_ty), 7, len(clone(val_ty)))?
+        }
+        val_ty = str.trim(val_ty)
+        if val_ty != "" && !str.contains(clone(val_ty), "unknown") {
+            return ok("option<" + val_ty + ">")
+        }
+    }
+    if name == "pg.transaction" && len(arg_tys) > 0 && arg_tys[0] != "" && !str.contains(clone(arg_tys[0]), "unknown") {
+        return ok("result<" + clone(arg_tys[0]) + ",error>")
+    }
+    return ok(spec_ret)
+}
+
+/// Báo vi phạm contract. Là panic (như tràn số) chứ không phải `err`: `try`/`catch` không bắt được
+/// (docs/formal.md §3). `requires` là lỗi của nơi gọi nên kèm dòng của câu lệnh gọi, đọc từ `__FLOW_LINE`.
+fn contract_panic(callee: list<string>) -> string {
+    let text = escape_str("E4020: vi phạm " + callee[1] + " của " + callee[2] + " (dòng " + callee[3] + "): " + callee[4])
+    if callee[1] != "requires" {
+        return "panic!(\"{}\", \"" + text + "\")"
+    }
+    return "panic!(\"{}{}\", \"" + text + "\", match __FLOW_LINE.with(|c| c.get()) { 0 => String::new(), __flow_line => format!(\" — gọi từ dòng {}\", __flow_line) })"
+}
+
+fn emit_call(g: G, callee: list<string>, args: list<Arg>) -> result<EE, error> {
+    var cur = g
+    let callee_len = len(callee)
+    var callee_first = ""
+    if callee_len > 0 {
+        callee_first = callee[0]
+    }
+    var callee_variant = ""
+    if callee_len > 1 {
+        callee_variant = callee[1]
+    }
+    if callee_first == "contract fail" {
+        return ok(EE { text: contract_panic(callee), ty: "unit", g: cur })
+    }
+    // Gọi **biến** kiểu hàm (`let f: fn(int)->int = x => …; f(2)`) → `f(args)`.
+    if callee_len == 1 {
+        if let bound = map.get(cur.env, callee[0]) {
+            if starts(clone(bound), "fn(") {
+                let rendered = render_args(cur, args)?
+                return ok(EE {
+                        text: callee[0] + "(" + join_text(rendered.texts, ", ") + ")",
+                        ty: fn_ret_of(clone(bound)),
+                        g: rendered.g,
+                    })
+            }
+        }
+    }
+    // Method trên `WsConn`: `conn.recv()/send()/close()` — cùng dạng seed sinh ra.
+    if callee_len == 2 {
+        let base = map.get(cur.env, callee[0])
+        if let base_ty = base {
+            if base_ty == "WsConn" && (callee[1] == "recv" || callee[1] == "send" || callee[1] == "close") {
+                // Tham số `inout` đã là `&mut WsConn`: mượn lại, không lấy `&mut` của tham chiếu.
+                var handle = "&mut " + callee[0]
+                if map.get(cur.inouts, callee[0]) != none() {
+                    handle = "&mut *" + callee[0]
+                }
+                let rendered_ws = render_args(cur, args)?
+                var first = ""
+                if len(rendered_ws.texts) > 0 {
+                    first = rendered_ws.texts[0]
+                }
+                if callee[1] == "recv" {
+                    return ok(EE {
+                            text: "flow_std::ws::recv_text(" + handle + ").to_flow()",
+                            ty: "result<string,error>",
+                            g: rendered_ws.g,
+                        })
+                } else if callee[1] == "send" {
+                    return ok(EE {
+                            text: "flow_std::ws::send_text(" + handle + ", &" + first + ")",
+                            ty: "result<unit,error>",
+                            g: rendered_ws.g,
+                        })
+                } else {
+                    var code = "1000i64"
+                    if first != "" {
+                        code = first
+                    }
+                    return ok(EE {
+                            text: "flow_std::ws::close_conn(" + handle + ", " + code + ")",
+                            ty: "result<unit,error>",
+                            g: rendered_ws.g,
+                        })
+                }
+            }
+        }
+    }
+    let name = join_path(callee)
+    // P1-A: lifecycle/desktop/vision — cùng dạng `codegen.rs` của seed sinh ra.
+    if name == "lifecycle.ready" {
+        return ok(EE {
+                text: "flow_core::obs::call_result(\"lifecycle.ready\", || flow_core::runtime::ready())",
+                ty: module_ret(clone(name)),
+                g: cur,
+            })
+    }
+    if starts(clone(name), "desktop.") || starts(clone(name), "vision.") {
+        let sys = render_args(cur, clone(args))?
+        let st = sys.texts
+        let sn = sys.names
+        var body = ""
+        if name == "desktop.window" {
+            body = "flow_std::desktop::window(&" + pick(st, sn, "title", 0) + ")"
+        } else if name == "desktop.windows" {
+            body = "flow_std::desktop::windows()"
+        } else if name == "desktop.foreground" {
+            body = "flow_std::desktop::foreground()"
+        } else if name == "desktop.focus" {
+            body = "flow_std::desktop::focus(&" + pick(st, sn, "window", 0) + ")"
+        } else if name == "desktop.click" {
+            body = "flow_std::desktop::click(&" + pick(st, sn, "window", 0) + ", " + pick(st, sn, "x", 1) + ", " + pick(st, sn, "y", 2) + ", &" + or_default(pick(st, sn, "button", 3), "String::from(\"left\")") + ", " + or_default(pick(st, sn, "clicks", 4), "1i64") + ")"
+        } else if name == "desktop.move" {
+            body = "flow_std::desktop::r#move(&" + pick(st, sn, "window", 0) + ", " + pick(st, sn, "x", 1) + ", " + pick(st, sn, "y", 2) + ")"
+        } else if name == "desktop.key_press" {
+            body = "flow_std::desktop::key_press(&" + pick(st, sn, "window", 0) + ", &(" + pick(st, sn, "keys", 1) + ").to_rust())"
+        } else if name == "desktop.type_text" {
+            body = "flow_std::desktop::type_text(&" + pick(st, sn, "window", 0) + ", &" + pick(st, sn, "text", 1) + ")"
+        } else if name == "vision.capture" {
+            body = "flow_std::vision::capture(&" + pick(st, sn, "window", 0) + ")"
+        } else if name == "vision.find" {
+            body = "flow_std::vision::find(&" + pick(st, sn, "frame", 0) + ", &" + pick(st, sn, "image", 1) + ", " + or_default(pick(st, sn, "confidence", 2), "0.95f64") + ", " + optional_some(pick(st, sn, "region", 3)) + ")"
+        } else if name == "vision.pixel_search" {
+            body = "flow_std::vision::pixel_search(&" + pick(st, sn, "frame", 0) + ", &" + pick(st, sn, "color", 1) + ", " + or_default(pick(st, sn, "tolerance", 2), "0i64") + ", " + optional_some(pick(st, sn, "region", 3)) + ")"
+        } else if name == "vision.save" {
+            body = "flow_std::vision::save(&" + pick(st, sn, "frame", 0) + ", &" + pick(st, sn, "path", 1) + ")"
+        }
+        if body != "" {
+            return ok(EE {
+                    text: "flow_core::obs::call_result(\"" + name + "\", || " + body + ")",
+                    ty: module_ret(clone(name)),
+                    g: sys.g,
+                })
+        }
+        cur = sys.g
+    }
+
+    // API mới: bảng sinh từ registry (api_table.flow) — chặn trước mọi nhánh theo prefix.
+    // P1-A: gui.* — cùng dạng `codegen.rs` của seed (thứ tự tham số + default giữ nguyên).
+    if starts(clone(name), "gui.") {
+        let gui_args = render_args(cur, clone(args))?
+        let gt = gui_args.texts
+        let gn = gui_args.names
+        var body = ""
+        if name == "gui.msgbox" {
+            body = "flow_std::gui::msgbox(&" + pick(gt, gn, "text", 0) + ", &" + or_default(pick(gt, gn, "title", 1), "String::from(\"Flow\")") + ", &" + or_default(pick(gt, gn, "buttons", 2), "String::from(\"ok\")") + ", &" + or_default(pick(gt, gn, "icon", 3), "String::from(\"info\")") + ")"
+        } else if name == "gui.inputbox" {
+            body = "flow_std::gui::inputbox(&" + pick(gt, gn, "prompt", 0) + ", &" + or_default(pick(gt, gn, "title", 1), "String::from(\"Flow\")") + ", &" + or_default(pick(gt, gn, "value", 2), "String::new()") + ", " + or_default(pick(gt, gn, "password", 3), "false") + ")"
+        } else if name == "gui.open_file" {
+            body = "flow_std::gui::open_file(&" + or_default(pick(gt, gn, "title", 0), "String::from(\"Chọn file\")") + ", &" + or_default(pick(gt, gn, "filter", 1), "String::from(\"*.*\")") + ")"
+        } else if name == "gui.save_file" {
+            body = "flow_std::gui::save_file(&" + or_default(pick(gt, gn, "title", 0), "String::from(\"Lưu file\")") + ", &" + or_default(pick(gt, gn, "name", 1), "String::new()") + ", &" + or_default(pick(gt, gn, "filter", 2), "String::from(\"*.*\")") + ")"
+        } else if name == "gui.pick_folder" {
+            body = "flow_std::gui::pick_folder(&" + or_default(pick(gt, gn, "title", 0), "String::from(\"Chọn thư mục\")") + ")"
+        } else if name == "gui.window" {
+            body = "flow_std::gui::window(&" + pick(gt, gn, "title", 0) + ", " + or_default(pick(gt, gn, "width", 1), "420i64") + ", " + or_default(pick(gt, gn, "height", 2), "240i64") + ", " + or_default(pick(gt, gn, "resizable", 3), "false") + ")"
+        } else if name == "gui.label" {
+            body = "flow_std::gui::label(&" + pick(gt, gn, "window", 0) + ", &" + pick(gt, gn, "id", 1) + ", &" + pick(gt, gn, "text", 2) + ", " + or_default(pick(gt, gn, "x", 3), "-1i64") + ", " + or_default(pick(gt, gn, "y", 4), "-1i64") + ", " + or_default(pick(gt, gn, "width", 5), "-1i64") + ", " + or_default(pick(gt, gn, "height", 6), "-1i64") + ")"
+        } else if name == "gui.input" {
+            body = "flow_std::gui::input(&" + pick(gt, gn, "window", 0) + ", &" + pick(gt, gn, "id", 1) + ", &" + or_default(pick(gt, gn, "value", 2), "String::new()") + ", " + or_default(pick(gt, gn, "x", 3), "-1i64") + ", " + or_default(pick(gt, gn, "y", 4), "-1i64") + ", " + or_default(pick(gt, gn, "width", 5), "-1i64") + ", " + or_default(pick(gt, gn, "height", 6), "-1i64") + ")"
+        } else if name == "gui.button" {
+            body = "flow_std::gui::button(&" + pick(gt, gn, "window", 0) + ", &" + pick(gt, gn, "id", 1) + ", &" + pick(gt, gn, "text", 2) + ", " + or_default(pick(gt, gn, "x", 3), "-1i64") + ", " + or_default(pick(gt, gn, "y", 4), "-1i64") + ", " + or_default(pick(gt, gn, "width", 5), "-1i64") + ", " + or_default(pick(gt, gn, "height", 6), "-1i64") + ")"
+        } else if name == "gui.show" {
+            body = "flow_std::gui::show(&" + pick(gt, gn, "window", 0) + ")"
+        } else if name == "gui.close" {
+            body = "flow_std::gui::close(&" + pick(gt, gn, "window", 0) + ")"
+        } else if name == "gui.text" {
+            body = "flow_std::gui::text(&" + pick(gt, gn, "control", 0) + ")"
+        } else if name == "gui.set_text" {
+            body = "flow_std::gui::set_text(&" + pick(gt, gn, "control", 0) + ", &" + pick(gt, gn, "value", 1) + ")"
+        } else if name == "gui.set_enabled" {
+            body = "flow_std::gui::set_enabled(&" + pick(gt, gn, "control", 0) + ", " + pick(gt, gn, "enabled", 1) + ")"
+        } else if name == "gui.next_event" {
+            body = "flow_std::gui::next_event(&" + pick(gt, gn, "window", 0) + ", " + or_default(pick(gt, gn, "timeout_ms", 1), "-1i64") + ")"
+        }
+        if body != "" {
+            var gui_text = "flow_core::obs::call_result(\"" + name + "\", || " + body + ")"
+            var gui_ty = module_ret(clone(name))
+            if str.contains(clone(gui_ty), "string") {
+                gui_text = gui_text + ".to_flow()"
+            }
+            return ok(EE {
+                    text: gui_text,
+                    ty: gui_ty,
+                    g: gui_args.g,
+                })
+        }
+        cur = gui_args.g
+    }
+
+    // Đọc mọi thứ cần từ `cur` **trước** khi `render_args(cur, …)` move nó (nhánh API ở dưới
+    // luôn `return` nên phần còn lại chỉ chạy khi không có API spec).
+    let in_async = cur.in_async
+    let raw_sig = map.get(cur.fns, name)
+
+    if let spec = map.get(cur.api_specs, name) {
+        let call_args = render_args(cur, args)?
+        let code = emit_registry_call(call_args.texts, call_args.names, spec)
+        // Giữ nguyên `result<...>`: text của lời gọi **là** Result (`obs::call_result`), nên
+        // `let`/đối số/`!` tự chèn `?` qua `unwrap_value` (đúng như seed desugar).
+        let spec_ty = subst_registry_ret(clone(name), clone(spec.returns), call_args.tys)?
+        return ok(EE { text: code, ty: spec_ty, g: call_args.g })
+    }
+    if raw_sig != none() {
+        var rendered: list<string> = []
+        var current = cur
+        var arg_index = 0
+        var want_params: list<string> = []
+        if let raw = clone(raw_sig) {
+            want_params = sig_params(raw)
+        }
+        for arg in args {
+            var value = emit_expr(current, arg.value)?
+            let want_res = arg_index < len(want_params) && (starts(clone(want_params[arg_index]), "result<") || starts(clone(want_params[arg_index]), "&result<"))
+            if !arg.ref_mut && !want_res {
+                value = unwrap_value(value)?
+            }
+            var text = value.text
+            if arg.ref_mut {
+                // `f(inout x)` → `f(&mut x)`: tham số `inout` là `&mut T` trong Rust.
+                text = "&mut " + text
+            } else if arg_index < len(want_params) && starts(clone(want_params[arg_index]), "&") {
+                // Tham số `borrow`: truyền địa chỉ; người gọi giữ quyền sở hữu (specs/language.md §4.2).
+                text = "&" + text
+            }
+            list.push(rendered, text)
+            current = value.g
+            arg_index += 1
+        }
+        var ret = "unit"
+        if let raw = raw_sig {
+            ret = sig_ret(raw)
+        }
+        var call_text = name + "(" + join_text(rendered, ", ") + ")"
+        if in_async && list_has(current.async_fns, name) {
+            call_text = "Box::pin(" + call_text + ").await"
+        }
+        return ok(EE { text: call_text, ty: ret, g: current })
+    }
+
+    if callee_len == 2 && map.get(cur.enums, name) != none() {
+        return emit_enum_call(cur, callee_first, callee_variant, args)
+    }
+
+    if name == "list.map" || name == "list.filter" || name == "list.sort_by" {
+        return emit_list_hof(cur, name, args)
+    }
+
+    if in_async && (name == "http.get" || name == "http.post" || name == "process.run" || name == "fs.read_text" || name == "fs.write_text" || name == "fs.append_text") {
+        return emit_module_call(cur, name + "_async", args)
+    }
+
+    let prefix = module_prefix(name)
+    if prefix == "fs" || prefix == "json" || prefix == "log" || prefix == "http" || prefix == "process" || prefix == "os" {
+        return emit_module_call(cur, name, args)
+    }
+
+    var place_target = ""
+    if (name == "list.push" || name == "map.insert") && len(args) > 0 {
+        place_target = place_arg(cur.exprs[args[0].value].kind)?
+    }
+    // `print`/`str`/`len` nhận tham chiếu: đối số 0 phát lại ở ngữ cảnh mượn.
+    let borrow0 = name == "print" || name == "str" || name == "len"
+    var rendered: list<string> = []
+    var ref0 = ""
+    // Không `clone(g)` ở đây: đây là đường chạy **mỗi lời gọi builtin** (`str`, `print`,
+    // `list.push`, …), mà `g.out` đã dài ~500 KB ⇒ mỗi clone chép cả arena + output ⇒ O(n²).
+    var current = cur
+    var first_ty = "unknown"
+    var index = 0
+    for arg in args {
+        // Giá trị cho builtin (`str.*`, `list.*`…): là `result` thì chèn `?` (seed desugar ở
+        // mọi vị trí); `place_target` của `list.push`/`map.insert` tính riêng bên dưới.
+        let resolved = unwrap_value(emit_expr(current, arg.value)?)?
+        if index == 0 {
+            first_ty = clone(resolved.ty)
+        }
+        // Gán `current` **đúng một chỗ**: trước đây mỗi nhánh (`if index == 0` × `if borrow0`)
+        // gán riêng, làm move-analysis khó thấy là mọi nhánh đều gán lại ⇒ báo oan E2004.
+        var next_g = resolved.g
+        if index == 0 && borrow0 {
+            // `print`/`str`/`len` cần **giá trị**: bọc `?` nếu đối số là `result`
+            // (seed desugar như vậy: `format!("{}", ok(x)?)`).
+            let borrowed = unwrap_value(emit_ref(next_g, arg.value)?)?
+            ref0 = borrowed.text
+            next_g = borrowed.g
+        }
+        current = next_g
+        list.push(rendered, resolved.text)
+        index += 1
+    }
+
+    if name == "print" {
+        if first_ty == "JsonValue" {
+            return ok(EE { text: "{ let __flow_span = flow_core::obs::span(\"print\"); flow_core::io::print_line(&format!(\"{}\", flow_std::json::to_str(&" + ref0 + "))); flow_core::obs::end(__flow_span); }", ty: "unit", g: current })
+        }
+        if first_ty == "duration" {
+            return ok(EE { text: "{ let __flow_span = flow_core::obs::span(\"print\"); flow_core::io::print_line(&format!(\"{}\", format!(\"{:?}\", " + ref0 + "))); flow_core::obs::end(__flow_span); }", ty: "unit", g: current })
+        }
+        return ok(EE { text: "{ let __flow_span = flow_core::obs::span(\"print\"); flow_core::io::print_line(&format!(\"{}\", " + ref0 + ")); flow_core::obs::end(__flow_span); }", ty: "unit", g: current })
+    }
+    if name == "str" {
+        if first_ty == "JsonValue" {
+            return ok(EE { text: "flow_core::FlowString::from(flow_std::json::to_str(&" + ref0 + "))", ty: "string", g: current })
+        }
+        if first_ty == "duration" {
+            return ok(EE { text: "flow_core::FlowString::from(format!(\"{:?}\", " + ref0 + "))", ty: "string", g: current })
+        }
+        return ok(EE { text: "flow_core::FlowString::from(format!(\"{}\", " + ref0 + "))", ty: "string", g: current })
+    }
+    if name == "int" || name == "float" || name == "bool" {
+        var text = "flow_core::ok(" + rendered[0] + ")"
+        var ty = "result<int,error>"
+        if first_ty == "float" {
+            // `int(2.9)` → 2: phải cast, nếu không Rust giữ 2.9f64 (seed cast y như vậy).
+            text = "flow_core::ok(" + rendered[0] + " as i64)"
+        }
+        if name == "float" {
+            ty = "result<float,error>"
+            text = "flow_core::ok(" + rendered[0] + " as f64)"
+        }
+        if name == "bool" {
+            ty = "result<bool,error>"
+        }
+        if first_ty == "string" {
+            text = "flow_core::to_int(&" + rendered[0] + ")"
+            if name == "float" {
+                text = "flow_core::to_float(&" + rendered[0] + ")"
+            }
+            if name == "bool" {
+                text = "flow_core::to_bool(&" + rendered[0] + ")"
+            }
+        }
+        if first_ty == "JsonValue" {
+            text = "flow_std::json::to_int(&" + rendered[0] + ")"
+            if name == "float" {
+                text = "flow_std::json::to_float(&" + rendered[0] + ")"
+            }
+            if name == "bool" {
+                text = "flow_std::json::to_bool(&" + rendered[0] + ")"
+            }
+        }
+        // Đổi giữa các **số** không thể lỗi ⇒ phát cast thẳng, không bọc `ok(...)` (specs §4.20).
+        if first_ty == "int" || first_ty == "float" || first_ty == "bool" {
+            if name == "float" {
+                return ok(EE { text: "(" + rendered[0] + " as f64)", ty: "float", g: current })
+            }
+            if name == "int" {
+                return ok(EE { text: "(" + rendered[0] + " as i64)", ty: "int", g: current })
+            }
+        }
+        // `datetime` là mili giây (`i64`), `duration` đổi ra mili giây; cũng không thể lỗi.
+        if (first_ty == "datetime" || first_ty == "duration") && name != "bool" {
+            var millis = rendered[0]
+            if first_ty == "duration" {
+                millis = millis + ".as_millis()"
+            }
+            if name == "float" {
+                return ok(EE { text: "(" + millis + " as f64)", ty: "float", g: current })
+            }
+            return ok(EE { text: "(" + millis + " as i64)", ty: "int", g: current })
+        }
+        return ok(EE { text: text, ty: ty, g: current })
+    }
+    if name == "str.split" {
+        return ok(EE { text: rendered[0] + ".split(" + rendered[1] + ".as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>()", ty: "list<string>", g: current })
+    }
+    if name == "str.contains" {
+        return ok(EE { text: rendered[0] + ".contains(" + rendered[1] + ".as_str())", ty: "bool", g: current })
+    }
+    if name == "str.replace" {
+        return ok(EE { text: "flow_core::FlowString::from(" + rendered[0] + ".replace(" + rendered[1] + ".as_str(), " + rendered[2] + ".as_str()))", ty: "string", g: current })
+    }
+    if name == "str.trim" {
+        return ok(EE { text: "flow_core::FlowString::from(" + rendered[0] + ".trim())", ty: "string", g: current })
+    }
+    if name == "str.chars" {
+        return ok(EE { text: "flow_core::core::str_chars(&" + rendered[0] + ").to_flow()", ty: "list<string>", g: current })
+    }
+    if name == "str.char_at" {
+        return ok(EE { text: rendered[0] + ".chars().nth(" + rendered[1] + " as usize).map(flow_core::FlowString::from)", ty: "option<string>", g: current })
+    }
+    if name == "str.substring" {
+        return ok(EE { text: "flow_core::substring(&" + rendered[0] + ", " + rendered[1] + " as usize, " + rendered[2] + " as usize).to_flow()", ty: "result<string,error>", g: current })
+    }
+    if name == "len" {
+        if first_ty == "string" {
+            return ok(EE { text: "(" + ref0 + ".chars().count() as i64)", ty: "int", g: current })
+        }
+        return ok(EE { text: "(" + ref0 + ".len() as i64)", ty: "int", g: current })
+    }
+    if name == "min" {
+        return ok(EE { text: "std::cmp::min(" + rendered[0] + ", " + rendered[1] + ")", ty: first_ty, g: current })
+    }
+    if name == "max" {
+        return ok(EE { text: "std::cmp::max(" + rendered[0] + ", " + rendered[1] + ")", ty: first_ty, g: current })
+    }
+    if name == "abs" {
+        return ok(EE { text: "(" + rendered[0] + ").abs()", ty: first_ty, g: current })
+    }
+    if name == "round" {
+        return ok(EE { text: "((" + rendered[0] + ").round() as i64)", ty: "int", g: current })
+    }
+    if name == "clone" {
+        return ok(EE { text: "(" + rendered[0] + ").clone()", ty: first_ty, g: current })
+    }
+    if name == "ok" {
+        return ok(EE { text: "flow_core::ok(" + rendered[0] + ")", ty: "result<" + first_ty + ",error>", g: current })
+    }
+    if name == "err" {
+        return ok(EE { text: "flow_core::err(" + rendered[0] + ")", ty: "result<unknown,error>", g: current })
+    }
+    if name == "some" {
+        return ok(EE { text: "flow_core::some(" + rendered[0] + ")", ty: "option<" + first_ty + ">", g: current })
+    }
+    if name == "none" {
+        return ok(EE { text: "flow_core::none()", ty: "option<unknown>", g: current })
+    }
+    if name == "fail" {
+        var fail_ty = "()"
+        if current.ret != "" && current.ret != "unit" {
+            fail_ty = rust_ty_with(current.opaque_rust, clone(current.ret))?
+        }
+        return ok(EE { text: "flow_core::fail::<" + fail_ty + ">(" + rendered[0] + ")", ty: "unknown", g: current })
+    }
+    if name == "sleep" {
+        if in_async {
+            return ok(EE { text: "flow_core::runtime::sleep_interruptible_async(" + rendered[0] + ").await", ty: "unit", g: current })
+        }
+        return ok(EE { text: "flow_core::runtime::sleep_interruptible(" + rendered[0] + ")", ty: "unit", g: current })
+    }
+    if name == "now" {
+        return ok(EE { text: "flow_core::now_millis()", ty: "datetime", g: current })
+    }
+    if name == "map.get" {
+        var elem = "unknown"
+        if starts(first_ty, "map<") {
+            let inner = str.substring(first_ty, 4, len(first_ty) - 1)?
+            let parts = str.split(inner, ",")
+            elem = parts[len(parts) - 1]
+        }
+        return ok(EE { text: rendered[0] + ".get(&" + rendered[1] + ").cloned()", ty: "option<" + elem + ">", g: current })
+    }
+    if name == "map.insert" {
+        return ok(EE { text: place_target + ".insert(" + rendered[1] + ", " + rendered[2] + ")", ty: "unit", g: current })
+    }
+    if name == "map.keys" {
+        return ok(EE { text: rendered[0] + ".keys().cloned().collect::<Vec<flow_core::FlowString>>()", ty: "list<string>", g: current })
+    }
+    if name == "map.len" {
+        return ok(EE { text: "(" + rendered[0] + ").len() as i64", ty: "int", g: current })
+    }
+    if name == "list.push" {
+        return ok(EE { text: place_target + ".push(" + rendered[1] + ")", ty: "unit", g: current })
+    }
+    // API mới: bảng sinh từ registry (api_table.flow).
+    if let spec = map.get(current.api_specs, name) {
+        let code = emit_registry_call(rendered, [], spec)
+        var ty = clone(spec.returns)
+        if str.contains(ty, "result<") {
+            ty = "unknown"
+        }
+        return ok(EE { text: code, ty: ty, g: current })
+    }
+    return err("B3 chưa hỗ trợ gọi '" + name + "'")
+}
+
+fn emit_enum_call(g: G, enum_name: string, variant: string, args: list<Arg>) -> result<EE, error> {
+    var rendered: list<string> = []
+    var current = g
+    for arg in args {
+        let value = unwrap_value(emit_expr(current, arg.value)?)?
+        list.push(rendered, value.text)
+        current = value.g
+    }
+    if len(rendered) == 0 {
+        return ok(EE { text: enum_name + "::" + variant, ty: enum_name, g: current })
+    }
+    var names: list<string> = []
+    if let raw = map.get(current.enums, enum_name + "." + variant) {
+        names = str.split(raw, ",")
+    }
+    var boxed: list<string> = []
+    if let raw_boxed = map.get(current.enum_boxed, enum_name + "." + variant) {
+        boxed = str.split(raw_boxed, ",")
+    }
+    var parts: list<string> = []
+    var index = 0
+    for value in rendered {
+        var field = "f" + str(index)
+        if index < len(names) {
+            field = names[index]
+        }
+        var text = clone(value)
+        // Không có helper `list.contains` trong codegen: so theo vị trí.
+        let here = str(index)
+        for index_text in boxed {
+            if clone(index_text) == clone(here) {
+                text = "Box::new(" + text + ")"
+            }
+        }
+        list.push(parts, field + ": " + text)
+        index += 1
+    }
+    return ok(EE {
+            text: enum_name + "::" + variant + " { " + join_text(parts, ", ") + " }",
+            ty: enum_name,
+            g: current,
+        })
+}
+
+fn lambda_parts(borrow g: G, id: int) -> LambdaParts {
+    let node = g.exprs[id]
+    return match node.kind {
+        ExprKind.Lambda(param, body) => LambdaParts { param: param, body: body },
+        _ => LambdaParts { param: "", body: -1 },
+    }
+}
+
+fn emit_list_hof(g: G, name: string, args: list<Arg>) -> result<EE, error> {
+    var first_id = -1
+    var lambda_id = -1
+    var desc_id = -1
+    if len(args) > 0 {
+        first_id = args[0].value
+    }
+    if len(args) > 1 {
+        lambda_id = args[1].value
+    }
+    if len(args) > 2 {
+        desc_id = args[2].value
+    }
+    let list_value = unwrap_value(emit_expr(g, first_id)?)?
+    let list_text = list_value.text
+    let list_ty = list_value.ty
+    let lambda = lambda_parts(list_value.g, lambda_id)
+    if lambda.body < 0 {
+        return err("B3: " + name + " cần lambda")
+    }
+    var elem_ty = "unknown"
+    if starts(clone(list_ty), "list<") {
+        elem_ty = inner_of(clone(list_ty), "list")?
+    }
+    let body = emit_expr_bound(list_value.g, clone(lambda.param), elem_ty, lambda.body)?
+    let body_text = body.text
+    if name == "list.map" {
+        return ok(EE {
+                text: list_text + ".clone().into_iter().map(|" + lambda.param + "| " + body_text + ").collect::<Vec<_>>()",
+                ty: "list<" + body.ty + ">",
+                g: body.g,
+            })
+    }
+    if name == "list.filter" {
+        return ok(EE {
+                text: list_text + ".clone().into_iter().filter(|" + lambda.param + "| { let " + lambda.param + " = (*" + lambda.param + ").clone(); " + body_text + " }).collect::<Vec<_>>()",
+                ty: list_text_ty(list_ty),
+                g: body.g,
+            })
+    }
+    var desc = "false"
+    var desc_g = body.g
+    if desc_id >= 0 {
+        let desc_value = unwrap_value(emit_expr(desc_g, desc_id)?)?
+        desc = desc_value.text
+        desc_g = desc_value.g
+    }
+    return ok(EE {
+            text: "{ let mut __v = " + list_text + ".clone(); if " + desc + " { __v.sort_by_key(|" + lambda.param + "| { let " + lambda.param + " = " + lambda.param + ".clone(); std::cmp::Reverse(" + body_text + ") }) } else { __v.sort_by_key(|" + lambda.param + "| { let " + lambda.param + " = " + lambda.param + ".clone(); " + body_text + " }) } __v }",
+            ty: list_text_ty(list_ty),
+            g: desc_g,
+        })
+}
+
+fn list_text_ty(ty: string) -> string {
+    if ty == "unknown" {
+        return "unknown"
+    }
+    return ty
+}
+
+fn join_text(items: list<string>, separator: string) -> string {
+    var out = ""
+    var first = true
+    for item in items {
+        if first {
+            out = item
+            first = false
+        } else {
+            out = out + separator + item
+        }
+    }
+    return out
+}
+
+fn step_index(step: PlaceStep) -> option<int> {
+    return match step {
+        PlaceStep.Field(_) => none(),
+        PlaceStep.Index(expr) => some(expr),
+    }
+}
+
+fn step_field(step: PlaceStep) -> string {
+    return match step {
+        PlaceStep.Field(name) => name,
+        PlaceStep.Index(_) => "",
+    }
+}
+
+fn place_text(g: G, place: Place) -> result<PlaceText, error> {
+    var text = place.base
+    // Tham số `inout` là `&mut T` trong Rust: ghi vào chính nó phải `*a`; ghi vào field
+    // thì `a.f` đã tự deref. Gán cả place (`a = v`) chỉ hợp lệ với `*a`.
+    if len(place.steps) == 0 && map.get(g.inouts, place.base) != none() {
+        text = "*" + place.base
+    }
+    var current = g
+    for step in place.steps {
+        let index_expr = step_index(step)
+        if let idx = index_expr {
+            let value = unwrap_value(emit_expr(current, idx)?)?
+            text = text + "[" + value.text + " as usize]"
+            current = value.g
+        } else {
+            text = text + "." + step_field(step)
+        }
+    }
+    return ok(PlaceText { text: text, g: current })
+}
+
+/// Một khối: tên khai bên trong hết hiệu lực khi khối đóng, để `parallel` phía sau không capture
+/// biến đã ra khỏi scope (rustc E0425).
+fn emit_stmts(g: G, ids: list<int>, level: int) -> result<G, error> {
+    let outer = clone(g.env)
+    let outer_borrows = clone(g.borrows)
+    var current = g
+    for id in ids {
+        current = emit_stmt(current, id, level)?
+    }
+    current.env = outer
+    current.borrows = outer_borrows
+    return ok(current)
+}
+
+/// Khối có thêm tên `name` (biến `for`, `if let`, `catch`, `parallel`), chỉ sống trong khối.
+fn emit_bound(g: G, name: string, ty: string, ids: list<int>, level: int) -> result<G, error> {
+    let outer = clone(g.env)
+    let outer_borrows = clone(g.borrows)
+    var current = bind_local(g, name, ty)
+    current = emit_stmts(current, ids, level)?
+    current.env = outer
+    current.borrows = outer_borrows
+    return ok(current)
+}
+
+fn emit_stmt(g: G, id: int, level: int) -> result<G, error> {
+    let node = g.stmt_nodes[id]
+    let line = node.line
+    let tagged = match node.kind {
+        StmtKind.Let(_, _, _, _) => true,
+        StmtKind.Assign(_, _, _) => true,
+        StmtKind.Return(_) => true,
+        StmtKind.ExprStmt(_) => true,
+        _ => false,
+    }
+    var next = g
+    if tagged && line > 0 {
+        next = append(next, indent(level) + "__FLOW_LINE.with(|c| c.set(" + str(line) + "));\n")
+    }
+    return emit_stmt_inner(next, id, level)
+}
+
+fn emit_stmt_inner(g: G, id: int, level: int) -> result<G, error> {
+    let node = g.stmt_nodes[id]
+    return match node.kind {
+        StmtKind.Let(mutable, name, declared, value) => emit_let(g, mutable, name, declared, value, level),
+        StmtKind.Assign(place, op, value) => emit_assign(g, place, op, value, level),
+        StmtKind.If(cond, then, otherwise) => emit_if(g, cond, then, otherwise, level),
+        StmtKind.IfLet(name, scrutinee, then, otherwise) => emit_if_let(g, name, scrutinee, then, otherwise, level),
+        StmtKind.While(cond, body) => emit_while(g, cond, body, level),
+        StmtKind.Try(body, catch_name, catch_body) => emit_try_stmt(g, body, catch_name, catch_body, level),
+        StmtKind.Every(interval, body) => emit_every(g, interval, body, level),
+        StmtKind.Parallel(var_name, iter, limit, body) => emit_parallel(g, var_name, iter, limit, body, level),
+        StmtKind.For(var_name, iter, body) => emit_for(g, var_name, iter, body, level),
+        StmtKind.Return(value) => emit_return(g, value, level),
+        StmtKind.ExprStmt(value) => emit_expr_stmt(g, value, level),
+        StmtKind.Break => ok(append(g, indent(level) + "break;\n")),
+        StmtKind.Continue => ok(append(g, indent(level) + "continue;\n")),
+        _ => err("B3 chưa hỗ trợ statement này (dòng " + str(node.line) + ")"),
+    }
+}
+
+/// Kết thúc bằng `suffix`? (dùng cho `result<T, error>` — `str` không có `ends_with`.)
+fn ends(text: string, suffix: string) -> bool {
+    if len(text) < len(suffix) {
+        return false
+    }
+    let offset = len(text) - len(suffix)
+    var i = 0
+    while i < len(suffix) {
+        let a = str.char_at(clone(text), offset + i)
+        let b = str.char_at(clone(suffix), i)
+        if let left = a {
+            if let right = b {
+                if left != right {
+                    return false
+                }
+            } else {
+                return false
+            }
+        } else {
+            return false
+        }
+        i += 1
+    }
+    return true
+}
+
+/// `result<list<T>, error>` → `list<T>`; không phải result thì trả "".
+fn result_payload(ty: string) -> result<string, error> {
+    if !starts(clone(ty), "result<") {
+        return ok("")
+    }
+    let body = str.substring(clone(ty), 7, len(ty))?
+    if ends(clone(body), ", error>") {
+        return ok(str.substring(clone(body), 0, len(body) - 8)?)
+    }
+    if ends(clone(body), ",error>") {
+        return ok(str.substring(clone(body), 0, len(body) - 7)?)
+    }
+    return ok(body)
+}
+/// Chỗ dùng cần **giá trị** mà biểu thức là `result` ⇒ thêm `?` (tự propagate).
+/// Dùng cho field của record literal, phần tử list, và đối số hàm — khớp seed.
+fn unwrap_value(ee: EE) -> result<EE, error> {
+    if !starts(clone(ee.ty), "result<") {
+        return ok(ee)
+    }
+    let inner = result_payload(clone(ee.ty))?
+    if inner == "" {
+        return ok(ee)
+    }
+    return ok(EE { text: ee.text + "?", ty: inner, g: ee.g })
+}
+fn emit_let(g: G, mutable: bool, name: string, declared: string, value: int, level: int) -> result<G, error> {
+    let emitted = emit_expr(g, value)?
+    var ty = declared
+    var code = emitted.text
+    if ty == "" {
+        ty = emitted.ty
+        // `result` tự propagate (specs/language.md §5): unwrap ngầm bằng `?`, nhận kiểu trong.
+        if starts(clone(ty), "result<") {
+            let inner = result_payload(clone(ty))?
+            if inner != "" {
+                code = code + "?"
+                ty = inner
+            }
+        }
+    } else if !starts(clone(ty), "result<") && starts(clone(emitted.ty), "result<") {
+        // Khai báo đích không phải result nhưng giá trị là result ⇒ unwrap.
+        code = code + "?"
+    }
+    var keyword = "let "
+    if mutable {
+        keyword = "let mut "
+    }
+    // Kiểu `unknown` thì **không annotate** — Rust tự suy luận (annotate `()` sẽ sai kiểu).
+    var suffix = ": " + rust_ty_with(emitted.g.opaque_rust, clone(ty))?
+    if ty == "unknown" || ty == "" || str.contains(clone(ty), "<T>") || str.contains(clone(ty), "<T,") || ty == "T" {
+        // Kiểu generic (`list<T>`) thì không annotate: để Rust tự suy luận.
+        suffix = ""
+    }
+    let line = indent(level) + keyword + name + suffix + " = " + code + ";\n"
+    return ok(bind_local(append(emitted.g, line), name, ty))
+}
+
+/// `x = x + e` hoặc `x += e` trên string ⇒ id vế phải để phát `x.push_str(&e)`.
+///
+/// `format!("{}{}")` cấp phát chuỗi mới và chép **toàn bộ** vế trái mỗi lần, nên vòng
+/// `out = out + chunk` là O(n²) — đúng đường nóng của codegen. `push_str` nối tại chỗ,
+/// O(1) khấu hao; nội dung và thứ tự đánh giá không đổi (place không có side effect).
+/// Mirror `push_str_line` của seed (`crates/flow-compiler/src/codegen.rs`).
+record PushCheck {
+    target: option<int>,
+    g: G,
+}
+
+fn push_str_target(borrow g: G, place: Place, op: string, value: int) -> option<int> {
+    // Place hợp lệ: `x` (biến string) hoặc `x.f` (một field, field kiểu string) — đúng đường
+    // nóng `out = out + …` và `g.out = g.out + …`.
+    var field = ""
+    if len(place.steps) == 1 {
+        let step = place.steps[0]
+        let extracted = match step {
+            PlaceStep.Field(name) => clone(name),
+            PlaceStep.Index(_) => "",
+        }
+        field = extracted
+        if len(field) == 0 {
+            return none()
+        }
+    } else if len(place.steps) != 0 {
+        return none()
+    }
+    let recorded = map.get(g.env, place.base)
+    var base_ty = ""
+    if let known = recorded {
+        base_ty = clone(known)
+    }
+    if len(base_ty) == 0 {
+        return none()
+    }
+    var holder = base_ty
+    if len(field) > 0 {
+        let field_ty = map.get(g.records, base_ty + "." + field)
+        var resolved = ""
+        if let known = field_ty {
+            resolved = clone(known)
+        }
+        holder = resolved
+    }
+    if holder != "string" {
+        return none()
+    }
+    if op == "+=" {
+        return some(value)
+    }
+    if op != "=" {
+        return none()
+    }
+    let node = g.exprs[value]
+    return match node.kind {
+        ExprKind.Binary(binary_op, left, right) => append_rhs(g, place, field, binary_op, left, right),
+        _ => none(),
+    }
+}
+
+/// Vế phải của `x = x + e`: đúng `x` và phép `+` thì trả id vế phải.
+fn append_rhs(borrow g: G, place: Place, field: string, binary_op: string, left: int, right: int) -> option<int> {
+    if binary_op != "+" {
+        return none()
+    }
+    let lhs = g.exprs[left]
+    let matched = match lhs.kind {
+        ExprKind.Path(parts) => path_matches_place(parts, clone(place.base), clone(field)),
+        ExprKind.Field(base_id, name) => field_matches_place(g, base_id, name, clone(place.base), clone(field)),
+        _ => false,
+    }
+    if matched {
+        return some(right)
+    }
+    return none()
+}
+
+fn path_matches_place(parts: list<string>, base: string, field: string) -> bool {
+    if len(field) == 0 {
+        return len(parts) == 1 && parts[0] == base
+    }
+    return len(parts) == 2 && parts[0] == base && parts[1] == field
+}
+
+/// `x.f` (dạng field) khớp place `x.f`.
+fn field_matches_place(borrow g: G, base_id: int, name: string, base: string, field: string) -> bool {
+    if len(field) == 0 || name != field {
+        return false
+    }
+    let inner = g.exprs[base_id]
+    return match inner.kind {
+        ExprKind.Path(parts) => len(parts) == 1 && parts[0] == base,
+        _ => false,
+    }
+}
+
+/// Kiểu của đích gán (`x`, `x.f`, `x[i]`); "unknown" khi không suy ra được.
+fn place_ty(borrow g: G, place: Place) -> result<string, error> {
+    var ty = "unknown"
+    if let known = map.get(g.env, place.base) {
+        ty = known
+    }
+    for step in place.steps {
+        ty = path_root_ty(ty)?
+        let field = step_field(clone(step))
+        if field != "" {
+            var next = "unknown"
+            if let known = map.get(g.records, ty + "." + field) {
+                next = known
+            }
+            ty = next
+        } else if starts(clone(ty), "list<") {
+            ty = str.substring(clone(ty), 5, len(clone(ty)) - 1)?
+        } else {
+            ty = "unknown"
+        }
+    }
+    return ok(ty)
+}
+
+fn emit_assign(g: G, place: Place, op: string, value: int, level: int) -> result<G, error> {
+    if let target_id = push_str_target(g, clone(place), clone(op), value) {
+        let target = place_text(g, clone(place))?
+        let rhs = unwrap_value(emit_ref(target.g, target_id)?)?
+        return ok(append(rhs.g, indent(level) + target.text + ".push_str(&" + rhs.text + ");\n"))
+    }
+    var emitted = emit_expr(g, value)?
+    // Đích khai `result<…>` nhận nguyên giá trị; đích khác thì chèn `?` như mọi chỗ cần `T`.
+    let target_ty = place_ty(emitted.g, clone(place))?
+    if op != "=" || !starts(target_ty, "result<") {
+        emitted = unwrap_value(emitted)?
+    }
+    let value_text = emitted.text
+    let target = place_text(emitted.g, place)?
+    var sym = "="
+    if op == "+=" {
+        sym = "+="
+    }
+    if op == "-=" {
+        sym = "-="
+    }
+    return ok(append(target.g, indent(level) + target.text + " " + sym + " " + value_text + ";\n"))
+}
+
+fn emit_if(g: G, cond: int, then: list<int>, otherwise: list<int>, level: int) -> result<G, error> {
+    // Điều kiện cần **bool**: là `result<bool, …>` thì chèn `?` (seed desugar ở mọi vị trí).
+    let cond_value = unwrap_value(emit_expr(g, cond)?)?
+    var current = append(cond_value.g, indent(level) + "if " + cond_value.text + " {\n")
+    current = emit_stmts(current, then, level + 1)?
+    if len(otherwise) > 0 {
+        current = append(current, indent(level) + "} else {\n")
+        current = emit_stmts(current, otherwise, level + 1)?
+    }
+    current = append(current, indent(level) + "}\n")
+    return ok(current)
+}
+
+fn emit_if_let(g: G, name: string, scrutinee: int, then: list<int>, otherwise: list<int>, level: int) -> result<G, error> {
+    let value = unwrap_value(emit_expr(g, scrutinee)?)?
+    var inner = "unknown"
+    if starts(value.ty, "option<") {
+        inner = str.substring(value.ty, 7, len(value.ty) - 1)?
+    }
+    var current = append(value.g, indent(level) + "if let Some(" + name + ") = " + value.text + " {\n")
+    current = emit_bound(current, name, inner, then, level + 1)?
+    if len(otherwise) > 0 {
+        current = append(current, indent(level) + "} else {\n")
+        current = emit_stmts(current, otherwise, level + 1)?
+    }
+    current = append(current, indent(level) + "}\n")
+    return ok(current)
+}
+
+fn emit_while(g: G, cond: int, body: list<int>, level: int) -> result<G, error> {
+    let cond_value = unwrap_value(emit_expr(g, cond)?)?
+    var current = append(cond_value.g, indent(level) + "while " + cond_value.text + " {\n")
+    current = append(current, indent(level) + "    flow_core::runtime::checkpoint();\n")
+    current = emit_stmts(current, body, level + 1)?
+    current = append(current, indent(level) + "}\n")
+    return ok(current)
+}
+
+record RangeArgs {
+    start: int,
+    end: int,
+}
+
+fn range_call_args(kind: ExprKind) -> option<RangeArgs> {
+    return match kind {
+        ExprKind.Call(callee, args) => match_range_args(callee, args),
+        _ => none(),
+    }
+}
+
+fn match_range_args(callee: list<string>, args: list<Arg>) -> option<RangeArgs> {
+    if len(callee) != 2 || callee[0] != "list" || callee[1] != "range" {
+        return none()
+    }
+    if len(args) != 2 || args[0].name != "" || args[1].name != "" {
+        return none()
+    }
+    return some(RangeArgs { start: args[0].value, end: args[1].value })
+}
+
+fn emit_for(g: G, name: string, iter: int, body: list<int>, level: int) -> result<G, error> {
+    var current = g
+    var elem = "unknown"
+    var source = ""
+    if let range = range_call_args(clone(current.exprs[iter].kind)) {
+        let start_val = unwrap_value(emit_expr(current, range.start)?)?
+        let end_val = unwrap_value(emit_expr(start_val.g, range.end)?)?
+        current = end_val.g
+        elem = "int"
+        source = "(" + start_val.text + ")..(" + end_val.text + ")"
+    } else {
+        let value = unwrap_value(emit_expr(current, iter)?)?
+        current = value.g
+        source = value.text + ".iter().cloned()"
+        if starts(value.ty, "list<") {
+            elem = str.substring(value.ty, 5, len(value.ty) - 1)?
+        }
+        // `map` lặp theo **key** (string) — `.iter()` của BTreeMap trả cặp (k, v) nên Rust báo E0271.
+        if starts(value.ty, "map<") {
+            elem = "string"
+            source = value.text + ".keys().cloned()"
+        }
+        // `string` không có `.iter()`: lặp theo từng ký tự (scalar Unicode), kiểu `string`.
+        if value.ty == "string" {
+            elem = "string"
+            source = "flow_core::core::str_chars(&" + value.text + ").into_iter()"
+        }
+    }
+    current = append(current, indent(level) + "for " + name + " in " + source + " {\n")
+    current = append(current, indent(level) + "    flow_core::runtime::checkpoint();\n")
+    current = emit_bound(current, name, elem, body, level + 1)?
+    current = append(current, indent(level) + "}\n")
+    return ok(current)
+}
+
+fn emit_return(g: G, value: int, level: int) -> result<G, error> {
+    if value < 0 {
+        return ok(append(g, indent(level) + "return;\n"))
+    }
+    let emitted = emit_expr(g, value)?
+    return ok(append(emitted.g, indent(level) + "return " + emitted.text + ";\n"))
+}
+
+fn is_fail_kind(kind: ExprKind) -> bool {
+    return match kind {
+        ExprKind.Call(callee, args) => len(callee) == 1 && callee[0] == "fail" && len(args) == 1,
+        _ => false,
+    }
+}
+
+fn emit_expr_stmt(g: G, value: int, level: int) -> result<G, error> {
+    var prefix = ""
+    if g.ret != "" && g.ret != "unit" && is_fail_kind(clone(g.exprs[value].kind)) {
+        prefix = "return "
+    }
+    let emitted = emit_expr(g, value)?
+    // `result` tự propagate (specs/language.md §5): câu lệnh `boom()` phát `boom()?;`.
+    let unwrapped = unwrap_value(emitted)?
+    return ok(append(unwrapped.g, indent(level) + prefix + unwrapped.text + ";\n"))
+}
+
+fn enum_decl_text(borrow opaque_rust: map<string, string>, decl: EnumDecl) -> result<string, error> {
+    var out = "#[derive(Debug, Clone, PartialEq)]\nenum " + decl.name + " {\n"
+    for variant in decl.variants {
+        if len(variant.fields) == 0 {
+            out = out + "    " + variant.name + ",\n"
+        } else {
+            var fields: list<string> = []
+            for field in variant.fields {
+                var field_ty = rust_ty_with(opaque_rust, field.ty)?
+                if field.ty == decl.name {
+                    // Tự tham chiếu: kích thước vô hạn nếu không bọc (Rust E0072) — Box.
+                    field_ty = "Box<" + field_ty + ">"
+                }
+                list.push(fields, field.name + ": " + field_ty)
+            }
+            out = out + "    " + variant.name + " { " + join_text(fields, ", ") + " },\n"
+        }
+    }
+    out = out + "}\n\n"
+    return ok(out)
+}
+
+fn record_decl_text(borrow opaque_rust: map<string, string>, decl: RecordDecl) -> result<string, error> {
+    var out = "#[derive(Debug, Clone, PartialEq)]\nstruct " + decl.name + " {\n"
+    for field in decl.fields {
+        out = out + "    " + field.name + ": " + rust_ty_with(opaque_rust, field.ty)? + ",\n"
+    }
+    out = out + "}\n\n"
+    return ok(out)
+}
+
+fn emit_try_stmt(g: G, body: list<int>, catch_name: string, catch_body: list<int>, level: int) -> result<G, error> {
+    var current = g
+    if current.in_async {
+        current = append(current, indent(level) + "let __flow_try: FlowResult<()> = async {\n")
+    } else {
+        current = append(current, indent(level) + "let __flow_try: FlowResult<()> = (|| -> FlowResult<()> {\n")
+    }
+    current = emit_stmts(current, body, level + 2)?
+    if current.in_async {
+        current = append(current, indent(level) + "    flow_core::ok(())\n" + indent(level) + "}.await;\n")
+    } else {
+        current = append(current, indent(level) + "    flow_core::ok(())\n" + indent(level) + "})();\n")
+    }
+    if catch_name != "" {
+        current = append(current, indent(level) + "if let Err(__flow_err) = __flow_try {\n")
+        current = append(current, indent(level) + "    let " + catch_name + ": FlowError = __flow_err;\n")
+        current = emit_bound(current, catch_name, "error", catch_body, level + 1)?
+        current = append(current, indent(level) + "}\n")
+    } else {
+        current = append(current, indent(level) + "__flow_try?;\n")
+    }
+    return ok(current)
+}
+
+fn emit_every(g: G, interval: int, body: list<int>, level: int) -> result<G, error> {
+    let value = emit_expr(g, interval)?
+    let interval_text = value.text
+    var current = append(value.g, indent(level) + "loop {\n")
+    current = append(current, indent(level) + "    flow_core::runtime::checkpoint();\n")
+    current = emit_stmts(current, body, level + 1)?
+    current = append(current, indent(level) + "    flow_core::runtime::sleep_interruptible(" + interval_text + ");\n" + indent(level) + "}\n")
+    return ok(current)
+}
+fn emit_parallel(g: G, var: string, iter: int, limit: int, body: list<int>, level: int) -> result<G, error> {
+    let value = unwrap_value(emit_expr(g, iter)?)?
+    let iter_text = value.text
+    var elem = "unknown"
+    if starts(value.ty, "list<") {
+        elem = str.substring(value.ty, 5, len(value.ty) - 1)?
+    }
+    var captures: list<string> = []
+    let keys = map.keys(value.g.env)
+    for key in keys {
+        if key != var {
+            list.push(captures, key)
+        }
+    }
+    let pad = indent(level)
+    if value.g.wasm {
+        // wasm: không có thread ⇒ chạy tuần tự; cùng thứ tự item và cùng thứ tự lỗi (item có
+        // index nhỏ nhất) như bản song song của host — khớp seed (codegen.rs nhánh WASM).
+        if body_is_async(value.g, clone(body)) {
+            return err("parallel có 'await' chưa hỗ trợ trên wasm (specs/wasm.md §2)")
+        }
+        var serial = append(value.g, pad + "{\n")
+        serial = append(serial, pad + "    let __flow_items = (" + iter_text + ").clone();\n")
+        serial = append(serial, pad + "    for (__flow_index, __flow_item) in __flow_items.into_iter().enumerate() {\n")
+        serial = append(serial, pad + "        if flow_core::runtime::cancelled() { break; }\n")
+        for name in clone(captures) {
+            serial = append(serial, pad + "        let __flow_cap_" + name + " = " + name + ".clone();\n")
+        }
+        serial = append(serial, pad + "        let " + var + " = __flow_item;\n")
+        for name in captures {
+            serial = append(serial, pad + "        let " + name + " = __flow_cap_" + name + ";\n")
+        }
+        serial = append(serial, pad + "        let __flow_result: FlowResult<()> = (|| -> FlowResult<()> {\n")
+        serial = append(serial, pad + "            flow_core::runtime::checkpoint();\n")
+        serial = emit_bound(serial, var, elem, body, level + 3)?
+        serial = append(serial, pad + "            flow_core::ok(())\n")
+        serial = append(serial, pad + "        })();\n")
+        serial = append(serial, pad + "        let _ = __flow_index;\n")
+        serial = append(serial, pad + "        if let Err(__flow_err) = __flow_result { return Err(__flow_err); }\n")
+        serial = append(serial, pad + "    }\n")
+        serial = append(serial, pad + "}\n")
+        return ok(serial)
+    }
+    var current = append(value.g, pad + "{\n")
+    current = append(current, pad + "    let __flow_items = (" + iter_text + ").clone();\n")
+    current = append(current, pad + "    let __flow_limit = ((" + str(limit) + "i64).clamp(1, flow_core::limits::max_concurrency())) as usize;\n")
+    current = append(current, pad + "    let __flow_gate = flow_core::parallel::Gate::new(__flow_limit);\n")
+    current = append(current, pad + "    let __flow_gate_ref = &__flow_gate;\n")
+    current = append(current, pad + "    let __flow_errors = std::sync::Mutex::new(Vec::<(usize, FlowError)>::new());\n")
+    current = append(current, pad + "    let __flow_errors_ref = &__flow_errors;\n")
+    current = append(current, pad + "    let __flow_cancelled = std::sync::atomic::AtomicBool::new(false);\n")
+    current = append(current, pad + "    let __flow_cancelled_ref = &__flow_cancelled;\n")
+    current = append(current, pad + "    let __flow_ctx = flow_core::obs::current_ctx();\n")
+    current = append(current, pad + "    std::thread::scope(|__flow_scope| {\n")
+    current = append(current, pad + "        for (__flow_index, __flow_item) in __flow_items.into_iter().enumerate() {\n")
+    current = append(current, pad + "            if __flow_cancelled_ref.load(std::sync::atomic::Ordering::Relaxed) { break; }\n")
+    current = append(current, pad + "            if flow_core::runtime::cancelled() { break; }\n")
+    current = append(current, pad + "            let __flow_permit = __flow_gate_ref.permit();\n")
+    for name in clone(captures) {
+        current = append(current, pad + "            let __flow_cap_" + name + " = " + name + ".clone();\n")
+    }
+    current = append(current, pad + "            let __flow_item_ctx = __flow_ctx.clone();\n")
+    current = append(current, pad + "            __flow_scope.spawn(move || {\n")
+    current = append(current, pad + "                if let Some(__flow_ctx) = &__flow_item_ctx { flow_core::obs::adopt(__flow_ctx); }\n")
+    current = append(current, pad + "                let _flow_permit = __flow_permit;\n")
+    current = append(current, pad + "                let " + var + " = __flow_item;\n")
+    for name in captures {
+        current = append(current, pad + "                let " + name + " = __flow_cap_" + name + ";\n")
+    }
+    let body_async = body_is_async(current, clone(body))
+    let previous_async = current.in_async
+    if body_async {
+        current.in_async = true
+        current = append(current, pad + "                let __flow_result: FlowResult<()> = flow_core::runtime::block_on(async move {\n")
+    } else {
+        current = append(current, pad + "                let __flow_result: FlowResult<()> = (|| -> FlowResult<()> {\n")
+    }
+    current = append(current, pad + "                    flow_core::runtime::checkpoint();\n")
+    current = emit_bound(current, var, elem, body, level + 6)?
+    current = append(current, pad + "                    flow_core::ok(())\n")
+    if body_async {
+        current = append(current, pad + "                });\n")
+    } else {
+        current = append(current, pad + "                })();\n")
+    }
+    current.in_async = previous_async
+    current = append(current, pad + "                if let Err(__flow_err) = __flow_result {\n")
+    current = append(current, pad + "                    __flow_errors_ref.lock().unwrap_or_else(|e| e.into_inner()).push((__flow_index, __flow_err));\n")
+    current = append(current, pad + "                    __flow_cancelled_ref.store(true, std::sync::atomic::Ordering::Relaxed);\n")
+    current = append(current, pad + "                }\n")
+    current = append(current, pad + "            });\n")
+    current = append(current, pad + "        }\n")
+    current = append(current, pad + "    });\n")
+    current = append(current, pad + "    let mut __flow_failures = __flow_errors.into_inner().unwrap_or_else(|e| e.into_inner());\n")
+    current = append(current, pad + "    __flow_failures.sort_by_key(|(__flow_i, _)| *__flow_i);\n")
+    current = append(current, pad + "    if let Some((_, __flow_err)) = __flow_failures.into_iter().next() { return Err(__flow_err); }\n")
+    current = append(current, pad + "}\n")
+    return ok(current)
+}
+
+fn emit_job_fn(g: G, decl: JobDecl) -> result<G, error> {
+    let job_async = body_is_async(g, clone(decl.body))
+    let previous_async = g.in_async
+    var keyword = "fn "
+    if job_async {
+        keyword = "async fn "
+    }
+    var current = append(g, keyword + "job__" + decl.name + "() -> flow_core::FlowResult<()> {\n")
+    current.in_async = job_async
+    current.ret = "result<unit,error>"
+    current = append(current, "    flow_core::runtime::checkpoint();\n")
+    current.env = {}
+    current = emit_stmts(current, decl.body, 1)?
+    current = append(current, "    flow_core::ok(())\n}\n\n")
+    current.in_async = previous_async
+    return ok(current)
+}
+
+fn job_body_async(borrow g: G, decl: JobDecl) -> bool {
+    return body_is_async(g, clone(decl.body))
+}
+
+fn emit_job_register(g: G, jobs: list<JobDecl>) -> result<G, error> {
+    var current = append(g, "            flow_core::jobs::register(vec![\n")
+    for job in jobs {
+        var runner = "job__" + job.name
+        if job_body_async(current, clone(job)) {
+            runner = "job__" + job.name + "__blocking"
+        }
+        if job.schedule == "every" {
+            current = append(current, "                flow_core::jobs::JobSpec { name: \"" + job.name + "\", schedule: flow_core::jobs::JobSchedule::Every(std::time::Duration::from_millis(" + str(duration_millis(job.interval_text)?) + "u64)), run: " + runner + " },\n")
+        } else {
+            current = append(current, "                flow_core::jobs::JobSpec { name: \"" + job.name + "\", schedule: flow_core::jobs::JobSchedule::Cron(String::from(\"" + escape_str(job.cron) + "\")), run: " + runner + " },\n")
+        }
+    }
+    current = append(current, "            ])?;\n")
+    return ok(current)
+}
+
+fn emit_job_dispatch(g: G, jobs: list<JobDecl>) -> result<G, error> {
+    var current = append(g, "            if let Ok(__flow_job) = std::env::var(\"FLOW_JOB\") {\n")
+    current = append(current, "                flow_core::runtime::one_shot();\n")
+    current = append(current, "                return match __flow_job.as_str() {\n")
+    for job in jobs {
+        var runner = "job__" + job.name
+        if job_body_async(current, clone(job)) {
+            runner = "job__" + job.name + "__blocking"
+        }
+        current = append(current, "                    \"" + job.name + "\" => " + runner + "(),\n")
+    }
+    current = append(current, "                    other => Err(FlowError::new(\"E4001\", format!(\"job '{other}' không tồn tại\"))),\n")
+    current = append(current, "                };\n")
+    current = append(current, "            }\n")
+    return ok(current)
+}
+fn emit_fn(g: G, decl: FnDecl) -> result<G, error> {
+    var params = ""
+    var first = true
+    for param in decl.params {
+        let param_rust = rust_ty_with(g.opaque_rust, clone(param.ty))?
+        var item = param.name + ": " + param_rust
+        if param.ty == "WsConn" {
+            item = "mut " + param.name + ": " + param_rust
+        }
+        if param.ref_mut {
+            // `inout` phát `&mut T`: sửa tại chỗ, không move, không clone (specs/language.md §4.1).
+            item = param.name + ": &mut " + param_rust
+        }
+        if param.borrow {
+            // `borrow` phát `&T`: chỉ đọc, người gọi giữ quyền sở hữu (specs/language.md §4.2).
+            item = param.name + ": &" + param_rust
+        }
+        if first {
+            params = item
+            first = false
+        } else {
+            params = params + ", " + item
+        }
+    }
+    var ret_part = ""
+    if decl.ret != "unit" {
+        ret_part = " -> " + rust_ty_with(g.opaque_rust, decl.ret)?
+    }
+    let fn_async = list_has(g.async_fns, decl.name)
+    let previous_async = g.in_async
+    let previous_inouts = clone(g.inouts)
+    let previous_borrows = clone(g.borrows)
+    var keyword = "fn "
+    if fn_async {
+        keyword = "async fn "
+    }
+    var current = append(g, keyword + decl.name + "(" + params + ")" + ret_part + " {\n")
+    current.in_async = fn_async
+    current.ret = decl.ret
+    // Checkpoint vào hàm: cancel giữa thân hàm cũng dừng được.
+    current = append(current, "    flow_core::runtime::checkpoint();\n")
+    current.env = {}
+    current.inouts = {}
+    current.borrows = {}
+    for param in decl.params {
+        map.insert(current.env, param.name, param.ty)
+        if param.borrow {
+            map.insert(current.borrows, param.name, true)
+        }
+        if param.ref_mut {
+            map.insert(current.inouts, param.name, true)
+        }
+    }
+    current = emit_stmts(current, decl.body, 1)?
+    current = append(current, "}\n\n")
+    current.in_async = previous_async
+    current.inouts = previous_inouts
+    current.borrows = previous_borrows
+    return ok(current)
+}
+
+/// Một ca property test: sinh tham số, loại đầu vào không thoả `requires`, rồi gọi hàm (docs/formal.md §4).
+fn emit_property_case(g: G, borrow decl: FnDecl) -> result<G, error> {
+    var current = append(g, "fn __flow_case_" + decl.name + "(src: &mut flow_core::property::Source) -> flow_core::property::Case {\n")
+    let previous_inouts = clone(current.inouts)
+    let previous_borrows = clone(current.borrows)
+    current.env = {}
+    current.inouts = {}
+    current.borrows = {}
+    var shadows = ""
+    var args: list<string> = []
+    for param in decl.params {
+        let name = clone(param.name)
+        map.insert(current.env, clone(name), clone(param.ty))
+        let param_rust = rust_ty_with(current.opaque_rust, clone(param.ty))?
+        current = append(current, "    let mut " + name + ": " + param_rust + " = flow_core::property::Arbitrary::arbitrary(src);\n    src.arg(\"" + name + "\", &" + name + ");\n")
+        if param.ref_mut {
+            map.insert(current.inouts, clone(name), true)
+            shadows = shadows + "        let mut __flow_copy_" + name + " = " + name + ".clone();\n        let " + name + " = &mut __flow_copy_" + name + ";\n"
+            list.push(args, "&mut " + name)
+        } else if param.borrow {
+            map.insert(current.borrows, clone(name), true)
+            shadows = shadows + "        let " + name + " = &" + name + ";\n"
+            list.push(args, "&" + name)
+        } else {
+            shadows = shadows + "        let " + name + " = " + name + ".clone();\n"
+            list.push(args, name)
+        }
+    }
+    var conds: list<string> = []
+    for clause in decl.contracts {
+        if clause.kind == "requires" {
+            let cond = emit_expr(current, clause.cond)?
+            current = cond.g
+            list.push(conds, cond.text)
+        }
+    }
+    if len(conds) > 0 {
+        current = append(current, "    let __flow_ok: bool = {\n" + shadows + "        " + join_text(conds, " && ") + "\n    };\n    if !__flow_ok {\n        return flow_core::property::Case::Skip;\n    }\n")
+    }
+    current = append(current, "    src.calling();\n    let _ = " + decl.name + "(" + join_text(args, ", ") + ");\n    flow_core::property::Case::Pass\n}\n\n")
+    current.env = {}
+    current.inouts = previous_inouts
+    current.borrows = previous_borrows
+    return ok(current)
+}
+
+/// Mô tả một hàm cho `flow_core::property::run_all`.
+fn property_target(borrow program: Program, borrow decl: FnDecl) -> string {
+    var ints: list<string> = []
+    for text in contract.fn_ints(program, decl) {
+        list.push(ints, text + "i64")
+    }
+    var texts: list<string> = []
+    for text in contract.fn_texts(program, decl) {
+        list.push(texts, "\"" + escape_str(text) + "\"")
+    }
+    return "                flow_core::property::Target { name: \"" + contract.shown_fn(clone(decl.name)) + "\", ints: &[" + join_text(ints, ", ") + "], texts: &[" + join_text(texts, ", ") + "], run: __flow_case_" + decl.name + ", line: || __FLOW_LINE.with(|c| c.get()) },\n"
+}
+
+fn setting_value(settings: list<Setting>, key: string) -> string {
+    for setting in settings {
+        if setting.key == key {
+            return setting.value
+        }
+    }
+    return ""
+}
+
+fn emit_api_config(g: G, program: Program) -> result<G, error> {
+    var out = "\nfn __flow_api_services() -> Vec<flow_std::api::ServiceConfig> {\n    vec![\n"
+    for svc in program.services {
+        let address = setting_value(clone(svc.settings), "address")
+        let docs_value = setting_value(clone(svc.settings), "docs")
+        var docs = false
+        if docs_value == "true" {
+            docs = true
+        }
+        let threads_value = setting_value(clone(svc.settings), "threads")
+        var threads = 8
+        if threads_value != "" {
+            threads = int(threads_value)?
+        }
+        let max_body_value = setting_value(clone(svc.settings), "max_body")
+        var max_body = "8MiB"
+        if max_body_value != "" {
+            max_body = max_body_value
+        }
+        out = out + "        flow_std::api::ServiceConfig { name: \"" + escape_str(svc.name) + "\".to_string(), address: \"" + escape_str(address) + "\".to_string(), docs: " + str(docs) + ", threads: " + str(threads) + "i64, max_body: \"" + escape_str(max_body) + "\".to_string() },\n"
+    }
+    out = out + "    ]\n}\n"
+    out = out + "\nfn __flow_api_routes() -> Vec<flow_std::api::Route> {\n    vec![\n"
+    for decl in program.fns {
+        for annotation in decl.annotations {
+            var target = annotation.target
+            if target == "" && len(program.services) == 1 {
+                target = program.services[0].name
+            }
+            out = out + "        flow_std::api::Route { service: \"" + escape_str(target) + "\".to_string(), method: \"" + escape_str(annotation.method) + "\".to_string(), path: \"" + escape_str(annotation.path) + "\".to_string() },\n"
+        }
+    }
+    out = out + "    ]\n}\n"
+    return ok(append(g, out))
+}
+
+fn path_index(path: string, name: string) -> result<int, error> {
+    var trimmed = path
+    if starts(clone(trimmed), "/") {
+        trimmed = str.substring(trimmed, 1, len(trimmed))?
+    }
+    var index = 0
+    for segment in str.split(trimmed, "/") {
+        if segment == "{" + name + "}" {
+            return ok(index)
+        }
+        index = index + 1
+    }
+    return ok(-1)
+}
+
+
+fn record_fields(program: Program, name: string) -> option<list<Field>> {
+    for record in program.records {
+        if record.name == name {
+            return some(record.fields)
+        }
+    }
+    return none()
+}
+
+fn json_getter(field: Field) -> string {
+    if field.ty == "int" {
+        return "match flow_std::json::get_at(&__flow_body, \"" + field.name + "\") { Some(value) => match flow_std::json::to_int(&value) { Ok(value) => value, Err(_) => return Ok(flow_std::api::bad_request(\"" + field.name + "\")) }, None => return Ok(flow_std::api::bad_request(\"" + field.name + "\")) }"
+    }
+    if field.ty == "float" {
+        return "match flow_std::json::get_at(&__flow_body, \"" + field.name + "\") { Some(value) => match flow_std::json::to_float(&value) { Ok(value) => value, Err(_) => return Ok(flow_std::api::bad_request(\"" + field.name + "\")) }, None => return Ok(flow_std::api::bad_request(\"" + field.name + "\")) }"
+    }
+    if field.ty == "bool" {
+        return "match flow_std::json::get_at(&__flow_body, \"" + field.name + "\") { Some(value) => match flow_std::json::to_bool(&value) { Ok(value) => value, Err(_) => return Ok(flow_std::api::bad_request(\"" + field.name + "\")) }, None => return Ok(flow_std::api::bad_request(\"" + field.name + "\")) }"
+    }
+    return "match flow_std::json::get_at(&__flow_body, \"" + field.name + "\") { Some(value) => flow_core::FlowString::from(flow_std::json::to_str(&value)), None => return Ok(flow_std::api::bad_request(\"" + field.name + "\")) }"
+}
+
+fn body_record_code(program: Program, param: Param) -> string {
+    if let fields = record_fields(clone(program), param.ty) {
+        var literal = param.ty + " {\n"
+        for field in fields {
+            literal = literal + "        " + field.name + ": " + json_getter(field) + ",\n"
+        }
+        literal = literal + "    }"
+        return "match flow_std::json::parse(&request.body) { Ok(__flow_body) => " + literal + ", Err(_) => return Ok(flow_std::api::bad_request(\"body\")) }"
+    }
+    return ""
+}
+
+
+fn response_record_code(program: Program, inner: string) -> string {
+    if let fields = record_fields(clone(program), inner) {
+        var code = "Ok(flow_std::api::json_ok({ let mut __flow_out = String::from(\"{\");"
+        var index = 0
+        for field in fields {
+            if index > 0 {
+                code = code + " __flow_out.push(',');"
+            }
+            code = code + " __flow_out.push_str(\"\\\"" + escape_str(field.name) + "\\\":\");"
+            if field.ty == "string" {
+                code = code + " __flow_out.push_str(&flow_std::json::stringify(&value." + field.name + "));"
+            } else if field.ty == "int" || field.ty == "float" || field.ty == "bool" {
+                code = code + " __flow_out.push_str(&format!(\"{}\", value." + field.name + "));"
+            } else {
+                return "Ok(flow_std::api::unsupported(\"response field kiểu chưa hỗ trợ\"))"
+            }
+            index = index + 1
+        }
+        return code + " __flow_out.push('}'); __flow_out }))"
+    }
+    return ""
+}
+fn emit_api_bindings(g: G, program: Program) -> result<G, error> {
+    var wrappers = ""
+    var bindings = ""
+    var ws_wrappers = ""
+    var ws_entries = ""
+    var ws_index = 0
+    var route_index = 0
+    for decl in program.fns {
+        for annotation in decl.annotations {
+            if annotation.method == "ws" {
+                // `borrow conn` → handler nhận `&WsConn` (specs/language.md §4.4).
+                var amp = ""
+                if len(decl.params) > 0 {
+                    if decl.params[0].borrow {
+                        amp = "&"
+                    }
+                }
+                ws_wrappers = ws_wrappers + "\nfn __flow_ws_" + str(ws_index) + "(stream: &mut std::net::TcpStream, _path: &str) {\n    if let Ok(conn) = flow_std::ws::WsConn::from_ref(stream) {\n        let _ = " + decl.name + "(" + amp + "conn);\n    }\n}\n"
+                ws_entries = ws_entries + "        (\"" + escape_str(annotation.path) + "\".to_string(), __flow_ws_" + str(ws_index) + " as flow_std::http::WsCallback),\n"
+                ws_index = ws_index + 1
+                continue
+            }
+            wrappers = wrappers + "\nfn __flow_route_" + str(route_index) + "(request: flow_std::http::HttpRequest) -> flow_std::api::HandlerFuture {\n    Box::pin(async move {\n"
+            wrappers = wrappers + "    let __flow_segments: Vec<&str> = request.path.trim_matches('/').split('/').collect();\n"
+            var args = ""
+            var supported = true
+            for param in decl.params {
+                let index = path_index(annotation.path, param.name)?
+                if index < 0 {
+                    if record_fields(clone(program), param.ty) != none() {
+                        wrappers = wrappers + "    let " + param.name + ": " + rust_ty_with(g.opaque_rust, param.ty)? + " = " + body_record_code(clone(program), clone(param)) + ";\n"
+                    } else if param.ty == "int" {
+                        wrappers = wrappers + "    let " + param.name + ": i64 = match flow_std::api::query_i64(&request.query, \"" + param.name + "\") { Some(value) => value, None => return Ok(flow_std::api::bad_request(\"" + param.name + "\")), };\n"
+                    } else if param.ty == "string" {
+                        wrappers = wrappers + "    let " + param.name + ": flow_core::FlowString = match flow_std::api::query_str(&request.query, \"" + param.name + "\") { Some(value) => flow_core::FlowString::from(value), None => return Ok(flow_std::api::bad_request(\"" + param.name + "\")), };\n"
+                    } else if param.ty == "float" {
+                        wrappers = wrappers + "    let " + param.name + ": f64 = match flow_std::api::query_f64(&request.query, \"" + param.name + "\") { Some(value) => value, None => return Ok(flow_std::api::bad_request(\"" + param.name + "\")), };\n"
+                    } else if param.ty == "bool" {
+                        wrappers = wrappers + "    let " + param.name + ": bool = match flow_std::api::query_bool(&request.query, \"" + param.name + "\") { Some(value) => value, None => return Ok(flow_std::api::bad_request(\"" + param.name + "\")), };\n"
+                    } else {
+                        supported = false
+                    }
+                } else {
+                    if param.ty == "int" {
+                        wrappers = wrappers + "    let " + param.name + ": i64 = match __flow_segments.get(" + str(index) + ").and_then(|s| flow_std::api::percent_decode(s).parse::<i64>().ok()) { Some(value) => value, None => return Ok(flow_std::api::bad_request(\"" + param.name + "\")), };\n"
+                    } else if param.ty == "string" {
+                        wrappers = wrappers + "    let " + param.name + ": flow_core::FlowString = __flow_segments.get(" + str(index) + ").map(|s| flow_core::FlowString::from(flow_std::api::percent_decode(s))).unwrap_or_default();\n"
+                    } else if param.ty == "float" || param.ty == "bool" {
+                        let rust = rust_ty_with(g.opaque_rust, param.ty)?
+                        wrappers = wrappers + "    let " + param.name + ": " + rust + " = match __flow_segments.get(" + str(index) + ").and_then(|s| flow_std::api::percent_decode(s).parse::<" + rust + ">().ok()) { Some(value) => value, None => return Ok(flow_std::api::bad_request(\"" + param.name + "\")), };\n"
+                    } else {
+                        supported = false
+                    }
+                }
+                if args == "" {
+                    if param.borrow {
+                        args = "&" + param.name
+                    } else {
+                        args = param.name
+                    }
+                } else {
+                    if param.borrow {
+                        args = args + ", &" + param.name
+                    } else {
+                        args = args + ", " + param.name
+                    }
+                }
+            }
+            if !supported {
+                wrappers = wrappers + "    Ok(flow_std::api::unsupported(\"handler cần body/kiểu chưa hỗ trợ\"))\n    })\n}\n"
+            } else {
+                var inner = ""
+                if starts(clone(decl.ret), "result<") {
+                    let raw_inner = str.substring(decl.ret, 7, len(decl.ret) - 1)?
+                    let parts = str.split(raw_inner, ",")
+                    inner = str.trim(parts[0])
+                }
+                var response = "Ok(flow_std::api::unsupported(\"response kiểu chưa hỗ trợ\"))"
+                if inner == "string" {
+                    response = "Ok(flow_std::api::ok_text(value.to_rust()))"
+                }
+                if inner == "unit" {
+                    response = "Ok(flow_std::api::ok_text(String::new()))"
+                }
+                if inner == "int" || inner == "float" || inner == "bool" {
+                    response = "Ok(flow_std::api::ok_text(format!(\"{}\", value)))"
+                }
+                if record_fields(clone(program), clone(inner)) != none() {
+                    response = response_record_code(clone(program), clone(inner))
+                }
+                var call = decl.name + "(" + args + ")"
+                if list_has(g.async_fns, decl.name) {
+                    call = call + ".await"
+                }
+                wrappers = wrappers + "    match " + call + " {\n        Ok(value) => " + response + ",\n        Err(err) => Ok(flow_std::api::error_response(err)),\n    }\n    })\n}\n"
+            }
+            bindings = bindings + "        flow_std::api::BoundRoute { route_index: " + str(route_index) + ", handler: __flow_route_" + str(route_index) + " },\n"
+            route_index = route_index + 1
+        }
+    }
+    var out = wrappers
+    out = out + ws_wrappers
+    out = out + "\nfn __flow_api_ws_routes() -> Vec<(String, flow_std::http::WsCallback)> {\n    vec![\n" + ws_entries + "    ]\n}\n"
+    out = out + "\nfn __flow_api_bindings() -> Vec<flow_std::api::BoundRoute> {\n    vec![\n" + bindings + "    ]\n}\n"
+    return ok(append(g, out))
+}
+
+fn emit_project(project: Project, wasm: bool) -> result<string, error> {
+    let entry = clone(project.entry)
+    let units = project.units
+    let all_enums = load.merge_enums(clone(entry), clone(units))
+    let all_records = load.merge_records(clone(entry), clone(units))
+    let all_fns = load.merge_fns(clone(entry), clone(units))
+    var any_async = entry.has_async
+    for unit in clone(units) {
+        if unit.program.has_async {
+            any_async = true
+        }
+    }
+    var async_fns: list<string> = []
+    if any_async {
+        async_fns = collect_async(clone(entry), clone(units))
+    }
+    let fns_map = fn_map(clone(all_fns))
+    let enums_map = enum_map(clone(all_enums))
+    let enum_names = enum_name_map(clone(all_enums))
+    let boxed_map = enum_boxed_map(clone(all_enums))
+    let records_map = record_map(clone(all_records))
+    let record_order = record_order_map(clone(all_records))
+    let specs_map = api_specs_map()
+    let opaque_rust = opaque_rust_map()
+
+    var has_pkg_types = false
+    for unit in clone(units) {
+        if unit.package != "" && (len(unit.program.records) > 0 || len(unit.program.enums) > 0) {
+            has_pkg_types = true
+        }
+    }
+    var out = header_with(has_pkg_types)
+    for decl in all_enums {
+        out = out + enum_decl_text(opaque_rust, decl)?
+    }
+    for decl in all_records {
+        out = out + record_decl_text(opaque_rust, decl)?
+    }
+    if len(project.property_fns) > 0 {
+        out = out + contract.property_impls(entry, units, project.property_fns)
+    }
+
+
+    var g = G {
+        exprs: clone(entry.exprs),
+        stmt_nodes: clone(entry.stmt_nodes),
+        fns: clone(fns_map),
+        enums: clone(enums_map),
+        enum_names: clone(enum_names),
+        enum_boxed: clone(boxed_map),
+        records: clone(records_map),
+        record_order: clone(record_order),
+        env: {},
+        out: out,
+        async_fns: clone(async_fns),
+        in_async: false,
+        wasm: wasm,
+        inouts: {},
+        borrows: {},
+        ret: "unit",
+        api_specs: clone(specs_map),
+        opaque_rust: clone(opaque_rust),
+    }
+    var targets = ""
+    for decl in entry.fns {
+        g = emit_fn(g, clone(decl))?
+        if list_has(project.property_fns, clone(decl.name)) {
+            g = emit_property_case(g, decl)?
+            targets = targets + property_target(entry, decl)
+        }
+    }
+    // Schema protobuf của chính file entry (khi `.flow` sinh từ `.proto` là entry).
+    g = emit_pb_helpers(g, clone(entry), "")?
+    // Hàm của module phát SAU hàm của entry (giống `load.rs` của seed gộp: entry trước,
+    // rồi tới các module theo thứ tự `use`). Thứ tự này là một phần của golden/selfhost.
+    for unit in units {
+        var unit_g = G {
+            exprs: clone(unit.program.exprs),
+            stmt_nodes: clone(unit.program.stmt_nodes),
+            fns: clone(fns_map),
+            enums: clone(enums_map),
+            enum_names: clone(enum_names),
+            enum_boxed: clone(boxed_map),
+            records: clone(records_map),
+            record_order: clone(record_order),
+            env: {},
+            out: g.out,
+            async_fns: clone(async_fns),
+            in_async: false,
+            wasm: wasm,
+            inouts: {},
+            borrows: {},
+            ret: "unit",
+            api_specs: clone(specs_map),
+            opaque_rust: clone(opaque_rust),
+        }
+        for decl in unit.program.fns {
+            unit_g = emit_fn(unit_g, clone(decl))?
+            if list_has(project.property_fns, clone(decl.name)) {
+                unit_g = emit_property_case(unit_g, decl)?
+                targets = targets + property_target(unit.program, decl)
+            }
+        }
+        // Schema protobuf của unit (nếu có) → cặp encode/decode Rust (P4.6b).
+        var pb_suffix = ""
+        if unit.package != "" {
+            pb_suffix = "__" + clone(unit.package)
+        }
+        unit_g = emit_pb_helpers(unit_g, unit.program, pb_suffix)?
+        g.out = unit_g.out
+    }
+    for decl in entry.jobs {
+        g = emit_job_fn(g, decl)?
+    }
+    for decl in entry.jobs {
+        if job_body_async(g, clone(decl)) {
+            g = append(g, "\nfn job__" + decl.name + "__blocking() -> FlowResult<()> {\n    flow_core::runtime::block_on(job__" + decl.name + "())\n}\n")
+        }
+    }
+    g.ret = "unit"
+    // Entrypoint theo Application Runtime V1 (specs/runtime.md §1, §5, §7):
+    // init -> begin_app -> logic người dùng -> ready -> supervise -> finalize.
+    // Số 1 là `RUNTIME_CONTRACT_VERSION`; đổi ở specs/runtime.md §9 thì đổi cả đây
+    // và `crates/flow-compiler` (golden + selfhost gate bắt lệch).
+    var top_async = false
+    if any_async {
+        let top_arena = Arena {
+            exprs: clone(entry.exprs),
+            stmt_nodes: clone(entry.stmt_nodes),
+            known: clone(async_fns),
+        }
+        top_async = walk_stmts(top_arena, clone(entry.stmts)).found
+    }
+    if len(entry.services) > 0 {
+        g = emit_api_config(g, clone(entry))?
+        g = emit_api_bindings(g, clone(entry))?
+        // Bảng route gRPC (rỗng nếu không có annotation `grpc`).
+        g = emit_grpc_routes(g, clone(entry))?
+    }
+    g = append(g, "fn main() {\n")
+    g = append(g, "    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 3);\n")
+    g = append(g, "    flow_core::runtime::init(env!(\"CARGO_PKG_NAME\"));\n")
+    // Luôn nhúng grants, kể cả rỗng: rỗng = **deny-all** lúc chạy. Phát literal đã parse
+    // (capability + scope), không để runtime parse lại TOML của manifest.
+    var grants_lit = ""
+    var gi = 0
+    while gi < len(project.grant_caps) {
+        if gi > 0 {
+            grants_lit = grants_lit + ", "
+        }
+        grants_lit = grants_lit + "(\"" + escape_str(clone(project.grant_caps[gi])) + "\", &["
+        let scopes = clone(project.grant_scopes[gi])
+        var si = 0
+        while si < len(scopes) {
+            if si > 0 {
+                grants_lit = grants_lit + ", "
+            }
+            grants_lit = grants_lit + "\"" + escape_str(clone(scopes[si])) + "\""
+            si += 1
+        }
+        grants_lit = grants_lit + "])"
+        gi += 1
+    }
+    g = append(g, "    flow_core::grants::init_grants_literal(&[" + grants_lit + "]);\n")
+    if len(project.limit_keys) > 0 {
+        var limits_lit = ""
+        var li = 0
+        while li < len(project.limit_keys) {
+            if li > 0 {
+                limits_lit = limits_lit + ", "
+            }
+            limits_lit = limits_lit + "(\"" + escape_str(clone(project.limit_keys[li])) + "\", \"" + escape_str(clone(project.limit_values[li])) + "\")"
+            li += 1
+        }
+        g = append(g, "    flow_core::limits::init_limits_literal(&[" + limits_lit + "]);\n")
+    }
+    // Cổng giám sát (`--obs-address`): bind ở pha 1, lỗi bind là non-critical (không chết app).
+    if str.trim(project.obs_address) != "" {
+        g = append(g, "    if let Err(__flow_err) = flow_std::obs_http::start(\"" + escape_str(project.obs_address) + "\") {\n        flow_core::log_event(\"error\", &format!(\"observability: {}\", __flow_err.message), &std::collections::BTreeMap::<String, String>::new());\n    }\n")
+    }
+    g = append(g, "    flow_core::runtime::begin_app();\n")
+    if len(entry.services) > 0 {
+        var has_ws = false
+        var has_grpc = false
+        for decl in entry.fns {
+            for annotation in decl.annotations {
+                if annotation.method == "ws" {
+                    has_ws = true
+                }
+                if annotation.method == "grpc" {
+                    has_grpc = true
+                }
+            }
+        }
+        var call = "flow_std::api::serve_all(__flow_api_services(), __flow_api_routes(), __flow_api_bindings())"
+        if has_ws {
+            call = "flow_std::api::serve_all_with_ws(__flow_api_services(), __flow_api_routes(), __flow_api_bindings(), __flow_api_ws_routes())"
+        }
+        // Route gRPC đăng ký **trước** khi serve (transport chốt bảng một lần).
+        if has_grpc {
+            g = append(g, "    flow_std::grpc::set_routes(__flow_grpc_routes());\n")
+        }
+        g = append(g, "    if let Err(__flow_err) = " + call + " {\n        flow_core::fail::<()>(&format!(\"api: {}\" , __flow_err.message));\n    }\n")
+    }
+    var async_body = ""
+    if top_async {
+        g = append(g, "    let __flow_result: FlowResult<()> = flow_core::runtime::block_on_large_stack(async {\n        match flow_core::runtime::catch_unwind_async(__flow_main()).await {\n            Ok(__flow_ok) => __flow_ok,\n            Err(__flow_panic) => __flow_line_tag(flow_core::runtime::from_panic(__flow_panic)),\n        }\n    });\n")
+        var body = clone(g)
+        body.out = ""
+        body.in_async = true
+        if len(entry.jobs) > 0 {
+            body = emit_job_dispatch(body, clone(entry.jobs))?
+        }
+        if len(entry.jobs) > 0 {
+            body = emit_job_register(body, entry.jobs)?
+        }
+        body.env = {}
+        body = emit_stmts(body, entry.stmts, 3)?
+        async_body = body.out
+    } else {
+        // Thân chương trình sync chạy trên thread 32 MiB như bản async: cùng trần stack,
+        // đệ quy quá sâu ra `E4005` (runtime::checkpoint) thay vì chết vì tràn stack.
+        g = append(g, "    let __flow_result: FlowResult<()> = flow_core::runtime::run_large_stack(move || match std::panic::catch_unwind(\n        std::panic::AssertUnwindSafe(|| -> FlowResult<()> {\n")
+        if len(entry.jobs) > 0 {
+            g = emit_job_dispatch(g, clone(entry.jobs))?
+        }
+        if len(entry.jobs) > 0 {
+            g = emit_job_register(g, entry.jobs)?
+        }
+        g.env = {}
+        g = emit_stmts(g, entry.stmts, 3)?
+        if len(targets) > 0 {
+            g = append(g, "            flow_core::property::run_all(&[\n" + targets + "            ])?;\n")
+        }
+        g = append(g, "            flow_core::ok(())\n")
+        g = append(g, "        }),\n    ) {\n        Ok(__flow_ok) => __flow_ok,\n        Err(__flow_panic) => __flow_line_tag(flow_core::runtime::from_panic(__flow_panic)),\n    });\n")
+    }
+    g = append(g, "    let __flow_result = __flow_result.and_then(|()| flow_core::runtime::ready());\n")
+    g = append(g, "    let __flow_result = __flow_result.and_then(|()| flow_core::runtime::supervise());\n")
+    g = append(g, "    flow_core::runtime::finish(flow_core::runtime::finalize(__flow_result));\n}\n")
+    if top_async {
+        g = append(g, "\nasync fn __flow_main() -> FlowResult<()> {\n")
+        g = append(g, async_body)
+        g = append(g, "    flow_core::ok(())\n}\n")
+    }
+    if wasm {
+        // Xuất khẩu cho web (specs/wasm.md): worker run + panic message + flush render + frame.
+        // (`web.loop` gọi `flow_std::web::frame`; JS gọi `__flow_loop_frame` mỗi rAF.)
+        //
+        // Worker = hàm top-level `fn(string) -> result<string, error>` (giống seed): JS gọi theo
+        // **tên** qua `thread.submit(xs, "hash")`. Sắp theo tên để codegen deterministic.
+        var workers: list<string> = []
+        for name in map.keys(g.fns) {
+            let sig = map.get(g.fns, name)
+            if let text = sig {
+                if starts(clone(text), "string|result<string") {
+                    list.push(workers, clone(name))
+                }
+            }
+        }
+        list.sort(workers)
+        var worker_match = ""
+        for name in workers {
+            worker_match = worker_match + "        \"" + clone(name) + "\" => flow_std::thread::worker_reply(input, " + clone(name) + "),\n"
+        }
+        g = append(g, "\n#[wasm_bindgen]\npub fn __flow_worker_run(name: &str, input: &[u8]) -> Vec<u8> {\n    // Worker không chạy `main()` nên hook panic phải cài ở đây.\n    flow_core::runtime::install_panic_hook();\n    match name {\n" + worker_match + "        other => flow_std::thread::worker_reply(input, |_| Err(flow_core::FlowError::new(\"E4001\", format!(\"không có hàm worker '{}'\", other)))),\n    }\n}\n")
+        g = append(g, "\n#[wasm_bindgen]\npub fn __flow_last_panic() -> String {\n    flow_core::runtime::last_panic()\n}\n")
+        g = append(g, "\n#[wasm_bindgen]\npub fn __flow_render_flush() {\n    flow_std::web::flush();\n}\n")
+        g = append(g, "\n#[wasm_bindgen]\npub fn __flow_loop_frame(dt: f64) -> String {\n    match flow_std::web::frame(dt) {\n        Ok(()) => String::new(),\n        Err(error) => error.message,\n    }\n}\n")
+    }
+    // Database cần socket TCP: không có trong trình duyệt (specs/wasm.md §2).
+    if wasm && str.contains(clone(g.out), "flow_std::redis::") {
+        return err("E2015: redis.* không có trên wasm (--target web): trình duyệt không mở được socket TCP tới Redis")
+    }
+    if wasm && str.contains(clone(g.out), "flow_std::pg::") {
+        return err("E2015: pg.* không có trên wasm (--target web): trình duyệt không mở được socket TCP tới database")
+    }
+    return ok(g.out)
+}
+
+// ---------------------------------------------------------------- protobuf codegen (P4.6b)
+//
+// `flowc proto <file> --flow` sinh, ngay sau mỗi record, một hàm dữ liệu:
+//
+//   fn pb_schema_User() -> list<string> { return ["id 1 int64", "name 2 string"] }
+//
+// Codegen đọc danh sách đó và sinh cặp hàm Rust để route gRPC dùng (specs/grpc.md §6.2).
+// Phạm vi vòng này: chỉ sinh khi **mọi** field là scalar/string không nhãn; message có
+// `repeated`/`optional`/`map`/enum/message lồng bị bỏ qua (ghi lý do ngay trong Rust sinh ra).
+
+/// Đọc `fn pb_schema_X()` thành danh sách dòng `tên số kiểu[ nhãn]`.
+fn pb_schema_lines(borrow g: G, decl: FnDecl) -> option<list<string>> {
+    if len(decl.body) != 1 {
+        return none()
+    }
+    var value_id = -1
+    let node_kind = g.stmt_nodes[decl.body[0]].kind
+    value_id = match node_kind {
+        StmtKind.Return(id) => id,
+        _ => -1,
+    }
+    if value_id < 0 {
+        return none()
+    }
+    let expr = g.exprs[value_id].kind
+    var items: list<int> = []
+    items = match expr {
+        ExprKind.ListLit(ids) => ids,
+        _ => [],
+    }
+    if len(items) == 0 {
+        return none()
+    }
+    var out: list<string> = []
+    for id in items {
+        let text = match g.exprs[id].kind {
+            ExprKind.StrLit(value) => value,
+            _ => "",
+        }
+        if len(text) == 0 {
+            return none()
+        }
+        list.push(out, text)
+    }
+    return some(out)
+}
+
+/// Từ `"tên số kiểu[ nhãn]"` → phần kiểu proto (`int64`, `string`, `double`, …).
+fn pb_line_type(line: string) -> string {
+    let parts = str.split(clone(line), " ")
+    if len(parts) < 3 {
+        return ""
+    }
+    return clone(parts[2])
+}
+
+fn pb_line_name(line: string) -> string {
+    let parts = str.split(clone(line), " ")
+    if len(parts) < 1 {
+        return ""
+    }
+    return clone(parts[0])
+}
+
+fn pb_line_number(line: string) -> string {
+    let parts = str.split(clone(line), " ")
+    if len(parts) < 2 {
+        return ""
+    }
+    return clone(parts[1])
+}
+
+/// Nhãn của dòng schema (`""`, `repeated`, `optional`).
+fn pb_line_label(line: string) -> string {
+    let parts = str.split(clone(line), " ")
+    if len(parts) < 4 {
+        return ""
+    }
+    return clone(parts[3])
+}
+
+/// Giá trị khởi tạo cho field khi decode: `repeated` → `Vec::new()`, `optional` → `None`.
+fn pb_init(label: string, field_ty: string, messages: list<string>) -> string {
+    if str.contains(clone(field_ty), "map<") {
+        return "std::collections::BTreeMap::new()"
+    }
+    if is_message_ty(clone(messages), clone(field_ty)) {
+        // Message lồng: giá trị rỗng hợp lệ là decode của payload rỗng (mọi field default).
+        if label == "repeated" {
+            return "Vec::new()"
+        }
+        return "__pb_decode_" + field_ty + "(&[])?"
+    }
+    if label == "repeated" {
+        return "Vec::new()"
+    }
+    if label == "optional" {
+        return "None"
+    }
+    return pb_default(clone(field_ty))
+}
+
+/// Giá trị mặc định (Rust) cho một kiểu Flow — dùng để khởi tạo record khi decode.
+fn pb_default(field_ty: string) -> string {
+    if field_ty == "int" || field_ty == "datetime" {
+        return "0i64"
+    }
+    if field_ty == "float" {
+        return "0.0f64"
+    }
+    if field_ty == "bool" {
+        return "false"
+    }
+    if field_ty == "string" {
+        return "flow_core::FlowString::from(\"\")"
+    }
+    return ""
+}
+
+/// Kiểu proto có sinh được encode/decode ở vòng này không.
+fn pb_supported(proto_ty: string) -> bool {
+    if proto_ty == "int32" || proto_ty == "int64" || proto_ty == "uint32" || proto_ty == "uint64" {
+        return true
+    }
+    if proto_ty == "sint32" || proto_ty == "sint64" {
+        return true
+    }
+    if proto_ty == "bool" || proto_ty == "string" || proto_ty == "double" || proto_ty == "float" {
+        return true
+    }
+    return false
+}
+
+fn pb_encode_line(proto_ty: string, number: string, name: string, label: string, messages: list<string>) -> string {
+    if str.contains(clone(proto_ty), "map<") {
+        return pb_encode_map(number, name, proto_ty)
+    }
+    if is_message_ty(clone(messages), clone(proto_ty)) {
+        // Message lồng: payload là chính `__pb_encode_<Inner>` (specs/grpc.md §6.6).
+        if label == "repeated" {
+            return "    for item in &v." + name + " { w.message(" + number + ", &__pb_encode_" + proto_ty + "(item)); }\n"
+        }
+        return "    w.message(" + number + ", &__pb_encode_" + proto_ty + "(&v." + name + "));\n"
+    }
+    let field = "v." + name
+    if label == "repeated" {
+        if proto_ty == "string" {
+            return "    for item in &" + field + " { w.string(" + number + ", item); }\n"
+        }
+        return "    for item in &" + field + " { " + pb_scalar_write(proto_ty, number, "*item") + " }\n"
+    }
+    if label == "optional" {
+        if proto_ty == "string" {
+            return "    if let Some(item) = &" + field + " { w.string(" + number + ", item); }\n"
+        }
+        return "    if let Some(item) = &" + field + " { " + pb_scalar_write(proto_ty, number, "*item") + " }\n"
+    }
+    if proto_ty == "string" {
+        return "    w.string(" + number + ", &" + field + ");\n"
+    }
+    return "    " + pb_scalar_write(proto_ty, number, field) + "\n"
+}
+
+/// Một lời gọi ghi scalar (đã bọc sẵn hậu tố `;`/khoảng trắng cho chỗ dùng).
+fn pb_scalar_write(proto_ty: string, number: string, value: string) -> string {
+    if proto_ty == "sint32" || proto_ty == "sint64" {
+        return "w.sint(" + number + ", " + value + ");"
+    }
+    if proto_ty == "bool" {
+        return "w.boolean(" + number + ", " + value + ");"
+    }
+    if proto_ty == "double" {
+        return "w.double(" + number + ", " + value + ");"
+    }
+    if proto_ty == "float" {
+        return "w.float(" + number + ", " + value + " as f32);"
+    }
+    return "w.int(" + number + ", " + value + ");"
+}
+
+fn pb_decode_arm(proto_ty: string, number: string, name: string, label: string, messages: list<string>) -> string {
+    let target = "out." + name
+    if str.contains(clone(proto_ty), "map<") {
+        return pb_decode_map(number, name, proto_ty)
+    }
+    if is_message_ty(clone(messages), clone(proto_ty)) {
+        if label == "repeated" {
+            return "            " + number + " => out." + name + ".push(__pb_decode_" + proto_ty + "(f.bytes)?),\n"
+        }
+        if label == "optional" {
+            return "            " + number + " => out." + name + " = Some(__pb_decode_" + proto_ty + "(f.bytes)?),\n"
+        }
+        return "            " + number + " => out." + name + " = __pb_decode_" + proto_ty + "(f.bytes)?,\n"
+    }
+    if label == "repeated" {
+        if proto_ty == "string" {
+            return "            " + number + " => out." + name + ".push(flow_core::FlowString::from(String::from_utf8(f.bytes.to_vec()).map_err(|_| flow_core::FlowError::new(\"E4005\", \"protobuf: string không phải UTF-8\"))?)),\n"
+        }
+        if proto_ty == "bool" || proto_ty == "double" || proto_ty == "float" {
+            return "            " + number + " => out." + name + ".push(" + pb_scalar_read(proto_ty) + "),\n"
+        }
+        // Số nguyên: chấp nhận cả packed (wire 2) và từng giá trị.
+        return "            " + number + " => {\n                if f.wire == 2 {\n                    for item in flow_std::protobuf::packed_varints(f.bytes).map_err(|e| flow_core::FlowError::new(\"E4005\", e))? {\n                        out." + name + ".push(item as i64);\n                    }\n                } else {\n                    out." + name + ".push(f.varint as i64);\n                }\n            },\n"
+    }
+    if label == "optional" {
+        if proto_ty == "string" {
+            return "            " + number + " => out." + name + " = Some(flow_core::FlowString::from(String::from_utf8(f.bytes.to_vec()).map_err(|_| flow_core::FlowError::new(\"E4005\", \"protobuf: string không phải UTF-8\"))?)),\n"
+        }
+        return "            " + number + " => out." + name + " = Some(" + pb_scalar_read(proto_ty) + "),\n"
+    }
+    return "            " + number + " => " + target + " = " + pb_scalar_read(proto_ty) + ",\n"
+}
+
+/// Biểu thức đọc một scalar từ `f` (không có dấu `;`).
+fn pb_scalar_read(proto_ty: string) -> string {
+    if proto_ty == "string" {
+        return "flow_core::FlowString::from(String::from_utf8(f.bytes.to_vec()).map_err(|_| flow_core::FlowError::new(\"E4005\", \"protobuf: string không phải UTF-8\"))?)"
+    }
+    if proto_ty == "sint32" || proto_ty == "sint64" {
+        return "flow_std::protobuf::unzigzag(f.varint)"
+    }
+    if proto_ty == "bool" {
+        return "f.varint != 0"
+    }
+    if proto_ty == "double" {
+        return "f64::from_bits(f.varint)"
+    }
+    if proto_ty == "float" {
+        return "f32::from_bits(f.varint as u32) as f64"
+    }
+    return "f.varint as i64"
+}
+
+/// Sinh `__pb_encode_X` / `__pb_decode_X` cho mọi `pb_schema_X` của một unit.
+fn emit_pb_helpers(g: G, program: Program, suffix: string) -> result<G, error> {
+    var current = g
+    // Tên các record trong unit — để nhận ra field **message lồng** (specs/grpc.md §6.6).
+    var messages: list<string> = []
+    for decl in program.records {
+        list.push(messages, clone(decl.name))
+    }
+    for schema in program.fns {
+        // Tên trong module bị mangle (`scalars__pb_schema_Sample`), nên tách theo marker
+        // thay vì so tiền tố.
+        let name_parts = str.split(clone(schema.name), "pb_schema_")
+        if len(name_parts) < 2 {
+            continue
+        }
+        let rec = clone(name_parts[1]) + clone(suffix)
+        // Record phải có trong unit này (schema nằm cạnh record do `--flow` sinh).
+        var fields: list<Field> = []
+        for decl in program.records {
+            if decl.name == rec {
+                fields = clone(decl.fields)
+            }
+        }
+        if len(fields) == 0 {
+            continue
+        }
+        let maybe_lines = pb_schema_lines(current, clone(schema))
+        var supported = maybe_lines != none()
+        var schema_lines: list<string> = []
+        if let value = maybe_lines {
+            if suffix == "" {
+                schema_lines = clone(value)
+            } else {
+                // Kiểu message lồng trong dòng schema dùng tên gốc; đổi sang tên đã mangle của unit.
+                for raw_line in value {
+                    let parts = str.split(clone(raw_line), " ")
+                    if len(parts) >= 3 && is_message_ty(clone(messages), clone(parts[2]) + clone(suffix)) {
+                        var fixed: list<string> = []
+                        var pi = 0
+                        while pi < len(parts) {
+                            if pi == 2 {
+                                list.push(fixed, clone(parts[2]) + clone(suffix))
+                            } else {
+                                list.push(fixed, clone(parts[pi]))
+                            }
+                            pi += 1
+                        }
+                        list.push(schema_lines, str.join(fixed, " "))
+                    } else {
+                        list.push(schema_lines, raw_line)
+                    }
+                }
+            }
+        }
+        // Chỉ sinh khi mọi field map được sang kiểu Flow vô hướng.
+        for line in clone(schema_lines) {
+            let proto_ty = pb_line_type(clone(line))
+            // `repeated`/`optional` đã hỗ trợ; `map<string,V>` cũng đã (specs/grpc.md §6.4);
+            // còn enum/`map` không phải khoá string/message lồng thì chưa.
+            let label = pb_line_label(clone(line))
+            let label_ok = label == "" || label == "repeated" || label == "optional"
+            var type_ok = pb_supported(clone(proto_ty))
+            if str.contains(clone(proto_ty), "map<string,") {
+                type_ok = true
+            }
+            if is_message_ty(clone(messages), clone(proto_ty)) {
+                type_ok = true
+            }
+            if !label_ok || !type_ok {
+                supported = false
+            }
+            // Field có nhãn `repeated`/`optional` khởi tạo bằng `Vec::new()`/`None`, không cần default.
+        }
+        for field in clone(fields) {
+            let field_label = label_map_of(clone(schema_lines), clone(field.name))
+            let simple = field_label == "" && !str.contains(clone(field.ty), "map<") && !is_message_ty(clone(messages), clone(field.ty))
+            if simple && pb_default(clone(field.ty)) == "" {
+                supported = false
+            }
+        }
+        if !supported {
+            current = append(current, "\n// protobuf: bỏ qua `" + rec + "` — có field `repeated`/`optional`/`map`/enum/message chưa hỗ trợ\n")
+            continue
+        }
+        // encode
+        current = append(current, "\nfn __pb_encode_" + rec + "(v: &" + rec + ") -> Vec<u8> {\n")
+        current = append(current, "    let mut w = flow_std::protobuf::Writer::new();\n")
+        for line in clone(schema_lines) {
+            current = append(current, pb_encode_line(pb_line_type(clone(line)), pb_line_number(clone(line)), pb_line_name(clone(line)), pb_line_label(clone(line)), clone(messages)))
+        }
+        current = append(current, "    w.into_bytes()\n}\n")
+        // decode
+        current = append(current, "\nfn __pb_decode_" + rec + "(data: &[u8]) -> flow_core::FlowResult<" + rec + "> {\n")
+        var init = "    let mut out = " + rec + " {"
+        var first = true
+        for field in clone(fields) {
+            if first {
+                first = false
+            } else {
+                init = init + ","
+            }
+            init = init + " " + field.name + ": " + pb_init(clone(label_map_of(clone(schema_lines), clone(field.name))), clone(field.ty), clone(messages))
+        }
+        current = append(current, init + " };\n")
+        current = append(current, "    let mut r = flow_std::protobuf::Reader::new(data);\n")
+        current = append(current, "    while let Some(f) = r.next_field().map_err(|e| flow_core::FlowError::new(\"E4005\", e))? {\n")
+        current = append(current, "        match f.number {\n")
+        for line in clone(schema_lines) {
+            current = append(current, pb_decode_arm(pb_line_type(clone(line)), pb_line_number(clone(line)), pb_line_name(clone(line)), pb_line_label(clone(line)), clone(messages)))
+        }
+        current = append(current, "            _ => {}\n")
+        current = append(current, "        }\n    }\n")
+        current = append(current, "    flow_core::ok(out)\n}\n")
+    }
+    return ok(current)
+}
+/// Route gRPC unary sinh từ `@svc.grpc("pkg.Svc/Method")` (P4.7c).
+///
+/// Mỗi route = một closure `payload → decode → handler → encode → payload`. Handler phải
+/// **đồng bộ**: transport gọi nó trên worker của runtime API, nên `block_on` bên trong sẽ panic
+/// (đó là lý do có lỗi E6012 khi handler nằm trong `async_fns`).
+fn emit_grpc_routes(g: G, program: Program) -> result<G, error> {
+    var out = "\nfn __flow_grpc_routes() -> Vec<flow_std::grpc::GrpcRoute> {\n    vec![\n"
+    var any = false
+    for decl in program.fns {
+        for annotation in decl.annotations {
+            if annotation.method != "grpc" {
+                continue
+            }
+            if len(decl.params) != 1 {
+                return err("E6012: handler gRPC '" + decl.name + "' phải có đúng một tham số")
+            }
+            if list_has(g.async_fns, decl.name) {
+                return err("E6012: handler gRPC '" + decl.name + "' phải đồng bộ (không gọi API async)")
+            }
+            let request_ty = decl.params[0].ty
+            let inner = sig_inner(decl.ret)
+            var svc_name = annotation.target
+            if svc_name == "" {
+                // Chương trình một service: decorator không cần ghi tên (giống route HTTP).
+                for svc in program.services {
+                    if svc_name == "" {
+                        svc_name = svc.name
+                    }
+                }
+            }
+            out = out + "        flow_std::grpc::GrpcRoute {\n"
+            out = out + "            service: \"" + escape_str(clone(svc_name)) + "\".to_string(),\n"
+            out = out + "            path: \"" + escape_str(clone(annotation.path)) + "\".to_string(),\n"
+            out = out + "            handler: std::sync::Arc::new(|payload: &[u8]| -> flow_core::FlowResult<Vec<u8>> {\n"
+            out = out + "                let __flow_req = __pb_decode_" + request_ty + "(payload)?;\n"
+            // Handler có thể nhận `&T` (khai `borrow` hoặc suy luận, specs/language.md §4.4).
+            var amp = ""
+            if decl.params[0].borrow {
+                amp = "&"
+            }
+            out = out + "                let __flow_resp = " + decl.name + "(" + amp + "__flow_req)?;\n"
+            out = out + "                Ok(__pb_encode_" + inner + "(&__flow_resp))\n"
+            out = out + "            }),\n"
+            out = out + "        },\n"
+            any = true
+        }
+    }
+    out = out + "    ]\n}\n"
+    if !any {
+        // Không có annotation `grpc`: **không** phát hàm, để Rust sinh ra của chương trình
+        // không đổi (differential/golden vẫn so được với seed).
+        return ok(g)
+    }
+    return ok(append(g, out))
+}
+
+/// Kiểu trong `result<T, error>` (dạng text, đủ dùng cho tên record).
+fn sig_inner(ret: string) -> string {
+    var body = str.replace(clone(ret), "result<", "")
+    body = str.replace(clone(body), ", error>", "")
+    body = str.replace(clone(body), ",error>", "")
+    return str.trim(clone(body))
+}
+
+/// Nhãn của field `name` theo danh sách dòng schema (dùng khi khởi tạo record để decode).
+fn label_map_of(lines: list<string>, name: string) -> string {
+    for line in lines {
+        if pb_line_name(clone(line)) == name {
+            return pb_line_label(clone(line))
+        }
+    }
+    return ""
+}
+
+/// Giá trị proto bên trong `map<string,V>` (`int64`, `string`, …).
+fn pb_map_value_proto(proto_ty: string) -> string {
+    let parts = str.split(clone(proto_ty), ",")
+    if len(parts) < 2 {
+        return "int64"
+    }
+    var tail = clone(parts[1])
+    tail = str.replace(clone(tail), ">", "")
+    return str.trim(clone(tail))
+}
+
+/// Encode một field `map<string,V>`: mỗi entry là message con `{1: khoá, 2: giá trị}`.
+fn pb_encode_map(number: string, name: string, proto_ty: string) -> string {
+    let value_ty = pb_map_value_proto(clone(proto_ty))
+    var write_value = "e.int(2, *val);"
+    if value_ty == "string" {
+        write_value = "e.string(2, val);"
+    } else if value_ty == "bool" {
+        write_value = "e.boolean(2, *val);"
+    } else if value_ty == "double" {
+        write_value = "e.double(2, *val);"
+    } else if value_ty == "float" {
+        write_value = "e.float(2, *val as f32);"
+    } else if value_ty == "sint32" || value_ty == "sint64" {
+        write_value = "e.sint(2, *val);"
+    }
+    return "    for (k, val) in &v." + name + " {\n        let mut e = flow_std::protobuf::Writer::new();\n        e.string(1, k);\n        " + write_value + "\n        w.message(" + number + ", &e.into_bytes());\n    }\n"
+}
+
+/// Decode một field `map<string,V>`.
+fn pb_decode_map(number: string, name: string, proto_ty: string) -> string {
+    let value_ty = pb_map_value_proto(clone(proto_ty))
+    var read_value = "ef.varint as i64"
+    if value_ty == "string" {
+        read_value = "flow_core::FlowString::from(String::from_utf8(ef.bytes.to_vec()).map_err(|_| flow_core::FlowError::new(\"E4005\", \"protobuf: string không phải UTF-8\"))?)"
+    } else if value_ty == "bool" {
+        read_value = "ef.varint != 0"
+    } else if value_ty == "double" {
+        read_value = "f64::from_bits(ef.varint)"
+    } else if value_ty == "float" {
+        read_value = "f32::from_bits(ef.varint as u32) as f64"
+    } else if value_ty == "sint32" || value_ty == "sint64" {
+        read_value = "flow_std::protobuf::unzigzag(ef.varint)"
+    }
+    return "            " + number + " => {\n                let mut k = flow_core::FlowString::from(\"\");\n                let mut val = " + pb_map_default(clone(value_ty)) + ";\n                let mut er = flow_std::protobuf::Reader::new(f.bytes);\n                while let Some(ef) = er.next_field().map_err(|e| flow_core::FlowError::new(\"E4005\", e))? {\n                    match ef.number {\n                        1 => k = flow_core::FlowString::from(String::from_utf8(ef.bytes.to_vec()).map_err(|_| flow_core::FlowError::new(\"E4005\", \"protobuf: key không phải UTF-8\"))?),\n                        2 => val = " + read_value + ",\n                        _ => {}\n                    }\n                }\n                out." + name + ".insert(k, val);\n            },\n"
+}
+
+/// Giá trị khởi tạo cho kiểu **giá trị** của map.
+fn pb_map_default(value_ty: string) -> string {
+    if value_ty == "string" {
+        return "flow_core::FlowString::from(\"\")"
+    }
+    if value_ty == "bool" {
+        return "false"
+    }
+    if value_ty == "double" || value_ty == "float" {
+        return "0.0f64"
+    }
+    return "0i64"
+}
+
+/// `ty` có phải record trong unit này không (field message lồng).
+fn is_message_ty(messages: list<string>, ty: string) -> bool {
+    for name in messages {
+        if name == ty {
+            return true
+        }
+    }
+    return false
+}

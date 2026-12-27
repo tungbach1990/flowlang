@@ -1,0 +1,9 @@
+[project]
+name = "fs-roundtrip"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"fs.read" = ["target/suite/**"]
+"fs.write" = ["target/suite/**"]
+"fs.delete" = ["target/suite/**"]

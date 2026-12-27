@@ -1,0 +1,75 @@
+use fs
+use http
+use json
+use log
+use os
+
+// http-client-tool — gọi API ra ngoài: GET có retry, POST JSON, tải file, ghi báo cáo.
+//
+//   flow run demos/http-client-tool/main.flow
+//   flow run demos/http-client-tool/main.flow -- https://example.com
+//
+// Cần mạng. Địa chỉ lấy theo thứ tự: tham số dòng lệnh > biến môi trường DEMO_URL > mặc định.
+
+fn base_url() -> string {
+    let args = os.args()
+    if len(args) > 0 {
+        return args[0]
+    }
+    // `os.env.get` trả `result`, không phải `option`: thiếu biến là lỗi, phải bắt.
+    var url = "https://example.com"
+    try {
+        let from_env = os.env.get("DEMO_URL")
+        if len(from_env) > 0 {
+            url = from_env
+        }
+    } catch e {
+        url = "https://example.com"
+    }
+    return url
+}
+
+fn status_line(res: HttpResponse) -> string {
+    return str(res.status) + " (" + str(len(res.body)) + " byte)"
+}
+
+fn main_flow() -> result<unit, error> {
+    let base = base_url()
+    fs.mkdir("target/demo-http", parents: true)
+    print("máy: " + os.hostname() + " · nền: " + os.platform())
+    print("gọi: " + base)
+
+    // 1) GET có retry: mạng chập chờn thì thử lại thay vì chết ngay.
+    let health = http.get(base + "/", timeout: 10s, retries: 2)
+    print("GET / → " + status_line(clone(health)))
+    if health.status >= 400 {
+        log.error("health lỗi", fields: {"status": str(health.status)})
+    }
+
+    // 2) POST JSON: dựng payload bằng json.set để không phải ghép chuỗi.
+    let seed = json.parse("{}")
+    let with_kind = json.set(seed, "kind", json.parse("\"ping\""))
+    let with_host = json.set(with_kind, "host", json.parse("\"" + os.hostname() + "\""))
+    let payload = json.stringify(with_host)
+    let posted = http.post(base + "/", payload, content_type: "application/json", timeout: 10s, retries: 1)
+    print("POST / → " + status_line(clone(posted)))
+    log.info("đã gửi", fields: {"byte": str(len(payload))})
+
+    // 3) Tải file về target/demo-http/.
+    let dest = "target/demo-http/index.html"
+    http.download(base + "/", dest, timeout: 15s, overwrite: true)
+    let saved = fs.read_text(dest)
+    print("tải về: " + str(len(saved)) + " byte")
+
+    // 4) Báo cáo tổng hợp.
+    var row: map<string, string> = {}
+    map.insert(row, "base", base)
+    map.insert(row, "get_status", str(health.status))
+    map.insert(row, "post_status", str(posted.status))
+    map.insert(row, "bytes", str(len(saved)))
+    fs.write_text("target/demo-http/report.json", json.stringify(row), overwrite: true)
+    print("báo cáo: target/demo-http/report.json")
+    return ok(())
+}
+
+main_flow()

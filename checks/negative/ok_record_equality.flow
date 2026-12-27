@@ -1,0 +1,10 @@
+// expect: ok
+// flowc: ok
+//
+// Record vẫn so sánh bằng == được (derive PartialEq), chỉ không so sánh thứ tự.
+
+record R {
+    v: int,
+}
+
+print(str(R { v: 1 } == R { v: 1 }))

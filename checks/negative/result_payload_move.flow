@@ -1,0 +1,14 @@
+// expect: E2004
+// flowc: E2004
+//
+// `result<list>` gán cho biến khác rồi dùng lại — codegen move thật, Rust báo E0382. `check` sạch mà `build` hỏng là phá bất biến check ⇒ build
+// (docs/review20261213.md §2.1) — đo bằng bench/borrow, 2026-12-14.
+
+fn make() -> result<list<int>, error> {
+    return ok([1])
+}
+
+let a = make()
+let b = a
+print(str(len(b?)))
+print(str(len(a?)))

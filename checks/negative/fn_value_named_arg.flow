@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// Giá trị hàm không có tên tham số: `f(x: 1)` phải bị chặn.
+
+fn inc(x: int) -> int {
+    return x + 1
+}
+
+let f = inc
+print(str(f(x: 1)))

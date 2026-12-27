@@ -1,0 +1,8 @@
+use f.io
+use fs
+
+fn main2() -> result<unit, error> {
+    print(io.load("data/a")?)
+    return ok(())
+}
+main2()

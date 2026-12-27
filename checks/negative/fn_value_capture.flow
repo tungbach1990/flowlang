@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// Lambda capture biến ngoài không coerce được thành fn pointer (rustc E0308).
+
+let outer = 10
+let f: fn(int) -> int = x => x + outer
+print(str(f(1)))

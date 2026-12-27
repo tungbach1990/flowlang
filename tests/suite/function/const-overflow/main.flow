@@ -1,0 +1,8 @@
+// Hằng tràn số / chia 0 không còn làm rustc từ chối lúc build (L2, L8,
+// docs/20261221.md §0.1 mục 2, specs/language.md §4.0): chạy tới đó thì panic
+// và runtime map thành E4005 lúc chạy.
+let x = 9223372036854775807
+print(str(x + 1))
+let a = 10
+let b = 0
+print(str(a / b))

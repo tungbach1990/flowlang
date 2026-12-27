@@ -1,0 +1,12 @@
+// expect: E2003
+// flowc: E2003
+//
+// So sánh thứ tự `<` trên record: R không derive Ord; trước đây check sạch, rustc E0369.
+
+record R {
+    v: int,
+}
+
+let a = R { v: 1 }
+let b = R { v: 2 }
+print(str(a < b))

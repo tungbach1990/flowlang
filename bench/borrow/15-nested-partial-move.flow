@@ -1,0 +1,13 @@
+record Inner {
+    items: list<int>,
+}
+
+record Outer {
+    inner: Inner,
+    n: int,
+}
+
+var o = Outer { inner: Inner { items: [1] }, n: 3 }
+let taken = o.inner.items
+print(str(len(taken)) + " " + str(o.n))
+print(str(len(o.inner.items)))

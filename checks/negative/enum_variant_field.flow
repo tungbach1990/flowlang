@@ -1,0 +1,11 @@
+// expect: E2009
+// flowc: E2009
+//
+// Field trên đường dẫn enum (E.A.foo): trước đây check sạch, rustc E0423.
+
+enum E {
+    A,
+    B,
+}
+
+print(str(E.A.foo))

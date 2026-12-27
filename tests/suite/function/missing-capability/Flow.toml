@@ -1,0 +1,4 @@
+[project]
+name = \"missing-capability\"
+version = \"0.1.0\"
+src = \".\"

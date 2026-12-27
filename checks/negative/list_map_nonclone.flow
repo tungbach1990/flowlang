@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// list.map trên list<WsConn> clone list/phần tử nên cần Clone.
+
+fn each(xs: list<WsConn>) -> list<int> {
+    return list.map(xs, x => 1)
+}
+
+print("ok")

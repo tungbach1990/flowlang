@@ -1,0 +1,13 @@
+// expect: ok
+// flowc: ok
+//
+// record có field `option<string>`, đọc qua `if let` — phải được nhận (lô dò cấu trúc lồng, 2026-12-14: 10/10 ca chạy đúng).
+
+record P {
+    tag: option<string>,
+}
+
+let p = P { tag: some("x") }
+if let t = p.tag {
+    print(t)
+}

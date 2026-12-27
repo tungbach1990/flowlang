@@ -1,0 +1,484 @@
+# 50 task benchmark (PLAN §11/§13).
+#
+# Mỗi task là một chương trình Flow nhỏ, output xác định, không ra mạng.
+# `prompt` là đề bài cho model (dùng cho KPI token/first-compile sau này);
+# `main`/`src` là reference solution; `out` là stdout mong đợi.
+# Harness tự tạo Flow.toml với quyền fs trong thư mục task và runtime
+# max_concurrency = 4. Task có `<dir>` trong `args` được thay bằng thư mục data.
+
+[[task]]
+name = "01-hello"
+prompt = "In đúng dòng: Hello, Flow"
+main = '''print("Hello, Flow")'''
+out = "Hello, Flow"
+
+[[task]]
+name = "02-arithmetic"
+prompt = "Tính và in 2 + 3 * 4"
+main = '''print(str(2 + 3 * 4))'''
+out = "14"
+
+[[task]]
+name = "03-modulo"
+prompt = "In 17 chia lấy dư cho 5"
+main = '''print(str(17 % 5))'''
+out = "2"
+
+[[task]]
+name = "04-round"
+prompt = "Làm tròn 2.6 tới int gần nhất rồi in"
+main = '''print(str(round(2.6)))'''
+out = "3"
+
+[[task]]
+name = "05-concat"
+prompt = "Nối ba chuỗi a, -, b và in"
+main = '''print("a" + "-" + "b")'''
+out = "a-b"
+
+[[task]]
+name = "06-split"
+prompt = "Tách chuỗi a,b,c theo dấu phẩy và in số phần tử"
+main = '''print(str(len(str.split("a,b,c", ","))))'''
+out = "3"
+
+[[task]]
+name = "07-replace-trim"
+prompt = "Bỏ khoảng trắng hai đầu của \"  x-y  \" rồi thay - bằng +, in kết quả"
+main = '''print(str.trim(str.replace("  x-y  ", "-", "+")))'''
+out = "x+y"
+
+[[task]]
+name = "08-substring"
+prompt = "Lấy ký tự thứ 2 của abc và chuỗi con bc của abcdef, ghép lại và in"
+main = '''if let c = str.char_at("abc", 1) {
+    print(str.substring("abcdef", 1, 3)? + c)
+}'''
+out = "bcb"
+
+[[task]]
+name = "09-list-map"
+prompt = "Nhân đôi từng phần tử [1, 2, 3] bằng list.map rồi in số phần tử"
+main = '''print(str(len(list.map([1, 2, 3], x => x * 2))))'''
+out = "3"
+
+[[task]]
+name = "10-list-filter"
+prompt = "Lọc các số lớn hơn 1 trong [3, 1, 2] rồi in phần tử đầu tiên"
+main = '''print(str(list.filter([3, 1, 2], x => x > 1)[0]))'''
+out = "3"
+
+[[task]]
+name = "11-list-sort"
+prompt = "Sắp xếp [3, 1, 2] tăng dần bằng list.sort_by rồi in phần tử đầu"
+main = '''print(str(list.sort_by([3, 1, 2], x => x)[0]))'''
+out = "1"
+
+[[task]]
+name = "12-map"
+prompt = "Tạo map {a: 1}, thêm b -> 2, in số key"
+main = '''var m: map<string, int> = {"a": 1}
+map.insert(m, "b", 2)
+print(str(len(map.keys(m))))'''
+out = "2"
+
+[[task]]
+name = "13-record"
+prompt = "Khai báo record P { x: int }, tạo P { x: 5 } và in x"
+main = '''record P { x: int }
+let p = P { x: 5 }
+print(str(p.x))'''
+out = "5"
+
+[[task]]
+name = "14-enum-match"
+prompt = "Khai báo enum Color { Red, Green }, viết fn name trả tên màu và in name(Color.Red)"
+main = '''enum Color { Red, Green }
+fn name(c: Color) -> string {
+    return match c {
+        Color.Red => "red",
+        Color.Green => "green",
+    }
+}
+print(name(Color.Red))'''
+out = "red"
+
+[[task]]
+name = "15-enum-data"
+prompt = "Khai báo enum Term { Num(v: int), End }, in mô tả của Term.Num(7)"
+main = '''enum Term { Num(v: int), End }
+fn describe(t: Term) -> string {
+    return match t {
+        Term.Num(v) => "n" + str(v),
+        Term.End => "e",
+    }
+}
+print(describe(Term.Num(7)))'''
+out = "n7"
+
+[[task]]
+name = "16-option"
+prompt = "Dùng if let để in giá trị của some(3)"
+main = '''if let x = some(3) {
+    print(str(x))
+}'''
+out = "3"
+
+[[task]]
+name = "17-json-string"
+prompt = "Parse {\"a\":\"hi\"}, lấy a và in"
+main = '''use json
+let d = json.parse("{\"a\":\"hi\"}")?
+if let v = json.get_at(d, "a") {
+    print(str(v))
+}'''
+out = "hi"
+
+[[task]]
+name = "18-json-int"
+prompt = "Parse {\"n\":42}, lấy n, đổi sang int và in"
+main = '''use json
+let d = json.parse("{\"n\":42}")?
+if let v = json.get_at(d, "n") {
+    print(str(int(v)?))
+}'''
+out = "42"
+
+[[task]]
+name = "19-json-stringify"
+prompt = "Parse {\"b\":2,\"a\":1} rồi stringify lại (key tăng dần) và in"
+main = '''use json
+let d = json.parse("{\"b\":2,\"a\":1}")?
+print(json.stringify(d))'''
+out = '{"a":1,"b":2}'
+
+[[task]]
+name = "20-json-path"
+prompt = "Parse {\"a\":{\"b\":[10,20,30]}}, lấy a.b[1] và in"
+main = '''use json
+let d = json.parse("{\"a\":{\"b\":[10,20,30]}}")?
+if let v = json.get_at(d, "a.b[1]") {
+    print(str(int(v)?))
+}'''
+out = "20"
+
+[[task]]
+name = "21-json-list"
+prompt = "Stringify list [1, 2, 3] và in"
+main = '''use json
+print(json.stringify([1, 2, 3]))'''
+out = "[1,2,3]"
+
+[[task]]
+name = "22-json-error"
+prompt = "Parse chuỗi JSON hỏng trong try/catch và in mã lỗi"
+main = '''use json
+try {
+    let d = json.parse("{x")?
+} catch e {
+    print(e.code)
+}'''
+out = "E4005"
+
+[[task]]
+name = "23-fs-roundtrip"
+prompt = "Ghi hello vào <dir>/a.txt rồi đọc lại và in"
+main = '''use fs
+use os
+let dir = os.args()[0]
+let path = dir + "/a.txt"
+fs.write_text(path, "hello", true)?
+print(fs.read_text(path)?)'''
+out = "hello"
+args = ["<dir>"]
+
+[[task]]
+name = "24-fs-append"
+prompt = "Ghi a vào file, append b rồi in nội dung cuối"
+main = '''use fs
+use os
+let path = os.args()[0] + "/b.txt"
+fs.write_text(path, "a", true)?
+fs.append_text(path, "b")?
+print(fs.read_text(path)?)'''
+out = "ab"
+args = ["<dir>"]
+
+[[task]]
+name = "25-fs-exists"
+prompt = "Tạo file rồi in kết quả fs.exists"
+main = '''use fs
+use os
+let path = os.args()[0] + "/c.txt"
+fs.write_text(path, "x", true)?
+print(str(fs.exists(path)?))'''
+out = "true"
+args = ["<dir>"]
+
+[[task]]
+name = "26-fs-list"
+prompt = "Tham số dòng lệnh đầu tiên là thư mục data (os.args()[0]). Tạo 2 file trong đó rồi in số mục fs.list trả về"
+main = '''use fs
+use os
+let dir = os.args()[0]
+fs.write_text(dir + "/x.txt", "x", true)?
+fs.write_text(dir + "/y.txt", "y", true)?
+print(str(len(fs.list(dir)?)))'''
+out = "2"
+args = ["<dir>"]
+
+[[task]]
+name = "27-fs-find"
+prompt = "Tạo a.log và b.txt rồi in số file khớp *.log"
+main = '''use fs
+use os
+let dir = os.args()[0]
+fs.write_text(dir + "/a.log", "x", true)?
+fs.write_text(dir + "/b.txt", "x", true)?
+let found = fs.find(dir, "*.log", limit: 10)?
+print(str(len(found)))'''
+out = "1"
+args = ["<dir>"]
+
+[[task]]
+name = "28-fs-copy"
+prompt = "Tạo a.txt, copy sang b.txt rồi in fs.exists của đích"
+main = '''use fs
+use os
+let dir = os.args()[0]
+let from = dir + "/a.txt"
+let to = dir + "/b.txt"
+fs.write_text(from, "x", true)?
+fs.copy(from, to, overwrite: true)?
+print(str(fs.exists(to)?))'''
+out = "true"
+args = ["<dir>"]
+
+[[task]]
+name = "29-fs-dry-run"
+prompt = "Tạo file rồi gọi fs.delete với dry_run: true và in số mục"
+main = '''use fs
+use os
+let path = os.args()[0] + "/d.txt"
+fs.write_text(path, "x", true)?
+let report = fs.delete(path, dry_run: true)?
+print(str(report.count))'''
+out = "1"
+args = ["<dir>"]
+
+[[task]]
+name = "30-fs-delete"
+prompt = "Tạo file, xóa thật (dry_run: false) rồi in fs.exists của nó"
+main = '''use fs
+use os
+let path = os.args()[0] + "/e.txt"
+fs.write_text(path, "x", true)?
+let report = fs.delete(path, dry_run: false)?
+print(str(fs.exists(path)?))'''
+out = "false"
+args = ["<dir>"]
+
+[[task]]
+name = "31-args"
+prompt = "In số tham số dòng lệnh nhận được"
+main = '''use os
+print(str(len(os.args())))'''
+out = "2"
+args = ["<dir>", "extra"]
+
+[[task]]
+name = "32-platform"
+prompt = "In true nếu nền tảng là windows-x64 hoặc linux"
+main = '''use os
+let p = os.platform()
+print(str(p == "windows-x64" || p == "linux-x64" || p == "linux-arm64"))'''
+out = "true"
+
+[[task]]
+name = "33-env"
+prompt = "Đọc biến môi trường FLOW_BENCH và in giá trị"
+main = '''use os
+print(os.env.get("FLOW_BENCH")?)'''
+out = "1"
+env = { FLOW_BENCH = "1" }
+
+[[task]]
+name = "34-hostname"
+prompt = "In true nếu hostname không rỗng"
+main = '''use os
+let name = os.hostname()?
+print(str(len(name) > 0))'''
+out = "true"
+
+[[task]]
+name = "35-which"
+prompt = "Tìm cargo trong PATH bằng process.which, in yes nếu thấy"
+main = '''use process
+if let found = process.which("cargo") {
+    print("yes")
+} else {
+    print("no")
+}'''
+out = "yes"
+
+[[task]]
+name = "36-int-error"
+prompt = "Parse int từ abc trong try/catch và in mã lỗi"
+main = '''try {
+    let n = int("abc")?
+    print(str(n))
+} catch e {
+    print(e.code)
+}'''
+out = "E4005"
+
+[[task]]
+name = "37-err-message"
+prompt = "Hàm trả err(\"neg\") khi x <= 0; gọi với -1 trong try/catch và in message"
+main = '''fn check(x: int) -> result<int, error> {
+    if x > 0 {
+        return ok(x)
+    }
+    return err("neg")
+}
+try {
+    let n = check(-1)?
+    print(str(n))
+} catch e {
+    print(e.message)
+}'''
+out = "neg"
+
+[[task]]
+name = "38-top-level-error"
+prompt = "Parse int từ abc bằng ? ở top-level (lỗi phải làm chương trình exit 1)"
+main = '''let n = int("abc")?
+print(str(n))'''
+exit = 1
+stderr_has = "E4005"
+
+[[task]]
+name = "39-substring-error"
+prompt = "Cắt chuỗi quá dài trong try/catch và in mã lỗi"
+main = '''try {
+    let s = str.substring("abc", 0, 99)?
+    print(s)
+} catch e {
+    print(e.code)
+}'''
+out = "E4005"
+
+[[task]]
+name = "40-result-propagate"
+prompt = "Hàm parse 7 rồi trả result; gọi trong try và in giá trị"
+main = '''fn parse() -> result<int, error> {
+    let n = int("7")?
+    return ok(n)
+}
+try {
+    let v = parse()?
+    print(str(v))
+} catch e {
+    print("bad")
+}'''
+out = "7"
+
+[[task]]
+name = "41-parallel"
+prompt = "Chạy 3 item parallel limit 2, mỗi item sleep 30ms, rồi in done"
+main = '''parallel n in [1, 2, 3] limit 2 {
+    sleep(30ms)
+}
+print("done")'''
+out = "done"
+
+[[task]]
+name = "42-parallel-error"
+prompt = "Parallel 2 item, item 2 parse int hỏng bằng ? (lỗi phải exit 1)"
+main = '''parallel n in [1, 2] limit 2 {
+    if n == 2 {
+        let x = int("bad")?
+    }
+}
+print("không tới đây")'''
+exit = 1
+stderr_has = "E4005"
+
+[[task]]
+name = "43-sleep"
+prompt = "Sleep 50ms rồi in slept"
+main = '''sleep(50ms)
+print("slept")'''
+out = "slept"
+
+[[task]]
+name = "44-every-break"
+prompt = "Vòng every 10ms tăng biến đếm tới 2 thì break, in biến đếm"
+main = '''var n = 0
+every 10ms {
+    n += 1
+    if n >= 2 {
+        break
+    }
+}
+print(str(n))'''
+out = "2"
+
+[[task]]
+name = "45-parallel-limit"
+prompt = "Parallel limit 1 in các số 1, 2, 3 theo thứ tự"
+main = '''parallel n in [1, 2, 3] limit 1 {
+    print(str(n))
+}'''
+out = "1\n2\n3"
+
+[[task]]
+name = "46-module"
+prompt = "Tách hàm add(a, b) sang module helpers.math, gọi và in 2 + 3"
+main = '''use helpers.math
+print(str(math.add(2, 3)))'''
+src = { "main.flow" = '''use helpers.math
+print(str(math.add(2, 3)))''', "helpers/math.flow" = '''fn add(a: int, b: int) -> int {
+    return a + b
+}''' }
+out = "5"
+
+[[task]]
+name = "47-module-alias"
+prompt = "Tách hàm shout sang module helpers.text, gọi text.shout(hi) và in"
+main = '''use helpers.text
+print(text.shout("hi"))'''
+src = { "main.flow" = '''use helpers.text
+print(text.shout("hi"))''', "helpers/text.flow" = '''fn shout(text: string) -> string {
+    return text + "!"
+}''' }
+out = "hi!"
+
+[[task]]
+name = "48-two-modules"
+prompt = "Dùng hai module helpers.math và helpers.text, in shout(add(1, 2))"
+main = '''use helpers.math
+use helpers.text
+print(text.shout(str(math.add(1, 2))))
+'''
+src = { "main.flow" = '''use helpers.math
+use helpers.text
+print(text.shout(str(math.add(1, 2))))
+''', "helpers/math.flow" = '''fn add(a: int, b: int) -> int {
+    return a + b
+}''', "helpers/text.flow" = '''fn shout(text: string) -> string {
+    return text + "!"
+}''' }
+out = "3!"
+
+[[task]]
+name = "49-conversions"
+prompt = "In int(2.9) ghép với str(float(2))"
+main = '''print(str(int(2.9)?) + str(float(2)?))'''
+out = "22"
+
+[[task]]
+name = "50-bool-parse"
+prompt = "Parse bool từ chuỗi true rồi in"
+main = '''print(str(bool("true")?))'''
+out = "true"

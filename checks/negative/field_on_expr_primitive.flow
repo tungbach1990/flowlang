@@ -1,0 +1,6 @@
+// expect: E2009
+// flowc: E2009
+//
+// Truy cập field trên biểu thức kiểu nguyên thuỷ không có field phải báo E2009.
+
+print("abc".length)

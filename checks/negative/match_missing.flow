@@ -1,0 +1,10 @@
+// expect: E2005
+// flowc: E2005
+
+enum C { A, B }
+fn f(c: C) -> int {
+    return match c {
+        C.A => 1,
+    }
+}
+print(str(f(C.A)))

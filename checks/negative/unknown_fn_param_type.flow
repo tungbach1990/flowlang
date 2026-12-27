@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// Tham số hàm có kiểu không tồn tại: hàm không được gọi vẫn làm rustc báo E0412.
+
+fn f(x: NoSuchType) -> int {
+    return 1
+}
+
+print("ok")

@@ -1,0 +1,11 @@
+// expect: ok
+// flowc: ok
+//
+// Ca **phải được nhận**: lambda đọc được biến ngoài (capture) — không phải move.
+// Lưới chống báo oan — ba luật ở vòng 15–18 từng báo oan code hợp lệ
+// (`manifest.flow` return trong catch, `demos/todo-cli` match bool, `list_elem` cắt chuỗi).
+
+let k = 2
+let xs = [1, 2, 3]
+let ys = list.map(xs, x => x * k)
+print(str(len(ys)))

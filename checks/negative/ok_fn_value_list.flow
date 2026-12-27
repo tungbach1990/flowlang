@@ -1,0 +1,14 @@
+// expect: ok
+// flowc: ok
+//
+// Kiểu hàm trong container: `list<fn(int)->int>`. `>` của `->` không được cắt sớm ở
+// `list_elem_scan` (trước đây phần tử thành `fn(int)-`).
+
+fn inc(x: int) -> int {
+    return x + 1
+}
+
+var fs: list<fn(int) -> int> = []
+list.push(fs, inc)
+let f = fs[0]
+print(str(f(1)))

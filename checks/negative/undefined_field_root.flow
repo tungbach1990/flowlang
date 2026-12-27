@@ -1,0 +1,6 @@
+// expect: E2001
+// flowc: E2001
+//
+// Field trên tên chưa khai báo (e.message): trước đây check sạch, rustc E0425.
+
+print(e.message)

@@ -1,0 +1,21 @@
+// 17 — logging.flow: bốn mức log, fields có cấu trúc
+
+use log
+
+let job = "cleanup"
+var processed = 0
+
+for i in [1, 2, 3] {
+    processed += i
+}
+
+log.debug("bắt đầu", fields: {"job": job})
+log.info("đã xử lý", fields: {"job": job, "processed": str(processed)})
+
+if processed > 10 {
+    log.warn("vượt ngưỡng")
+} else {
+    log.info("trong ngưỡng")
+}
+
+log.error("ví dụ lỗi", fields: {"job": job})

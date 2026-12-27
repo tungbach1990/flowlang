@@ -1,0 +1,15 @@
+// expect: E2003
+// flowc: E2003
+//
+// parallel trên map: codegen coi item là tuple (String, T) nhưng binding khai string.
+
+fn f() -> result<unit, error> {
+    let m = {"a": 1, "b": 2}
+    parallel k in m limit 2 {
+        print(k)
+    }
+    return ok(())
+}
+
+f()
+print("ok")

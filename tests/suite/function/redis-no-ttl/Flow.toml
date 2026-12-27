@@ -1,0 +1,5 @@
+[project]
+name = "redis-no-ttl"
+
+[permissions]
+"db.redis" = ["localhost:6379"]

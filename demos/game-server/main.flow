@@ -1,0 +1,108 @@
+use fs
+use http
+use json
+use lifecycle
+use log
+
+// game-server — server trạng thái game: HTTP để đọc/ghi, WebSocket để đẩy cập nhật.
+//
+//   flow run demos/game-server/main.flow
+//   curl http://127.0.0.1:8092/state
+//   curl http://127.0.0.1:8092/bump
+//   # ws://127.0.0.1:8092/feed
+//
+// Không có biến global ⇒ state nằm ở file `target/demo-game/state.json`. Đây cũng là cách
+// đúng khi chạy nhiều worker: mọi worker đọc/ghi cùng một nguồn.
+
+service game {
+    address "127.0.0.1:8092"
+    docs false
+    threads 2
+}
+
+fn state_path() -> string {
+    return "target/demo-game/state.json"
+}
+
+fn load_state() -> result<map<string, string>, error> {
+    var state: map<string, string> = {}
+    map.insert(state, "bump", "0")
+    map.insert(state, "updated", "0")
+    if !fs.exists(state_path())? {
+        return ok(state)
+    }
+    let text = fs.read_text(state_path())?
+    if len(str.trim(text)) == 0 {
+        return ok(state)
+    }
+    let doc = json.parse(text)?
+    if let bump = json.get_at(doc, "bump") {
+        map.insert(state, "bump", str(bump))
+    }
+    if let updated = json.get_at(doc, "updated") {
+        map.insert(state, "updated", str(updated))
+    }
+    return ok(state)
+}
+
+fn save_state(state: map<string, string>) -> result<unit, error> {
+    fs.mkdir("target/demo-game", parents: true)?
+    fs.write_text(state_path(), json.stringify(state), overwrite: true)?
+    return ok(())
+}
+
+@game.get("/state")
+fn get_state() -> result<string, error> {
+    let state = load_state()?
+    // `map<string, string>` serialize trực tiếp: một cách duy nhất, không tự ghép chuỗi.
+    return ok(json.stringify(state))
+}
+
+@game.get("/bump")
+fn bump() -> result<string, error> {
+    var state = load_state()?
+    var current = 0
+    // `option` không match được: lấy giá trị bằng `if let` rồi mới parse.
+    var raw = "0"
+    if let value = map.get(clone(state), "bump") {
+        raw = value
+    }
+    try {
+        current = int(clone(raw))?
+    } catch e {
+        current = 0
+    }
+    let next = current + 1
+    map.insert(state, "bump", str(next))
+    map.insert(state, "updated", time_now())
+    save_state(clone(state))?
+    log.info("bump", fields: {"đếm": str(next)})
+    return ok(json.stringify(state))
+}
+
+@game.ws("/feed")
+fn feed(conn: WsConn) -> result<unit, error> {
+    let state = load_state()?
+    conn.send("feed: " + json.stringify(clone(state)))?
+    var open = true
+    while open {
+        let message = conn.recv()?
+        if len(message) == 0 {
+            open = false
+        } else if message == "/quit" {
+            conn.close(1000)?
+            open = false
+        } else {
+            conn.send("nhận: " + message)?
+        }
+    }
+    return ok(())
+}
+
+/// Chuỗi thời gian không cần API thời gian của hệ điều hành.
+fn time_now() -> string {
+    return str(now())
+}
+
+log.info("game-server", fields: {"http": "http://127.0.0.1:8092/state", "ws": "/feed"})
+lifecycle.ready()

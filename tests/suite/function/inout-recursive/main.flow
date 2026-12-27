@@ -1,0 +1,17 @@
+record Acc { n: int }
+
+fn bump(inout a: Acc) {
+    a.n += 1
+}
+
+fn walk(depth: int, inout a: Acc) {
+    if depth <= 0 {
+        return
+    }
+    bump(inout a)
+    walk(depth - 1, inout a)
+}
+
+var a = Acc { n: 0 }
+walk(3, inout a)
+print(str(a.n))

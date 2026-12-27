@@ -1,0 +1,98 @@
+# Module gfx — vẽ 3D trên WebGL2 (PLAN §P5B). Chỉ wasm; host trả E2015.
+#
+# Phần vẽ nằm ở JS (compiler-v3/cli/web/thread-glue.js) — cùng kiến trúc với web.* 2D.
+
+module = "gfx"
+crate = "flow_std"
+version = "1.0.0"
+
+[[api]]
+id = "gfx.clear"
+rust = "flow_std::gfx::clear"
+description = "Xoá nền theo màu CSS (#rgb/#rrggbb/#rrggbbaa) rồi xoá depth buffer"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = [{ name = "color", type = "string", pass = "ref" }]
+returns = "result<unit, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "gfx.mesh_box"
+rust = "flow_std::gfx::mesh_box"
+description = "Mesh hộp đơn vị (cạnh 1, tâm ở gốc), trả handle để vẽ"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = []
+returns = "result<int, error>"
+errors = []
+
+[[api]]
+id = "gfx.mesh_plane"
+rust = "flow_std::gfx::mesh_plane"
+description = "Mesh mặt phẳng đơn vị trên mặt XZ (pháp tuyến +Y)"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = []
+returns = "result<int, error>"
+errors = []
+
+[[api]]
+id = "gfx.material"
+rust = "flow_std::gfx::material"
+description = "Vật liệu một màu, mỗi kênh trong 0..1; ngoài khoảng là E4005"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = [{ name = "red", type = "float" }, { name = "green", type = "float" }, { name = "blue", type = "float" }]
+returns = "result<int, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "gfx.camera"
+rust = "flow_std::gfx::camera"
+description = "Đặt camera: nhìn từ eye tới target, fov theo radian (góc dọc)"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = [{ name = "eye", type = "list<float>", pass = "ref" }, { name = "target", type = "list<float>", pass = "ref" }, { name = "fov", type = "float" }]
+returns = "result<unit, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "gfx.light"
+rust = "flow_std::gfx::light"
+description = "Một đèn hướng cho toàn cảnh (vector 3, không cần chuẩn hoá)"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = [{ name = "direction", type = "list<float>", pass = "ref" }]
+returns = "result<unit, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "gfx.draw"
+rust = "flow_std::gfx::draw"
+description = "Ghi một instance (mesh + material + mat4) vào batch của khung hình"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = [{ name = "mesh", type = "int" }, { name = "material", type = "int" }, { name = "matrix", type = "list<float>", pass = "ref" }]
+returns = "result<unit, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "gfx.flush"
+rust = "flow_std::gfx::flush"
+description = "Vẽ mọi instance đã ghi bằng một draw call duy nhất (instanced)"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = []
+returns = "result<unit, error>"
+errors = []
+
+
+[[api]]
+id = "gfx.draw_batch"
+rust = "flow_std::gfx::draw_batch"
+description = "Ghi nhiều instance trong một lời gọi: `transforms` là 16 float mỗi instance, nối tiếp"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = [{ name = "mesh", type = "int" }, { name = "material", type = "int" }, { name = "transforms", type = "list<float>", pass = "ref" }]
+returns = "result<unit, error>"
+errors = ["E4005"]

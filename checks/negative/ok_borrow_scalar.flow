@@ -1,0 +1,20 @@
+// expect: ok
+// flowc: ok
+//
+// `borrow` trên kiểu số/bool/thời gian là đọc giá trị: gán, đưa vào list, truyền tiếp đều được.
+
+fn twice(n: int) -> int {
+    return n * 2
+}
+
+fn f(borrow x: int, borrow d: duration, borrow b: bool) -> int {
+    let y = x
+    let ys = [x, y]
+    let wait = d
+    if b && wait > 1ms {
+        return twice(x) + len(ys)
+    }
+    return x
+}
+
+print(f(3, 5ms, true))

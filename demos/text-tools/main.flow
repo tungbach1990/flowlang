@@ -1,0 +1,177 @@
+use math
+use os
+
+// text-tools — công cụ dòng lệnh dùng đủ bộ API chuỗi, list, mã hoá, stdin và số ngẫu nhiên.
+//
+//   flow run demos/text-tools/main.flow
+//   flow run demos/text-tools/main.flow -- hash [hex_mong_đợi]
+//   flow run demos/text-tools/main.flow -- sign <khoá>
+//   flow run demos/text-tools/main.flow -- encode
+//   flow run demos/text-tools/main.flow -- decode
+//   flow run demos/text-tools/main.flow -- url <chuỗi>
+//   flow run demos/text-tools/main.flow -- lines
+//   flow run demos/text-tools/main.flow -- pick <n> <max>
+//   flow run demos/text-tools/main.flow -- token [số byte]
+
+fn print_usage() -> result<unit, error> {
+    let rule = str.repeat("-", 44)
+    print(rule)
+    print("text-tools — công cụ xử lý chuỗi, băm và mã hoá")
+    print(rule)
+    print("  hash [hex_mong_đợi]   SHA-256 hex của stdin (kiểm khớp nếu có hex)")
+    print("  sign <khoá>           HMAC-SHA256 hex của stdin")
+    print("  encode                mã hoá base64 của stdin")
+    print("  decode                giải mã base64 từ stdin")
+    print("  url <chuỗi>           mã hoá rồi giải mã URL")
+    print("  lines                 in từng dòng stdin viết hoa, bỏ dòng #")
+    print("  pick <n> <max>        rút n số khác nhau trong 1..max (in ngược)")
+    print("  token [số byte]       sinh token ngẫu nhiên dạng hex (mặc định 32 byte)")
+    print(rule)
+    return ok(())
+}
+
+fn cmd_hash(expected: option<string>) -> result<unit, error> {
+    let data = bytes.from_string(os.read_all())
+    let digest = bytes.sha256(data)
+    print(bytes.to_hex(digest))
+    if let want = expected {
+        let want_bytes = bytes.from_hex(str.trim(want))
+        if bytes.equal(digest, want_bytes) {
+            print("khớp")
+        } else {
+            return err("mã SHA-256 không khớp")
+        }
+    }
+    return ok(())
+}
+
+fn cmd_sign(key: string) -> result<unit, error> {
+    let data = bytes.from_string(os.read_all())
+    let mac = bytes.hmac_sha256(bytes.from_string(key), data)
+    print(bytes.to_hex(mac))
+    return ok(())
+}
+
+fn cmd_encode() -> result<unit, error> {
+    let data = bytes.from_string(os.read_all())
+    print(bytes.to_base64(data))
+    return ok(())
+}
+
+fn cmd_decode() -> result<unit, error> {
+    let raw = os.read_all()
+    let joined = str.join(str.lines(raw), "")
+    let decoded = bytes.from_base64(str.trim(joined))
+    print(bytes.to_string(decoded))
+    return ok(())
+}
+
+fn cmd_url(raw: string) -> result<unit, error> {
+    let encoded = str.url_encode(raw)
+    print("mã hoá: " + encoded)
+    if let pos = str.index_of(encoded, "%") {
+        print("dấu % đầu tiên tại vị trí " + str(pos))
+    }
+    let decoded = str.url_decode(encoded)
+    print("giải mã: " + decoded)
+    return ok(())
+}
+
+fn cmd_lines() -> result<unit, error> {
+    var index = 0
+    var running = true
+    while running {
+        if let line = os.read_line() {
+            if str.starts_with(line, "#") {
+                continue
+            }
+            index += 1
+            let mark = match str.ends_with(line, "!") {
+                true => " [quan trọng]",
+                _ => "",
+            }
+            print(str(index) + ": " + str.upper(line) + mark)
+        } else {
+            running = false
+        }
+    }
+    return ok(())
+}
+
+fn cmd_pick(n: int, max_val: int) -> result<unit, error> {
+    if n < 0 {
+        return err("n phải >= 0")
+    }
+    if max_val < 1 {
+        return err("max phải >= 1")
+    }
+    if n > max_val {
+        return err("n không được lớn hơn max")
+    }
+    var picked: list<int> = []
+    while len(picked) < n {
+        let value = math.random_int(1, max_val)
+        if !list.contains(picked, value) {
+            list.push(picked, value)
+        }
+    }
+    let rev = list.reverse(picked)
+    var parts: list<string> = []
+    for i in list.range(0, len(rev)) {
+        list.push(parts, str(i + 1) + ":" + str(rev[i]))
+    }
+    print(str.join(parts, " "))
+    return ok(())
+}
+
+fn cmd_token(count: int) -> result<unit, error> {
+    let raw = bytes.random(count)
+    print(bytes.to_hex(raw))
+    return ok(())
+}
+
+fn run() -> result<unit, error> {
+    let args = os.args()
+    if len(args) == 0 {
+        return print_usage()
+    }
+    let cmd = str.lower(args[0])
+    if cmd == "hash" {
+        if len(args) >= 2 {
+            return cmd_hash(some(args[1]))
+        }
+        return cmd_hash(none())
+    } else if cmd == "sign" {
+        if len(args) < 2 {
+            return err("thiếu khoá: sign <khoá>")
+        }
+        return cmd_sign(args[1])
+    } else if cmd == "encode" {
+        return cmd_encode()
+    } else if cmd == "decode" {
+        return cmd_decode()
+    } else if cmd == "url" {
+        if len(args) < 2 {
+            return err("thiếu chuỗi: url <chuỗi>")
+        }
+        return cmd_url(args[1])
+    } else if cmd == "lines" {
+        return cmd_lines()
+    } else if cmd == "pick" {
+        if len(args) < 3 {
+            return err("thiếu tham số: pick <n> <max>")
+        }
+        let n = int(args[1])
+        let max_val = int(args[2])
+        return cmd_pick(n, max_val)
+    } else if cmd == "token" {
+        var count = 32
+        if len(args) >= 2 {
+            count = int(args[1])
+        }
+        return cmd_token(count)
+    }
+    return err("lệnh không hỗ trợ: " + cmd)
+}
+
+run()

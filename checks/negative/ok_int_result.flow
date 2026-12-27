@@ -1,0 +1,10 @@
+// expect: ok
+// flowc: ok
+//
+// int(result<int>) tự unwrap payload vẫn hợp lệ.
+
+fn n() -> result<int, error> {
+    return ok(3)
+}
+
+print(str(int(n())))

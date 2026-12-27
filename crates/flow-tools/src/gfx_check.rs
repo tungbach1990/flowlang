@@ -1,0 +1,37 @@
+//! Gate `gfx-check` — chứng minh `gfx.*` **vẽ thật** trong Chrome headless (P5B).
+//!
+//! Khác `wasm-check` (chỉ boot) và `game-check` (2D, điều khiển game): gate này build
+//! `demos/3d-cube` sang wasm rồi dùng `tools/wasm/shot.mjs` chụp **hai** khung hình cách nhau,
+//! đòi: (a) không có lỗi console, (b) có lời gọi `gfx.flush` (đếm trong JS), (c) hai khung khác
+//! nhau > 1 % byte — tức vòng lặp frame đang vẽ và cảnh đang quay.
+//!
+//! Cần: node + Chrome (script tự tìm, đặt `CHROME` để chỉ định). Không có thì FAIL kèm hướng dẫn.
+
+use std::path::Path;
+
+use crate::common;
+
+pub fn run(root: &Path) -> bool {
+    let binary = crate::wasm_check::cli_binary(root);
+    let shot_text = root
+        .join("target")
+        .join("gfx-check.png")
+        .to_string_lossy()
+        .into_owned();
+    let Some(stdout) = common::browser_demo_gate(
+        root,
+        &binary,
+        "gfx-check",
+        "demos/3d-cube/main.flow",
+        "--release",
+        "tools/wasm/shot.mjs",
+        &[&shot_text, "900"],
+    ) else {
+        return false;
+    };
+    for line in stdout.lines().filter(|line| !line.trim().is_empty()) {
+        println!("  {line}");
+    }
+    println!("PASS: gfx-check (3d-cube vẽ được, khung hình thay đổi)");
+    true
+}

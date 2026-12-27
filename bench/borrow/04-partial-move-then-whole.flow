@@ -1,0 +1,10 @@
+record R {
+    items: list<int>,
+    n: int,
+}
+
+var r = R { items: [1], n: 2 }
+let taken = r.items
+print(str(len(taken)))
+print(str(r.n))
+print(str(len(r.items)))

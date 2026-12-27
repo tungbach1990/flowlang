@@ -1,0 +1,14 @@
+// expect: E2003
+// flowc: E2003
+//
+// Record chứa field WsConn cũng không Clone.
+
+record Wrapper {
+    c: WsConn,
+}
+
+fn dup(w: Wrapper) -> Wrapper {
+    return clone(w)
+}
+
+print("ok")

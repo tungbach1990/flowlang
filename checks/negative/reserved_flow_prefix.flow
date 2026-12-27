@@ -1,0 +1,8 @@
+// expect: E1001
+// flowc: E1001
+//
+// Tiền tố `__flow_` dành riêng cho codegen (`__flow_span`, `__flow_try`, `__flow_items`, …).
+// Biến người dùng trùng tên bị shadow trong khối thân lệnh rồi build hỏng / sai nghĩa.
+
+let __flow_span = 5
+print(str(__flow_span))

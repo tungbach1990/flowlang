@@ -1,0 +1,3 @@
+pub fn say(name: string) -> string {
+    return "hi " + name
+}

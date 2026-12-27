@@ -1,0 +1,11 @@
+use http
+
+if false {
+    let r1 = http.post("https://example.com/a")
+    let r2 = http.post("https://example.com/a", "{}")
+    let r3 = http.post("https://example.com/a", "{}", content_type: "text/plain", timeout: 2s, retries: 1)
+    print(r1.status)
+    print(r2.status)
+    print(r3.status)
+}
+print("ok")

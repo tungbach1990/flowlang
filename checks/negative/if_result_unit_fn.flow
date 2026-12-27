@@ -1,0 +1,17 @@
+// expect: E2003
+// flowc: E2003
+//
+// Điều kiện if là result trong hàm unit: codegen chèn ? nhưng không có đường trả lỗi.
+
+fn work() -> result<bool, error> {
+    return ok(true)
+}
+
+fn f() {
+    if work() {
+        print("x")
+    }
+}
+
+f()
+print("ok")

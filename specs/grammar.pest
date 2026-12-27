@@ -1,0 +1,142 @@
+// Flow v0.1 — grammar (pest)
+//
+// Nguồn chân lý của cú pháp. Đổi file này thì phải đổi specs/language.md trong
+// cùng thay đổi. Các chỗ nhập nhằng đã biết được ghi ở cuối file.
+//
+// Quy ước: ngôn ngữ không phụ thuộc indentation, không dấu `;`.
+// WHITESPACE và COMMENT là implicit (pest tự bỏ qua giữa các token).
+
+COMMENT    = _{ "//" ~ (!NEWLINE ~ ANY)* }
+WHITESPACE = _{ " " | "\t" | "\r" | "\n" }
+
+// ---- chương trình --------------------------------------------------------
+program = { SOI ~ item* ~ EOI }
+item    = { use_decl | annotated_fn | service_decl | fn_decl | job_decl | enum_decl | record_decl | stmt }
+
+// ---- khai báo cấp cao nhất ----------------------------------------------
+use_decl    = { kw_use ~ module_path }
+module_path = { ident ~ ("." ~ ident)* }
+
+fn_decl = { kw_fn ~ ident ~ "(" ~ params? ~ ")" ~ ("->" ~ ty)? ~ requires_clause* ~ ensures_clause* ~ block }
+// Contract (docs/formal.md): từ khoá mềm, chỉ có nghĩa ở vị trí này.
+requires_clause = { kw_requires ~ expr }
+ensures_clause  = { kw_ensures ~ expr }
+kw_requires     = @{ "requires" ~ !ident_char }
+kw_ensures      = @{ "ensures" ~ !ident_char }
+
+// ---------------------------------------------------------------- API server (M5)
+// Chưa nối vào `item` (M5b); xem specs/api-server.md. Giữ ở đây để khoá cú pháp và test.
+annotation    = { "@" ~ ident ~ ("." ~ ident)? ~ "(" ~ string ~ ("," ~ annotation_arg)* ~ ")" }
+annotation_arg = { ident ~ ":" ~ (ident | string | int_lit | bool_lit) }
+service_decl  = { kw_service ~ ident ~ "{" ~ service_setting* ~ "}" }
+service_setting = { ident ~ (string | int_lit | bool_lit) }
+kw_service    = @{ "service" ~ !ident_char }
+annotated_fn  = { annotation+ ~ fn_decl }
+params  = { param ~ ("," ~ param)* ~ ","? }
+param   = { ident ~ ":" ~ ty }
+
+job_decl    = { kw_job ~ ident ~ sched ~ block }
+sched       = { every_sched | cron_sched }
+every_sched = { kw_every ~ duration }
+cron_sched  = { kw_cron ~ string }
+
+enum_decl   = { kw_enum ~ ident ~ "{" ~ variant ~ ("," ~ variant)* ~ ","? ~ "}" }
+variant     = { ident ~ ("(" ~ field ~ ("," ~ field)* ~ ")")? }
+record_decl = { kw_record ~ ident ~ "{" ~ field ~ ("," ~ field)* ~ ","? ~ "}" }
+field       = { ident ~ ":" ~ ty }
+
+ty    = { ident ~ ("<" ~ tyarg ~ ("," ~ tyarg)* ~ ">")? }
+tyarg = { ty }
+
+block = { "{" ~ stmt* ~ "}" }
+
+// ---- câu lệnh ------------------------------------------------------------
+stmt = { let_stmt | assign_stmt | if_stmt | for_stmt | while_stmt | every_stmt
+       | parallel_stmt | try_stmt | return_stmt | break_stmt | continue_stmt | expr }
+
+let_stmt    = { (kw_let | kw_var) ~ ident ~ (":" ~ ty)? ~ "=" ~ expr }
+assign_stmt = { place ~ assign_op ~ expr }
+place       = { ident ~ place_step* }
+place_step  = { "." ~ ident | "[" ~ expr ~ "]" }
+assign_op   = { "=" | "+=" | "-=" }
+
+if_stmt       = { kw_if ~ if_let? ~ expr ~ block ~ (kw_else ~ (if_stmt | block))? }
+if_let        = { kw_let ~ ident ~ "=" }
+for_stmt      = { kw_for ~ ident ~ kw_in ~ expr ~ block }
+while_stmt    = { kw_while ~ expr ~ block }
+every_stmt    = { kw_every ~ duration ~ block }
+parallel_stmt = { kw_parallel ~ ident ~ kw_in ~ expr ~ kw_limit ~ int_lit ~ block }
+try_stmt      = { kw_try ~ block ~ (kw_catch ~ ident ~ block)? }
+return_stmt   = { kw_return ~ expr? }
+break_stmt    = { kw_break }
+continue_stmt = { kw_continue }
+
+// ---- biểu thức -----------------------------------------------------------
+expr = { match_expr | binary }
+
+match_expr = { kw_match ~ expr ~ "{" ~ arm ~ ("," ~ arm)* ~ ","? ~ "}" }
+// Mỗi arm là một biểu thức. Không có khối có giá trị trả về (tail expression):
+// cần nhiều bước thì tách hàm. Lý do: giữ luật "function phải return tường minh".
+arm        = { pattern ~ "=>" ~ expr }
+pattern    = { "_" | name_path ~ ("(" ~ (pattern ~ ("," ~ pattern)*)? ~ ")")? | literal }
+name_path  = { ident ~ ("." ~ ident)* }
+
+binary  = { unary ~ (bin_op ~ unary)* }
+bin_op  = { "==" | "!=" | "<=" | ">=" | "&&" | "||" | "<" | ">" | "+" | "-" | "*" | "/" | "%" }
+unary   = { unary_op? ~ postfix }
+unary_op = { "!" | "-" }
+postfix = { primary ~ postfix_op* }
+postfix_op = { "?" | "." ~ ident | "[" ~ expr ~ "]" }
+
+primary = { literal | call | list_lit | map_lit | record_lit | "(" ~ expr ~ ")" | lambda | name_path }
+call    = { name_path ~ "(" ~ args? ~ ")" }
+args    = { arg ~ ("," ~ arg)* ~ ","? }
+arg     = { named_arg | expr }
+named_arg = { ident ~ ":" ~ expr }
+
+list_lit   = { "[" ~ (expr ~ ("," ~ expr)* ~ ","?)? ~ "]" }
+map_lit    = { "{" ~ (map_entry ~ ("," ~ map_entry)* ~ ","?)? ~ "}" }
+map_entry  = { string ~ ":" ~ expr }
+record_lit = { ident ~ "{" ~ (field_init ~ ("," ~ field_init)* ~ ","?)? ~ "}" }
+field_init = { ident ~ ":" ~ expr }
+lambda     = { ident ~ "=>" ~ expr }
+
+// ---- terminal ------------------------------------------------------------
+literal    = { duration | float_lit | int_lit | string | bool_lit }
+duration   = @{ int_lit ~ ("ms" | "s" | "m" | "h" | "d") }
+float_lit  = @{ ASCII_DIGIT+ ~ "." ~ ASCII_DIGIT+ }
+int_lit    = @{ ASCII_DIGIT+ }
+bool_lit   = { kw_true | kw_false }
+string     = @{ "\"" ~ ("\\\"" | "\\\\" | "\\n" | "\\t" | !("\"" | "\\") ~ ANY)* ~ "\"" }
+
+// Từ khóa MỀM. `ident` chấp nhận cả từ khóa; cấu trúc được nhận diện bằng
+// thứ tự rule (use_decl/fn_decl/job_decl/... trước stmt) và boundary
+// `!ident_char` trong từng kw_*. Nhờ vậy `let job = "x"`, `fs.find(limit: 100)`
+// là hợp lệ — cần thiết vì tên tham số API (limit, retries, ...) và tên biến
+// thường trùng từ khóa.
+ident_char = _{ ASCII_ALPHANUMERIC | "_" }
+ident      = @{ (ASCII_ALPHA | "_") ~ ident_char* }
+
+kw_use = @{ "use" ~ !ident_char }   kw_fn = @{ "fn" ~ !ident_char }   kw_job = @{ "job" ~ !ident_char }
+kw_enum = @{ "enum" ~ !ident_char }   kw_record = @{ "record" ~ !ident_char }
+kw_if = @{ "if" ~ !ident_char }   kw_else = @{ "else" ~ !ident_char }
+kw_for = @{ "for" ~ !ident_char }   kw_in = @{ "in" ~ !ident_char }
+kw_while = @{ "while" ~ !ident_char }   kw_every = @{ "every" ~ !ident_char }
+kw_parallel = @{ "parallel" ~ !ident_char }   kw_limit = @{ "limit" ~ !ident_char }
+kw_try = @{ "try" ~ !ident_char }   kw_catch = @{ "catch" ~ !ident_char }
+kw_return = @{ "return" ~ !ident_char }   kw_break = @{ "break" ~ !ident_char }
+kw_continue = @{ "continue" ~ !ident_char }   kw_match = @{ "match" ~ !ident_char }
+kw_let = @{ "let" ~ !ident_char }   kw_var = @{ "var" ~ !ident_char }
+kw_cron = @{ "cron" ~ !ident_char }
+kw_true = @{ "true" ~ !ident_char }   kw_false = @{ "false" ~ !ident_char }
+
+// ---- nhập nhằng đã biết (phải xử lý ở tầng parser, không phải grammar) ----
+//
+// 1. `if x { ... }` và record literal `X { a: 1 }` cùng bắt đầu bằng
+//    `ident "{"`. PEG sẽ thử record_lit trước; nếu phần trong `{` không phải
+//    `ident ":"` thì backtrack về `if_stmt`. Parser phải báo lỗi E1003 ở vị
+//    trí `{` chứ không im lặng chọn nhánh sai.
+// 2. `{ "a": 1 }` là map literal; block chỉ xuất hiện sau header, không bao
+//    giờ ở vị trí expression, nên không xung đột.
+// 3. `match` là expression nên primary phải thử match_expr trước ident;
+//    ident đã loại từ khóa nên không có đường vòng.

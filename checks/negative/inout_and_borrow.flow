@@ -1,0 +1,11 @@
+// expect: E2017
+// flowc: E2017
+//
+// Tham số không thể vừa là inout vừa là borrow.
+
+fn f(inout borrow x: int) {
+    x += 1
+}
+
+var a = 1
+f(inout a)

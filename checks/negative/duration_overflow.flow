@@ -1,0 +1,5 @@
+// expect: E2003
+// flowc: E2003
+
+let d = 99999999999999d
+print(str(d))

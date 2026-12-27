@@ -1,0 +1,9 @@
+// expect: E2003
+// flowc: E2003
+//
+// Lambda capture trong list.push vào list<fn(...)>: closure không coerce (rustc E0308).
+
+let y = 10
+var fs: list<fn(int) -> int> = []
+list.push(fs, x => x + y)
+print("ok")

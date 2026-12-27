@@ -1,0 +1,4 @@
+use fs
+
+let found = fs.find("target/perf/data/scan", "*.dat", limit: 100000)?
+print(str(len(found)))

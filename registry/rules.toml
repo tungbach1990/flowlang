@@ -1,0 +1,24 @@
+# SDF — luật hệ thống đóng (specs/rules.md). Nguồn sự thật cho checker v3 và `docs/ai-guide.md`.
+#
+# Mỗi luật có mã lỗi ổn định trong specs/errors.md, một `check` thuộc tập đóng cài trong
+# `compiler-v3/compiler/checker.flow`, danh sách API ĐÃ CÓ trong registry, và một ca đỏ `bad`
+# (file `.flow` + `.err` cùng tên) chạy trong `flow-tools suite function` (cần Flow.toml cấp capability, nên không ở tầng unit).
+# Tập check đóng: `param-literal`, `no-credential-literal`. Thêm check = sửa checker + spec.
+
+[[rule]]
+id = "sql.literal-query"
+code = "E2020"
+check = "param-literal"
+apis = ["pg.query", "pg.execute", "pg.tx_query", "pg.tx_execute"]
+param = "sql"
+text = "Câu SQL phải là string literal; giá trị đưa qua params (sql.int, sql.text, ...)"
+bad = "tests/suite/function/sdf-sql-concat/main.flow"
+
+[[rule]]
+id = "db.no-credential-literal"
+code = "E2021"
+check = "no-credential-literal"
+apis = ["pg.connect", "redis.connect"]
+param = "url"
+text = "URL kết nối là literal có user:password; lấy từ os.env.get"
+bad = "tests/suite/function/sdf-db-password/main.flow"

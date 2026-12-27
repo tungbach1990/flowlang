@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// So sánh error bằng ==: FlowError không PartialEq; trước đây check sạch, rustc E0369.
+
+try {
+    print("a")
+} catch e {
+    print(str(e == e))
+}

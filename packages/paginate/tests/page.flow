@@ -1,0 +1,11 @@
+use paginate.page
+
+print(page.clamp_size(0, 100))
+print(page.clamp_size(500, 100))
+print(page.clamp_size(25, 100))
+print(page.page_count(0, 10))
+print(page.page_count(10, 10))
+print(page.page_count(11, 10))
+print(page.offset(1, 10))
+print(page.offset(3, 10))
+print(page.offset(0, 10))

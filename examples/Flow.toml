@@ -1,0 +1,31 @@
+# Manifest chung cho bộ ví dụ. Đây là manifest demo: cấp quyền rộng hơn một
+# chương trình production nên làm.
+
+[project]
+name = "flow-examples"
+version = "0.1.0"
+# `use a.b` → "<manifest dir>/a/b.flow"; "." nghĩa là ngay trong examples/.
+src = "."
+
+[runtime]
+timeout = "10m"
+max_concurrency = 4
+
+[permissions]
+# Tên capability có dấu chấm nên phải quote, nếu không TOML sẽ hiểu là bảng lồng.
+"fs.read" = ["examples/**", "/tmp/**"]
+"fs.write" = ["examples/**", "/tmp/**"]
+"fs.delete" = ["/tmp/**", "examples/**"]
+"network.http" = ["example.com:443/**", "127.0.0.1:8080/**"]
+"net.listen" = ["127.0.0.1:8080"]
+"process.spawn" = true
+"env.read" = true
+"window.manage" = true
+"input.mouse" = true
+"input.keyboard" = true
+"screen.capture" = true
+"ui.show" = true
+
+[limits]
+max_delete_entries = 1000
+dry_run_required = true

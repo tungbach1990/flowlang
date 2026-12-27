@@ -1,0 +1,8 @@
+// expect: ok
+// flowc: ok
+
+var xs = [1, 2]
+let ys = xs
+print(str(len(ys)))
+xs = [3]
+print(str(len(xs)))

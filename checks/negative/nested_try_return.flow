@@ -1,0 +1,27 @@
+// expect: E2015
+// flowc: E2015
+//
+// `return` trong `try` lồng nhau — codegen bọc thân try trong closure trả `FlowResult<()>`. `check` sạch mà `build` hỏng là phá bất biến check ⇒ build
+// (docs/review20261213.md §2.1) — đo bằng lô 18 ca dò ngày 2026-12-14.
+
+fn g() -> result<int, error> {
+    return ok(1)
+}
+
+fn h() -> result<int, error> {
+    var total = 0
+    try {
+        let a = g()?
+        try {
+            let b = g()?
+            total = a + b
+        } catch e {
+            return err(e.message)
+        }
+    } catch e2 {
+        total = 0
+    }
+    return ok(total)
+}
+
+print(str(h()?))

@@ -1,0 +1,14 @@
+// expect: E2006
+// flowc: E2006
+//
+// Hai enum cùng tên trong một file; codegen phát hai `enum E` rồi rustc mới báo E0428.
+
+enum E {
+    A,
+}
+
+enum E {
+    B,
+}
+
+print("ok")

@@ -1,0 +1,4 @@
+use lib.a
+
+let h = a.Hidden { x: 1 }
+print(str(h.x))

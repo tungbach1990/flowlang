@@ -1,0 +1,14 @@
+// expect: E1001
+// flowc: E1001
+//
+// Binding trong pattern của `match` cũng bị kiểm.
+
+enum E {
+    A(x: int),
+}
+
+let e = E.A(1)
+let n = match e {
+    E.A(Some) => Some,
+}
+print(str(n))

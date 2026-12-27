@@ -1,0 +1,10 @@
+// expect: ok
+// flowc: ok
+//
+// match bool đủ cả true và false vẫn hợp lệ.
+
+let x = match true {
+    true => 1,
+    false => 2,
+}
+print(str(x))

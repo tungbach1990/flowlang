@@ -1,0 +1,14 @@
+// expect: E2015
+// flowc: E2015
+//
+// Record đệ quy chéo cũng vô hạn kích thước; phải bị chặn ở check thay vì rustc E0072.
+
+record A {
+    b: B,
+}
+
+record B {
+    a: A,
+}
+
+print("ok")

@@ -1,0 +1,1139 @@
+// Contract `requires`/`ensures` — hạ ở AST, luật thuần, và kế hoạch property test (docs/formal.md).
+//
+// Hạ ngay sau parse để checker, luật move, suy ra `borrow`, async ẩn và wasm không phải biết contract:
+// - chỉ `requires`: chèn kiểm vào đầu thân hàm;
+// - có `ensures`: thân chuyển sang `<tên>__contract_body`, hàm gốc kiểm → gọi → kiểm → trả.
+//
+// Lời gọi nội bộ báo vi phạm là `Call(["contract fail", loại, tên hàm, dòng, chữ], [])`. Tên có dấu cách nên
+// mã nguồn không viết ra được; codegen phát nó thành `panic!("E4020: …")`.
+
+use compiler.ast
+use compiler.registry_data
+use compiler.tok
+
+record LowerCtx {
+    exprs: list<Expr>,
+    stmts: list<Stmt>,
+    fns: list<FnDecl>,
+}
+
+record LowerStep {
+    id: int,
+    ctx: LowerCtx,
+}
+
+/// Con trực tiếp của một statement.
+record StmtKids {
+    exprs: list<int>,
+    stmts: list<int>,
+}
+
+record OldUse {
+    expr: int,
+    param: string,
+}
+
+/// Bảng tra "thuần hay không" cho cả project; `active = false` khi project không có contract.
+record Purity {
+    active: bool,
+    /// API id bỏ tiền tố `core.` → thuần.
+    apis: map<string, bool>,
+    /// Hàm người dùng → lý do không thuần (không có mặt = thuần).
+    impure: map<string, string>,
+    fns: map<string, bool>,
+    /// Hàm có tham số `inout`.
+    inouts: map<string, bool>,
+    enums: map<string, bool>,
+}
+
+record FnFacts {
+    name: string,
+    reason: string,
+    calls: list<string>,
+}
+
+/// Hàm sẽ chạy property test và hàm bỏ qua (`tên — lý do`).
+record PropertyPlan {
+    fns: list<string>,
+    skipped: list<string>,
+}
+
+// ------------------------------------------------------------ chữ của điều kiện
+
+fn unary_context(kind: TokenKind) -> bool {
+    return match kind {
+        TokenKind.Ident => false,
+        TokenKind.Int => false,
+        TokenKind.Float => false,
+        TokenKind.Str => false,
+        TokenKind.Duration => false,
+        TokenKind.KwTrue => false,
+        TokenKind.KwFalse => false,
+        TokenKind.RParen => false,
+        TokenKind.RBracket => false,
+        TokenKind.RBrace => false,
+        _ => true,
+    }
+}
+
+fn no_space_before(kind: TokenKind) -> bool {
+    return match kind {
+        TokenKind.Comma => true,
+        TokenKind.Colon => true,
+        TokenKind.Dot => true,
+        TokenKind.Question => true,
+        TokenKind.LParen => true,
+        TokenKind.RParen => true,
+        TokenKind.LBracket => true,
+        TokenKind.RBracket => true,
+        _ => false,
+    }
+}
+
+fn no_space_after(kind: TokenKind) -> bool {
+    return match kind {
+        TokenKind.Dot => true,
+        TokenKind.LParen => true,
+        TokenKind.LBracket => true,
+        TokenKind.Not => true,
+        _ => false,
+    }
+}
+
+fn quote_text(text: string) -> string {
+    var out = str.replace(text, "\\", "\\\\")
+    out = str.replace(out, "\n", "\\n")
+    out = str.replace(out, "\t", "\\t")
+    out = str.replace(out, "\r", "\\r")
+    return "\"" + str.replace(out, "\"", "\\\"") + "\""
+}
+
+/// Chữ của điều kiện dựng lại từ token (một dòng, khoảng trắng chuẩn).
+fn clause_text(borrow tokens: list<Token>, start: int, end: int) -> string {
+    var out = ""
+    var i = start
+    // Trước token đầu coi như vừa mở ngoặc: không chèn khoảng trắng.
+    var glue = true
+    var previous = TokenKind.LParen
+    while i < end && i < len(tokens) {
+        let kind = tokens[i].kind
+        var piece = clone(tokens[i].text)
+        if kind == TokenKind.Str {
+            piece = quote_text(piece)
+        }
+        // `(` và `[` dính vào tên hàm/biến đứng trước, nhưng tách khỏi toán tử.
+        let opens = kind == TokenKind.LParen || kind == TokenKind.LBracket
+        let tight = no_space_before(kind) && !(opens && unary_context(previous))
+        if glue || tight {
+            out = out + piece
+        } else {
+            out = out + " " + piece
+        }
+        glue = no_space_after(kind) || (kind == TokenKind.Minus && unary_context(previous))
+        previous = kind
+        i += 1
+    }
+    return out
+}
+
+// ------------------------------------------------------------ duyệt arena
+
+fn arg_ids(borrow args: list<Arg>) -> list<int> {
+    var out: list<int> = []
+    for arg in args {
+        list.push(out, arg.value)
+    }
+    return out
+}
+
+fn init_ids(borrow fields: list<Init>) -> list<int> {
+    var out: list<int> = []
+    for field in fields {
+        list.push(out, field.value)
+    }
+    return out
+}
+
+fn match_ids(scrutinee: int, borrow arms: list<Arm>) -> list<int> {
+    var out = [scrutinee]
+    for arm in arms {
+        list.push(out, arm.body)
+    }
+    return out
+}
+
+/// Id các biểu thức con trực tiếp.
+fn expr_kids(kind: ExprKind) -> list<int> {
+    return match kind {
+        ExprKind.Binary(op, left, right) => [left, right],
+        ExprKind.Unary(op, inner) => [inner],
+        ExprKind.Call(callee, args) => arg_ids(args),
+        ExprKind.ListLit(items) => items,
+        ExprKind.MapLit(keys, values) => values,
+        ExprKind.RecordLit(name, fields) => init_ids(fields),
+        ExprKind.Field(base, name) => [base],
+        ExprKind.Index(base, index) => [base, index],
+        ExprKind.Lambda(param, body) => [body],
+        ExprKind.TryExpr(inner) => [inner],
+        ExprKind.Match(scrutinee, arms) => match_ids(scrutinee, arms),
+        _ => [],
+    }
+}
+
+fn step_kid(step: PlaceStep) -> int {
+    return match step {
+        PlaceStep.Index(id) => id,
+        PlaceStep.Field(name) => -1,
+    }
+}
+
+fn assign_kids(place: Place, value: int) -> StmtKids {
+    var ids = [value]
+    for step in place.steps {
+        list.push(ids, step_kid(step))
+    }
+    return StmtKids { exprs: ids, stmts: [] }
+}
+
+fn stmt_kids(kind: StmtKind) -> StmtKids {
+    return match kind {
+        StmtKind.Let(mutable, name, ty, value) => StmtKids { exprs: [value], stmts: [] },
+        StmtKind.Assign(place, op, value) => assign_kids(place, value),
+        StmtKind.If(cond, then, otherwise) => StmtKids { exprs: [cond], stmts: list.concat(then, otherwise) },
+        StmtKind.IfLet(name, scrutinee, then, otherwise) => StmtKids { exprs: [scrutinee], stmts: list.concat(then, otherwise) },
+        StmtKind.While(cond, body) => StmtKids { exprs: [cond], stmts: body },
+        StmtKind.For(var_name, iter, body) => StmtKids { exprs: [iter], stmts: body },
+        StmtKind.Every(interval, body) => StmtKids { exprs: [interval], stmts: body },
+        StmtKind.Parallel(var_name, iter, limit, body) => StmtKids { exprs: [iter], stmts: body },
+        StmtKind.Try(body, catch_name, catch_body) => StmtKids { exprs: [], stmts: list.concat(body, catch_body) },
+        StmtKind.Return(value) => StmtKids { exprs: [value], stmts: [] },
+        StmtKind.ExprStmt(value) => StmtKids { exprs: [value], stmts: [] },
+        _ => StmtKids { exprs: [], stmts: [] },
+    }
+}
+
+/// Mọi biểu thức với tới được từ `roots` (kể cả chính chúng).
+fn expr_closure(borrow exprs: list<Expr>, roots: list<int>) -> list<int> {
+    var queue = roots
+    var out: list<int> = []
+    var i = 0
+    while i < len(queue) {
+        let id = queue[i]
+        i += 1
+        if id < 0 || id >= len(exprs) {
+            continue
+        }
+        list.push(out, id)
+        for kid in expr_kids(clone(exprs[id].kind)) {
+            list.push(queue, kid)
+        }
+    }
+    return out
+}
+
+/// Mọi statement với tới được từ `body`.
+fn stmt_closure(borrow stmts: list<Stmt>, body: list<int>) -> list<int> {
+    var queue = body
+    var out: list<int> = []
+    var i = 0
+    while i < len(queue) {
+        let id = queue[i]
+        i += 1
+        if id < 0 || id >= len(stmts) {
+            continue
+        }
+        list.push(out, id)
+        let kids = stmt_kids(clone(stmts[id].kind))
+        for kid in kids.stmts {
+            list.push(queue, kid)
+        }
+    }
+    return out
+}
+
+/// Mọi biểu thức trong thân hàm.
+fn body_exprs(borrow exprs: list<Expr>, borrow stmts: list<Stmt>, body: list<int>) -> list<int> {
+    var roots: list<int> = []
+    for id in stmt_closure(stmts, body) {
+        let kids = stmt_kids(clone(stmts[id].kind))
+        for kid in kids.exprs {
+            list.push(roots, kid)
+        }
+    }
+    return expr_closure(exprs, roots)
+}
+
+fn path_root(kind: ExprKind) -> string {
+    return match kind {
+        ExprKind.Path(parts) => parts[0],
+        _ => "",
+    }
+}
+
+fn path_single(kind: ExprKind) -> string {
+    return match kind {
+        ExprKind.Path(parts) => single(parts),
+        _ => "",
+    }
+}
+
+fn single(parts: list<string>) -> string {
+    if len(parts) == 1 {
+        return parts[0]
+    }
+    return ""
+}
+
+fn call_name(kind: ExprKind) -> string {
+    return match kind {
+        ExprKind.Call(callee, args) => callee_name(callee),
+        _ => "",
+    }
+}
+
+fn callee_name(callee: list<string>) -> string {
+    if callee[0] == "contract fail" {
+        return ""
+    }
+    return str.join(callee, ".")
+}
+
+fn call_args(kind: ExprKind) -> list<Arg> {
+    return match kind {
+        ExprKind.Call(callee, args) => args,
+        _ => [],
+    }
+}
+
+// ------------------------------------------------------------ hạ contract
+
+fn add_expr(ctx: LowerCtx, kind: ExprKind, line: int, column: int) -> LowerStep {
+    var next = ctx
+    let id = len(next.exprs)
+    list.push(next.exprs, Expr { kind: kind, line: line, column: column })
+    return LowerStep { id: id, ctx: next }
+}
+
+fn add_stmt(ctx: LowerCtx, kind: StmtKind, line: int, column: int) -> LowerStep {
+    var next = ctx
+    let id = len(next.stmts)
+    list.push(next.stmts, Stmt { kind: kind, line: line, column: column })
+    return LowerStep { id: id, ctx: next }
+}
+
+/// `if !(điều kiện) { <báo vi phạm> }`.
+fn add_check(ctx: LowerCtx, fn_name: string, clause: Contract) -> LowerStep {
+    let line = clause.line
+    let column = clause.column
+    let negated = add_expr(ctx, ExprKind.Unary("!", clause.cond), line, column)
+    let fail_call = add_expr(negated.ctx, ExprKind.Call(["contract fail", clause.kind, fn_name, str(line), clause.text], []), line, column)
+    // Dòng 0: codegen không ghi đè dòng của câu lệnh gọi hàm, để thông báo `requires` nêu được nơi gọi.
+    let report = add_stmt(fail_call.ctx, StmtKind.ExprStmt(fail_call.id), 0, 0)
+    return add_stmt(report.ctx, StmtKind.If(negated.id, [report.id], []), line, column)
+}
+
+fn has_name(borrow params: list<Param>, name: string) -> bool {
+    for param in params {
+        if param.name == name {
+            return true
+        }
+    }
+    return false
+}
+
+fn has_text(borrow items: list<string>, name: string) -> bool {
+    for item in items {
+        if item == name {
+            return true
+        }
+    }
+    return false
+}
+
+fn has_value(ret: string) -> bool {
+    return ret != "unit" && ret != "result<unit,error>"
+}
+
+fn bad(what: string, line: int, column: int) -> string {
+    return tok.diag("E2024", what, line, column)
+}
+
+/// Kiểm `result`/`old` trong một điều kiện; trả các chỗ dùng `old(x)`.
+fn special_names(borrow exprs: list<Expr>, clause: Contract, borrow decl: FnDecl) -> result<list<OldUse>, error> {
+    var olds: list<OldUse> = []
+    let is_ensures = clause.kind == "ensures"
+    for id in expr_closure(exprs, [clause.cond]) {
+        let line = exprs[id].line
+        let column = exprs[id].column
+        let kind = clone(exprs[id].kind)
+        if path_root(clone(kind)) == "result" && !has_name(decl.params, "result") {
+            if !is_ensures {
+                return err(bad("`result` chỉ dùng được trong `ensures`", line, column))
+            }
+            if !has_value(clone(decl.ret)) {
+                return err(bad("hàm '" + decl.name + "' không trả giá trị nên không có `result`", line, column))
+            }
+        }
+        if call_name(clone(kind)) == "old" {
+            if !is_ensures {
+                return err(bad("`old(...)` chỉ dùng được trong `ensures`", line, column))
+            }
+            let args = call_args(kind)
+            var name = ""
+            if len(args) == 1 && args[0].name == "" && !args[0].ref_mut {
+                name = path_single(clone(exprs[args[0].value].kind))
+            }
+            if name == "" || !has_name(decl.params, clone(name)) {
+                return err(bad("`old(...)` cần đúng một tên tham số của hàm, ví dụ old(xs)", line, column))
+            }
+            list.push(olds, OldUse { expr: id, param: name })
+        }
+    }
+    return ok(olds)
+}
+
+fn fn_with_body(decl: FnDecl, name: string, body: list<int>, annotations: list<Annotation>, contracts: list<Contract>, body_fn: string) -> FnDecl {
+    return FnDecl {
+        name: name,
+        params: decl.params,
+        ret: decl.ret,
+        body: body,
+        annotations: annotations,
+        contracts: contracts,
+        body_fn: body_fn,
+        line: decl.line,
+        column: decl.column,
+    }
+}
+
+fn lower_fn(ctx: LowerCtx, decl: FnDecl) -> result<LowerCtx, error> {
+    var next = ctx
+    var olds: list<OldUse> = []
+    var ensures_count = 0
+    for clause in decl.contracts {
+        for found in special_names(next.exprs, clone(clause), decl)? {
+            list.push(olds, found)
+        }
+        if clause.kind == "ensures" {
+            ensures_count += 1
+            if has_name(decl.params, "result") {
+                return err(bad("tham số 'result' trùng tên giá trị trả về trong `ensures` — đổi tên tham số", clause.line, clause.column))
+            }
+        }
+    }
+    var body: list<int> = []
+    for clause in decl.contracts {
+        if clause.kind == "requires" {
+            let step = add_check(next, clone(decl.name), clone(clause))
+            next = step.ctx
+            list.push(body, step.id)
+        }
+    }
+    if ensures_count == 0 {
+        for id in decl.body {
+            list.push(body, id)
+        }
+        list.push(next.fns, fn_with_body(clone(decl), clone(decl.name), body, clone(decl.annotations), clone(decl.contracts), ""))
+        return ok(next)
+    }
+
+    let line = decl.line
+    let column = decl.column
+    // `old(x)` → biến `old__x` chép lúc vào hàm.
+    var saved: list<string> = []
+    for used in olds {
+        let local = "old__" + used.param
+        next.exprs[used.expr] = Expr { kind: ExprKind.Path([clone(local)]), line: next.exprs[used.expr].line, column: next.exprs[used.expr].column }
+        if !has_text(saved, clone(used.param)) {
+            list.push(saved, clone(used.param))
+            let source = add_expr(next, ExprKind.Path([clone(used.param)]), line, column)
+            let copy = add_expr(source.ctx, ExprKind.Call(["clone"], [Arg { name: "", value: source.id, ref_mut: false }]), line, column)
+            let keep = add_stmt(copy.ctx, StmtKind.Let(false, local, "", copy.id), line, column)
+            next = keep.ctx
+            list.push(body, keep.id)
+        }
+    }
+    var args: list<Arg> = []
+    for param in decl.params {
+        let passed = add_expr(next, ExprKind.Path([clone(param.name)]), line, column)
+        next = passed.ctx
+        list.push(args, Arg { name: "", value: passed.id, ref_mut: param.ref_mut })
+    }
+    let inner = decl.name + "__contract_body"
+    let called = add_expr(next, ExprKind.Call([clone(inner)], args), line, column)
+    let returns_value = has_value(clone(decl.ret))
+    var run_kind = StmtKind.ExprStmt(called.id)
+    if returns_value {
+        // Hàm trả `result<T, error>`: `let` tự propagate `err`, nên `result` là T và `ensures` chỉ kiểm khi `ok`.
+        run_kind = StmtKind.Let(false, "result", "", called.id)
+    }
+    let run = add_stmt(called.ctx, run_kind, line, column)
+    next = run.ctx
+    list.push(body, run.id)
+    for clause in decl.contracts {
+        if clause.kind == "ensures" {
+            let step = add_check(next, clone(decl.name), clone(clause))
+            next = step.ctx
+            list.push(body, step.id)
+        }
+    }
+    let is_result = str.starts_with(clone(decl.ret), "result<")
+    if returns_value || is_result {
+        var value_kind = ExprKind.UnitLit
+        if returns_value {
+            value_kind = ExprKind.Path(["result"])
+        }
+        var value = add_expr(next, value_kind, line, column)
+        if is_result {
+            let wrapped_id = value.id
+            value = add_expr(value.ctx, ExprKind.Call(["ok"], [Arg { name: "", value: wrapped_id, ref_mut: false }]), line, column)
+        }
+        let value_id = value.id
+        let back = add_stmt(value.ctx, StmtKind.Return(value_id), line, column)
+        next = back.ctx
+        list.push(body, back.id)
+    }
+    list.push(next.fns, fn_with_body(clone(decl), clone(inner), clone(decl.body), [], [], ""))
+    list.push(next.fns, fn_with_body(clone(decl), clone(decl.name), body, clone(decl.annotations), clone(decl.contracts), inner))
+    return ok(next)
+}
+
+/// Hạ mọi contract của một file. File không có contract thì arena giữ nguyên.
+fn lower(ctx: LowerCtx, fns: list<FnDecl>) -> result<LowerCtx, error> {
+    var next = ctx
+    for decl in fns {
+        if len(decl.contracts) == 0 {
+            list.push(next.fns, clone(decl))
+        } else {
+            next = lower_fn(next, clone(decl))?
+        }
+    }
+    return ok(next)
+}
+
+/// Thêm tên module vào tên hàm của lời gọi báo vi phạm (`kho.xuat`).
+fn label_module(expr: Expr, alias: string) -> Expr {
+    if alias == "" {
+        return expr
+    }
+    return match clone(expr.kind) {
+        ExprKind.Call(callee, args) => labeled_call(expr, callee, alias),
+        _ => expr,
+    }
+}
+
+fn labeled_call(expr: Expr, callee: list<string>, alias: string) -> Expr {
+    if callee[0] != "contract fail" {
+        return expr
+    }
+    let pieces = str.split(alias, "__")
+    let shown = pieces[len(pieces) - 1] + "." + callee[2]
+    return Expr { kind: ExprKind.Call([callee[0], callee[1], shown, callee[3], callee[4]], []), line: expr.line, column: expr.column }
+}
+
+/// Tên biến gốc xuất hiện trong các `ensures`.
+fn ensures_names(borrow exprs: list<Expr>, borrow contracts: list<Contract>) -> list<string> {
+    var out: list<string> = []
+    for clause in contracts {
+        if clause.kind != "ensures" {
+            continue
+        }
+        for id in expr_closure(exprs, [clause.cond]) {
+            let name = path_root(clone(exprs[id].kind))
+            if name != "" && !has_text(out, clone(name)) {
+                list.push(out, name)
+            }
+        }
+    }
+    return out
+}
+
+/// Đổi đối số thứ `index` của lời gọi `<tên>__contract_body` trong hàm gốc thành `clone(x)`.
+fn clone_body_arg(program: Program, borrow decl: FnDecl, index: int) -> Program {
+    var out = program
+    for id in body_exprs(out.exprs, out.stmt_nodes, clone(decl.body)) {
+        if call_name(clone(out.exprs[id].kind)) != decl.body_fn {
+            continue
+        }
+        let args = call_args(clone(out.exprs[id].kind))
+        if index >= len(args) {
+            continue
+        }
+        let target = args[index].value
+        let copied = len(out.exprs)
+        let node = clone(out.exprs[target])
+        list.push(out.exprs, clone(node))
+        out.exprs[target] = Expr { kind: ExprKind.Call(["clone"], [Arg { name: "", value: copied, ref_mut: false }]), line: node.line, column: node.column }
+    }
+    return out
+}
+
+// ------------------------------------------------------------ luật thuần (docs/formal.md §2)
+
+fn empty_purity() -> Purity {
+    return Purity { active: false, apis: {}, impure: {}, fns: {}, inouts: {}, enums: {} }
+}
+
+fn program_has_contracts(borrow program: Program) -> bool {
+    for decl in program.fns {
+        if len(decl.contracts) > 0 {
+            return true
+        }
+    }
+    return false
+}
+
+fn project_has_contracts(borrow entry: Program, borrow units: list<Unit>) -> bool {
+    if program_has_contracts(entry) {
+        return true
+    }
+    for unit in units {
+        if program_has_contracts(unit.program) {
+            return true
+        }
+    }
+    return false
+}
+
+fn api_table() -> map<string, bool> {
+    var out: map<string, bool> = {}
+    for api in registry_data.all() {
+        var id = clone(api.id)
+        if str.starts_with(clone(id), "core.") {
+            id = str.replace(id, "core.", "")
+        }
+        map.insert(out, id, api.pure)
+    }
+    return out
+}
+
+/// Lý do một lời gọi không thuần khi chỉ xét chính nó ("" = thuần, hoặc là hàm người dùng).
+fn call_reason(borrow purity: Purity, name: string) -> string {
+    if name == "" || map.has(purity.fns, clone(name)) {
+        return ""
+    }
+    if let pure = map.get(purity.apis, clone(name)) {
+        if pure {
+            return ""
+        }
+        return "gọi API không thuần " + name
+    }
+    let parts = str.split(clone(name), ".")
+    if len(parts) == 2 && map.has(purity.enums, clone(parts[0])) {
+        return ""
+    }
+    return "gọi '" + name + "' là biến hoặc giá trị kiểu hàm"
+}
+
+fn loop_reason(borrow stmts: list<Stmt>, body: list<int>) -> string {
+    for id in stmt_closure(stmts, body) {
+        let name = match clone(stmts[id].kind) {
+            StmtKind.Every(interval, inner) => "every",
+            StmtKind.Parallel(var_name, iter, limit, inner) => "parallel",
+            _ => "",
+        }
+        if name != "" {
+            return "có vòng `" + name + "`"
+        }
+    }
+    return ""
+}
+
+fn fn_facts(borrow program: Program, borrow purity: Purity, borrow decl: FnDecl) -> FnFacts {
+    var reason = loop_reason(program.stmt_nodes, clone(decl.body))
+    var calls: list<string> = []
+    for id in body_exprs(program.exprs, program.stmt_nodes, clone(decl.body)) {
+        let kind = clone(program.exprs[id].kind)
+        var name = call_name(clone(kind))
+        if reason == "" {
+            reason = call_reason(purity, clone(name))
+        }
+        if name == "" {
+            // Hàm dùng như giá trị (`list.map(xs, f)`) cũng coi như được gọi.
+            name = path_single(kind)
+        }
+        if map.has(purity.fns, clone(name)) && !has_text(calls, clone(name)) {
+            list.push(calls, name)
+        }
+    }
+    return FnFacts { name: clone(decl.name), reason: reason, calls: calls }
+}
+
+fn add_names(purity: Purity, borrow program: Program) -> Purity {
+    var out = purity
+    for decl in program.fns {
+        map.insert(out.fns, clone(decl.name), true)
+        for param in decl.params {
+            if param.ref_mut {
+                map.insert(out.inouts, clone(decl.name), true)
+            }
+        }
+    }
+    for decl in program.enums {
+        map.insert(out.enums, clone(decl.name), true)
+    }
+    return out
+}
+
+/// Dựng bảng thuần của project. Không có contract thì trả bảng rỗng, không quét gì.
+fn build_purity(borrow entry: Program, borrow units: list<Unit>) -> Purity {
+    if !project_has_contracts(entry, units) {
+        return empty_purity()
+    }
+    var out = empty_purity()
+    out.active = true
+    out.apis = api_table()
+    out = add_names(out, entry)
+    for unit in units {
+        out = add_names(out, unit.program)
+    }
+    var facts: list<FnFacts> = []
+    for decl in entry.fns {
+        list.push(facts, fn_facts(entry, out, decl))
+    }
+    for unit in units {
+        for decl in unit.program.fns {
+            list.push(facts, fn_facts(unit.program, out, decl))
+        }
+    }
+    for fact in facts {
+        if fact.reason != "" {
+            map.insert(out.impure, clone(fact.name), clone(fact.reason))
+        }
+    }
+    var changed = true
+    while changed {
+        changed = false
+        for fact in facts {
+            if map.has(out.impure, clone(fact.name)) {
+                continue
+            }
+            for callee in fact.calls {
+                if let why = map.get(out.impure, clone(callee)) {
+                    var reason = clone(why)
+                    if !str.contains(clone(reason), " (qua ") && !str.ends_with(clone(callee), "__contract_body") {
+                        reason = reason + " (qua " + callee + ")"
+                    }
+                    map.insert(out.impure, clone(fact.name), reason)
+                    changed = true
+                    break
+                }
+            }
+        }
+    }
+    return out
+}
+
+/// Vì sao điều kiện không dùng được trong contract ("" = được).
+fn clause_problem(borrow exprs: list<Expr>, cond: int, borrow purity: Purity) -> string {
+    for id in expr_closure(exprs, [cond]) {
+        let kind = clone(exprs[id].kind)
+        var name = call_name(clone(kind))
+        let reason = call_reason(purity, clone(name))
+        if reason != "" {
+            return reason
+        }
+        if name == "list.push" || name == "map.insert" || name == "map.remove" || name == "bytes.push" {
+            return "'" + name + "' sửa đối số"
+        }
+        if name == "" {
+            name = path_single(kind)
+        }
+        if map.has(purity.inouts, clone(name)) {
+            return "hàm '" + name + "' có tham số inout"
+        }
+        if let why = map.get(purity.impure, clone(name)) {
+            return "hàm '" + name + "' " + why
+        }
+    }
+    return ""
+}
+
+// ------------------------------------------------------------ property test (docs/formal.md §4)
+
+/// Phần trong `<...>` của kiểu container; "" nếu không phải `prefix<...>`.
+fn ty_inner(ty: string, prefix: string) -> string {
+    let head = prefix + "<"
+    if !str.starts_with(clone(ty), clone(head)) || !str.ends_with(clone(ty), ">") {
+        return ""
+    }
+    var out = ""
+    try {
+        out = str.substring(clone(ty), len(head), len(ty) - 1)?
+    } catch e {
+        out = ""
+    }
+    return str.trim(out)
+}
+
+/// Kiểu phần tử của `list`/`option`/`map<string, …>`; "" nếu không phải container.
+fn element_ty(ty: string) -> string {
+    let items = ty_inner(clone(ty), "list")
+    if items != "" {
+        return items
+    }
+    let payload = ty_inner(clone(ty), "option")
+    if payload != "" {
+        return payload
+    }
+    let pair = ty_inner(ty, "map")
+    if str.starts_with(clone(pair), "string,") {
+        var value = ""
+        try {
+            value = str.substring(clone(pair), 7, len(pair))?
+        } catch e {
+            value = ""
+        }
+        return str.trim(value)
+    }
+    return ""
+}
+
+fn scalar_ty(ty: string) -> bool {
+    return ty == "int" || ty == "float" || ty == "bool" || ty == "string" || ty == "bytes" || ty == "duration"
+}
+
+/// Tên record/enum mà kiểu chạm tới, bỏ qua lớp container ("" = kiểu có sẵn).
+fn base_ty(ty: string) -> string {
+    var current = ty
+    while true {
+        let inner = element_ty(clone(current))
+        if inner == "" {
+            break
+        }
+        current = inner
+    }
+    if scalar_ty(clone(current)) {
+        return ""
+    }
+    return current
+}
+
+record TypeShape {
+    name: string,
+    is_enum: bool,
+    /// Record: một variant tên rỗng.
+    variants: list<Variant>,
+}
+
+fn program_shapes(shapes: list<TypeShape>, borrow program: Program) -> list<TypeShape> {
+    var out = shapes
+    for decl in program.records {
+        list.push(out, TypeShape { name: clone(decl.name), is_enum: false, variants: [Variant { name: "", fields: clone(decl.fields) }] })
+    }
+    for decl in program.enums {
+        list.push(out, TypeShape { name: clone(decl.name), is_enum: true, variants: clone(decl.variants) })
+    }
+    return out
+}
+
+fn project_shapes(borrow entry: Program, borrow units: list<Unit>) -> list<TypeShape> {
+    var out = program_shapes([], entry)
+    for unit in units {
+        out = program_shapes(out, unit.program)
+    }
+    return out
+}
+
+/// Record/enum không sinh được: chứa (trực tiếp hay gián tiếp) kiểu ngoài danh sách hỗ trợ.
+fn unsupported_types(borrow shapes: list<TypeShape>) -> map<string, bool> {
+    var known: map<string, bool> = {}
+    for shape in shapes {
+        map.insert(known, clone(shape.name), true)
+    }
+    var bad_types: map<string, bool> = {}
+    var changed = true
+    while changed {
+        changed = false
+        for shape in shapes {
+            if map.has(bad_types, clone(shape.name)) {
+                continue
+            }
+            for variant in shape.variants {
+                for field in variant.fields {
+                    let base = base_ty(clone(field.ty))
+                    if base != "" && (!map.has(known, clone(base)) || map.has(bad_types, clone(base))) {
+                        map.insert(bad_types, clone(shape.name), true)
+                        changed = true
+                    }
+                }
+            }
+        }
+    }
+    return bad_types
+}
+
+fn fields_height(borrow heights: map<string, int>, borrow fields: list<Field>) -> int {
+    var tallest = 0
+    for field in fields {
+        // Container dừng được ở rỗng nên cao 0; chỉ kiểu trần mới buộc phải sinh tiếp.
+        if element_ty(clone(field.ty)) != "" || scalar_ty(clone(field.ty)) {
+            continue
+        }
+        if let height = map.get(heights, clone(field.ty)) {
+            if height > tallest {
+                tallest = height
+            }
+        } else {
+            return -1
+        }
+    }
+    return tallest
+}
+
+/// Độ sâu nhỏ nhất để dựng xong một giá trị của mỗi kiểu; kiểu không dựng xong được thì không có mặt.
+fn type_heights(borrow shapes: list<TypeShape>) -> map<string, int> {
+    var heights: map<string, int> = {}
+    var changed = true
+    while changed {
+        changed = false
+        for shape in shapes {
+            if map.has(heights, clone(shape.name)) {
+                continue
+            }
+            for variant in shape.variants {
+                let height = fields_height(heights, variant.fields)
+                if height >= 0 {
+                    map.insert(heights, clone(shape.name), height + 1)
+                    changed = true
+                    break
+                }
+            }
+        }
+    }
+    return heights
+}
+
+/// Biến thể ngắn nhất để dừng đệ quy.
+fn shortest_variant(borrow heights: map<string, int>, borrow shape: TypeShape) -> int {
+    var best = 0
+    var best_height = -1
+    var i = 0
+    for variant in shape.variants {
+        let height = fields_height(heights, variant.fields)
+        if height >= 0 && (best_height < 0 || height < best_height) {
+            best = i
+            best_height = height
+        }
+        i += 1
+    }
+    return best
+}
+
+/// Tên người dùng viết của kiểu (`Don__kho` → `Don`).
+fn shown_ty(name: string) -> string {
+    let pieces = str.split(name, "__")
+    return pieces[0]
+}
+
+/// `quy__rut_tien` → `quy.rut_tien`.
+fn shown_fn(name: string) -> string {
+    let pieces = str.split(name, "__")
+    if len(pieces) < 2 {
+        return pieces[0]
+    }
+    return pieces[len(pieces) - 2] + "." + pieces[len(pieces) - 1]
+}
+
+fn variant_impl(borrow shape: TypeShape, borrow variant: Variant) -> list<string> {
+    // [dựng, mẫu match, hiện chữ]
+    var path = clone(shape.name)
+    var label = shown_ty(clone(shape.name))
+    if shape.is_enum {
+        path = path + "::" + variant.name
+        label = label + "." + variant.name
+    }
+    if len(variant.fields) == 0 {
+        return [clone(path), clone(path), "String::from(\"" + label + "\")"]
+    }
+    var built: list<string> = []
+    var bound: list<string> = []
+    var shown: list<string> = []
+    var holes: list<string> = []
+    for field in variant.fields {
+        list.push(built, field.name + ": flow_core::property::Arbitrary::arbitrary(src)")
+        list.push(bound, field.name + ": __flow_" + field.name)
+        list.push(shown, "flow_core::property::Arbitrary::show(__flow_" + field.name + ")")
+        if shape.is_enum {
+            list.push(holes, "{}")
+        } else {
+            list.push(holes, field.name + ": {}")
+        }
+    }
+    var template = label + "(" + str.join(clone(holes), ", ") + ")"
+    if !shape.is_enum {
+        template = label + " {{ " + str.join(holes, ", ") + " }}"
+    }
+    return [path + " { " + str.join(built, ", ") + " }", path + " { " + str.join(bound, ", ") + " }", "format!(\"" + template + "\", " + str.join(shown, ", ") + ")"]
+}
+
+fn shape_impl(borrow shape: TypeShape, borrow heights: map<string, int>) -> string {
+    var out = "impl flow_core::property::Arbitrary for " + shape.name + " {\n    fn arbitrary(src: &mut flow_core::property::Source) -> Self {\n        src.nested(|src| match src.variant(" + str(len(shape.variants)) + ", " + str(shortest_variant(heights, shape)) + ") {\n"
+    var shows = ""
+    var i = 0
+    for variant in shape.variants {
+        let texts = variant_impl(shape, variant)
+        var arm = str(i)
+        if i + 1 == len(shape.variants) {
+            arm = "_"
+        }
+        out = out + "            " + arm + " => " + texts[0] + ",\n"
+        shows = shows + "            " + texts[1] + " => " + texts[2] + ",\n"
+        i += 1
+    }
+    return out + "        })\n    }\n    fn show(&self) -> String {\n        match self {\n" + shows + "        }\n    }\n}\n\n"
+}
+
+/// Hàm theo tên đã mangle.
+fn find_fn(borrow entry: Program, borrow units: list<Unit>, name: string) -> option<FnDecl> {
+    for decl in entry.fns {
+        if decl.name == name {
+            return some(clone(decl))
+        }
+    }
+    for unit in units {
+        for decl in unit.program.fns {
+            if decl.name == name {
+                return some(clone(decl))
+            }
+        }
+    }
+    return none()
+}
+
+/// `impl Arbitrary` cho mọi record/enum mà tham số của `fns` chạm tới.
+fn property_impls(borrow entry: Program, borrow units: list<Unit>, borrow fns: list<string>) -> string {
+    let shapes = project_shapes(entry, units)
+    let heights = type_heights(shapes)
+    var needed: list<string> = []
+    for name in fns {
+        if let decl = find_fn(entry, units, clone(name)) {
+            for param in decl.params {
+                let base = base_ty(clone(param.ty))
+                if base != "" && !has_text(needed, clone(base)) {
+                    list.push(needed, base)
+                }
+            }
+        }
+    }
+    var out = ""
+    var i = 0
+    while i < len(needed) {
+        for shape in shapes {
+            if shape.name != needed[i] {
+                continue
+            }
+            out = out + shape_impl(shape, heights)
+            for variant in shape.variants {
+                for field in variant.fields {
+                    let base = base_ty(clone(field.ty))
+                    if base != "" && !has_text(needed, clone(base)) {
+                        list.push(needed, base)
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+    return out
+}
+
+fn plan_program(plan: PropertyPlan, borrow program: Program, borrow purity: Purity, borrow bad_types: map<string, bool>, borrow heights: map<string, int>) -> PropertyPlan {
+    var out = plan
+    for decl in program.fns {
+        if len(decl.contracts) == 0 {
+            continue
+        }
+        var reason = ""
+        if let why = map.get(purity.impure, clone(decl.name)) {
+            reason = why
+        }
+        for param in decl.params {
+            let base = base_ty(clone(param.ty))
+            if reason == "" && base != "" && (map.has(bad_types, clone(base)) || !map.has(heights, clone(base))) {
+                reason = "không sinh được tham số '" + param.name + "' kiểu " + shown_ty(clone(param.ty))
+            }
+        }
+        if len(decl.params) == 0 && reason == "" {
+            reason = "không có tham số nên không có gì để sinh"
+        }
+        if reason == "" {
+            list.push(out.fns, clone(decl.name))
+        } else {
+            list.push(out.skipped, shown_fn(clone(decl.name)) + " — " + reason)
+        }
+    }
+    return out
+}
+
+/// Chọn hàm có contract của `package` ("" = app) để chạy property test.
+fn property_plan(borrow project: Project, package: string) -> PropertyPlan {
+    var plan = PropertyPlan { fns: [], skipped: [] }
+    let purity = build_purity(project.entry, project.units)
+    if !purity.active {
+        return plan
+    }
+    let shapes = project_shapes(project.entry, project.units)
+    let bad_types = unsupported_types(shapes)
+    let heights = type_heights(shapes)
+    if package == "" {
+        plan = plan_program(plan, project.entry, purity, bad_types, heights)
+    }
+    for unit in project.units {
+        if unit.package == package {
+            plan = plan_program(plan, unit.program, purity, bad_types, heights)
+        }
+    }
+    return plan
+}
+
+fn literal_int(kind: ExprKind) -> string {
+    return match kind {
+        ExprKind.IntLit(text) => text,
+        _ => "",
+    }
+}
+
+fn literal_text(kind: ExprKind) -> option<string> {
+    return match kind {
+        ExprKind.StrLit(text) => some(text),
+        _ => none(),
+    }
+}
+
+/// Hằng số nguyên trong thân hàm và contract, để property test thử đúng các ngưỡng.
+fn fn_ints(borrow program: Program, borrow decl: FnDecl) -> list<string> {
+    var out: list<string> = []
+    for id in body_exprs(program.exprs, program.stmt_nodes, fn_stmts(program, decl)) {
+        let text = literal_int(clone(program.exprs[id].kind))
+        if text != "" && !has_text(out, clone(text)) && len(out) < 64 {
+            list.push(out, text)
+        }
+    }
+    return out
+}
+
+fn fn_texts(borrow program: Program, borrow decl: FnDecl) -> list<string> {
+    var out: list<string> = []
+    for id in body_exprs(program.exprs, program.stmt_nodes, fn_stmts(program, decl)) {
+        if let text = literal_text(clone(program.exprs[id].kind)) {
+            if !has_text(out, clone(text)) && len(out) < 64 {
+                list.push(out, text)
+            }
+        }
+    }
+    return out
+}
+
+/// Thân hàm gốc cộng thân thật (`body_fn`).
+fn fn_stmts(borrow program: Program, borrow decl: FnDecl) -> list<int> {
+    var out = clone(decl.body)
+    for other in program.fns {
+        if decl.body_fn != "" && other.name == decl.body_fn {
+            for id in other.body {
+                list.push(out, id)
+            }
+        }
+    }
+    return out
+}

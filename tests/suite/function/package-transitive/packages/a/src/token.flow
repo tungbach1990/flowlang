@@ -1,0 +1,11 @@
+pub record Token {
+    value: int,
+}
+
+pub fn make(v: int) -> Token {
+    return Token { value: v }
+}
+
+pub fn value(t: Token) -> int {
+    return t.value
+}

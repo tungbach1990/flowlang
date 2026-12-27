@@ -1,0 +1,8 @@
+record R {
+    items: list<int>,
+}
+
+var xs = [1]
+let r = R { items: xs }
+print(str(len(xs)))
+print(str(len(r.items)))

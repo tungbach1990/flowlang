@@ -1,0 +1,12 @@
+// Vi phạm `requires`: E4020 nêu cả dòng gọi; `try` không bắt được.
+fn rut_tien(so_du: int, so_tien: int) -> int
+    requires so_tien > 0 && so_tien <= so_du
+{
+    return so_du - so_tien
+}
+
+try {
+    print(rut_tien(100, 500))
+} catch e {
+    print("không được tới đây: " + e.message)
+}

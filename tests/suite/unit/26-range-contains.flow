@@ -1,0 +1,33 @@
+var sum = 0
+for i in list.range(0, 5) {
+    sum += i
+}
+print(str(sum))
+
+var empty_count = 0
+for i in list.range(5, 5) {
+    empty_count += 1
+}
+for i in list.range(5, 2) {
+    empty_count += 1
+}
+print(str(empty_count))
+
+let items = [10, 20, 30]
+print(str(list.contains(items, 20)))
+print(str(list.contains(items, 99)))
+
+let rev = list.reverse(items)
+var rev_text: list<string> = []
+for v in rev {
+    list.push(rev_text, str(v))
+}
+print(str.join(rev_text, ","))
+
+var pairs = 0
+for r in list.range(0, 3) {
+    for c in list.range(0, 2) {
+        pairs += r * 10 + c
+    }
+}
+print(str(pairs))

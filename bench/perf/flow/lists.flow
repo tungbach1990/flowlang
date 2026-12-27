@@ -1,0 +1,10 @@
+var xs: list<int> = []
+var i = 0
+while i < 20000 {
+    list.push(xs, i)
+    i += 1
+}
+let doubled = list.map(xs, x => x * 2)
+let kept = list.filter(doubled, x => x % 3 == 0)
+let sorted = list.sort_by(kept, x => x)
+print(str(len(sorted)) + " " + str(sorted[0]) + " " + str(sorted[len(sorted) - 1]))

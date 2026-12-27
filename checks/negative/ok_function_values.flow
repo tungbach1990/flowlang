@@ -1,0 +1,16 @@
+// expect: ok
+// flowc: ok
+//
+// Hàm-làm-giá-trị (quyết định 2, 2026-12-14): kiểu `fn(T) -> U`, lambda thành giá trị,
+// tham số kiểu hàm, và truyền **tên hàm** làm giá trị.
+
+fn inc(x: int) -> int {
+    return x + 1
+}
+
+fn twice(g: fn(int) -> int, x: int) -> int {
+    return g(g(x))
+}
+
+let add2: fn(int) -> int = x => x + 2
+print(str(add2(1)) + "," + str(twice(x => x * 2, 3)) + "," + str(twice(inc, 1)))

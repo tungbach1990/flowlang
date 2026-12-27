@@ -1,0 +1,17 @@
+# cron-agent — job định kỳ, gọi lệnh hệ thống, ghi log.
+[project]
+name = "cron-agent"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"process.spawn" = true
+"env.read" = true
+"fs.write" = ["target/demo-cron/**"]
+"fs.read" = ["**"]
+
+[runtime]
+timeout = "10m"
+
+[limits]
+max_delete_entries = 10

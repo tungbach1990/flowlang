@@ -1,0 +1,11 @@
+# ws-chat-server — phòng chat WebSocket qua service + route.
+[project]
+name = "ws-chat-server"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"net.listen" = ["127.0.0.1:8091"]
+
+[limits]
+max_delete_entries = 10

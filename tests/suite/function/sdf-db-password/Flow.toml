@@ -1,0 +1,5 @@
+[project]
+name = "sdf-db-password"
+
+[permissions]
+"db.postgres" = ["localhost:5432"]

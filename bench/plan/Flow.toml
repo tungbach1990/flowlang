@@ -1,0 +1,13 @@
+# Workload của PLAN §13 (quét thư mục lớn). Chỉ đọc dữ liệu sinh trong `target/perf/data/`.
+[project]
+name = "plan-workloads"
+version = "0.1.0"
+src = "."
+
+[permissions]
+fs.read = ["target/perf/data/**", "../perf/data/**"]
+# Workload HTTP của PLAN §13 chỉ gọi server loopback (bench/plan/http_server.rs).
+network.http = ["127.0.0.1:8099/**"]
+
+[runtime]
+max_concurrency = 8

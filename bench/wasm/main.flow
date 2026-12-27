@@ -1,0 +1,226 @@
+use thread
+
+// Hàm worker: chạy trong Web Worker, gọi theo tên qua `thread.submit`.
+fn echo(item: string) -> result<string, error> {
+    return ok(item)
+}
+
+fn work(item: string) -> result<string, error> {
+    let n = int(item)?
+    var i = 0
+    var acc = 7
+    while i < n {
+        acc = (acc * 31 + i) % 1000003
+        i += 1
+    }
+    return ok(str(acc))
+}
+
+fn bad(item: string) -> result<string, error> {
+    return err("hỏng: " + item)
+}
+
+fn boom(item: string) -> result<string, error> {
+    fail("nổ: " + item)
+    return ok(item)
+}
+
+// Các hàm dưới do bench.html gọi trên main thread (cùng cổng `__flow_worker_run`),
+// vì chưa có `web.loop` để chương trình Flow tự quay lại event loop mà poll.
+// spec = "<worker>|<số item>|<payload>"
+fn submit(spec: string) -> result<string, error> {
+    let parts = str.split(spec, "|")
+    let count = int(parts[1])?
+    var items: list<string> = []
+    var i = 0
+    while i < count {
+        list.push(items, parts[2])
+        i += 1
+    }
+    return ok(str(thread.submit(items, parts[0])?))
+}
+
+fn check(job: string) -> result<string, error> {
+    if let results = thread.poll(int(job)?)? {
+        return ok(str(len(results)) + ":" + results[0] + ":" + results[len(results) - 1])
+    }
+    return ok("pending")
+}
+
+fn seq(spec: string) -> result<string, error> {
+    let parts = str.split(spec, "|")
+    let count = int(parts[1])?
+    var last = ""
+    var i = 0
+    while i < count {
+        last = work(parts[2])?
+        i += 1
+    }
+    return ok(str(count) + ":" + last + ":" + last)
+}
+
+fn limit(count: string) -> result<string, error> {
+    let wanted = int(count)?
+    return ok(str(thread.limit(wanted)))
+}
+
+fn stat(key: string) -> result<string, error> {
+    if let value = map.get(thread.stats(), key) {
+        return ok(str(value))
+    }
+    return err("không có số đếm " + key)
+}
+
+// ---------------------------------------------------------------- đường nóng kiểu game
+//
+// Đo phần tính toán thuần mà một game 200–2000 nhân vật làm mỗi frame. Chạy trên main
+// thread để số đo là của codegen, không phải của worker.
+
+record Vec2 { x: float, y: float }
+record Ent { pos: Vec2, vx: float, hp: int, name: string }
+
+fn make(count: int) -> list<Ent> {
+    var out: list<Ent> = []
+    var i = 0
+    while i < count {
+        list.push(out, Ent { pos: Vec2 { x: 1.0, y: 2.0 }, vx: 3.0, hp: 100000, name: "nhan vat " + str(i) })
+        i += 1
+    }
+    return out
+}
+
+fn alive(ents: list<Ent>) -> int {
+    var n = 0
+    for e in ents {
+        if e.hp > 0 {
+            n += 1
+        }
+    }
+    return n
+}
+
+// spec = "<số nhân vật>|<số frame>"
+// Chưa gán được lồng nhau ⇒ mỗi frame phải dựng lại cả list, và phải clone để đếm.
+fn sim(spec: string) -> result<string, error> {
+    let parts = str.split(spec, "|")
+    let frames = int(parts[1])?
+    var ents = make(int(parts[0])?)
+    var f = 0
+    var n = 0
+    while f < frames {
+        var out: list<Ent> = []
+        for e in ents {
+            list.push(out, Ent { pos: Vec2 { x: e.pos.x + e.vx * 0.016, y: e.pos.y }, vx: e.vx, hp: e.hp - 1, name: e.name })
+        }
+        ents = out
+        n = alive(clone(ents))
+        f += 1
+    }
+    return ok(str(n) + " " + str(ents[0].pos.x))
+}
+
+// Cách viết chuẩn sau khi có gán lồng nhau: sửa tại chỗ, không dựng lại list.
+fn sim2(spec: string) -> result<string, error> {
+    let parts = str.split(spec, "|")
+    let frames = int(parts[1])?
+    var ents = make(int(parts[0])?)
+    var f = 0
+    var n = 0
+    while f < frames {
+        var i = 0
+        while i < len(ents) {
+            ents[i].pos.x += ents[i].vx * 0.016
+            ents[i].hp -= 1
+            i += 1
+        }
+        var alive_now = 0
+        var j = 0
+        while j < len(ents) {
+            if ents[j].hp > 0 {
+                alive_now += 1
+            }
+            j += 1
+        }
+        n = alive_now
+        f += 1
+    }
+    return ok(str(n) + " " + str(ents[0].pos.x))
+}
+// Chỉ đọc: mỗi lần đọc `ents[i].pos.x` hiện clone cả record.
+fn simread(spec: string) -> result<string, error> {
+    let parts = str.split(spec, "|")
+    let frames = int(parts[1])?
+    let ents = make(int(parts[0])?)
+    var f = 0
+    var sum = 0.0
+    while f < frames {
+        var i = 0
+        while i < len(ents) {
+            sum = sum + ents[i].pos.x * ents[i].vx
+            i += 1
+        }
+        f += 1
+    }
+    return ok(str(sum))
+}
+
+// Dựng nhãn tên + máu cho từng nhân vật mỗi frame (việc của lớp chữ).
+fn text(spec: string) -> result<string, error> {
+    let parts = str.split(spec, "|")
+    let frames = int(parts[1])?
+    let ents = make(int(parts[0])?)
+    var f = 0
+    var total = 0
+    while f < frames {
+        for e in ents {
+            let label = e.name + " " + str(e.hp) + "/" + str(100000)
+            total += len(label)
+        }
+        f += 1
+    }
+    return ok(str(total))
+}
+
+// 200 cập nhật trạng thái mỗi frame, giao thức chuỗi phân tách.
+fn msg(spec: string) -> result<string, error> {
+    let parts = str.split(spec, "|")
+    let frames = int(parts[1])?
+    let count = int(parts[0])?
+    var f = 0
+    var total = 0
+    while f < frames {
+        var i = 0
+        while i < count {
+            let line = str(i) + "|" + str(12.5) + "|" + str(99)
+            let back = str.split(line, "|")
+            total += int(back[0])? + int(back[2])?
+            i += 1
+        }
+        f += 1
+    }
+    return ok(str(total))
+}
+
+// Cùng 200 cập nhật nhưng qua JSON.
+fn msgjson(spec: string) -> result<string, error> {
+    let parts = str.split(spec, "|")
+    let frames = int(parts[1])?
+    let count = int(parts[0])?
+    var f = 0
+    var total = 0
+    while f < frames {
+        var i = 0
+        while i < count {
+            let doc = json.parse("{\"id\":" + str(i) + ",\"x\":12.5,\"hp\":99}")?
+            if let id = json.get_at(doc, "id") {
+                total += int(id)?
+            }
+            total += len(json.stringify(doc))
+            i += 1
+        }
+        f += 1
+    }
+    return ok(str(total))
+}
+
+print("cores=" + str(thread.cores()) + " size=" + str(thread.size()))

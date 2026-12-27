@@ -1,0 +1,8 @@
+// expect: E1001
+// flowc: E1001
+//
+// Biến vòng lặp cũng là binding; `Some`/`None`/`Ok`/`Err` không dùng được.
+
+for Some in [1, 2] {
+    print(str(Some))
+}

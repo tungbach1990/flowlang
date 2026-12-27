@@ -1,0 +1,59 @@
+use desktop
+use log
+use os
+
+// window-automation — điều khiển một cửa sổ của ứng dụng khác: tiêu điểm, di chuyển, click, gõ.
+//
+//   flow run demos/window-automation/main.flow -- "Untitled - Notepad"
+//   flow run demos/window-automation/main.flow --      # chỉ liệt kê cửa sổ
+//
+// Chỉ Windows x64. Thao tác thật lên ứng dụng khác nên chỉ chạy khi bạn biết cửa sổ nào.
+
+fn list_windows(limit: int) -> result<unit, error> {
+    let all = desktop.windows()?
+    print("có " + str(len(all)) + " cửa sổ:")
+    var shown = 0
+    for item in all {
+        if shown >= limit {
+            continue
+        }
+        print("  " + str(item.pid) + " " + item.title)
+        shown += 1
+    }
+    return ok(())
+}
+
+fn automate(title: string) -> result<unit, error> {
+    let win = desktop.window(title)?
+    print("tìm thấy: " + win.title + " (pid " + str(win.pid) + ")")
+
+    desktop.focus(clone(win))?
+    print("đã đưa lên trước")
+
+    desktop.move(clone(win), 120, 120)?
+    print("đã dời tới 120,120")
+
+    // Click vào vùng soạn thảo rồi gõ chữ: đây là thao tác thật lên ứng dụng khác.
+    desktop.click(clone(win), 40, 40)?
+    desktop.type_text(clone(win), "flow window-automation")?
+    print("đã gõ vào cửa sổ")
+
+    desktop.key_press(clone(win), ["ctrl", "a"])?
+    print("đã gửi Ctrl+A")
+
+    let foreground = desktop.foreground()?
+    print("cửa sổ đang ở trước: " + foreground.title)
+    log.info("automation xong", fields: {"tiêu đề": win.title})
+    return ok(())
+}
+
+if os.platform() != "windows-x64" {
+    print("desktop.* chỉ có trên Windows x64; nền hiện tại: " + os.platform())
+} else {
+    let args = os.args()
+    if len(args) == 0 {
+        list_windows(10)?
+    } else {
+        automate(args[0])?
+    }
+}

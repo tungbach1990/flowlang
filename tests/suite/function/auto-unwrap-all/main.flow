@@ -1,0 +1,65 @@
+enum Boxed {
+    Val(n: int),
+}
+
+fn twice(x: int) -> int {
+    return x * 2
+}
+
+fn borrow_len(borrow s: string) -> int {
+    return len(s)
+}
+
+fn take_res(r: result<int, error>) -> int {
+    var out = -1
+    try {
+        out = r?
+    } catch e {
+        out = -2
+    }
+    return out
+}
+
+fn call_take_res_no_path() -> int {
+    let r: result<int, error> = ok(7)
+    return take_res(r)
+}
+
+print(twice(int("21")))
+print(borrow_len(str.substring("hello", 0, 3)))
+print(take_res(int("15")))
+print(take_res(int("bad")))
+print(call_take_res_no_path())
+
+let m: map<string, int> = {"a": int("1"), "b": 2}
+let b = Boxed.Val(int("5"))
+let bn = match b {
+    Boxed.Val(n) => n,
+}
+var s = "x:"
+s = s + str.substring("hello", 0, 2)
+var xs = [10, 20]
+xs[int("0")] = 99
+print(str(map.len(m)) + " " + str(bn) + " " + s + " " + str(xs[0]))
+
+// Phép gán: đích thường thì lấy giá trị, đích khai `result` thì giữ nguyên.
+record Acc {
+    total: int,
+}
+
+fn assign_all() -> result<int, error> {
+    var x = 0
+    x = int("3")
+    x += int("4")
+    x -= int("2")
+    var acc = Acc { total: 0 }
+    acc.total = int("10")
+    acc.total += x
+    var r: result<int, error> = ok(0)
+    r = int("20")
+    var ys = [1, 2]
+    ys[1] = int("9")
+    return ok(acc.total + ys[1] + r)
+}
+
+print(assign_all())

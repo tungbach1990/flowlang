@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// Gán qua index float: build cũ ép kiểu ngầm; chỉ số phải là int.
+
+var xs = [1, 2]
+xs[1.0] = 3
+print("ok")

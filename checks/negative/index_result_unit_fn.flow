@@ -1,0 +1,16 @@
+// expect: E2003
+// flowc: E2003
+//
+// index trên result trong hàm không trả result -> E2003.
+
+fn work() -> result<list<int>, error> {
+    return ok([1, 2])
+}
+
+fn f() {
+    let x = work()[0]
+    print(str(x))
+}
+
+f()
+print("ok")

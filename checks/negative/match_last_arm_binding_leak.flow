@@ -1,0 +1,16 @@
+// expect: E2001
+// flowc: E2001
+//
+// Binding của arm cuối `match` không được rò ra ngoài (trước đây check sạch, rustc E0425).
+
+enum E {
+    A(v: int),
+    B,
+}
+
+let e = E.A(1)
+match e {
+    E.B => print("b"),
+    E.A(v) => print(str(v)),
+}
+print(str(v))

@@ -1,0 +1,800 @@
+// Quản lý package từ git và `Flow.lock` (`specs/packages.md` §1, §3):
+// phân tích nguồn, tải bằng `git` vào cache dùng chung, chọn phiên bản cùng major,
+// đọc/ghi `Flow.lock` và sửa mục `[dependencies]` trong `Flow.toml`.
+
+use fs
+use os
+use process
+use compiler.manifest
+use compiler.load
+use cli.toolchain
+
+/// Nguồn git đã tách: `github.com/a/libs//money@v0.3.1`.
+record Source {
+    /// `github.com/a/libs` (không `//`, không phiên bản).
+    repo: string,
+    /// `money`, rỗng nếu package ở gốc repo.
+    sub: string,
+    /// `v0.3.1` hoặc commit 40 ký tự hex.
+    version: string,
+}
+
+/// Một package từ git đã chọn phiên bản.
+record Picked {
+    name: string,
+    source: Source,
+    commit: string,
+    /// Thư mục chứa `Flow.toml` của package (đã tính `sub`), dấu `/`.
+    dir: string,
+}
+
+/// Một nút trong hàng đợi duyệt dependency.
+record PkgQueueItem {
+    owner: string,
+    dir: string,
+    from_git: bool,
+}
+
+/// Dependency có `@` là nguồn git; ngược lại là đường dẫn trên máy.
+fn is_remote(spec: string) -> bool {
+    return str.contains(spec, "@")
+}
+
+/// Chuỗi gồm toàn chữ số ASCII `0-9` và không rỗng.
+fn is_digits(text: string) -> bool {
+    let chars = str.chars(clone(text))
+    if len(chars) == 0 {
+        return false
+    }
+    for ch in chars {
+        if ch < "0" || ch > "9" {
+            return false
+        }
+    }
+    return true
+}
+
+/// Đúng 40 ký tự hex thường `0-9a-f`.
+fn is_commit(version: string) -> bool {
+    let chars = str.chars(clone(version))
+    if len(chars) != 40 {
+        return false
+    }
+    for ch in chars {
+        let digit = ch >= "0" && ch <= "9"
+        let hex = ch >= "a" && ch <= "f"
+        if !digit && !hex {
+            return false
+        }
+    }
+    return true
+}
+
+/// Tách `vX.Y.Z` hoặc `X.Y.Z` thành `[major, minor, patch]`; rỗng nếu sai dạng.
+fn semver_of(version: string) -> list<int> {
+    var body = clone(version)
+    if manifest.starts_with(clone(body), "v") {
+        body = manifest.cut(clone(body), 1, len(body))
+    }
+    let parts = str.split(body, ".")
+    if len(parts) != 3 {
+        return []
+    }
+    var out: list<int> = []
+    for part in parts {
+        if !is_digits(clone(part)) {
+            return []
+        }
+        var n = 0
+        try {
+            n = int(clone(part))?
+        } catch e {
+            return []
+        }
+        list.push(out, n)
+    }
+    return out
+}
+
+/// So sánh hai semver `[major, minor, patch]`.
+fn semver_less(a: list<int>, b: list<int>) -> bool {
+    if len(a) < 3 || len(b) < 3 {
+        return false
+    }
+    if a[0] != b[0] {
+        return a[0] < b[0]
+    }
+    if a[1] != b[1] {
+        return a[1] < b[1]
+    }
+    return a[2] < b[2]
+}
+
+/// Ký tự cho phép trong đường dẫn nguồn git (`specs/packages.md` §1).
+fn is_source_char(ch: string) -> bool {
+    if (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") {
+        return true
+    }
+    return ch == "." || ch == "_" || ch == "-" || ch == "/"
+}
+
+/// Vị trí xuất hiện cuối của `needle` trong `text`; -1 nếu không có.
+fn last_char(text: string, needle: string) -> int {
+    let chars = str.chars(clone(text))
+    var found = -1
+    var i = 0
+    while i < len(chars) {
+        if chars[i] == needle {
+            found = i
+        }
+        i += 1
+    }
+    return found
+}
+
+fn bad_source(spec: string, reason: string) -> result<Source, error> {
+    return err("E5004: nguồn package '" + spec + "' không hợp lệ: " + reason)
+}
+
+/// Kiểm từng đoạn đường dẫn: không rỗng, không `.`/`..`, không bắt đầu bằng `-`.
+fn check_segments(borrow segs: list<string>, spec: string, what: string) -> result<unit, error> {
+    for seg in segs {
+        if len(seg) == 0 {
+            return err("E5004: nguồn package '" + spec + "' không hợp lệ: " + what + " có đoạn rỗng")
+        }
+        if seg == "." || seg == ".." {
+            return err("E5004: nguồn package '" + spec + "' không hợp lệ: " + what + " không được chứa '.' hoặc '..'")
+        }
+        if manifest.starts_with(clone(seg), "-") {
+            return err("E5004: nguồn package '" + spec + "' không hợp lệ: " + what + " không được có đoạn bắt đầu bằng '-'")
+        }
+        // Windows bỏ dấu chấm cuối tên thư mục: `a.` và `a` sẽ dùng chung một chỗ trong cache.
+        if manifest.ends_with(clone(seg), ".") {
+            return err("E5004: nguồn package '" + spec + "' không hợp lệ: " + what + " không được có đoạn kết thúc bằng '.'")
+        }
+    }
+    return ok(())
+}
+
+/// Phân tích và kiểm nghiêm nguồn git (`specs/packages.md` §1).
+/// Đây là ranh giới bảo mật vì kết quả đi thẳng vào tham số `git`.
+fn parse_source(spec: string) -> result<Source, error> {
+    let at = last_char(clone(spec), "@")
+    if at < 0 {
+        return bad_source(spec, "thiếu '@<phiên bản>'")
+    }
+    var addr = manifest.cut(clone(spec), 0, at)
+    let version = manifest.cut(clone(spec), at + 1, len(spec))
+    if manifest.starts_with(clone(addr), "https://") {
+        addr = manifest.cut(clone(addr), 8, len(addr))
+    }
+    let halves = str.split(clone(addr), "//")
+    if len(halves) > 2 {
+        return bad_source(spec, "chỉ cho phép tối đa một '//'")
+    }
+    var repo = clone(halves[0])
+    var sub = ""
+    if len(halves) == 2 {
+        sub = clone(halves[1])
+        if len(sub) == 0 {
+            return bad_source(spec, "thư mục con sau '//' không được rỗng")
+        }
+    }
+    if manifest.ends_with(clone(repo), ".git") {
+        repo = manifest.cut(clone(repo), 0, len(repo) - 4)
+    }
+    for ch in str.chars(clone(repo)) {
+        if !is_source_char(ch) {
+            return bad_source(spec, "chứa ký tự không cho phép")
+        }
+    }
+    let repo_segs = str.split(clone(repo), "/")
+    if len(repo_segs) < 2 {
+        return bad_source(spec, "phải có dạng <host>/<đường dẫn>")
+    }
+    if !str.contains(clone(repo_segs[0]), ".") {
+        return bad_source(spec, "host phải có dấu '.'")
+    }
+    check_segments(repo_segs, clone(spec), "đường dẫn repo")?
+    if len(sub) > 0 {
+        for ch in str.chars(clone(sub)) {
+            if !is_source_char(ch) {
+                return bad_source(spec, "thư mục con chứa ký tự không cho phép")
+            }
+        }
+        let sub_segs = str.split(clone(sub), "/")
+        check_segments(sub_segs, clone(spec), "thư mục con")?
+    }
+    if !is_commit(clone(version)) && len(semver_of(clone(version))) != 3 {
+        return bad_source(spec, "phiên bản '" + version + "' phải là vX.Y.Z hoặc commit 40 ký tự hex")
+    }
+    return ok(Source { repo: repo, sub: sub, version: version })
+}
+
+/// Ghép lại dạng chuẩn `repo[//sub]@version`.
+fn source_text(source: Source) -> string {
+    if len(source.sub) > 0 {
+        return source.repo + "//" + source.sub + "@" + source.version
+    }
+    return source.repo + "@" + source.version
+}
+
+/// Thư mục cache cho một repo ở một phiên bản: `<cache>/pkg/<repo>/@<version>`.
+fn cache_dir_of(cache: string, source: Source) -> string {
+    return load.norm_path(str.replace(cache, "\\", "/") + "/pkg/" + source.repo + "/@" + source.version)
+}
+
+/// Thư mục chứa `Flow.toml` của package trong cache (đã ghép `sub` nếu có).
+fn package_dir_of(cache: string, source: Source) -> string {
+    let base = cache_dir_of(cache, clone(source))
+    if len(source.sub) > 0 {
+        return load.norm_path(base + "/" + source.sub)
+    }
+    return base
+}
+
+/// Cờ bảo mật bắt buộc cho mọi lệnh `git` tải từ mạng: tắt symlink, tắt protocol lạ, giữ LF.
+fn git_safe_flags() -> list<string> {
+    return [
+        "-c", "core.autocrlf=false",
+        "-c", "core.symlinks=false",
+        "-c", "core.longpaths=true",
+        "-c", "advice.detachedHead=false",
+        "-c", "protocol.allow=never",
+        "-c", "protocol.https.allow=always",
+        "-c", "protocol.ssh.allow=always",
+    ]
+}
+
+fn git_env() -> map<string, string> {
+    var env: map<string, string> = {}
+    map.insert(env, "GIT_TERMINAL_PROMPT", "0")
+    return env
+}
+
+fn has_git() -> bool {
+    let found = process.which("git")
+    if let prog = found {
+        return len(prog) > 0
+    }
+    return false
+}
+
+/// Dòng nói nguyên nhân trong stderr của git: dòng `fatal:`/`ERROR:` đầu tiên, không có thì dòng cuối
+/// (dòng cuối của git thường chỉ là lời khuyên chung).
+fn git_reason(text: string) -> string {
+    var last = ""
+    for raw in str.split(text, "\n") {
+        let line = str.trim(clone(raw))
+        if manifest.starts_with(clone(line), "fatal:") || manifest.starts_with(clone(line), "ERROR:") {
+            return line
+        }
+        if len(line) > 0 {
+            last = line
+        }
+    }
+    return last
+}
+
+fn run_git(args: list<string>, label: string) -> result<string, error> {
+    let ran = process.run("git", args: args, timeout: 5m, env: git_env())?
+    if ran.exit_code != 0 {
+        return err("E5001: không tải được package " + label + ": " + git_reason(ran.stderr))
+    }
+    return ok(ran.stdout)
+}
+
+fn read_cached_commit(marker: string) -> result<string, error> {
+    if !fs.exists(clone(marker))? {
+        return ok("")
+    }
+    return ok(str.trim(fs.read_text(marker)?))
+}
+
+fn check_commit_match(label: string, want_commit: string, actual: string) -> result<string, error> {
+    if len(want_commit) > 0 && want_commit != actual {
+        return err("E5008: package " + label + ": Flow.lock ghi commit " + want_commit + " nhưng nguồn/cache đang là " + actual + " — tag đã bị dời; kiểm tra với tác giả rồi mới xoá dòng này trong Flow.lock")
+    }
+    return ok(actual)
+}
+
+/// Thực hiện tải git vào `dir` (đã giữ khoá). Ghi `flow-commit` sau cùng để đánh dấu hoàn tất.
+fn clone_into_cache(source: Source, dir: string, marker: string, label: string) -> result<string, error> {
+    if fs.exists(clone(dir))? {
+        // Thư mục dở dang từ lần tải trước bị ngắt: xoá sạch rồi tải lại.
+        fs.delete([clone(dir)], limit: 1, dry_run: false)?
+    }
+    let parent = load.dir_of(clone(dir))
+    if len(parent) > 0 {
+        fs.mkdir(parent, parents: true)?
+    }
+    toolchain.say("tải " + clone(label))?
+    let url = "https://" + source.repo
+    if is_commit(clone(source.version)) {
+        var init_args = git_safe_flags()
+        list.push(init_args, "init")
+        list.push(init_args, "--quiet")
+        list.push(init_args, clone(dir))
+        run_git(init_args, clone(label))?
+
+        var fetch_args: list<string> = ["-C", clone(dir)]
+        for flag in git_safe_flags() {
+            list.push(fetch_args, flag)
+        }
+        list.push(fetch_args, "fetch")
+        list.push(fetch_args, "--quiet")
+        list.push(fetch_args, "--depth")
+        list.push(fetch_args, "1")
+        list.push(fetch_args, clone(url))
+        list.push(fetch_args, clone(source.version))
+        run_git(fetch_args, clone(label))?
+
+        var co_args: list<string> = ["-C", clone(dir)]
+        for flag in git_safe_flags() {
+            list.push(co_args, flag)
+        }
+        list.push(co_args, "checkout")
+        list.push(co_args, "--quiet")
+        list.push(co_args, "FETCH_HEAD")
+        run_git(co_args, clone(label))?
+    } else {
+        var clone_args = git_safe_flags()
+        list.push(clone_args, "clone")
+        list.push(clone_args, "--quiet")
+        list.push(clone_args, "--depth")
+        list.push(clone_args, "1")
+        list.push(clone_args, "--branch")
+        list.push(clone_args, clone(source.version))
+        list.push(clone_args, "--")
+        list.push(clone_args, clone(url))
+        list.push(clone_args, clone(dir))
+        run_git(clone_args, clone(label))?
+    }
+    let head = str.trim(run_git(["-C", clone(dir), "rev-parse", "HEAD"], clone(label))?)
+    // Ghi sau cùng: chỉ có tệp này mới coi là cache trọn vẹn.
+    fs.write_text(marker, clone(head) + "\n", overwrite: true)?
+    return ok(head)
+}
+
+/// Đảm bảo `source` đã có trong `cache`, trả commit 40 ký tự.
+/// Nếu cache đã xong thì không gọi `git`. Kiểm `want_commit` trên cả hai đường.
+fn fetch(cache: string, source: Source, offline: bool, want_commit: string) -> result<string, error> {
+    let label = source_text(clone(source))
+    if len(cache) == 0 {
+        return err("E5001: không xác định được thư mục cache để tải package " + label)
+    }
+    let dir = cache_dir_of(clone(cache), clone(source))
+    let marker = clone(dir) + "/.git/flow-commit"
+    let cached = read_cached_commit(clone(marker))?
+    if len(cached) > 0 {
+        let verified = check_commit_match(label, want_commit, cached)?
+        return ok(verified)
+    }
+    if offline {
+        return err("E5001: package " + label + " chưa có trong cache mà đang offline")
+    }
+    if !has_git() {
+        return err("E5001: cần git để tải package " + label + " — cài git rồi chạy lại")
+    }
+    let pkg_base = load.norm_path(str.replace(clone(cache), "\\", "/") + "/pkg")
+    fs.mkdir(clone(pkg_base), parents: true)?
+    let lock_path = clone(pkg_base) + "/lock"
+    toolchain.acquire(clone(lock_path))?
+    var commit = ""
+    var failure = ""
+    try {
+        // Tiến trình khác có thể vừa tải xong trong lúc mình chờ khoá.
+        let rechecked = read_cached_commit(clone(marker))?
+        if len(rechecked) > 0 {
+            commit = rechecked
+        } else {
+            commit = clone_into_cache(clone(source), clone(dir), clone(marker), clone(label))?
+        }
+    } catch e {
+        failure = e.message
+    }
+    toolchain.release(lock_path)
+    if len(failure) > 0 {
+        return err(failure)
+    }
+    let verified = check_commit_match(label, want_commit, commit)?
+    return ok(verified)
+}
+
+/// Lấy tag semver cao nhất của `repo` qua `git ls-remote`.
+fn latest_tag(repo: string) -> result<string, error> {
+    if !has_git() {
+        return err("E5001: cần git để tải package " + repo + " — cài git rồi chạy lại")
+    }
+    var args = git_safe_flags()
+    list.push(args, "ls-remote")
+    list.push(args, "--tags")
+    list.push(args, "--refs")
+    list.push(args, "--")
+    list.push(args, "https://" + clone(repo))
+    let stdout = run_git(args, clone(repo))?
+    var best_tag = ""
+    var best_ver: list<int> = []
+    for raw in str.split(stdout, "\n") {
+        let line = str.trim(clone(raw))
+        if len(line) == 0 {
+            continue
+        }
+        let parts = str.split(line, "\t")
+        if len(parts) < 2 {
+            continue
+        }
+        let ref_name = str.trim(clone(parts[1]))
+        if manifest.starts_with(clone(ref_name), "refs/tags/") {
+            let tag = manifest.cut(clone(ref_name), 10, len(ref_name))
+            let ver = semver_of(clone(tag))
+            if len(ver) == 3 {
+                if len(best_tag) == 0 || semver_less(clone(best_ver), clone(ver)) {
+                    best_tag = tag
+                    best_ver = ver
+                }
+            }
+        }
+    }
+    if len(best_tag) == 0 {
+        return err("E5008: " + repo + " chưa có tag vX.Y.Z — chỉ rõ commit: flow add " + repo + "@<commit 40 ký tự>")
+    }
+    return ok(best_tag)
+}
+
+fn lock_header() -> string {
+    return "# Flow.lock — do flow ghi, commit file này, không sửa tay\n"
+}
+
+/// Đọc `Flow.lock`: khoá = tên package, giá trị = `"<nguồn> <commit>"`.
+/// Thiếu file → map rỗng.
+fn read_lock(path: string) -> result<map<string, string>, error> {
+    var out: map<string, string> = {}
+    if !fs.exists(clone(path))? {
+        return ok(out)
+    }
+    let text = fs.read_text(path)?
+    var line_no = 1
+    for raw in str.split(text, "\n") {
+        let line = str.trim(clone(raw))
+        if len(line) == 0 || manifest.starts_with(clone(line), "#") {
+            line_no += 1
+            continue
+        }
+        let parts = str.split(line, " ")
+        if len(parts) != 3 {
+            return err("E5004: Flow.lock dòng " + str(line_no) + " sai dạng — xoá file rồi chạy lại")
+        }
+        let name = clone(parts[0])
+        let src_str = clone(parts[1])
+        let commit = clone(parts[2])
+        if !manifest.valid_package_name(clone(name)) || !is_remote(clone(src_str)) || !is_commit(clone(commit)) {
+            return err("E5004: Flow.lock dòng " + str(line_no) + " sai dạng — xoá file rồi chạy lại")
+        }
+        map.insert(out, name, src_str + " " + commit)
+        line_no += 1
+    }
+    return ok(out)
+}
+
+/// Xuất nội dung `Flow.lock` theo đúng dạng `specs/packages.md` §3.2, xếp theo tên.
+fn lock_text(picks: list<Picked>) -> string {
+    var by_name: map<string, string> = {}
+    for pick in picks {
+        let row = clone(pick.name) + " " + source_text(clone(pick.source)) + " " + clone(pick.commit) + "\n"
+        map.insert(by_name, clone(pick.name), row)
+    }
+    var out = lock_header()
+    for name in map.keys(clone(by_name)) {
+        if let row = map.get(by_name, clone(name)) {
+            out = out + row
+        }
+    }
+    return out
+}
+
+/// Chỉ ghi `Flow.lock` khi nội dung đổi; không có package git thì không tạo file mới.
+fn write_lock_if_changed(lock_path: string, picks: list<Picked>, cache: string) -> result<unit, error> {
+    // Package nằm trong cache dùng chung: không ghi gì vào đó (specs/packages.md §3.3).
+    if len(cache) > 0 && manifest.starts_with(load.norm_path(clone(lock_path)), load.norm_path(cache) + "/pkg/") {
+        return ok(())
+    }
+    let exists = fs.exists(clone(lock_path))?
+    if len(picks) == 0 && !exists {
+        return ok(())
+    }
+    let next = lock_text(picks)
+    if exists {
+        let prev = fs.read_text(clone(lock_path))?
+        if prev == next {
+            return ok(())
+        }
+    }
+    fs.write_text(lock_path, next, overwrite: true)?
+    return ok(())
+}
+
+/// Đọc và parse `<dir>/Flow.toml`; không đọc được thì trả `none()` để loader báo E5004 đúng chỗ.
+fn try_read_manifest(dir: string) -> option<Manifest> {
+    let file = load.join_dir(dir, "Flow.toml")
+    var out: option<Manifest> = none()
+    try {
+        if fs.exists(clone(file))? {
+            let text = fs.read_text(clone(file))?
+            out = some(manifest.parse(text)?)
+        }
+    } catch e {
+        out = none()
+    }
+    return out
+}
+
+/// Lấy commit trong `Flow.lock` khi dòng lock khớp cùng tên, cùng nguồn và cùng phiên bản.
+fn locked_commit_for(borrow locked: map<string, string>, name: string, source: Source) -> string {
+    if let entry = map.get(locked, clone(name)) {
+        let parts = str.split(entry, " ")
+        if len(parts) == 2 && parts[0] == source_text(source) {
+            return clone(parts[1])
+        }
+    }
+    return ""
+}
+
+/// Chọn phiên bản và tải mọi package git trong cây phụ thuộc từ `manifest_path`.
+/// Trả map `tên package -> thư mục chứa Flow.toml`.
+fn resolve_for(manifest_path: string, cache: string, offline: bool) -> result<map<string, string>, error> {
+    let empty: map<string, string> = {}
+    if len(manifest_path) == 0 {
+        return ok(empty)
+    }
+    let root_dir = load.dir_of(clone(manifest_path))
+    let lock_path = load.join_dir(clone(root_dir), "Flow.lock")
+    let locked = read_lock(clone(lock_path))?
+
+    var queue: list<PkgQueueItem> = [PkgQueueItem { owner: "app", dir: clone(root_dir), from_git: false }]
+    var seen_dirs: map<string, bool> = {}
+    map.insert(seen_dirs, load.norm_path(clone(root_dir)), true)
+    var seen_git: map<string, bool> = {}
+    var picked_map: map<string, Picked> = {}
+    var picked_by: map<string, string> = {}
+
+    var head = 0
+    while head < len(queue) {
+        let item = clone(queue[head])
+        head += 1
+        if let parsed = try_read_manifest(clone(item.dir)) {
+            var owner = clone(item.owner)
+            if len(parsed.name) > 0 {
+                owner = clone(parsed.name)
+            }
+            var i = 0
+            while i < len(parsed.dep_names) {
+                let dep_name = clone(parsed.dep_names[i])
+                let dep_spec = clone(parsed.dep_paths[i])
+                if !is_remote(clone(dep_spec)) {
+                    if item.from_git {
+                        return err("E5004: package '" + owner + "' tải từ git không được khai dependency đường dẫn '" + dep_name + "'")
+                    }
+                    let dep_dir = load.join_dir(clone(item.dir), dep_spec)
+                    if map.get(seen_dirs, clone(dep_dir)) == none() {
+                        map.insert(seen_dirs, clone(dep_dir), true)
+                        list.push(queue, PkgQueueItem { owner: dep_name, dir: dep_dir, from_git: false })
+                    }
+                } else {
+                    let src = parse_source(clone(dep_spec))?
+                    var need_pick = true
+                    if let cur = map.get(picked_map, clone(dep_name)) {
+                        if cur.source.repo != src.repo || cur.source.sub != src.sub {
+                            return err("E5004: package '" + dep_name + "' được khai từ hai nguồn: " + source_text(clone(cur.source)) + " và " + source_text(clone(src)))
+                        }
+                        if cur.source.version == src.version {
+                            need_pick = false
+                        } else {
+                            let cur_sv = semver_of(clone(cur.source.version))
+                            let new_sv = semver_of(clone(src.version))
+                            if len(cur_sv) == 3 && len(new_sv) == 3 && cur_sv[0] == new_sv[0] {
+                                if semver_less(clone(cur_sv), clone(new_sv)) {
+                                    need_pick = true
+                                } else {
+                                    need_pick = false
+                                }
+                            } else {
+                                var cur_owner = "app"
+                                if let who = map.get(picked_by, clone(dep_name)) {
+                                    cur_owner = who
+                                }
+                                return err("E5008: package '" + dep_name + "' cần cả " + cur.source.version + " (từ " + cur_owner + ") lẫn " + src.version + " (từ " + owner + ") — hai bản không dùng chung được")
+                            }
+                        }
+                    }
+                    if need_pick {
+                        let want = locked_commit_for(locked, clone(dep_name), clone(src))
+                        let commit = fetch(clone(cache), clone(src), offline, want)?
+                        let pkg_dir = package_dir_of(clone(cache), clone(src))
+                        map.insert(picked_map, clone(dep_name), Picked {
+                                name: clone(dep_name),
+                                source: clone(src),
+                                commit: commit,
+                                dir: clone(pkg_dir),
+                            })
+                        map.insert(picked_by, clone(dep_name), clone(owner))
+                        let visit_key = clone(dep_name) + "@" + clone(src.version)
+                        if map.get(seen_git, clone(visit_key)) == none() {
+                            map.insert(seen_git, visit_key, true)
+                            list.push(queue, PkgQueueItem { owner: dep_name, dir: pkg_dir, from_git: true })
+                        }
+                    }
+                }
+                i += 1
+            }
+        }
+    }
+
+    // Không có package git nào: bỏ qua lượt duyệt lọc, chỉ dọn Flow.lock nếu đang tồn tại.
+    if len(map.keys(clone(picked_map))) == 0 {
+        write_lock_if_changed(lock_path, [], cache)?
+        return ok(empty)
+    }
+
+    // Duyệt lại một lượt từ gốc theo đúng các phiên bản đã chọn để bỏ package không còn với tới.
+    var reach_queue: list<string> = [clone(root_dir)]
+    var reach_dirs: map<string, bool> = {}
+    map.insert(reach_dirs, load.norm_path(clone(root_dir)), true)
+    var reachable_git: map<string, bool> = {}
+    var r_head = 0
+    while r_head < len(reach_queue) {
+        let cur_dir = clone(reach_queue[r_head])
+        r_head += 1
+        if let parsed = try_read_manifest(clone(cur_dir)) {
+            var i = 0
+            while i < len(parsed.dep_names) {
+                let dep_name = clone(parsed.dep_names[i])
+                let dep_spec = clone(parsed.dep_paths[i])
+                if is_remote(clone(dep_spec)) {
+                    if map.get(reachable_git, clone(dep_name)) == none() {
+                        map.insert(reachable_git, clone(dep_name), true)
+                        if let picked = map.get(picked_map, clone(dep_name)) {
+                            let pdir = load.norm_path(clone(picked.dir))
+                            if map.get(reach_dirs, clone(pdir)) == none() {
+                                map.insert(reach_dirs, clone(pdir), true)
+                                list.push(reach_queue, pdir)
+                            }
+                        }
+                    }
+                } else {
+                    let dep_dir = load.join_dir(clone(cur_dir), dep_spec)
+                    if map.get(reach_dirs, clone(dep_dir)) == none() {
+                        map.insert(reach_dirs, clone(dep_dir), true)
+                        list.push(reach_queue, dep_dir)
+                    }
+                }
+                i += 1
+            }
+        }
+    }
+
+    var final_picks: list<Picked> = []
+    var result_dirs: map<string, string> = {}
+    for name in map.keys(clone(reachable_git)) {
+        if let picked = map.get(picked_map, clone(name)) {
+            map.insert(result_dirs, clone(name), clone(picked.dir))
+            list.push(final_picks, picked)
+        }
+    }
+    write_lock_if_changed(lock_path, final_picks, cache)?
+    return ok(result_dirs)
+}
+
+/// Kiểm dòng trong `[dependencies]` có khai đúng khoá `name` không.
+fn dep_line_matches(raw: string, name: string) -> bool {
+    let clean = str.trim(manifest.strip_comment(raw))
+    if len(clean) == 0 || manifest.starts_with(clone(clean), "[") {
+        return false
+    }
+    let eq = manifest.find_char(clone(clean), "=", 0)
+    if eq <= 0 {
+        return false
+    }
+    let key = manifest.unquote(str.trim(manifest.cut(clone(clean), 0, eq)))
+    return key == name
+}
+
+/// Sửa văn bản `Flow.toml`: đặt `name = "value"` trong `[dependencies]` (hoặc xoá nếu `value` rỗng).
+/// Giữ nguyên mọi dòng khác, chú thích và kiểu xuống dòng `\r\n` / `\n`.
+fn split_dependency_edit(text: string, name: string, value: string) -> string {
+    var nl = "\n"
+    if str.contains(clone(text), "\r\n") {
+        nl = "\r\n"
+    }
+    let had_trailing_nl = manifest.ends_with(clone(text), "\n")
+    let normalized = str.replace(clone(text), "\r\n", "\n")
+    let raw_lines = str.split(normalized, "\n")
+    var lines: list<string> = []
+    var total = len(raw_lines)
+    if had_trailing_nl && total > 0 {
+        total = total - 1
+    }
+    var idx = 0
+    while idx < total {
+        list.push(lines, clone(raw_lines[idx]))
+        idx += 1
+    }
+
+    let entry_line = clone(name) + " = \"" + clone(value) + "\""
+    var out: list<string> = []
+    var in_deps = false
+    var has_deps = false
+    var replaced = false
+    var insert_at = -1
+
+    for raw in lines {
+        let clean = str.trim(manifest.strip_comment(clone(raw)))
+        if manifest.starts_with(clone(clean), "[") && manifest.ends_with(clone(clean), "]") {
+            let sec = str.trim(manifest.cut(clone(clean), 1, len(clean) - 1))
+            if sec == "dependencies" {
+                in_deps = true
+                has_deps = true
+                list.push(out, raw)
+                insert_at = len(out)
+                continue
+            }
+            in_deps = false
+            list.push(out, raw)
+            continue
+        }
+        if in_deps && dep_line_matches(clone(raw), clone(name)) {
+            if len(value) > 0 && !replaced {
+                list.push(out, clone(entry_line))
+                insert_at = len(out)
+                replaced = true
+            }
+            continue
+        }
+        list.push(out, raw)
+        if in_deps && len(str.trim(clone(raw))) > 0 {
+            insert_at = len(out)
+        }
+    }
+
+    if len(value) == 0 {
+        if !has_deps {
+            return text
+        }
+        if len(out) == 0 {
+            return ""
+        }
+        let body = str.join(out, clone(nl))
+        if had_trailing_nl {
+            return body + nl
+        }
+        return body
+    }
+
+    if has_deps && !replaced {
+        var merged: list<string> = []
+        var pos = 0
+        while pos < len(out) {
+            if pos == insert_at {
+                list.push(merged, clone(entry_line))
+            }
+            list.push(merged, clone(out[pos]))
+            pos += 1
+        }
+        if insert_at >= len(out) {
+            list.push(merged, clone(entry_line))
+        }
+        out = merged
+    } else if !has_deps {
+        if len(out) > 0 && len(str.trim(clone(out[len(out) - 1]))) > 0 {
+            list.push(out, "")
+        }
+        list.push(out, "[dependencies]")
+        list.push(out, entry_line)
+    }
+
+    let body = str.join(out, clone(nl))
+    if had_trailing_nl || !has_deps {
+        return body + nl
+    }
+    return body
+}

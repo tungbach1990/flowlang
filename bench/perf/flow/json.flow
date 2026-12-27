@@ -1,0 +1,14 @@
+use json
+
+let payload = "{\"b\":7,\"s\":\"abc\"}"
+var i = 0
+var sum = 0
+while i < 2000 {
+    let value = json.parse(payload)?
+    if let two = json.get_at(value, "b") {
+        let text = json.stringify(two)
+        sum += len(text)
+    }
+    i += 1
+}
+print(str(sum))

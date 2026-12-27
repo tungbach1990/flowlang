@@ -1,0 +1,6 @@
+[project]
+name = "package-bare-type"
+version = "0.1.0"
+
+[dependencies]
+retry = "packages/retry"

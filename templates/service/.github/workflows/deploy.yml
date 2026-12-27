@@ -1,0 +1,26 @@
+name: deploy
+on:
+  push:
+    branches: [master, main]
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - name: Build binary
+        run: |
+          cargo install --path crates/flow-cli --locked
+          flow build --release src/main.flow --out bin/deploy
+      - name: Copy + restart trên server
+        run: |
+          install -m755 bin/deploy ~/deploy/deploy
+      - name: (tuỳ chọn) systemd
+        run: |
+          echo "scp deploy/deploy.service server:/etc/systemd/system/ && ssh server 'systemctl daemon-reload && systemctl restart deploy'"

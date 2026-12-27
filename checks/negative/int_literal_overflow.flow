@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// literal vượt i64 — Rust báo `literal out of range for i64`. `check` sạch mà `build` hỏng là phá bất biến check ⇒ build
+// (docs/review20261213.md §2.1) — đo được bằng lô 18 ca dò ngày 2026-12-14.
+
+let n = 99999999999999999999
+print(str(n))

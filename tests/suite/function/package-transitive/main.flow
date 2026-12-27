@@ -1,0 +1,4 @@
+use b.wrap
+
+let tok = wrap.issue(42)
+print(str(wrap.read(tok)))

@@ -1,0 +1,7 @@
+// Câu lệnh trả `result` phải tự propagate (specs/language.md §5), kể cả khi không viết `?`.
+fn boom() -> result<unit, error> {
+    return err("boom")
+}
+
+boom()
+print("SAU boom — khong duoc in")

@@ -1,0 +1,101 @@
+[package]
+name = "flow-std"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Module chuẩn của Flow: fs, os, process, json, http (chưa có policy đầy đủ)"
+
+[features]
+# Compiler bật feature theo module mà script `use` (PLAN §5.5); mặc định bật hết
+# để `cargo test`/flow-std tự nó có đủ API. Module desktop/vision chỉ có trên
+# Windows (`#[cfg(windows)]`), feature vẫn bật được trên Linux mà không build gì.
+# `vision` không nằm trong default vì image/imageproc chỉ dùng trên Windows;
+# test Windows chạy: `cargo test -p flow-std --features vision`.
+default = ["http", "desktop", "async"]
+http = ["dep:reqwest", "flow-core/async", "dep:tokio"]
+# Không còn tác dụng (FlowString luôn là Arc từ 2026-12-23); giữ để snapshot bootstrap/flowc và project đã sinh vẫn build.
+arc-strings = []
+# Cổng giám sát + metrics API. Dùng lại parser của `http` nên phụ thuộc feature đó.
+obs = ["http"]
+# Bật khi chương trình dùng API async (M2): kéo flow-core/async để có runtime.
+async = ["flow-core/async", "http", "dep:tokio"]
+desktop = []
+# Giao diện của chính chương trình (hộp thoại/cửa sổ); chỉ Windows, dùng chung
+# binding `windows` với desktop nên không cần dependency mới.
+gui = []
+vision = ["dep:image", "dep:imageproc", "desktop"]
+# PostgreSQL (docs/astrareview.md §5, specs/db.md). Driver thuần Rust trên tokio; TLS bắt buộc
+# mặc định nên kéo rustls. `async` để có tokio runtime.
+db-postgres = ["async", "dep:tokio-postgres", "dep:tokio-postgres-rustls", "dep:futures-util", "dep:rustls", "dep:webpki-roots"]
+# Redis (specs/db.md §9). Client **đồng bộ** (không cần tokio); `rustls` kèm provider `ring` để TLS dựng được.
+db-redis = ["dep:redis", "dep:rustls"]
+
+[dependencies]
+tokio = { version = "1", optional = true, default-features = false, features = [
+    "process",
+    "time",
+    "net",
+    "sync",
+    "rt-multi-thread",
+] }
+flow-core = { workspace = true }
+# Trong danh sách dependency MVP đã duyệt ở PLAN §14.
+# Đo 2026-12-11: thử bỏ nó khỏi dependency bắt buộc (feature `json`) **không** làm binary
+# nhỏ hơn — linker đã bỏ code không dùng. Giữ nguyên cho đơn giản.
+serde_json = "1"
+# HTTP/1.x request parser cho `http.serve` (M3). Đã có sẵn trong Cargo.lock qua
+# reqwest; dùng trực tiếp thay vì tự viết parser (PLAN §19.1 #9).
+httparse = "1"
+# HTTP client: async + rustls, dùng chung runtime tokio của flow-core (B5), không cần OpenSSL.
+reqwest = { version = "0.12", optional = true, default-features = false, features = [
+    "rustls-tls",
+] }
+# Vision (M3, chỉ Windows): PNG + template matching NCC.
+image = { version = "0.25", optional = true, default-features = false, features = [
+    "png",
+] }
+imageproc = { version = "0.25", optional = true }
+
+# Database (feature `db-postgres`, đã duyệt 2026-12-12 — docs/astrareview.md §7). Chỉ build khi bật.
+tokio-postgres = { version = "0.7", optional = true, default-features = false, features = ["runtime"] }
+tokio-postgres-rustls = { version = "0.14", optional = true }
+# `rustls`/`webpki-roots` đã có trong Cargo.lock qua reqwest; khai trực tiếp để dựng ClientConfig
+# (provider `ring`, không kéo aws-lc-rs).
+# `futures-util` đã có trong Cargo.lock (phụ thuộc của tokio-postgres); khai để đọc RowStream theo từng hàng (max_rows).
+futures-util = { version = "0.3", optional = true, default-features = false, features = ["std"] }
+rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = { version = "1", optional = true }
+# Feature `db-redis` (đã duyệt 2026-12-12). Không dùng bản 2.0.0-rc. Chỉ bật client đồng bộ + TLS rustls
+# với gốc tin cậy webpki; tắt default (acl/streams/geospatial/script/num-bigint) vì không dùng.
+redis = { version = "1.8", optional = true, default-features = false, features = ["tls-rustls-webpki-roots"] }
+
+[target.'cfg(windows)'.dependencies]
+# Desktop automation (M3) — chỉ Windows x64 trong MVP. PrintWindow nằm trong
+# binding Storage.Xps của windows-rs nên cần feature đó.
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    # gui: hộp thoại chọn file/thư mục (comdlg32 + shell32).
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+] }
+
+[[test]]
+name = "obs_http"
+required-features = ["obs"]
+
+[dev-dependencies]
+tokio = { version = "1", default-features = false, features = [
+    "rt-multi-thread",
+    "time",
+] }
+# `thread.cores()` trên wasm đọc navigator.hardwareConcurrency.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys = { version = "0.3.107", features = ["Window", "Navigator"] }
+wasm-bindgen = "0.2.130"

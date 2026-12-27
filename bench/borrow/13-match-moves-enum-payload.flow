@@ -1,0 +1,14 @@
+enum E {
+    Items(value: list<int>),
+    Empty,
+}
+
+let e = E.Items([1, 2])
+match e {
+    E.Items(v) => print(str(len(v))),
+    E.Empty => print("empty"),
+}
+match e {
+    E.Items(v) => print(str(len(v))),
+    E.Empty => print("empty"),
+}

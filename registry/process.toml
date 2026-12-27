@@ -1,0 +1,68 @@
+# Module process — chạy tiến trình con. process.which chỉ tra PATH nên không
+# cần capability; process.run cần process.spawn.
+
+module = "process"
+crate = "flow_std"
+version = "1.1.0"
+
+[[api]]
+id = "process.run"
+rust = "flow_std::process::run"
+description = "Chạy lệnh, trả exit code + stdout/stderr; stream: true để con in thẳng ra console"
+capabilities = ["process.spawn"]
+destructive = true
+params = [
+  { name = "cmd", type = "string" },
+  { name = "args", type = "list<string>", required = false },
+  { name = "cwd", type = "string", required = false },
+  { name = "timeout", type = "duration", default = "5m" },
+  { name = "env", type = "map<string, string>", required = false },
+  # true: con thừa hưởng stdout/stderr (CLI build in tiến trình); stdout/stderr trả về rỗng.
+  { name = "stream", type = "bool", default = false },
+]
+returns = "result<ProcessResult, error>"
+errors = ["E4001", "E4002", "E4007"]
+
+[[api]]
+id = "process.which"
+rust = "flow_std::process::which"
+description = "Tìm đường dẫn thực thi theo PATH, none nếu không có (chỉ nhận tên lệnh, không nhận đường dẫn)"
+capabilities = []
+params = [{ name = "cmd", type = "string" }]
+returns = "option<string>"
+
+[[api]]
+id = "process.exists"
+rust = "flow_std::process::exists"
+description = "Tiến trình còn sống không (không cần quyền đặc biệt)"
+capabilities = []
+destructive = false
+params = [
+  { name = "pid", type = "int" },
+]
+returns = "bool"
+dispatch = "registry"
+
+[[api]]
+id = "process.kill"
+rust = "flow_std::process::kill"
+description = "Dừng tiến trình; từ chối pid hệ thống (<= 4) và pid hiện tại"
+capabilities = ["process.spawn"]
+destructive = true
+params = [
+  { name = "pid", type = "int" },
+]
+returns = "result<unit, error>"
+errors = ["E4001", "E4003", "E4007"]
+dispatch = "registry"
+
+[[api]]
+id = "process.list"
+rust = "flow_std::process::list"
+description = "Liệt kê tiến trình: mỗi phần tử có pid và name"
+capabilities = []
+destructive = false
+params = []
+returns = "result<list<map<string, string>>, error>"
+errors = ["E4001"]
+dispatch = "registry"

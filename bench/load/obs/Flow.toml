@@ -1,0 +1,14 @@
+[project]
+name = "api-obs"
+version = "0.1.0"
+src = "."
+
+[observability]
+http = true
+address = "127.0.0.1:9801"
+
+[permissions]
+"net.listen" = ["127.0.0.1:8080", "127.0.0.1:9801"]
+
+[runtime]
+shutdown_timeout = "5s"

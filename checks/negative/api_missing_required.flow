@@ -1,0 +1,7 @@
+// expect: E2023
+// flowc: E2023
+//
+// Thiếu tham số bắt buộc (json.parse cần text); trước đây chỉ rustc báo thiếu đối số.
+
+let j = json.parse()
+print("ok")

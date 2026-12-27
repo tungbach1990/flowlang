@@ -1,0 +1,10 @@
+// `bytes`: dãy byte tuỳ ý, kiểu move (specs/types.md §2). Không đi qua string vì string
+// của Flow là UTF-8 hợp lệ.
+var data = bytes.new()
+bytes.push(data, 65)?
+bytes.push(data, 66)?
+print("len = " + str(bytes.len(data)))
+print("text = " + bytes.to_string(data)?)
+print("slice = " + bytes.to_text(bytes.slice(data, 1, 2)?))
+print("concat = " + bytes.to_text(bytes.concat(data, bytes.from_string("CD"))))
+print("equal = " + str(bytes.equal(data, bytes.from_string("AB"))))

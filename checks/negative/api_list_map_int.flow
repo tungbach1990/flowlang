@@ -1,0 +1,7 @@
+// expect: E2003
+// flowc: E2003
+//
+// Đối số đầu của list.map phải là list; trước đây check sạch rồi rustc E0599.
+
+let r = list.map(1, x => x)
+print("ok")

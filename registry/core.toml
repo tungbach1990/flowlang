@@ -1,0 +1,763 @@
+# Module core — kiểu giá trị của ngôn ngữ. Không có capability, không I/O
+# ngoài log/stderr. Compiler bootstrap chỉ cần module này + fs + process + json.
+
+module = "core"
+crate = "flow_core"
+version = "1.6.0"
+# API của module này thuần (dùng được trong `requires`/`ensures`, docs/formal.md §2) trừ khi ghi `pure = false`.
+pure = true
+
+[[api]]
+id = "core.print"
+pure = false
+rust = "flow_core::core::print"
+description = "In giá trị ra stdout kèm newline"
+capabilities = []
+params = [{ name = "text", type = "string", coerce = "printable" }]
+returns = "unit"
+
+[[api]]
+id = "core.str"
+rust = "flow_core::core::str"
+description = "Chuyển giá trị printable thành string"
+capabilities = []
+params = [{ name = "value", type = "any_printable" }]
+returns = "string"
+
+[[api]]
+id = "core.int"
+rust = "flow_core::core::int"
+description = "Cắt phần lẻ của float, parse string, đọc số từ JsonValue, hoặc đổi datetime ra mili giây"
+capabilities = []
+params = [{ name = "value", type = "float | string | JsonValue | datetime" }]
+returns = "result<int, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "core.float"
+rust = "flow_core::core::float"
+description = "Đổi int thành float, parse string, hoặc đọc số từ JsonValue"
+capabilities = []
+params = [{ name = "value", type = "int | string | JsonValue" }]
+returns = "result<float, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "core.bool"
+rust = "flow_core::core::bool"
+description = "Đọc bool từ string (true/false) hoặc JsonValue"
+capabilities = []
+params = [{ name = "value", type = "string | bool | JsonValue" }]
+returns = "result<bool, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "core.len"
+rust = "flow_core::core::len"
+description = "Số phần tử; với string đếm **scalar Unicode (ký tự)**, với bytes đếm byte"
+capabilities = []
+params = [{ name = "value", type = "string | bytes | list<T> | map<string, T>" }]
+returns = "int"
+
+[[api]]
+id = "core.clone"
+rust = "flow_core::core::clone"
+description = "Bản sao độc lập của giá trị (dùng sau khi move)"
+capabilities = []
+params = [{ name = "value", type = "same" }]
+returns = "same"
+
+[[api]]
+id = "core.now"
+pure = false
+rust = "flow_core::core::now"
+description = "Thời điểm hiện tại theo UTC"
+capabilities = []
+params = []
+returns = "datetime"
+
+[[api]]
+id = "core.sleep"
+pure = false
+rust = "flow_core::core::sleep"
+description = "Ngủ theo duration; trả về sớm nếu nhận cancellation"
+capabilities = []
+params = [{ name = "duration", type = "duration" }]
+returns = "unit"
+
+[[api]]
+id = "core.min"
+rust = "flow_core::core::min"
+description = "Giá trị nhỏ hơn của hai int"
+capabilities = []
+params = [{ name = "a", type = "int" }, { name = "b", type = "int" }]
+returns = "int"
+
+[[api]]
+id = "core.max"
+rust = "flow_core::core::max"
+description = "Giá trị lớn hơn của hai int"
+capabilities = []
+params = [{ name = "a", type = "int" }, { name = "b", type = "int" }]
+returns = "int"
+
+[[api]]
+id = "core.abs"
+rust = "flow_core::core::abs"
+description = "Giá trị tuyệt đối của int"
+capabilities = []
+params = [{ name = "value", type = "int" }]
+returns = "int"
+
+[[api]]
+id = "core.round"
+rust = "flow_core::core::round"
+description = "Làm tròn float tới int gần nhất, .5 làm tròn xa số 0"
+capabilities = []
+params = [{ name = "value", type = "float" }]
+returns = "int"
+
+[[api]]
+id = "core.fail"
+rust = "flow_core::core::fail"
+description = "Dừng chương trình với lỗi sinh tại chỗ (exit code 1)"
+capabilities = []
+params = [{ name = "message", type = "string", coerce = "printable" }]
+returns = "unit"
+
+[[api]]
+id = "core.ok"
+rust = "flow_core::core::ok"
+description = "Đóng gói giá trị thành công vào result"
+capabilities = []
+params = [{ name = "value", type = "T" }]
+returns = "result<T, error>"
+errors = []
+
+[[api]]
+id = "core.some"
+rust = "flow_core::core::some"
+description = "Đóng gói giá trị vào option"
+capabilities = []
+params = [{ name = "value", type = "T" }]
+returns = "option<T>"
+
+[[api]]
+id = "core.none"
+rust = "flow_core::core::none"
+description = "Option rỗng; kiểu trong được suy ra từ ngữ cảnh"
+capabilities = []
+params = []
+returns = "option<T>"
+
+[[api]]
+id = "core.err"
+rust = "flow_core::core::err"
+description = "Tạo result lỗi với mã E4001 và message do script chọn"
+capabilities = []
+params = [{ name = "message", type = "string", coerce = "printable" }]
+returns = "result<T, error>"
+errors = []
+
+[[api]]
+id = "core.str.split"
+rust = "flow_core::core::str_split"
+description = "Tách string theo separator, giữ cả phần rỗng"
+capabilities = []
+params = [{ name = "text", type = "string" }, { name = "separator", type = "string" }]
+returns = "list<string>"
+
+[[api]]
+id = "core.str.contains"
+rust = "flow_core::core::str_contains"
+description = "Kiểm tra string có chứa needle"
+capabilities = []
+params = [{ name = "text", type = "string" }, { name = "needle", type = "string" }]
+returns = "bool"
+
+[[api]]
+id = "core.str.replace"
+rust = "flow_core::core::str_replace"
+description = "Thay mọi lần xuất hiện của from bằng to"
+capabilities = []
+params = [
+  { name = "text", type = "string" },
+  { name = "from", type = "string" },
+  { name = "to", type = "string" },
+]
+returns = "string"
+
+[[api]]
+id = "core.str.trim"
+rust = "flow_core::core::str_trim"
+description = "Bỏ khoảng trắng ở hai đầu"
+capabilities = []
+params = [{ name = "text", type = "string", pass = "ref" }]
+returns = "string"
+
+[[api]]
+id = "core.str.char_at"
+rust = "flow_core::core::str_char_at"
+description = "Ký tự tại vị trí (theo scalar Unicode), none nếu vượt độ dài"
+capabilities = []
+params = [{ name = "text", type = "string" }, { name = "index", type = "int", min = 0 }]
+returns = "option<string>"
+
+[[api]]
+id = "core.str.chars"
+rust = "flow_core::core::str_chars"
+description = "Tách string thành list scalar Unicode (1 ký tự/phần tử) — lexer cần truy cập O(1)"
+capabilities = []
+params = [{ name = "text", type = "string", pass = "ref" }]
+returns = "list<string>"
+[[api]]
+id = "core.str.substring"
+rust = "flow_core::core::str_substring"
+description = "Chuỗi con từ start tới end (scalar Unicode, end không gồm)"
+capabilities = []
+params = [
+  { name = "text", type = "string" },
+  { name = "start", type = "int", min = 0 },
+  { name = "end", type = "int", min = 0 },
+]
+returns = "result<string, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "core.list.map"
+rust = "flow_core::core::list_map"
+description = "Ánh xạ mỗi phần tử qua lambda"
+capabilities = []
+higher_order = true
+params = [{ name = "list", type = "list<T>" }, { name = "fn", type = "fn(T) -> U" }]
+returns = "list<U>"
+
+[[api]]
+id = "core.list.filter"
+rust = "flow_core::core::list_filter"
+description = "Giữ các phần tử lambda trả về true"
+capabilities = []
+higher_order = true
+params = [{ name = "list", type = "list<T>" }, { name = "fn", type = "fn(T) -> bool" }]
+returns = "list<T>"
+
+[[api]]
+id = "core.list.sort_by"
+rust = "flow_core::core::list_sort_by"
+description = "Sắp xếp ổn định theo khóa int do lambda trả về"
+capabilities = []
+higher_order = true
+params = [
+  { name = "list", type = "list<T>" },
+  { name = "key", type = "fn(T) -> int" },
+  { name = "desc", type = "bool", default = false },
+]
+returns = "list<T>"
+
+[[api]]
+id = "core.list.push"
+rust = "flow_core::core::list_push"
+description = "Thêm phần tử vào cuối list tại chỗ; list phải là biến var"
+capabilities = []
+mutates = "arg0"
+params = [{ name = "list", type = "list<T>" }, { name = "value", type = "T" }]
+returns = "unit"
+
+[[api]]
+id = "core.map.get"
+rust = "flow_core::core::map_get"
+description = "Lấy giá trị theo key, none nếu không có"
+capabilities = []
+params = [{ name = "map", type = "map<string, T>" }, { name = "key", type = "string" }]
+returns = "option<T>"
+
+[[api]]
+id = "core.map.insert"
+rust = "flow_core::core::map_insert"
+description = "Gán giá trị cho key tại chỗ; map phải là biến var"
+capabilities = []
+mutates = "arg0"
+params = [
+  { name = "map", type = "map<string, T>" },
+  { name = "key", type = "string" },
+  { name = "value", type = "T" },
+]
+returns = "unit"
+
+[[api]]
+id = "core.map.len"
+rust = "flow_core::core::map_len"
+description = "Số phần tử của map, O(1)"
+capabilities = []
+params = [{ name = "map", type = "map<string, T>" }]
+returns = "int"
+
+[[api]]
+id = "core.map.keys"
+rust = "flow_core::core::map_keys"
+description = "Danh sách key theo thứ tự tăng dần"
+capabilities = []
+params = [{ name = "map", type = "map<string, T>" }]
+returns = "list<string>"
+
+[[api]]
+id = "core.time.format"
+rust = "flow_core::core::time_format"
+description = "Đổi datetime (ms Unix UTC) sang chuỗi theo strftime (UTC); mẫu sai dừng chương trình với E4005"
+capabilities = []
+destructive = false
+params = [
+  { name = "value", type = "datetime" },
+  { name = "format", type = "string", pass = "ref" },
+]
+returns = "string"
+dispatch = "registry"
+
+[[api]]
+id = "core.time.parse"
+rust = "flow_core::core::time_parse"
+description = "Parse chuỗi theo strftime thành datetime (ms Unix UTC); sai định dạng là E4003"
+capabilities = []
+destructive = false
+params = [
+  { name = "text", type = "string", pass = "ref" },
+  { name = "format", type = "string", pass = "ref" },
+]
+returns = "result<datetime, error>"
+errors = ["E4003"]
+dispatch = "registry"
+
+[[api]]
+id = "core.path.join"
+rust = "flow_core::core::path_join"
+description = "Ghép các phần đường dẫn bằng separator của nền đang chạy; phần rỗng bỏ qua; phần đầu tuyệt đối (`/tmp`) thì kết quả tuyệt đối"
+capabilities = []
+destructive = false
+params = [
+  { name = "parts", type = "list<string>", pass = "ref" },
+]
+returns = "string"
+dispatch = "registry"
+
+[[api]]
+id = "core.path.dir"
+rust = "flow_core::core::path_dir"
+description = "Thư mục cha của đường dẫn; không có thì chuỗi rỗng"
+capabilities = []
+destructive = false
+params = [
+  { name = "path", type = "string", pass = "ref" },
+]
+returns = "string"
+dispatch = "registry"
+
+[[api]]
+id = "core.path.base"
+rust = "flow_core::core::path_base"
+description = "Tên file cuối cùng của đường dẫn"
+capabilities = []
+destructive = false
+params = [
+  { name = "path", type = "string", pass = "ref" },
+]
+returns = "string"
+dispatch = "registry"
+
+[[api]]
+id = "core.path.ext"
+rust = "flow_core::core::path_ext"
+description = "Phần mở rộng sau dấu chấm cuối; không có thì chuỗi rỗng"
+capabilities = []
+destructive = false
+params = [
+  { name = "path", type = "string", pass = "ref" },
+]
+returns = "string"
+dispatch = "registry"
+
+[[api]]
+id = "core.str.join"
+rust = "flow_core::core::str_join"
+description = "Nối list string bằng separator (ngược của str.split)"
+capabilities = []
+destructive = false
+params = [
+  { name = "parts", type = "list<string>", pass = "ref" },
+  { name = "separator", type = "string", pass = "ref" },
+]
+returns = "string"
+dispatch = "registry"
+
+[[api]]
+id = "core.list.sort"
+rust = "flow_core::core::list_sort"
+description = "Sắp xếp ổn định theo thứ tự tự nhiên (int/float/string/bool/bytes/duration/datetime, hoặc list/map/option của chúng), trả list mới"
+capabilities = []
+destructive = false
+params = [
+  { name = "list", type = "list<T>", pass = "ref" },
+]
+returns = "list<T>"
+dispatch = "registry"
+
+[[api]]
+id = "core.list.slice"
+rust = "flow_core::core::list_slice"
+description = "List con từ start tới end (end không gồm); ngoài biên là E4003"
+capabilities = []
+destructive = false
+params = [
+  { name = "list", type = "list<T>", pass = "ref" },
+  { name = "start", type = "int" },
+  { name = "end", type = "int" },
+]
+returns = "result<list<T>, error>"
+errors = ["E4003"]
+dispatch = "registry"
+
+[[api]]
+id = "core.list.concat"
+rust = "flow_core::core::list_concat"
+description = "Nối hai list thành list mới"
+capabilities = []
+destructive = false
+params = [
+  { name = "a", type = "list<T>", pass = "ref" },
+  { name = "b", type = "list<T>", pass = "ref" },
+]
+returns = "list<T>"
+dispatch = "registry"
+
+[[api]]
+id = "core.str.upper"
+rust = "flow_core::core::str_upper"
+description = "Đổi string sang chữ hoa theo Unicode"
+capabilities = []
+destructive = false
+params = [
+  { name = "text", type = "string", pass = "ref" },
+]
+returns = "string"
+dispatch = "registry"
+
+[[api]]
+id = "core.str.lower"
+rust = "flow_core::core::str_lower"
+description = "Đổi string sang chữ thường theo Unicode"
+capabilities = []
+destructive = false
+params = [
+  { name = "text", type = "string", pass = "ref" },
+]
+returns = "string"
+dispatch = "registry"
+
+[[api]]
+id = "core.str.starts_with"
+rust = "flow_core::core::str_starts_with"
+description = "Kiểm tra string có bắt đầu bằng prefix không"
+capabilities = []
+destructive = false
+params = [
+  { name = "text", type = "string", pass = "ref" },
+  { name = "prefix", type = "string", pass = "ref" },
+]
+returns = "bool"
+dispatch = "registry"
+
+[[api]]
+id = "core.str.ends_with"
+rust = "flow_core::core::str_ends_with"
+description = "Kiểm tra string có kết thúc bằng suffix không"
+capabilities = []
+destructive = false
+params = [
+  { name = "text", type = "string", pass = "ref" },
+  { name = "suffix", type = "string", pass = "ref" },
+]
+returns = "bool"
+dispatch = "registry"
+
+[[api]]
+id = "core.str.index_of"
+rust = "flow_core::core::str_index_of"
+description = "Vị trí xuất hiện đầu tiên của needle tính theo ký tự Unicode (scalar); needle rỗng trả some(0), không thấy trả none"
+capabilities = []
+destructive = false
+params = [
+  { name = "text", type = "string", pass = "ref" },
+  { name = "needle", type = "string", pass = "ref" },
+]
+returns = "option<int>"
+dispatch = "registry"
+
+[[api]]
+id = "core.str.lines"
+rust = "flow_core::core::str_lines"
+description = "Tách string thành list các dòng (nhận cả \\n và \\r\\n)"
+capabilities = []
+destructive = false
+params = [
+  { name = "text", type = "string", pass = "ref" },
+]
+returns = "list<string>"
+dispatch = "registry"
+
+[[api]]
+id = "core.str.repeat"
+rust = "flow_core::core::str_repeat"
+description = "Lặp string count lần; count âm hoặc kết quả vượt 64 MB là E4005"
+capabilities = []
+destructive = false
+params = [
+  { name = "text", type = "string", pass = "ref" },
+  { name = "count", type = "int" },
+]
+returns = "result<string, error>"
+errors = ["E4005"]
+dispatch = "registry"
+
+[[api]]
+id = "core.list.range"
+rust = "flow_core::core::list_range"
+description = "Tạo list int từ start tới end (end không gồm); rỗng nếu end <= start. Ngoài `for` cấp phát đủ phần tử, không có trần"
+capabilities = []
+destructive = false
+params = [
+  { name = "start", type = "int" },
+  { name = "end", type = "int" },
+]
+returns = "list<int>"
+dispatch = "registry"
+
+[[api]]
+id = "core.list.contains"
+rust = "flow_core::core::list_contains"
+description = "Kiểm tra list có chứa phần tử value không (so sánh theo PartialEq)"
+capabilities = []
+destructive = false
+params = [
+  { name = "list", type = "list<T>", pass = "ref" },
+  { name = "value", type = "T", pass = "ref" },
+]
+returns = "bool"
+dispatch = "registry"
+
+[[api]]
+id = "core.list.reverse"
+rust = "flow_core::core::list_reverse"
+description = "Đảo ngược list, trả list mới (không sửa list gốc)"
+capabilities = []
+destructive = false
+params = [
+  { name = "list", type = "list<T>", pass = "ref" },
+]
+returns = "list<T>"
+dispatch = "registry"
+
+[[api]]
+id = "core.map.has"
+rust = "flow_core::core::map_has"
+description = "Map có key không (không clone giá trị)"
+capabilities = []
+destructive = false
+params = [
+  { name = "map", type = "map<string, T>", pass = "ref" },
+  { name = "key", type = "string", pass = "ref" },
+]
+returns = "bool"
+dispatch = "registry"
+
+[[api]]
+id = "core.map.remove"
+rust = "flow_core::core::map_remove"
+description = "Xoá key tại chỗ, trả giá trị cũ (none nếu không có)"
+capabilities = []
+destructive = false
+params = [
+  { name = "map", type = "map<string, T>", pass = "mut" },
+  { name = "key", type = "string", pass = "ref" },
+]
+returns = "option<T>"
+dispatch = "registry"
+# `bytes` — dãy byte tuỳ ý. Kiểu move (như list/map), in ra `<bytes N>`.
+[[api]]
+id = "core.bytes.new"
+dispatch = "registry"
+rust = "flow_core::core::bytes_new"
+description = "Buffer byte rỗng"
+capabilities = []
+params = []
+returns = "bytes"
+
+[[api]]
+id = "core.bytes.from_string"
+dispatch = "registry"
+rust = "flow_core::core::bytes_from_string"
+description = "Byte UTF-8 của một string"
+capabilities = []
+params = [{ name = "text", type = "string", pass = "ref" }]
+returns = "bytes"
+
+[[api]]
+id = "core.bytes.to_string"
+dispatch = "registry"
+rust = "flow_core::core::bytes_to_string"
+description = "String từ byte; byte không phải UTF-8 hợp lệ → E4005"
+capabilities = []
+params = [{ name = "value", type = "bytes", pass = "ref" }]
+returns = "result<string, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "core.bytes.len"
+dispatch = "registry"
+rust = "flow_core::core::bytes_len"
+description = "Số byte (khác len(string) — đếm ký tự)"
+capabilities = []
+params = [{ name = "value", type = "bytes", pass = "ref" }]
+returns = "int"
+
+[[api]]
+id = "core.bytes.push"
+dispatch = "registry"
+rust = "flow_core::core::bytes_push"
+description = "Thêm một byte (0..255) vào cuối; ngoài khoảng → E4005"
+capabilities = []
+mutates = "arg0"
+params = [{ name = "value", type = "bytes", pass = "mut" }, { name = "byte", type = "int" }]
+returns = "result<unit, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "core.bytes.concat"
+dispatch = "registry"
+rust = "flow_core::core::bytes_concat"
+description = "Buffer mới = a + b (không sửa tham số)"
+capabilities = []
+params = [{ name = "a", type = "bytes", pass = "ref" }, { name = "b", type = "bytes", pass = "ref" }]
+returns = "bytes"
+
+[[api]]
+id = "core.bytes.slice"
+dispatch = "registry"
+rust = "flow_core::core::bytes_slice"
+description = "Cắt [start, end); biên sai → E4005"
+capabilities = []
+params = [{ name = "value", type = "bytes", pass = "ref" }, { name = "start", type = "int", min = 0 }, { name = "end", type = "int", min = 0 }]
+returns = "result<bytes, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "core.bytes.equal"
+dispatch = "registry"
+rust = "flow_core::core::bytes_equal"
+description = "So sánh nội dung hai buffer"
+capabilities = []
+params = [{ name = "a", type = "bytes", pass = "ref" }, { name = "b", type = "bytes", pass = "ref" }]
+returns = "bool"
+
+[[api]]
+id = "core.bytes.to_text"
+dispatch = "registry"
+rust = "flow_core::core::bytes_to_text"
+description = "Chuỗi hiển thị `<bytes N>` — dùng cho print/str, không lộ byte điều khiển"
+capabilities = []
+params = [{ name = "value", type = "bytes", pass = "ref" }]
+returns = "string"
+
+[[api]]
+id = "core.bytes.to_hex"
+dispatch = "registry"
+rust = "flow_core::core::bytes_to_hex"
+description = "Đổi dãy byte sang chuỗi hex chữ thường"
+capabilities = []
+params = [{ name = "value", type = "bytes", pass = "ref" }]
+returns = "string"
+
+[[api]]
+id = "core.bytes.to_base64"
+dispatch = "registry"
+rust = "flow_core::core::bytes_to_base64"
+description = "Mã hoá dãy byte sang base64 chuẩn RFC 4648 (có '=' ở cuối)"
+capabilities = []
+params = [{ name = "value", type = "bytes", pass = "ref" }]
+returns = "string"
+
+[[api]]
+id = "core.bytes.from_hex"
+dispatch = "registry"
+rust = "flow_core::core::bytes_from_hex"
+description = "Giải mã chuỗi hex (hoa hoặc thường); độ dài lẻ hoặc ký tự lạ → E4005"
+capabilities = []
+params = [{ name = "text", type = "string", pass = "ref" }]
+returns = "result<bytes, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "core.bytes.from_base64"
+dispatch = "registry"
+rust = "flow_core::core::bytes_from_base64"
+description = "Giải mã base64 chuẩn RFC 4648 nghiêm ngặt; sai định dạng → E4005"
+capabilities = []
+params = [{ name = "text", type = "string", pass = "ref" }]
+returns = "result<bytes, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "core.bytes.sha256"
+dispatch = "registry"
+rust = "flow_core::core::bytes_sha256"
+description = "Băm SHA-256 (FIPS 180-4), trả 32 byte; muốn chuỗi thì dùng bytes.to_hex"
+capabilities = []
+params = [{ name = "value", type = "bytes", pass = "ref" }]
+returns = "bytes"
+
+[[api]]
+id = "core.bytes.hmac_sha256"
+dispatch = "registry"
+rust = "flow_core::core::bytes_hmac_sha256"
+description = "HMAC-SHA256 (RFC 2104), trả 32 byte; muốn chuỗi thì dùng bytes.to_hex"
+capabilities = []
+params = [{ name = "key", type = "bytes", pass = "ref" }, { name = "value", type = "bytes", pass = "ref" }]
+returns = "bytes"
+
+[[api]]
+id = "core.bytes.random"
+pure = false
+dispatch = "registry"
+rust = "flow_core::core::bytes_random"
+description = "Sinh count byte ngẫu nhiên bảo mật (OS/Web Crypto); count < 0 hoặc > 1 MiB → E4005, lỗi entropy → E4001"
+capabilities = []
+params = [{ name = "count", type = "int" }]
+returns = "result<bytes, error>"
+errors = ["E4001", "E4005"]
+
+[[api]]
+id = "core.str.url_encode"
+dispatch = "registry"
+rust = "flow_core::core::str_url_encode"
+description = "Mã hoá phần trăm URL theo RFC 3986 (giữ A-Za-z0-9-._~, còn lại %XX hoa)"
+capabilities = []
+params = [{ name = "text", type = "string", pass = "ref" }]
+returns = "string"
+
+[[api]]
+id = "core.str.url_decode"
+dispatch = "registry"
+rust = "flow_core::core::str_url_decode"
+description = "Giải mã phần trăm URL, giữ nguyên '+'; %XX sai hoặc UTF-8 lỗi → E4005"
+capabilities = []
+params = [{ name = "text", type = "string", pass = "ref" }]
+returns = "result<string, error>"
+errors = ["E4005"]
+[[api]]
+id = "core.now_ms"
+pure = false
+rust = "flow_core::core::now_ms"
+description = "Mili-giây từ epoch (UTC) — số nguyên, dùng để đo thời gian và tính `dt` mỗi khung hình"
+capabilities = []
+dispatch = "registry"
+params = []
+returns = "int"
+errors = []

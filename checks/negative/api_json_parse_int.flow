@@ -1,0 +1,7 @@
+// expect: E2003
+// flowc: E2003
+//
+// API registry kiểm kiểu đối số: json.parse cần string, trước đây check sạch rồi rustc E0308.
+
+let j = json.parse(1)
+print("ok")

@@ -1,0 +1,14 @@
+// Hàm đệ quy có `return` trần + `sleep` (async): từng làm codegen panic `index -1`
+// (specs/bootstrap-gaps.md lượt 96–97).
+
+fn countdown(n: int) {
+    if n <= 0 {
+        return
+    }
+    sleep(1ms)
+    countdown(n - 1)
+}
+
+print("start")
+countdown(2)
+print("done")

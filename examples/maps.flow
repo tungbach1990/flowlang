@@ -1,0 +1,14 @@
+// 07 — maps.flow: map literal, get/insert/keys (symbol table đơn giản)
+
+var counts: map<string, int> = {}
+map.insert(counts, "a", 1)
+map.insert(counts, "b", 2)
+map.insert(counts, "a", 3)
+
+for key in map.keys(counts) {
+    if let value = map.get(counts, key) {
+        print(key + " = " + str(value))
+    }
+}
+
+print("số key = " + str(len(map.keys(counts))))

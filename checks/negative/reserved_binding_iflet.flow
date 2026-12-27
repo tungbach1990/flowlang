@@ -1,0 +1,8 @@
+// expect: E1001
+// flowc: E1001
+//
+// Binding của `if let` cũng không được trùng variant prelude Rust.
+
+if let Ok = some(1) {
+    print(str(Ok))
+}

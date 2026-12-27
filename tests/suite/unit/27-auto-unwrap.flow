@@ -1,0 +1,72 @@
+record Item {
+    name: string,
+    count: int,
+}
+
+fn get_nums(ok_flag: bool) -> result<list<int>, error> {
+    if !ok_flag {
+        return err("không lấy được danh sách")
+    }
+    return ok([10, 20, 30])
+}
+
+fn get_opt(flag: bool) -> result<option<int>, error> {
+    if flag {
+        return ok(some(7))
+    }
+    return ok(none())
+}
+
+fn get_code(n: int) -> result<int, error> {
+    if n < 0 {
+        return err("âm")
+    }
+    return ok(n)
+}
+
+fn get_box() -> result<Item, error> {
+    return ok(Item { name: "hộp", count: 4 })
+}
+
+fn run_fail() -> result<int, error> {
+    let first = get_nums(false)[0]
+    return ok(first)
+}
+
+var total = 0
+for n in get_nums(true) {
+    total += n
+}
+print(str(total))
+
+if let v = get_opt(true) {
+    print(str(v))
+}
+if let v = get_opt(false) {
+    print(str(v))
+} else {
+    print("none")
+}
+
+let label = match get_code(2) {
+    1 => "một",
+    2 => "hai",
+    _ => "khác",
+}
+print(label)
+
+print(str(get_nums(true)[0]))
+print(get_box().name + ":" + str(get_box().count))
+
+let sliced = list.map(list.slice([1, 2, 3, 4], 1, 3), x => x * 2)
+var parts: list<string> = []
+for x in sliced {
+    list.push(parts, str(x))
+}
+print(str.join(parts, ","))
+
+try {
+    print(str(run_fail()))
+} catch e {
+    print(e.code + ":" + e.message)
+}

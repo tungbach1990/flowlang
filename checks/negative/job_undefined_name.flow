@@ -1,0 +1,9 @@
+// expect: E2001
+// flowc: E2001
+//
+// Thân job trước đây không được checker nhìn tới; gọi tên lạ qua check sạch rồi build hỏng.
+
+job tick every 5s {
+    no_such()
+}
+print("ok")

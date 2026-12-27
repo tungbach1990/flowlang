@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// Hàm trả giá trị nhưng không có return trên mọi đường: trước đây check sạch rồi rustc báo E0308.
+
+fn f() -> int {
+    print("x")
+}
+
+print("ok")

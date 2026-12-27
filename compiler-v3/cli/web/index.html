@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>__NAME__</title>
+<style>
+html,body{margin:0;background:#111;overflow:hidden;overscroll-behavior:none;touch-action:none}
+canvas{display:block;width:100vw;height:100vh;outline:none;touch-action:none}
+#flow-error{position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:24px;background:#1b0d0d;color:#ffb4b4;font:14px/1.5 ui-monospace,monospace;white-space:pre-wrap;z-index:9}
+</style>
+</head>
+<body>
+<canvas id="app"></canvas>
+<div id="flow-error"></div>
+<script type="module">
+import init, * as wasm from './pkg/__BIN__.js';
+import { installThreadPool } from './thread-glue.js';
+// Lỗi phải hiện trên trang, không im lặng: trang trắng thì không biết vì sao.
+addEventListener('error', (event) => {
+  const text = (event.error && event.error.message) || event.message || 'lỗi không rõ';
+  if (globalThis.__flowFail) globalThis.__flowFail(text);
+});
+addEventListener('unhandledrejection', (event) => {
+  const reason = event.reason;
+  if (globalThis.__flowFail) globalThis.__flowFail((reason && reason.message) || String(reason));
+});
+// Biên dịch wasm một lần rồi chia sẻ module đã biên dịch cho worker
+// (worker không tải và biên dịch lại).
+const module = await WebAssembly.compile(
+  await (await fetch(new URL('./pkg/__BIN___bg.wasm', import.meta.url))).arrayBuffer(),
+);
+await init({ module_or_path: module });
+installThreadPool(wasm, module);
+</script>
+</body>
+</html>

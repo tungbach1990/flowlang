@@ -1,0 +1,96 @@
+# Module desktop — chỉ Windows x64 trong v0.1. Trên Linux các API này không
+# được biên dịch vào binary (feature gate + registry loại module).
+# Toạ độ tính theo pixel từ góc trên-trái của cửa sổ.
+
+module = "desktop"
+crate = "flow_std"
+version = "1.0.0"
+
+[[api]]
+id = "desktop.window"
+rust = "flow_std::desktop::window"
+description = "Tìm cửa sổ cấp cao nhất có tiêu đề chứa chuỗi (không phân biệt hoa thường)"
+capabilities = ["window.manage"]
+params = [{ name = "title", type = "string" }]
+returns = "result<Window, error>"
+errors = ["E4007"]
+
+[[api]]
+id = "desktop.windows"
+rust = "flow_std::desktop::windows"
+description = "Liệt kê cửa sổ cấp cao nhất đang hiển thị"
+capabilities = ["window.manage"]
+params = []
+returns = "result<list<WindowInfo>, error>"
+errors = ["E4001"]
+
+[[api]]
+id = "desktop.foreground"
+rust = "flow_std::desktop::foreground"
+description = "Cửa sổ đang có tiêu điểm"
+capabilities = ["window.manage"]
+params = []
+returns = "result<Window, error>"
+errors = ["E4007"]
+
+[[api]]
+id = "desktop.focus"
+rust = "flow_std::desktop::focus"
+description = "Đưa cửa sổ lên trước và lấy tiêu điểm"
+capabilities = ["window.manage"]
+destructive = true
+params = [{ name = "window", type = "Window" }]
+returns = "result<unit, error>"
+errors = ["E4001"]
+
+[[api]]
+id = "desktop.click"
+rust = "flow_std::desktop::click"
+description = "Click chuột tại toạ độ tương đối trong cửa sổ"
+capabilities = ["input.mouse"]
+destructive = true
+params = [
+  { name = "window", type = "Window" },
+  { name = "x", type = "int" },
+  { name = "y", type = "int" },
+  { name = "button", type = "string", default = "left" },
+  { name = "clicks", type = "int", default = 1, min = 1, max = 3 },
+]
+returns = "result<unit, error>"
+errors = ["E4001", "E4005"]
+
+[[api]]
+id = "desktop.move"
+rust = "flow_std::desktop::move"
+description = "Di chuyển con trỏ tới toạ độ tương đối trong cửa sổ"
+capabilities = ["input.mouse"]
+params = [
+  { name = "window", type = "Window" },
+  { name = "x", type = "int" },
+  { name = "y", type = "int" },
+]
+returns = "result<unit, error>"
+errors = ["E4001"]
+
+[[api]]
+id = "desktop.key_press"
+rust = "flow_std::desktop::key_press"
+description = "Gửi tổ hợp phím, ví dụ [\"ctrl\", \"s\"] hoặc [\"enter\"]"
+capabilities = ["input.keyboard"]
+destructive = true
+params = [
+  { name = "window", type = "Window" },
+  { name = "keys", type = "list<string>" },
+]
+returns = "result<unit, error>"
+errors = ["E4001", "E4005"]
+
+[[api]]
+id = "desktop.type_text"
+rust = "flow_std::desktop::type_text"
+description = "Gõ text Unicode vào cửa sổ (không dùng clipboard)"
+capabilities = ["input.keyboard"]
+destructive = true
+params = [{ name = "window", type = "Window" }, { name = "text", type = "string" }]
+returns = "result<unit, error>"
+errors = ["E4001", "E4005"]

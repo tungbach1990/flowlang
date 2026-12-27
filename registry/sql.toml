@@ -1,0 +1,184 @@
+# Module sql — giá trị tham số và hàng kết quả dùng chung cho mọi backend SQL (specs/db.md §3).
+# Thuần Rust, không cần driver. Lỗi đọc hàng: cột không có E4007; sai kiểu/NULL ở get_* không-opt E4005.
+
+module = "sql"
+crate = "flow_std"
+version = "1.0.0"
+
+[[api]]
+id = "sql.int"
+rust = "flow_std::sql::int"
+description = "Tham số SQL kiểu số nguyên"
+capabilities = []
+params = [
+  { name = "value", type = "int" },
+]
+returns = "SqlValue"
+dispatch = "registry"
+
+[[api]]
+id = "sql.float"
+rust = "flow_std::sql::float"
+description = "Tham số SQL kiểu số thực"
+capabilities = []
+params = [
+  { name = "value", type = "float" },
+]
+returns = "SqlValue"
+dispatch = "registry"
+
+[[api]]
+id = "sql.bool"
+rust = "flow_std::sql::bool"
+description = "Tham số SQL kiểu boolean"
+capabilities = []
+params = [
+  { name = "value", type = "bool" },
+]
+returns = "SqlValue"
+dispatch = "registry"
+
+[[api]]
+id = "sql.text"
+rust = "flow_std::sql::text"
+description = "Tham số SQL kiểu text"
+capabilities = []
+params = [
+  { name = "value", type = "string", pass = "ref" },
+]
+returns = "SqlValue"
+dispatch = "registry"
+
+[[api]]
+id = "sql.bytes"
+rust = "flow_std::sql::bytes"
+description = "Tham số SQL kiểu bytea"
+capabilities = []
+params = [
+  { name = "value", type = "bytes", pass = "ref" },
+]
+returns = "SqlValue"
+dispatch = "registry"
+
+[[api]]
+id = "sql.null"
+rust = "flow_std::sql::null"
+description = "Tham số SQL NULL"
+capabilities = []
+params = []
+returns = "SqlValue"
+dispatch = "registry"
+
+[[api]]
+id = "sql.int_list"
+rust = "flow_std::sql::int_list"
+description = "Tham số mảng số nguyên (dùng với `= any($n)`)"
+capabilities = []
+params = [
+  { name = "value", type = "list<int>", pass = "ref" },
+]
+returns = "SqlValue"
+dispatch = "registry"
+
+[[api]]
+id = "sql.text_list"
+rust = "flow_std::sql::text_list"
+description = "Tham số mảng text (dùng với `= any($n)`)"
+capabilities = []
+params = [
+  { name = "value", type = "list<string>", pass = "ref" },
+]
+returns = "SqlValue"
+dispatch = "registry"
+
+[[api]]
+id = "sql.get_int"
+rust = "flow_std::sql::get_int"
+description = "Đọc cột int của hàng; không có cột E4007, sai kiểu hoặc NULL E4005"
+capabilities = []
+params = [
+  { name = "row", type = "SqlRow", pass = "ref" },
+  { name = "column", type = "string", pass = "ref" },
+]
+returns = "result<int, error>"
+errors = ["E4005", "E4007"]
+dispatch = "registry"
+
+[[api]]
+id = "sql.get_float"
+rust = "flow_std::sql::get_float"
+description = "Đọc cột float của hàng; không có cột E4007, sai kiểu hoặc NULL E4005"
+capabilities = []
+params = [
+  { name = "row", type = "SqlRow", pass = "ref" },
+  { name = "column", type = "string", pass = "ref" },
+]
+returns = "result<float, error>"
+errors = ["E4005", "E4007"]
+dispatch = "registry"
+
+[[api]]
+id = "sql.get_text"
+rust = "flow_std::sql::get_text"
+description = "Đọc cột string của hàng; không có cột E4007, sai kiểu hoặc NULL E4005"
+capabilities = []
+params = [
+  { name = "row", type = "SqlRow", pass = "ref" },
+  { name = "column", type = "string", pass = "ref" },
+]
+returns = "result<string, error>"
+errors = ["E4005", "E4007"]
+dispatch = "registry"
+
+[[api]]
+id = "sql.get_bool"
+rust = "flow_std::sql::get_bool"
+description = "Đọc cột bool của hàng; không có cột E4007, sai kiểu hoặc NULL E4005"
+capabilities = []
+params = [
+  { name = "row", type = "SqlRow", pass = "ref" },
+  { name = "column", type = "string", pass = "ref" },
+]
+returns = "result<bool, error>"
+errors = ["E4005", "E4007"]
+dispatch = "registry"
+
+[[api]]
+id = "sql.get_bytes"
+rust = "flow_std::sql::get_bytes"
+description = "Đọc cột bytes của hàng; không có cột E4007, sai kiểu hoặc NULL E4005"
+capabilities = []
+params = [
+  { name = "row", type = "SqlRow", pass = "ref" },
+  { name = "column", type = "string", pass = "ref" },
+]
+returns = "result<bytes, error>"
+errors = ["E4005", "E4007"]
+dispatch = "registry"
+
+[[api]]
+id = "sql.get_opt_int"
+rust = "flow_std::sql::get_opt_int"
+description = "Đọc cột int cho phép NULL (trả none); không có cột E4007, sai kiểu E4005"
+capabilities = []
+params = [
+  { name = "row", type = "SqlRow", pass = "ref" },
+  { name = "column", type = "string", pass = "ref" },
+]
+returns = "result<option<int>, error>"
+errors = ["E4005", "E4007"]
+dispatch = "registry"
+
+[[api]]
+id = "sql.get_opt_text"
+rust = "flow_std::sql::get_opt_text"
+description = "Đọc cột string cho phép NULL (trả none); không có cột E4007, sai kiểu E4005"
+capabilities = []
+params = [
+  { name = "row", type = "SqlRow", pass = "ref" },
+  { name = "column", type = "string", pass = "ref" },
+]
+returns = "result<option<string>, error>"
+errors = ["E4005", "E4007"]
+dispatch = "registry"
+

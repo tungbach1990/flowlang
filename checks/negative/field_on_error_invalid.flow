@@ -1,0 +1,11 @@
+// expect: E2009
+// flowc: E2009
+//
+// error chỉ có code/message; field lạ trên error trước đây check sạch, rustc E0609.
+
+try {
+    fail("x")
+} catch e {
+    print(str(e.foo))
+}
+print("ok")

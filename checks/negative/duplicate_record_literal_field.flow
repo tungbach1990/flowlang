@@ -1,0 +1,13 @@
+// expect: E2006
+// flowc: E2006
+//
+// Khởi tạo record lặp field: `R { x: 1, y: 2, x: 3 }` qua `check` sạch nhưng rustc báo
+// E0062 (field `x` specified more than once).
+
+record R {
+    x: int,
+    y: int,
+}
+
+let r = R { x: 1, y: 2, x: 3 }
+print(str(r.x))

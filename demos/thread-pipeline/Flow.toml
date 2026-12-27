@@ -1,0 +1,14 @@
+# thread-pipeline — chạy việc trên worker (Web Worker trên wasm).
+[project]
+name = "thread-pipeline"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"thread.spawn" = true
+
+[runtime]
+max_workers = 4
+
+[limits]
+max_delete_entries = 10

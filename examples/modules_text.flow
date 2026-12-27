@@ -1,0 +1,5 @@
+// 22 — modules_text.flow: gọi nhiều hàm từ cùng một module
+
+use helpers.text
+
+print(text.shout(text.join(["x", "y"], "-")))

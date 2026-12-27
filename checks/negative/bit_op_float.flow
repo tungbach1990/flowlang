@@ -1,0 +1,7 @@
+// expect: E2003
+// flowc: E2003
+//
+// Phép bit chỉ dùng cho `int` — Rust không có bitwise cho float, nên phải bắt ở check
+// (trước đây là lỗi parse "ký tự không hỗ trợ: &" — nay có phép bit nhưng sai kiểu).
+
+print(str(1.5 & 1))

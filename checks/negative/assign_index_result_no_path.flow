@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// Chỉ số gán là result trong hàm không trả result ⇒ E2003.
+
+fn f(inout xs: list<int>) {
+    xs[int("0")] = 1
+}
+
+var xs = [10, 20]
+f(inout xs)

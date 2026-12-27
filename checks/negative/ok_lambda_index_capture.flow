@@ -1,0 +1,8 @@
+// expect: ok
+// flowc: ok
+//
+// Lambda trả xs[0]: index clone phần tử nên không move xs (không báo oan E2003).
+
+let xs = [[1, 2]]
+let ys = list.map([1], y => xs[0])
+print(str(len(xs)) + " " + str(len(ys)))

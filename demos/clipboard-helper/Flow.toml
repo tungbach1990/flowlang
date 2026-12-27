@@ -1,0 +1,15 @@
+# clipboard-helper — chuyển clipboard ra/vào file, và hộp thoại xem nhanh.
+[project]
+name = "clipboard-helper"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"clipboard.read" = true
+"clipboard.write" = true
+"fs.read" = ["target/demo-clip/**"]
+"fs.write" = ["target/demo-clip/**"]
+"ui.show" = true
+
+[limits]
+max_delete_entries = 10

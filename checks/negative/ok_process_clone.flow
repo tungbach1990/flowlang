@@ -1,0 +1,10 @@
+// expect: ok
+// flowc: ok
+//
+// ProcessResult có Clone (dù không PartialEq) nên clone(p) vẫn hợp lệ.
+
+fn dup(p: ProcessResult) -> ProcessResult {
+    return clone(p)
+}
+
+print("ok")

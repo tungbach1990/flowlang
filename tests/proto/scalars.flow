@@ -1,0 +1,25 @@
+// @generated từ .proto — không sửa tay (sinh lại: `flowc proto <file> --flow`)
+// Field number lấy từ .proto, xem `specs/grpc.md`.
+
+record Sample {
+    x: int,
+    y: int,
+    weight: float,
+    visible: bool,
+    label: string,
+    delta: int,
+}
+
+// Schema protobuf của `Sample` — codegen dùng để sinh encode/decode.
+fn pb_schema_Sample() -> list<string> {
+    return [
+        "x 1 int64",
+        "y 2 int64",
+        "weight 3 double",
+        "visible 4 bool",
+        "label 5 string",
+        "delta 6 sint32",
+    ]
+}
+
+

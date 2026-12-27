@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// int và float cũng không được trộn giữa các nhánh match.
+
+let x = match 1 {
+    1 => 1,
+    _ => 1.0,
+}
+print(str(x))

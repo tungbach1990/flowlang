@@ -1,0 +1,8 @@
+// expect: E1003
+// flowc: E1003
+//
+// 'break' ngoài vòng lặp — codegen bọc thân hàm trong closure nên Rust báo E0267. `check` sạch mà `build` hỏng là phá bất biến check ⇒ build
+// (docs/review20261213.md §2.1) — đo bằng lô 18 ca dò ngày 2026-12-14.
+
+break
+print("x")

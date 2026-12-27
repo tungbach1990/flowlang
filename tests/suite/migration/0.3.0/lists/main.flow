@@ -1,0 +1,25 @@
+// 06 — lists.flow: list API và lambda
+
+let nums = [3, 1, 2]
+
+let doubled = list.map(nums, x => x * 2)
+let evens = list.filter(nums, x => x % 2 == 0)
+let sorted = list.sort_by(nums, x => x, desc: true)
+
+var stack: list<string> = []
+list.push(stack, "a")
+list.push(stack, "b")
+
+for n in doubled {
+    print("doubled: " + str(n))
+}
+
+for n in evens {
+    print("even: " + str(n))
+}
+
+for n in sorted {
+    print("sorted: " + str(n))
+}
+
+print("stack size = " + str(len(stack)))

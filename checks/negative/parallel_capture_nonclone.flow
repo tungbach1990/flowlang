@@ -1,0 +1,13 @@
+// expect: E2003
+// flowc: E2003
+//
+// parallel clone mọi biến trong scope; WsConn trong scope không Clone (rustc E0599).
+
+fn f(c: WsConn) -> result<unit, error> {
+    parallel x in [1] limit 2 {
+        print("x")
+    }
+    return ok(())
+}
+
+print("ok")

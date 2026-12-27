@@ -1,0 +1,7 @@
+record Item {
+    id: int,
+}
+
+fn make() -> Item {
+    return Item { id: 1 }
+}

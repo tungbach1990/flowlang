@@ -1,0 +1,11 @@
+// expect: E2024
+fn la(x: int) -> bool {
+    print(x)
+    return true
+}
+fn f(x: int) -> int
+    requires la(x)
+{
+    return x
+}
+print(f(1))

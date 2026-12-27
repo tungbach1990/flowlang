@@ -1,0 +1,15 @@
+// Checker V2: chương trình hợp lệ phải qua (record + fn + field + call).
+
+use compiler.ast
+use compiler.tok
+use compiler.lexer
+use compiler.parser
+use compiler.checker
+
+let source = "record P { x: int }\nfn area(p: P) -> int {\n    return p.x * 2\n}\nlet p = P { x: 3 }\nprint(str(area(p)))\n"
+
+let tokens = lexer.tokenize(source)?
+let program = parser.parse_program(tokens)?
+checker.check_program(program)?
+
+print("ok")

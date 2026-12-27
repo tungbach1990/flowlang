@@ -1,0 +1,15 @@
+# Module lifecycle — chốt pha init và cho service bắt đầu nhận việc
+# (specs/runtime.md §7). Không cần capability.
+
+module = "lifecycle"
+crate = "flow_core"
+version = "1.0.0"
+
+[[api]]
+id = "lifecycle.ready"
+rust = "flow_core::lifecycle::ready"
+description = "Chốt init và cho HTTP server + job scheduler bắt đầu chạy"
+capabilities = []
+params = []
+returns = "result<unit, error>"
+errors = ["E4010", "E4011"]

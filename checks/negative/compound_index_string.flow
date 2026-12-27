@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// `+=` qua index cũng kiểm kiểu.
+
+var xs = [1, 2]
+xs[0] += "a"
+print("ok")

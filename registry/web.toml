@@ -1,0 +1,250 @@
+# Module web — canvas, vòng lặp frame, phím/chuột. Chỉ có trên nền wasm.
+#
+# Trên host mọi API ở đây trả E2015. Vòng lặp game nhận **state vào, state ra**
+# (`web.loop(state, fn(T, float) -> result<T, error>)`) — không có biến global.
+
+module = "web"
+crate = "flow_std"
+version = "1.0.0"
+platform = "wasm"
+
+[[api]]
+id = "web.loop"
+rust = "flow_std::web::r#loop"
+description = "Chạy vòng lặp frame: update là tên hàm fn(state, dt) -> result<state, error>, dt kẹp 0.1s"
+capabilities = ["web.canvas"]
+destructive = false
+params = [
+  { name = "state", type = "any" },
+  { name = "update", type = "string" },
+]
+returns = "result<unit, error>"
+errors = ["E4001"]
+dispatch = "registry"
+
+[[api]]
+id = "web.width"
+rust = "flow_std::web::width"
+description = "Chiều rộng canvas (điểm ảnh CSS)"
+capabilities = ["web.canvas"]
+destructive = false
+params = []
+returns = "int"
+dispatch = "registry"
+
+[[api]]
+id = "web.height"
+rust = "flow_std::web::height"
+description = "Chiều cao canvas (điểm ảnh CSS)"
+capabilities = ["web.canvas"]
+destructive = false
+params = []
+returns = "int"
+dispatch = "registry"
+
+[[api]]
+id = "web.clear"
+rust = "flow_std::web::clear"
+description = "Xoá nền bằng màu \"#rgb\"/\"#rrggbb\"/\"#rrggbbaa\"; sai định dạng là E4005"
+capabilities = ["web.canvas"]
+destructive = false
+params = [
+  { name = "color", type = "string", pass = "ref" },
+]
+returns = "result<unit, error>"
+errors = ["E4005"]
+dispatch = "registry"
+
+[[api]]
+id = "web.key"
+rust = "flow_std::web::key"
+description = "Phím đang giữ, tên theo KeyboardEvent.key (\"ArrowRight\", \"a\", \" \")"
+capabilities = ["web.canvas"]
+destructive = false
+params = [
+  { name = "name", type = "string", pass = "ref" },
+]
+returns = "bool"
+dispatch = "registry"
+
+[[api]]
+id = "web.pressed"
+rust = "flow_std::web::pressed"
+description = "Phím vừa nhấn trong frame này"
+capabilities = ["web.canvas"]
+destructive = false
+params = [
+  { name = "name", type = "string", pass = "ref" },
+]
+returns = "bool"
+dispatch = "registry"
+
+[[api]]
+id = "web.clicked"
+rust = "flow_std::web::clicked"
+description = "Vừa bấm/nhấn một lần (edge): true đúng frame có pointerdown, khác web.mouse_down() (đang giữ)"
+capabilities = ["web.canvas"]
+destructive = false
+params = []
+returns = "bool"
+dispatch = "registry"
+[[api]]
+id = "web.mouse_x"
+rust = "flow_std::web::mouse_x"
+description = "Toạ độ X của chuột trong canvas"
+capabilities = ["web.canvas"]
+destructive = false
+params = []
+returns = "float"
+dispatch = "registry"
+
+[[api]]
+id = "web.mouse_y"
+rust = "flow_std::web::mouse_y"
+description = "Toạ độ Y của chuột trong canvas"
+capabilities = ["web.canvas"]
+destructive = false
+params = []
+returns = "float"
+dispatch = "registry"
+
+[[api]]
+id = "web.mouse_down"
+rust = "flow_std::web::mouse_down"
+description = "Nút trái chuột đang được giữ"
+capabilities = ["web.canvas"]
+destructive = false
+params = []
+returns = "bool"
+dispatch = "registry"
+[[api]]
+id = "web.rect"
+rust = "flow_std::web::rect"
+description = "Vẽ hình chữ nhật đặc, gom vào batch của khung hình"
+capabilities = ["web.canvas"]
+destructive = false
+params = [
+  { name = "x", type = "float" },
+  { name = "y", type = "float" },
+  { name = "w", type = "float" },
+  { name = "h", type = "float" },
+  { name = "color", type = "string", pass = "ref" },
+]
+returns = "result<unit, error>"
+errors = ["E4005"]
+dispatch = "registry"
+
+[[api]]
+id = "web.sprite"
+rust = "flow_std::web::sprite"
+description = "Vẽ một ô của sprite sheet; ảnh chưa tải xong thì bỏ qua frame này"
+capabilities = ["web.canvas"]
+destructive = false
+params = [
+  { name = "image", type = "int" },
+  { name = "x", type = "float" },
+  { name = "y", type = "float" },
+  { name = "frame", type = "int", default = 0 },
+  { name = "scale", type = "float", default = 1.0 },
+  { name = "rotate", type = "float", default = 0.0 },
+  { name = "alpha", type = "float", default = 1.0 },
+  { name = "flip", type = "bool", default = false },
+]
+returns = "result<unit, error>"
+errors = ["E4005"]
+dispatch = "registry"
+
+[[api]]
+id = "web.text"
+rust = "flow_std::web::text"
+description = "Vẽ chữ bằng atlas glyph dùng chung, gom vào batch của khung hình"
+capabilities = ["web.canvas"]
+destructive = false
+params = [
+  { name = "text", type = "string", pass = "ref" },
+  { name = "x", type = "float" },
+  { name = "y", type = "float" },
+  { name = "size", type = "float", default = 16.0 },
+  { name = "color", type = "string", pass = "ref", default = "#ffffff" },
+]
+returns = "result<unit, error>"
+errors = ["E4005"]
+dispatch = "registry"
+
+[[api]]
+id = "web.image"
+rust = "flow_std::web::image"
+description = "Nạp ảnh (hoặc sprite sheet cols x rows) và trả handle; tải bất đồng bộ"
+capabilities = ["web.canvas"]
+destructive = false
+params = [
+  { name = "path", type = "string", pass = "ref" },
+  { name = "cols", type = "int", default = 1 },
+  { name = "rows", type = "int", default = 1 },
+]
+returns = "result<int, error>"
+errors = ["E4005"]
+dispatch = "registry"
+
+[[api]]
+id = "web.loaded"
+rust = "flow_std::web::loaded"
+description = "Mọi ảnh đã nạp bằng web.image đã tải xong"
+capabilities = ["web.canvas"]
+destructive = false
+params = []
+returns = "bool"
+dispatch = "registry"
+[[api]]
+id = "web.sound"
+rust = "flow_std::web::sound"
+description = "Nạp âm thanh (bất đồng bộ) và trả handle để phát bằng web.play"
+capabilities = ["web.canvas"]
+destructive = false
+params = [
+  { name = "path", type = "string", pass = "ref" },
+]
+returns = "result<int, error>"
+errors = ["E4005"]
+dispatch = "registry"
+
+[[api]]
+id = "web.play"
+rust = "flow_std::web::play"
+description = "Phát âm thanh; trước lần click đầu tiên thì trình duyệt chặn nên lệnh bị bỏ qua"
+capabilities = ["web.canvas"]
+destructive = false
+params = [
+  { name = "sound", type = "int" },
+  { name = "volume", type = "float", default = 1.0 },
+  { name = "repeat", type = "bool", default = false },
+]
+returns = "result<unit, error>"
+errors = []
+dispatch = "registry"
+
+[[api]]
+id = "web.save"
+rust = "flow_std::web::save"
+description = "Lưu một cặp khoá/giá trị vào localStorage của trang"
+capabilities = ["web.canvas"]
+destructive = false
+params = [
+  { name = "key", type = "string", pass = "ref" },
+  { name = "value", type = "string", pass = "ref" },
+]
+returns = "result<unit, error>"
+errors = ["E4001"]
+dispatch = "registry"
+
+[[api]]
+id = "web.load"
+rust = "flow_std::web::load"
+description = "Đọc giá trị đã lưu; chưa có thì none"
+capabilities = ["web.canvas"]
+destructive = false
+params = [
+  { name = "key", type = "string", pass = "ref" },
+]
+returns = "option<string>"
+dispatch = "registry"

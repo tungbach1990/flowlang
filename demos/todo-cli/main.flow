@@ -1,0 +1,162 @@
+use fs
+use json
+use log
+use os
+
+// todo-cli — quản lý việc bằng một file JSON.
+//
+//   flow run demos/todo-cli/main.flow -- add "viết docs"
+//   flow run demos/todo-cli/main.flow -- list
+//   flow run demos/todo-cli/main.flow -- done 1
+//
+// Dữ liệu ở target/demo-todo/todos.json nên chạy thử không làm bẩn repo.
+// Mỗi việc là một object JSON với giá trị string (map<string, string>) để `json.stringify`
+// tự escape, không phải ghép chuỗi bằng tay.
+
+record Todo {
+    id: int,
+    text: string,
+    done: bool,
+}
+
+fn data_file() -> string {
+    return "target/demo-todo/todos.json"
+}
+
+fn load() -> result<list<Todo>, error> {
+    var items: list<Todo> = []
+    if !fs.exists(data_file()) {
+        return ok(items)
+    }
+    let text = fs.read_text(data_file())
+    if len(str.trim(text)) == 0 {
+        return ok(items)
+    }
+    let doc = json.parse(text)
+    // Đọc từng phần tử tới khi hết: `json.get_at` trả `none` khi chỉ số vượt cuối mảng.
+    var index = 0
+    var more = true
+    while more {
+        if let row = json.get_at(doc, "[" + str(index) + "]") {
+            let id = json.get_at(row, "id")
+            let content = json.get_at(row, "text")
+            let done = json.get_at(row, "done")
+            if let id_value = id {
+                if let text_value = content {
+                    if let done_value = done {
+                        list.push(items, Todo {
+                                id: int(id_value),
+                                text: str(text_value),
+                                done: str(done_value) == "true",
+                            })
+                    }
+                }
+            }
+            index += 1
+        } else {
+            more = false
+        }
+    }
+    return ok(items)
+}
+
+fn save(items: list<Todo>) -> result<unit, error> {
+    fs.mkdir("target/demo-todo", parents: true)
+    var rows: list<map<string, string>> = []
+    for item in items {
+        var row: map<string, string> = {}
+        map.insert(row, "id", str(item.id))
+        map.insert(row, "text", item.text)
+        map.insert(row, "done", match item.done {
+                true => "true",
+                false => "false",
+            })
+        list.push(rows, row)
+    }
+    fs.write_text(data_file(), json.stringify(rows), overwrite: true)
+    return ok(())
+}
+
+fn next_id(items: list<Todo>) -> int {
+    var max_id = 0
+    for item in items {
+        if item.id > max_id {
+            max_id = item.id
+        }
+    }
+    return max_id + 1
+}
+
+fn print_list(items: list<Todo>) -> int {
+    if len(items) == 0 {
+        print("(chưa có việc nào)")
+        return 0
+    }
+    for item in items {
+        let mark = match item.done {
+            true => "[x]",
+            false => "[ ]",
+        }
+        print(str(item.id) + " " + mark + " " + item.text)
+    }
+    return len(items)
+}
+
+fn done_count(items: list<Todo>) -> int {
+    var count = 0
+    for item in items {
+        if item.done {
+            count += 1
+        }
+    }
+    return count
+}
+
+let args = os.args()
+
+if len(args) == 0 {
+    print("dùng: add <việc> | list | done <id>")
+    log.info("chưa có lệnh", fields: {"lệnh": "add|list|done"})
+} else {
+    let command = args[0]
+    var items = load()
+    if command == "add" {
+        if len(args) < 2 {
+            fail("thiếu nội dung: add <việc>")
+        }
+        var parts: list<string> = []
+        var index = 1
+        while index < len(args) {
+            list.push(parts, args[index])
+            index += 1
+        }
+        let text = str.join(parts, " ")
+        list.push(items, Todo { id: next_id(clone(items)), text: text, done: false })
+        save(items)
+        log.info("đã thêm", fields: {"việc": text})
+    } else if command == "list" {
+        let shown = print_list(clone(items))
+        log.info("đã liệt kê", fields: {"tổng": str(shown), "xong": str(done_count(clone(items)))})
+    } else if command == "done" {
+        if len(args) < 2 {
+            fail("thiếu id: done <id>")
+        }
+        let wanted = int(args[1])
+        var found = false
+        var index = 0
+        while index < len(items) {
+            if items[index].id == wanted {
+                items[index].done = true
+                found = true
+            }
+            index += 1
+        }
+        if !found {
+            fail("không có việc id " + str(wanted))
+        }
+        save(items)
+        log.info("đã xong", fields: {"id": str(wanted)})
+    } else {
+        fail("lệnh lạ: " + command)
+    }
+}

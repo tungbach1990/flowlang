@@ -1,0 +1,35 @@
+// 22 — gui_input.flow: hỏi tên, chọn file/thư mục — không cần HTML.
+//
+// Chạy: flow run examples/gui_input.flow
+// Build không console: flow build examples/gui_input.flow --gui --out target/gui_input.exe
+//
+// Test tự động chỉ build: hộp thoại thật cần người bấm.
+
+use gui
+
+let name = gui.inputbox("Tên của bạn?", title: "Flow GUI", value: "bạn")?
+if let who = name {
+    gui.msgbox("Xin chào " + who + "!", icon: "info")?
+} else {
+    print("đã hủy nhập tên")
+}
+
+let secret = gui.inputbox("Mật khẩu (ẩn):", password: true)?
+if secret != none() {
+    print("đã nhập mật khẩu")
+}
+
+let picked = gui.open_file(title: "Chọn một file .flow", filter: "*.flow")?
+if let path = picked {
+    print("file: " + path)
+}
+
+let target = gui.save_file(title: "Lưu kết quả", name: "out.txt", filter: "*.txt")?
+if let path = target {
+    print("sẽ ghi: " + path)
+}
+
+let folder = gui.pick_folder(title: "Chọn thư mục")?
+if let path = folder {
+    print("thư mục: " + path)
+}

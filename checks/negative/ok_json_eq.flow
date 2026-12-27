@@ -1,0 +1,10 @@
+// expect: ok
+// flowc: ok
+//
+// JsonValue có PartialEq (serde_json::Value) nên so sánh bằng vẫn hợp lệ.
+
+fn same(a: JsonValue, b: JsonValue) -> bool {
+    return a == b
+}
+
+print("ok")

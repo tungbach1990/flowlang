@@ -1,0 +1,11 @@
+// expect: E2004
+// flowc: E2004
+//
+// Pattern bind (`ys => ...`) trên scrutinee kiểu move là move: dùng lại sau `match` ⇒ E2004.
+
+let xs = [1, 2]
+let n = match xs {
+    ys => len(ys),
+}
+print(n)
+print(len(xs))

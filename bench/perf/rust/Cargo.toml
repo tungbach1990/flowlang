@@ -1,0 +1,74 @@
+[package]
+name = "flow-perf-rs"
+version = "0.0.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.min-size]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[[bin]]
+name = "hello_io"
+path = "src/bin/hello_io.rs"
+
+[[bin]]
+name = "strings"
+path = "src/bin/strings.rs"
+
+[[bin]]
+name = "lists"
+path = "src/bin/lists.rs"
+
+[[bin]]
+name = "maps"
+path = "src/bin/maps.rs"
+
+[[bin]]
+name = "json"
+path = "src/bin/json.rs"
+
+[[bin]]
+name = "fs_small"
+path = "src/bin/fs_small.rs"
+
+[[bin]]
+name = "fs_scan"
+path = "src/bin/fs_scan.rs"
+
+[[bin]]
+name = "process"
+path = "src/bin/process.rs"
+
+[[bin]]
+name = "http_1k"
+path = "src/bin/http_1k.rs"
+
+[[bin]]
+name = "http_client"
+path = "src/bin/http_client.rs"
+
+[[bin]]
+name = "compute"
+path = "src/bin/compute.rs"
+
+[[bin]]
+name = "noop"
+path = "src/bin/noop.rs"
+
+[[bin]]
+name = "loadgen"
+path = "src/bin/loadgen.rs"

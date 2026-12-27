@@ -1,0 +1,11 @@
+// Move từng field: chuyển `r.items` rồi vẫn dùng `r.other` được; dùng lại `r` thì E2004.
+record Bundle {
+    items: list<int>,
+    other: int,
+}
+
+let r = Bundle { items: [1, 2, 3], other: 7 }
+let items = r.items
+print("items = " + str(len(items)))
+print("other = " + str(r.other))
+print("again = " + str(len(items)))

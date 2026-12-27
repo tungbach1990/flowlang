@@ -1,0 +1,16 @@
+// `?` lan qua hàm, rồi qua đối số API; cả hai đường phải in cùng một kết quả.
+use fs
+
+fn parse_number(text: string) -> result<int, error> {
+    return ok(int(text)?)
+}
+
+fn write_number(path: string) -> result<unit, error> {
+    fs.write_text(path, str(parse_number("42")?), overwrite: true)?
+    return ok(())
+}
+
+let path = "target/suite/so.txt"
+fs.mkdir("target/suite", parents: true)?
+write_number(path)?
+print("value = " + fs.read_text(path)?)

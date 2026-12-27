@@ -1,0 +1,7 @@
+record Secret {
+    n: int,
+}
+
+pub fn leak() -> Secret {
+    return Secret { n: 1 }
+}

@@ -1,0 +1,8 @@
+// time.* và path.* — mốc thời gian UTC + ghép/tách đường dẫn, không phụ thuộc separator.
+let when = time.parse("2026-12-06 00:00:00", "%Y-%m-%d %H:%M:%S")?
+print(time.format(when, "%Y/%m/%d"))
+
+let p = path.join(["out", "2026-12-06", "report.json"])
+print(path.base(p))
+print(path.ext(p))
+print(str(len(path.dir(p)) > 0))

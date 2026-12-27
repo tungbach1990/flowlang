@@ -1,0 +1,11 @@
+// expect: E2016
+// flowc: E2016
+//
+// `send/recv/close` sửa trạng thái kết nối: tham số `borrow` (chỉ đọc) không gọi được.
+
+fn greet(borrow conn: WsConn) -> result<unit, error> {
+    conn.send("hi")?
+    return ok(())
+}
+
+print("ok")

@@ -1,0 +1,5 @@
+[project]
+name = "redis-connect-after-ready"
+
+[permissions]
+"db.redis" = ["localhost:6379"]

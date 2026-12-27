@@ -1,0 +1,11 @@
+// expect: ok
+// flowc: ok
+//
+// Lambda không capture làm field enum fn(...) vẫn hợp lệ.
+
+enum E {
+    F(f: fn(int) -> int),
+}
+
+let e = E.F(x => x + 1)
+print("ok")

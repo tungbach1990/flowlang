@@ -1,0 +1,1737 @@
+// Module loader V2 — nạp `use a.b` thành Unit, viết bằng Flow (B3 self-build).
+//
+// Quy ước: module file nằm cạnh entry, đường dẫn = <dir entry>/<a>/<b>.flow.
+// Hàm trong module đổi tên `<alias>__<tên>`; lời gọi `alias.fn(...)` (từ bất kỳ
+// file nào) và gọi tên trần giữa các fn cùng module được viết lại. Mỗi unit giữ
+// arena riêng; checker/codegen xử lý từng unit với global chung.
+//
+// Chưa hỗ trợ: import vòng (bỏ qua thay vì E2008), module khai báo job.
+
+use fs
+use compiler.ast
+use compiler.contract
+use compiler.manifest
+use compiler.lexer
+use compiler.parser
+use compiler.registry_data
+use compiler.resolve
+
+record LoadState {
+    units: list<Unit>,
+    visited: list<string>,
+    /// Đường dẫn file module chuẩn hoá → `module_name` đã mangle.
+    module_targets: map<string, string>,
+    /// `module_name` đã mangle → đường dẫn file module chuẩn hoá (đảm bảo tên đích duy nhất).
+    used_targets: map<string, string>,
+    /// File đang nạp dở (chu trình → E2008).
+    active: list<string>,
+    /// `tên=đường dẫn chuẩn hoá` của mọi package đã gặp (cùng tên khác đường dẫn → E5004).
+    dep_ids: list<string>,
+    /// Tên package từ git → thư mục đã tải (specs/packages.md §3).
+    dep_dirs: map<string, string>,
+}
+
+record Collected {
+    state: LoadState,
+    links: list<UseLink>,
+}
+
+/// Ngữ cảnh resolve `use` của một file: app (`pkg = ""`) hoặc một package.
+record LoadCtx {
+    /// Thư mục chứa `Flow.toml` đã khai `[dependencies]` (gốc cho đường dẫn tương đối).
+    mdir: string,
+    /// Gốc tìm module: `<src>` của app, `<package>/src` của package.
+    dir: string,
+    pkg: string,
+    dep_names: list<string>,
+    dep_rels: list<string>,
+}
+
+/// Chuẩn hoá đường dẫn: `\` → `/`, bỏ `.`/rỗng, `a/../b` → `b` (chỉ về mặt chữ, không chạm đĩa).
+fn norm_path(path: string) -> string {
+    let text = str.replace(path, "\\", "/")
+    var absolute = ""
+    if len(clone(text)) > 0 && manifest.starts_with(clone(text), "/") {
+        absolute = "/"
+    }
+    var kept: list<string> = []
+    for part in str.split(clone(text), "/") {
+        if part == "" || part == "." {
+            continue
+        }
+        if part == ".." && len(clone(kept)) > 0 && kept[len(clone(kept)) - 1] != ".." {
+            var next: list<string> = []
+            var i = 0
+            while i < len(clone(kept)) - 1 {
+                list.push(next, clone(kept[i]))
+                i += 1
+            }
+            kept = next
+            continue
+        }
+        list.push(kept, part)
+    }
+    return absolute + str.join(kept, "/")
+}
+
+fn is_absolute_path(path: string) -> bool {
+    let text = str.replace(path, "\\", "/")
+    if manifest.starts_with(clone(text), "/") {
+        return true
+    }
+    return len(clone(text)) > 1 && manifest.cut(clone(text), 1, 2) == ":"
+}
+
+/// `rel` tương đối với `base` (trừ khi tuyệt đối).
+fn join_dir(base: string, rel: string) -> string {
+    var out = ""
+    if is_absolute_path(clone(rel)) || base == "" {
+        out = norm_path(rel)
+    } else {
+        out = norm_path(base + "/" + rel)
+    }
+    if out == "" {
+        return "."
+    }
+    return out
+}
+
+fn index_of(borrow items: list<string>, value: string) -> int {
+    var i = 0
+    while i < len(items) {
+        if items[i] == value {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+fn contains(borrow items: list<string>, value: string) -> bool {
+    for item in items {
+        if item == value {
+            return true
+        }
+    }
+    return false
+}
+
+fn dir_of(path: string) -> string {
+    let norm = str.replace(path, "\\", "/")
+    let parts = str.split(norm, "/")
+    if len(parts) <= 1 {
+        return "."
+    }
+    var out = ""
+    var i = 0
+    while i < len(parts) - 1 {
+        if i > 0 {
+            out = out + "/"
+        }
+        out = out + parts[i]
+        i += 1
+    }
+    return out
+}
+
+fn module_path(dir: string, parts: list<string>) -> string {
+    var joined = ""
+    var first = true
+    for part in parts {
+        if first {
+            joined = part
+            first = false
+        } else {
+            joined = joined + "/" + part
+        }
+    }
+    return dir + "/" + joined + ".flow"
+}
+
+fn fn_names(fns: list<FnDecl>) -> list<string> {
+    var out: list<string> = []
+    for decl in fns {
+        list.push(out, decl.name)
+    }
+    return out
+}
+
+fn link_map(borrow links: list<UseLink>) -> map<string, string> {
+    var out: map<string, string> = {}
+    for link in links {
+        map.insert(out, clone(link.name), clone(link.target))
+    }
+    return out
+}
+
+fn rename_expr(expr: Expr, borrow names: map<string, string>) -> Expr {
+    return match expr.kind {
+        ExprKind.Call(callee, args) => renamed_call(expr, callee, args, names),
+        _ => expr,
+    }
+}
+
+fn renamed_call(expr: Expr, callee: list<string>, args: list<Arg>, borrow names: map<string, string>) -> Expr {
+    let callee_len = len(callee)
+    var parts = callee
+    if callee_len == 2 {
+        if let first = map.get(names, clone(parts[0])) {
+            let second = clone(parts[1])
+            var new_parts: list<string> = []
+            list.push(new_parts, first + "__" + second)
+            parts = new_parts
+        }
+    }
+    return Expr { kind: ExprKind.Call(parts, args), line: expr.line, column: expr.column }
+}
+
+fn rename_program(program: Program, borrow names: map<string, string>, alias: string) -> Program {
+    var exprs: list<Expr> = []
+    for expr in program.exprs {
+        let renamed = contract.label_module(rename_expr(expr, names), alias)
+        list.push(exprs, renamed)
+    }
+    var fns: list<FnDecl> = []
+    for decl in program.fns {
+        var name = decl.name
+        var body_fn = decl.body_fn
+        if alias != "" {
+            name = alias + "__" + decl.name
+            if body_fn != "" {
+                body_fn = alias + "__" + body_fn
+            }
+        }
+        list.push(fns, FnDecl {
+                name: name,
+                params: decl.params,
+                ret: decl.ret,
+                body: decl.body,
+                annotations: decl.annotations,
+                contracts: decl.contracts,
+                body_fn: body_fn,
+                line: decl.line,
+                column: decl.column,
+            })
+    }
+    return Program {
+        has_async: program.has_async,
+        services: program.services,
+        uses: program.uses,
+        enums: program.enums,
+        records: program.records,
+        fns: fns,
+        pub_fns: program.pub_fns,
+        pub_types: program.pub_types,
+        jobs: program.jobs,
+        exprs: exprs,
+        stmt_nodes: program.stmt_nodes,
+        stmts: program.stmts,
+    }
+}
+
+/// Thay lời gọi tên trần (chưa đổi) bằng `<alias>__<tên>` sau khi biết alias.
+fn scope_local_calls(program: Program, alias: string, local: list<string>) -> Program {
+    var exprs: list<Expr> = []
+    for expr in program.exprs {
+        let node = expr
+        if len(local) > 0 {
+            let renamed = match node.kind {
+                ExprKind.Call(callee, args) => scoped_call(node, clone(callee), clone(args), alias, clone(local)),
+                _ => node,
+            }
+            list.push(exprs, renamed)
+        } else {
+            list.push(exprs, node)
+        }
+    }
+    var out = program
+    out.exprs = exprs
+    return out
+}
+
+fn scoped_call(expr: Expr, callee: list<string>, args: list<Arg>, alias: string, local: list<string>) -> Expr {
+    if len(callee) == 1 && contains(local, callee[0]) {
+        var parts: list<string> = []
+        list.push(parts, alias + "__" + callee[0])
+        return Expr { kind: ExprKind.Call(parts, args), line: expr.line, column: expr.column }
+    }
+    return expr
+}
+
+/// Đọc + kiểm `Flow.toml` của một dependency; trả ngữ cảnh của nó.
+fn load_dep(ctx: LoadCtx, name: string, rel: string, state: LoadState) -> result<LoadCtx, error> {
+    var root = ""
+    if str.contains(clone(rel), "@") {
+        // Package từ git: `cli/packages.flow` đã chọn phiên bản và tải; loader chỉ tra thư mục.
+        if let dir = map.get(state.dep_dirs, clone(name)) {
+            root = norm_path(dir)
+            if root == "" {
+                root = "."
+            }
+        } else {
+            return err("E5001: package '" + name + "' (" + rel + ") chưa được tải — chạy `flow check` khi có mạng")
+        }
+    } else {
+        root = join_dir(clone(ctx.mdir), rel)
+    }
+    let id = name + "=" + root
+    for known in state.dep_ids {
+        if manifest.starts_with(clone(known), name + "=") && known != id {
+            return err("E5004: dependency '" + name + "' trỏ hai đường dẫn khác nhau: " + manifest.cut(clone(known), len(name) + 1, len(known)) + " và " + root)
+        }
+    }
+    let path = root + "/Flow.toml"
+    var text = ""
+    try {
+        text = fs.read_text(clone(path))?
+    } catch e {
+        return err("E5004: dependency '" + name + "': không đọc được " + path)
+    }
+    let parsed = manifest.parse(text)?
+    if !parsed.is_package {
+        return err("E5004: dependency '" + name + "' (" + root + ") phải có [package] trong Flow.toml")
+    }
+    if parsed.name != name {
+        return err("E5004: dependency '" + name + "' nhưng [package] name = '" + parsed.name + "' — hai tên phải trùng")
+    }
+    if len(clone(parsed.min_flow)) > 0 && !manifest.version_at_least(manifest.flow_version(), clone(parsed.min_flow)) {
+        return err("E5007: package '" + name + "' cần flow >= " + parsed.min_flow + ", compiler này là " + manifest.flow_version())
+    }
+    return ok(LoadCtx { mdir: clone(root), dir: join_dir(root, "src"), pkg: name, dep_names: clone(parsed.dep_names), dep_rels: clone(parsed.dep_paths) })
+}
+
+/// Chọn tên đích duy nhất cho module tại `path`: ưu tiên `<prefix>__<segment cuối>`
+/// (hoặc chỉ segment cuối ở app) để mã sinh ra của chương trình cũ không đổi; trùng thì
+/// dùng cả đường dẫn nối `__`, vẫn trùng thì thêm `_`.
+fn pick_target(borrow used: map<string, string>, prefix: string, parts: list<string>, path: string) -> string {
+    let last = clone(parts[len(parts) - 1])
+    var short_name = clone(last)
+    if prefix != "" {
+        short_name = clone(prefix) + "__" + short_name
+    }
+    if let owner = map.get(used, clone(short_name)) {
+        if owner == path {
+            return short_name
+        }
+    } else {
+        return short_name
+    }
+    var candidate = str.join(clone(parts), "__")
+    if prefix != "" {
+        candidate = clone(prefix) + "__" + candidate
+    }
+    while true {
+        if let owner = map.get(used, clone(candidate)) {
+            if owner == path {
+                return candidate
+            }
+            candidate = candidate + "_"
+        } else {
+            return candidate
+        }
+    }
+    return candidate
+}
+
+fn parse_module(path: string, source: string) -> result<Program, error> {
+    var failure = ""
+    var parsed: option<Program> = none()
+    try {
+        let tokens = lexer.tokenize(clone(source))?
+        parsed = some(parser.parse_program(tokens)?)
+    } catch e {
+        failure = e.message
+    }
+    if failure != "" {
+        return err(resolve.in_file(path, failure))
+    }
+    if let prog = parsed {
+        return ok(prog)
+    }
+    return err(resolve.in_file(path, "E1001: không parse được module"))
+}
+
+fn collect_use(ctx: LoadCtx, use_decl: UseDecl, state: LoadState, links: list<UseLink>) -> result<Collected, error> {
+    if len(use_decl.path) < 2 {
+        if use_decl.alias != "" {
+            return err("E1001: module dựng sẵn không đổi tên được bằng `as` tại dòng " + str(use_decl.line) + ":" + str(use_decl.column))
+        }
+        return ok(Collected { state: state, links: links })
+    }
+    var current = state
+    var out_links = links
+    let first = clone(use_decl.path[0])
+    var local_name = clone(use_decl.path[len(use_decl.path) - 1])
+    if use_decl.alias != "" {
+        local_name = clone(use_decl.alias)
+    }
+    var rest: list<string> = []
+    var i = 1
+    while i < len(clone(use_decl.path)) {
+        list.push(rest, clone(use_decl.path[i]))
+        i += 1
+    }
+    var sub = clone(ctx)
+    var parts = clone(use_decl.path)
+    var prefix = clone(ctx.pkg)
+    let dep_at = index_of(ctx.dep_names, clone(first))
+    if ctx.pkg != "" && first == ctx.pkg {
+        // `use <chính package>.mod` → <package>/src/mod.flow
+        parts = clone(rest)
+    } else if dep_at >= 0 {
+        var clash = false
+        try {
+            clash = fs.exists(ctx.dir + "/" + first)?
+        } catch e {
+            clash = false
+        }
+        if clash {
+            return err("E2018: tên module mơ hồ: '" + first + "' vừa là dependency vừa là thư mục trong src")
+        }
+        sub = load_dep(clone(ctx), clone(first), clone(ctx.dep_rels[dep_at]), clone(current))?
+        let id = first + "=" + sub.mdir
+        if index_of(current.dep_ids, clone(id)) < 0 {
+            list.push(current.dep_ids, id)
+        }
+        parts = clone(rest)
+        prefix = clone(first)
+    }
+    let path = norm_path(module_path(clone(sub.dir), clone(parts)))
+    if contains(current.active, clone(path)) {
+        return err("E2008: import vòng: " + str.join(clone(current.active), " -> ") + " -> " + path)
+    }
+    if !contains(current.visited, clone(path)) {
+        list.push(current.visited, clone(path))
+        list.push(current.active, clone(path))
+        // Thiếu file module là **lỗi module**, không phải lỗi fs thô (trước đây lộ
+        // `E4001: fs.read_text … os error 3`).
+        var source = ""
+        try {
+            source = fs.read_text(clone(path))?
+        } catch e {
+            return err("E2007: không tìm thấy module '" + str.join(clone(parts), ".") + "' (thiếu " + path + ")")
+        }
+        let module_program = parse_module(clone(path), source)?
+        let child = collect(clone(sub), clone(module_program), current, clone(path))?
+        current = child.state
+        let target = pick_target(current.used_targets, clone(prefix), clone(parts), clone(path))
+        var still: list<string> = []
+        for item in current.active {
+            if item != path {
+                list.push(still, item)
+            }
+        }
+        current.active = still
+        var mod_targets = clone(current.module_targets)
+        map.insert(mod_targets, clone(path), clone(target))
+        current.module_targets = mod_targets
+        var used_targets = clone(current.used_targets)
+        map.insert(used_targets, clone(target), clone(path))
+        current.used_targets = used_targets
+        list.push(current.units, Unit {
+                module_name: target,
+                program: module_program,
+                package: clone(prefix),
+                file: clone(path),
+                links: child.links,
+            })
+    }
+    var resolved_target = ""
+    if let found_target = map.get(current.module_targets, clone(path)) {
+        resolved_target = found_target
+    }
+    var duplicate_same = false
+    for existing in clone(out_links) {
+        if existing.name == local_name {
+            if existing.target == resolved_target {
+                duplicate_same = true
+            } else {
+                return err("E2006: hai module cùng tên gọi '" + local_name + "' trong một file — đặt tên khác: use " + str.join(clone(use_decl.path), ".") + " as <tên khác> tại dòng " + str(use_decl.line) + ":" + str(use_decl.column))
+            }
+        }
+    }
+    if !duplicate_same {
+        list.push(out_links, UseLink {
+                name: local_name,
+                target: resolved_target,
+                package: clone(prefix),
+                path: str.join(clone(use_decl.path), "."),
+                line: use_decl.line,
+                column: use_decl.column,
+            })
+    }
+    return ok(Collected { state: current, links: out_links })
+}
+
+fn collect(ctx: LoadCtx, program: Program, state: LoadState, file: string) -> result<Collected, error> {
+    var current = state
+    var links: list<UseLink> = []
+    for use_decl in program.uses {
+        var step: option<Collected> = none()
+        var failure = ""
+        try {
+            step = some(collect_use(clone(ctx), clone(use_decl), clone(current), clone(links))?)
+        } catch e {
+            failure = e.message
+        }
+        if failure != "" {
+            var msg = failure
+            // Lỗi từ module con đã có " (trong ...)" — giữ nguyên, không gắn thêm vị trí/file.
+            if !str.contains(clone(msg), " (trong ") {
+                if !str.contains(clone(msg), " tại dòng ") {
+                    msg = msg + " tại dòng " + str(use_decl.line) + ":" + str(use_decl.column)
+                }
+                msg = resolve.in_file(clone(file), msg)
+            }
+            return err(msg)
+        }
+        if let done = step {
+            current = done.state
+            links = done.links
+        }
+    }
+    return ok(Collected { state: current, links: links })
+}
+
+fn merge_enums(program: Program, units: list<Unit>) -> list<EnumDecl> {
+    var out: list<EnumDecl> = []
+    for decl in program.enums {
+        list.push(out, decl)
+    }
+    for unit in units {
+        for decl in unit.program.enums {
+            list.push(out, decl)
+        }
+    }
+    return out
+}
+
+fn merge_records(program: Program, units: list<Unit>) -> list<RecordDecl> {
+    var out: list<RecordDecl> = []
+    for decl in program.records {
+        list.push(out, decl)
+    }
+    for unit in units {
+        for decl in unit.program.records {
+            list.push(out, decl)
+        }
+    }
+    return out
+}
+
+fn merge_fns(entry: Program, units: list<Unit>) -> list<FnDecl> {
+    var out: list<FnDecl> = []
+    for decl in entry.fns {
+        list.push(out, decl)
+    }
+    for unit in units {
+        for decl in unit.program.fns {
+            list.push(out, decl)
+        }
+    }
+    return out
+}
+
+fn finalize(resolved: Resolved, entry_pkg: string, entry_links: list<UseLink>) -> result<Project, error> {
+    let entry = resolved.entry
+    let units = resolved.units
+    let hidden = resolved.hidden
+    let entry_names = link_map(entry_links)
+    var entry_program = rename_program(entry, entry_names, "")
+    var out_units: list<Unit> = []
+    for unit in units {
+        let local = fn_names(clone(unit.program.fns))
+        let unit_names = link_map(unit.links)
+        var rewritten = rename_program(unit.program, unit_names, clone(unit.module_name))
+        rewritten = scope_local_calls(rewritten, clone(unit.module_name), local)
+        list.push(out_units, Unit { module_name: unit.module_name, program: rewritten, package: unit.package, file: unit.file, links: unit.links })
+    }
+    var all_fn_names: map<string, bool> = {}
+    for decl in entry_program.fns {
+        map.insert(all_fn_names, clone(decl.name), true)
+    }
+    for unit in out_units {
+        for decl in unit.program.fns {
+            map.insert(all_fn_names, clone(decl.name), true)
+        }
+    }
+    entry_program = rewrite_fn_paths(entry_program, entry_names, all_fn_names, hidden, clone(entry_pkg), "")?
+    var rewritten_units: list<Unit> = []
+    for unit in out_units {
+        let unit_names = link_map(unit.links)
+        let fixed_prog = rewrite_fn_paths(unit.program, unit_names, all_fn_names, hidden, clone(unit.package), clone(unit.file))?
+        list.push(rewritten_units, Unit { module_name: unit.module_name, program: fixed_prog, package: unit.package, file: unit.file, links: unit.links })
+    }
+    out_units = rewritten_units
+    // Tính tập hàm dùng như giá trị trên toàn project để `m.f` truyền ở unit khác
+    // vẫn ngăn suy luận đổi tham số sang `borrow`.
+    var fn_values: map<string, bool> = {}
+    let entry_ctx = FnValCtx { module_name: "", alias_targets: clone(entry_names) }
+    fn_values = program_fn_values(entry_program, entry_ctx, fn_values)
+    for unit in out_units {
+        let unit_ctx = FnValCtx { module_name: clone(unit.module_name), alias_targets: link_map(unit.links) }
+        fn_values = program_fn_values(unit.program, unit_ctx, fn_values)
+    }
+    // Dựng bảng kiểu và ngữ cảnh suy luận `borrow` một lần trên toàn project (record/enum là toàn cục).
+    var enum_names: map<string, bool> = {}
+    var record_names: map<string, bool> = {}
+    var field_types: map<string, string> = {}
+    for decl in entry_program.enums {
+        map.insert(enum_names, clone(decl.name), true)
+    }
+    for decl in entry_program.records {
+        map.insert(record_names, clone(decl.name), true)
+        for field in decl.fields {
+            map.insert(field_types, clone(decl.name) + "." + clone(field.name), clone(field.ty))
+        }
+    }
+    for unit in out_units {
+        for decl in unit.program.enums {
+            map.insert(enum_names, clone(decl.name), true)
+        }
+        for decl in unit.program.records {
+            map.insert(record_names, clone(decl.name), true)
+            for field in decl.fields {
+                map.insert(field_types, clone(decl.name) + "." + clone(field.name), clone(field.ty))
+            }
+        }
+    }
+    var opaque_moves: map<string, bool> = {}
+    for item in registry_data.types() {
+        if item.moves {
+            map.insert(opaque_moves, clone(item.name), true)
+        }
+    }
+    var builtin_modules: map<string, bool> = {}
+    for mod_name in registry_data.modules() {
+        map.insert(builtin_modules, clone(mod_name), true)
+    }
+    // Khởi tạo lạc quan `sigs`: true nếu khai `borrow` tường minh, hoặc tham số không `ref_mut`,
+    // hàm không dùng như giá trị, và kiểu `borrowable_ty`.
+    var sigs: map<string, list<bool>> = {}
+    var fn_param_names: map<string, list<string>> = {}
+    var fn_param_inouts: map<string, list<bool>> = {}
+    var fn_param_explicit: map<string, list<bool>> = {}
+    for decl in entry_program.fns {
+        let as_value = map.get(fn_values, clone(decl.name)) != none()
+        var sig_flags: list<bool> = []
+        var pnames: list<string> = []
+        var pinouts: list<bool> = []
+        var pexplicit: list<bool> = []
+        for param in decl.params {
+            let init_borrow = (param.borrow && !is_scalar_ty(clone(param.ty))) || (!param.ref_mut && !as_value && borrowable_ty(enum_names, record_names, clone(param.ty)))
+            list.push(sig_flags, init_borrow)
+            list.push(pnames, clone(param.name))
+            list.push(pinouts, param.ref_mut)
+            list.push(pexplicit, param.borrow)
+        }
+        map.insert(sigs, clone(decl.name), sig_flags)
+        map.insert(fn_param_names, clone(decl.name), pnames)
+        map.insert(fn_param_inouts, clone(decl.name), pinouts)
+        map.insert(fn_param_explicit, clone(decl.name), pexplicit)
+    }
+    for unit in out_units {
+        for decl in unit.program.fns {
+            let as_value = map.get(fn_values, clone(decl.name)) != none()
+            var sig_flags: list<bool> = []
+            var pnames: list<string> = []
+            var pinouts: list<bool> = []
+            var pexplicit: list<bool> = []
+            for param in decl.params {
+                let init_borrow = (param.borrow && !is_scalar_ty(clone(param.ty))) || (!param.ref_mut && !as_value && borrowable_ty(enum_names, record_names, clone(param.ty)))
+                list.push(sig_flags, init_borrow)
+                list.push(pnames, clone(param.name))
+                list.push(pinouts, param.ref_mut)
+                list.push(pexplicit, param.borrow)
+            }
+            map.insert(sigs, clone(decl.name), sig_flags)
+            map.insert(fn_param_names, clone(decl.name), pnames)
+            map.insert(fn_param_inouts, clone(decl.name), pinouts)
+            map.insert(fn_param_explicit, clone(decl.name), pexplicit)
+        }
+    }
+    let borrow_ctx = BorrowCtx {
+        fn_values: fn_values,
+        enum_names: enum_names,
+        record_names: record_names,
+        field_types: field_types,
+        opaque_moves: opaque_moves,
+        builtin_modules: builtin_modules,
+        fn_param_names: fn_param_names,
+        fn_param_inouts: fn_param_inouts,
+        fn_param_explicit: fn_param_explicit,
+    }
+    // Điểm bất động: `sigs` chỉ chuyển true → false nên luôn dừng.
+    var changed = true
+    while changed {
+        let entry_step = fixed_point_program(entry_program, borrow_ctx, sigs, false)
+        sigs = entry_step.sigs
+        changed = entry_step.changed
+        for unit in out_units {
+            let unit_step = fixed_point_program(unit.program, borrow_ctx, sigs, changed)
+            sigs = unit_step.sigs
+            changed = unit_step.changed
+        }
+    }
+    entry_program = keep_ensures_params(entry_program, borrow_ctx, sigs)
+    var inferred: list<Unit> = []
+    for unit in out_units {
+        let kept = keep_ensures_params(unit.program, borrow_ctx, sigs)
+        list.push(inferred, Unit { module_name: unit.module_name, program: apply_borrow(kept, sigs), package: unit.package, file: unit.file, links: unit.links })
+    }
+    return ok(Project { entry: apply_borrow(entry_program, sigs), units: inferred, entry_dir: "", grants_text: "", grant_caps: [], grant_scopes: [], limit_keys: [], limit_values: [], limits_text: "", obs_address: "", property_fns: [] })
+}
+
+/// Thư mục gốc để resolve module: `<manifest_dir>/<src>` theo Flow.toml gần nhất.
+fn project_root(entry_path: string) -> string {
+    var dir = dir_of(clone(entry_path))
+    var probe = clone(dir)
+    var depth = 0
+    while depth < 6 {
+        let candidate = probe + "/Flow.toml"
+        var found = false
+        try {
+            found = fs.exists(clone(candidate))?
+        } catch e {
+            found = false
+        }
+        if found {
+            var text = ""
+            try {
+                text = fs.read_text(clone(candidate))?
+            } catch e {
+                text = ""
+            }
+            var src = "."
+            try {
+                let parsed = manifest.parse(clone(text))?
+                src = clone(parsed.src)
+            } catch e {
+                src = "."
+            }
+            // `src = "."` nghĩa là ngay thư mục chứa manifest, không phải thư mục entry.
+            if src == "." || src == "" {
+                return probe
+            }
+            return probe + "/" + src
+        }
+        let parent = dir_of(clone(probe))
+        // Không dừng ở `parent == "."`: đường dẫn **tương đối** (`src/main.flow`) có `dir = "src"`,
+        // parent là "." — chính là thư mục chứa `Flow.toml`, phải thử nó rồi mới bỏ (nếu không,
+        // manifest bị bỏ qua và `[limits]`/`[runtime]` mất — bug `runtime_durations_are_embedded`).
+        if parent == "" || parent == probe {
+            return dir
+        }
+        probe = parent
+        depth += 1
+    }
+    return dir
+}
+/// Thư mục chứa `Flow.toml` gần nhất (leo tối đa 6 cấp); "" nếu không có.
+fn manifest_dir(entry_path: string) -> string {
+    var probe = dir_of(clone(entry_path))
+    var depth = 0
+    while depth < 6 {
+        var found = false
+        try {
+            found = fs.exists(probe + "/Flow.toml")?
+        } catch e {
+            found = false
+        }
+        if found {
+            return probe
+        }
+        let parent = dir_of(clone(probe))
+        if parent == "" || parent == probe {
+            return ""
+        }
+        probe = parent
+        depth += 1
+    }
+    return ""
+}
+
+fn is_builtin_module(name: string) -> bool {
+    for candidate in registry_data.modules() {
+        if candidate == name {
+            return true
+        }
+    }
+    return false
+}
+
+/// `dep_dirs`: thư mục của các package từ git, do `cli/packages.flow` `resolve_for` trả về.
+fn load_project(entry_path: string, dep_dirs: map<string, string>) -> result<Project, error> {
+    let source = fs.read_text(clone(entry_path))?
+    let tokens = lexer.tokenize(source)?
+    let entry = parser.parse_program(tokens)?
+    let entry_norm = norm_path(clone(entry_path))
+    // `use a.b` resolve theo `src` trong Flow.toml gần nhất (mặc định: thư mục của entry).
+    var dir = project_root(clone(entry_path))
+    var ctx = LoadCtx { mdir: "", dir: clone(dir), pkg: "", dep_names: [], dep_rels: [] }
+    let mdir = manifest_dir(clone(entry_path))
+    if mdir != "" {
+        let parsed = manifest.parse(fs.read_text(mdir + "/Flow.toml")?)?
+        for dep in parsed.dep_names {
+            if is_builtin_module(clone(dep)) {
+                return err("E5004: tên dependency '" + dep + "' trùng module dựng sẵn")
+            }
+        }
+        var pkg = ""
+        var dep_names = clone(parsed.dep_names)
+        var dep_rels = clone(parsed.dep_paths)
+        if parsed.is_package {
+            let pkg_src = join_dir(clone(mdir), "src")
+            if manifest.starts_with(clone(entry_norm), clone(pkg_src) + "/") {
+                // File trong `<package>/src` là bên trong package.
+                pkg = clone(parsed.name)
+                dir = pkg_src
+            } else {
+                // File ngoài `<package>/src` (test, ví dụ) là người gọi ngoài: dùng chính package như dependency.
+                pkg = ""
+                dir = norm_path(dir_of(clone(entry_path)))
+                if dir == "" {
+                    dir = "."
+                }
+                if index_of(dep_names, clone(parsed.name)) < 0 {
+                    list.push(dep_names, clone(parsed.name))
+                    list.push(dep_rels, ".")
+                }
+            }
+        }
+        ctx = LoadCtx { mdir: mdir, dir: clone(dir), pkg: pkg, dep_names: dep_names, dep_rels: dep_rels }
+    }
+    var state = LoadState {
+        units: [],
+        visited: [clone(entry_norm)],
+        module_targets: {},
+        used_targets: {},
+        active: [clone(entry_norm)],
+        dep_ids: [],
+        dep_dirs: dep_dirs,
+    }
+    let entry_pkg = clone(ctx.pkg)
+    let collected = collect(ctx, clone(entry), state, "")?
+    let resolved = resolve.resolve(entry, clone(entry_pkg), clone(collected.links), entry_norm, collected.state.units)?
+    var project = finalize(resolved, entry_pkg, collected.links)?
+    project.entry_dir = dir
+    return ok(project)
+}
+
+// ------------------------------------------------- suy ra `borrow` (P2 bước 5c, specs §4.5)
+//
+// Điểm bất động lạc quan trên toàn project khớp luật move của checker; các hàm quét nhận
+// `borrow program`/`borrow params`/`borrow ctx`/`borrow sigs` để chạy tuyến tính.
+
+record BorrowCtx {
+    fn_values: map<string, bool>,
+    enum_names: map<string, bool>,
+    record_names: map<string, bool>,
+    field_types: map<string, string>,
+    opaque_moves: map<string, bool>,
+    builtin_modules: map<string, bool>,
+    fn_param_names: map<string, list<string>>,
+    fn_param_inouts: map<string, list<bool>>,
+    fn_param_explicit: map<string, list<bool>>,
+}
+
+record ParamPath {
+    root: string,
+    fields: list<string>,
+}
+
+record FixStep {
+    sigs: map<string, list<bool>>,
+    changed: bool,
+}
+
+fn is_copy_ty(ty: string) -> bool {
+    if ty == "int" || ty == "float" || ty == "bool" || ty == "string" || ty == "unit" {
+        return true
+    }
+    if ty == "duration" || ty == "time" || ty == "datetime" || ty == "path" {
+        return true
+    }
+    return ty == "any" || ty == "unknown"
+}
+
+fn is_scalar_ty(ty: string) -> bool {
+    return ty == "int" || ty == "float" || ty == "bool" || ty == "unit" || ty == "duration" || ty == "datetime"
+}
+
+fn borrow_safe_builtin(name: string) -> bool {
+    if name == "print" || name == "str" || name == "len" || name == "clone" {
+        return true
+    }
+    if name == "int" || name == "float" || name == "bool" || name == "string" {
+        return true
+    }
+    return name == "none" || name == "fail"
+}
+
+fn is_api_module(borrow ctx: BorrowCtx, name: string) -> bool {
+    if map.get(ctx.builtin_modules, clone(name)) != none() {
+        return true
+    }
+    return name == "list" || name == "map" || name == "str" || name == "bytes" || name == "time"
+}
+
+fn option_payload_ty(ty: string) -> string {
+    if !manifest.starts_with(clone(ty), "option<") || len(clone(ty)) < 9 {
+        return ""
+    }
+    var out = ""
+    var i = 7
+    var depth = 0
+    var prev = ""
+    while i < len(clone(ty)) {
+        if let ch = str.char_at(clone(ty), i) {
+            if ch == ">" && prev != "-" && depth == 0 {
+                return out
+            }
+            if ch == "<" {
+                depth += 1
+            } else if ch == ">" && prev != "-" {
+                depth -= 1
+            }
+            out = out + ch
+            prev = ch
+        }
+        i += 1
+    }
+    return out
+}
+
+/// Bản sao của `is_move_ty` trong `compiler-v3/compiler/checker.flow` để suy luận `borrow`
+/// khớp đúng luật move của checker.
+fn moves_ty(borrow ctx: BorrowCtx, ty: string) -> bool {
+    if map.get(ctx.record_names, clone(ty)) != none() {
+        return true
+    }
+    if manifest.starts_with(clone(ty), "list<") || manifest.starts_with(clone(ty), "map<") {
+        return true
+    }
+    if ty == "bytes" {
+        return true
+    }
+    if manifest.starts_with(clone(ty), "result<") {
+        return true
+    }
+    if manifest.starts_with(clone(ty), "option<") {
+        let payload = option_payload_ty(clone(ty))
+        return moves_ty(ctx, payload)
+    }
+    if ty == "int" || ty == "float" || ty == "bool" || ty == "string" || ty == "unit" || ty == "duration" || ty == "datetime" || ty == "error" || ty == "unknown" {
+        return false
+    }
+    if map.get(ctx.enum_names, clone(ty)) != none() {
+        return false
+    }
+    if map.get(ctx.opaque_moves, clone(ty)) != none() {
+        return true
+    }
+    return false
+}
+
+fn path_param_parts(parts: list<string>, borrow params: map<string, string>) -> ParamPath {
+    if len(parts) == 0 {
+        return ParamPath { root: "", fields: [] }
+    }
+    if map.get(params, clone(parts[0])) == none() {
+        return ParamPath { root: "", fields: [] }
+    }
+    var fields: list<string> = []
+    var i = 1
+    while i < len(parts) {
+        list.push(fields, clone(parts[i]))
+        i += 1
+    }
+    return ParamPath { root: clone(parts[0]), fields: fields }
+}
+
+fn field_param_parts(borrow program: Program, base: int, field: string, borrow params: map<string, string>) -> ParamPath {
+    let inner = param_path(program, base, params)
+    if inner.root == "" {
+        return ParamPath { root: "", fields: [] }
+    }
+    var fields = inner.fields
+    list.push(fields, field)
+    return ParamPath { root: inner.root, fields: fields }
+}
+
+fn param_path(borrow program: Program, id: int, borrow params: map<string, string>) -> ParamPath {
+    if id < 0 {
+        return ParamPath { root: "", fields: [] }
+    }
+    return match program.exprs[id].kind {
+        ExprKind.Path(ps) => path_param_parts(ps, params),
+        ExprKind.Field(base, field) => field_param_parts(program, base, field, params),
+        _ => ParamPath { root: "", fields: [] },
+    }
+}
+
+/// Lần kiểu cuối của đường dẫn `p.a.b` theo `ctx.field_types`; trả `""` nếu không lần ra được.
+fn resolve_param_path_ty(borrow pp: ParamPath, borrow params: map<string, string>, borrow ctx: BorrowCtx) -> string {
+    var cur_ty = ""
+    if let root_ty = map.get(params, clone(pp.root)) {
+        cur_ty = root_ty
+    } else {
+        return ""
+    }
+    for field in pp.fields {
+        if let next_ty = map.get(ctx.field_types, clone(cur_ty) + "." + clone(field)) {
+            cur_ty = next_ty
+        } else {
+            return ""
+        }
+    }
+    return cur_ty
+}
+
+fn mark_moved(moved: list<string>, name: string) -> list<string> {
+    if name == "" {
+        return moved
+    }
+    if contains(moved, clone(name)) {
+        return moved
+    }
+    var out = moved
+    list.push(out, name)
+    return out
+}
+
+/// Tên tham số kiểu `result<…>` nếu `kind` là chính nó: mọi chỗ dùng (trừ `clone(r)`) đều tự unwrap,
+/// tức move, dù ngữ cảnh chỉ đọc.
+fn result_param(kind: ExprKind, borrow params: map<string, string>) -> string {
+    return match kind {
+        ExprKind.Path(ps) => result_param_name(ps, params),
+        _ => "",
+    }
+}
+
+fn result_param_name(parts: list<string>, borrow params: map<string, string>) -> string {
+    if let ty = map.get(params, clone(parts[0])) {
+        if manifest.starts_with(ty, "result<") {
+            return clone(parts[0])
+        }
+    }
+    return ""
+}
+
+fn scan_expr(borrow program: Program, id: int, borrow params: map<string, string>, in_move: bool, borrow ctx: BorrowCtx, borrow sigs: map<string, list<bool>>, moved: list<string>) -> list<string> {
+    if id < 0 {
+        return moved
+    }
+    var state = moved
+    if in_move {
+        let pp = param_path(program, id, params)
+        if pp.root != "" {
+            if len(pp.fields) == 0 {
+                state = mark_moved(state, pp.root)
+            } else {
+                let ty = resolve_param_path_ty(pp, params, ctx)
+                if ty == "" || moves_ty(ctx, ty) {
+                    state = mark_moved(state, pp.root)
+                }
+            }
+        }
+    } else {
+        state = mark_moved(state, result_param(program.exprs[id].kind, params))
+    }
+    return match program.exprs[id].kind {
+        ExprKind.Call(callee, args) => scan_call(program, callee, args, params, ctx, sigs, state),
+        ExprKind.Binary(op, left, right) => scan_pair(program, left, right, params, ctx, sigs, state),
+        ExprKind.Unary(op, inner) => scan_expr(program, inner, params, false, ctx, sigs, state),
+        ExprKind.ListLit(items) => scan_list(program, items, params, true, ctx, sigs, state),
+        ExprKind.MapLit(keys, values) => scan_list(program, values, params, true, ctx, sigs, state),
+        ExprKind.RecordLit(rec, fields) => scan_inits(program, fields, params, ctx, sigs, state),
+        ExprKind.Field(base, field) => scan_expr(program, base, params, false, ctx, sigs, state),
+        ExprKind.Index(base, index) => scan_pair(program, base, index, params, ctx, sigs, state),
+        ExprKind.Lambda(param, body) => scan_expr(program, body, params, false, ctx, sigs, state),
+        ExprKind.TryExpr(inner) => scan_expr(program, inner, params, true, ctx, sigs, state),
+        ExprKind.Match(scrutinee, arms) => scan_arms(program, scrutinee, arms, params, in_move, ctx, sigs, state),
+        _ => state,
+    }
+}
+
+fn scan_pair(borrow program: Program, first: int, second: int, borrow params: map<string, string>, borrow ctx: BorrowCtx, borrow sigs: map<string, list<bool>>, moved: list<string>) -> list<string> {
+    let a = scan_expr(program, first, params, false, ctx, sigs, moved)
+    return scan_expr(program, second, params, false, ctx, sigs, a)
+}
+
+fn call_arg_index(borrow args: list<Arg>, target_name: string, default_index: int) -> int {
+    var i = 0
+    while i < len(args) {
+        if args[i].name == target_name {
+            return i
+        }
+        i += 1
+    }
+    return default_index
+}
+
+fn multi_path_arg_moves(callee: list<string>, borrow args: list<Arg>, arg_idx: int, borrow ctx: BorrowCtx, borrow sigs: map<string, list<bool>>) -> bool {
+    let arg = args[arg_idx]
+    if arg.ref_mut {
+        return false
+    }
+    let full_name = str.join(clone(callee), ".")
+    if full_name == "some" || full_name == "ok" || full_name == "err" {
+        return true
+    }
+    if full_name == "list.push" || full_name == "map.insert" {
+        var value_default = 2
+        if full_name == "list.push" {
+            value_default = 1
+        }
+        let value_idx = call_arg_index(args, "value", value_default)
+        return arg_idx == value_idx
+    }
+    if len(callee) == 1 {
+        let fn_name = clone(callee[0])
+        if let sig = map.get(sigs, clone(fn_name)) {
+            var param_idx = arg_idx
+            if arg.name != "" {
+                if let pnames = map.get(ctx.fn_param_names, clone(fn_name)) {
+                    param_idx = index_of(pnames, clone(arg.name))
+                } else {
+                    param_idx = -1
+                }
+            }
+            if param_idx < 0 || param_idx >= len(sig) {
+                return true
+            }
+            var is_inout = false
+            if let inouts = map.get(ctx.fn_param_inouts, clone(fn_name)) {
+                if param_idx < len(inouts) {
+                    is_inout = inouts[param_idx]
+                }
+            }
+            return !sig[param_idx] && !is_inout
+        }
+    }
+    if borrow_safe_builtin(clone(full_name)) {
+        return false
+    }
+    if len(callee) >= 1 && is_api_module(ctx, clone(callee[0])) {
+        return false
+    }
+    return true
+}
+
+fn scan_call(borrow program: Program, callee: list<string>, args: list<Arg>, borrow params: map<string, string>, borrow ctx: BorrowCtx, borrow sigs: map<string, list<bool>>, moved: list<string>) -> list<string> {
+    let old_in_move = !borrow_safe_builtin(str.join(clone(callee), "."))
+    var state = moved
+    var arg_idx = 0
+    while arg_idx < len(args) {
+        let arg_val = args[arg_idx].value
+        let pp = param_path(program, arg_val, params)
+        if pp.root != "" && len(callee) == 1 && callee[0] == "clone" {
+            arg_idx += 1
+            continue
+        }
+        var arg_in_move = old_in_move
+        // Hàm có `ensures` chỉ là vỏ bọc của `<tên>__contract_body`: tham số được mượn đúng khi thân hàm mượn nó,
+        // để thêm contract không đổi luật move ở nơi gọi (docs/formal.md §6).
+        let wraps_body = len(callee) == 1 && str.ends_with(clone(callee[0]), "__contract_body")
+        if pp.root != "" && (len(pp.fields) > 0 || wraps_body) {
+            arg_in_move = multi_path_arg_moves(clone(callee), args, arg_idx, ctx, sigs)
+        }
+        state = scan_expr(program, arg_val, params, arg_in_move, ctx, sigs, state)
+        arg_idx += 1
+    }
+    return state
+}
+
+fn scan_list(borrow program: Program, borrow ids: list<int>, borrow params: map<string, string>, in_move: bool, borrow ctx: BorrowCtx, borrow sigs: map<string, list<bool>>, moved: list<string>) -> list<string> {
+    var state = moved
+    for id in ids {
+        state = scan_expr(program, id, params, in_move, ctx, sigs, state)
+    }
+    return state
+}
+
+fn scan_inits(borrow program: Program, fields: list<Init>, borrow params: map<string, string>, borrow ctx: BorrowCtx, borrow sigs: map<string, list<bool>>, moved: list<string>) -> list<string> {
+    var state = moved
+    for field in fields {
+        state = scan_expr(program, field.value, params, true, ctx, sigs, state)
+    }
+    return state
+}
+
+fn pattern_is_bind(pattern: Pattern) -> bool {
+    return match pattern {
+        Pattern.Bind(_) => true,
+        _ => false,
+    }
+}
+
+fn scan_arms(borrow program: Program, scrutinee: int, arms: list<Arm>, borrow params: map<string, string>, in_move: bool, borrow ctx: BorrowCtx, borrow sigs: map<string, list<bool>>, moved: list<string>) -> list<string> {
+    var binds = false
+    for arm in arms {
+        if pattern_is_bind(clone(arm.pattern)) {
+            binds = true
+        }
+    }
+    var state = scan_expr(program, scrutinee, params, binds, ctx, sigs, moved)
+    for arm in arms {
+        state = scan_expr(program, arm.body, params, in_move, ctx, sigs, state)
+    }
+    return state
+}
+
+fn scan_stmts(borrow program: Program, borrow ids: list<int>, borrow params: map<string, string>, borrow ctx: BorrowCtx, borrow sigs: map<string, list<bool>>, moved: list<string>) -> list<string> {
+    var state = moved
+    for id in ids {
+        state = scan_stmt(program, id, params, ctx, sigs, state)
+    }
+    return state
+}
+
+fn scan_stmt(borrow program: Program, id: int, borrow params: map<string, string>, borrow ctx: BorrowCtx, borrow sigs: map<string, list<bool>>, moved: list<string>) -> list<string> {
+    if id < 0 {
+        return moved
+    }
+    if id >= len(program.stmt_nodes) {
+        return moved
+    }
+    return match program.stmt_nodes[id].kind {
+        StmtKind.Let(mutable, name, ty, value) => scan_expr(program, value, params, true, ctx, sigs, moved),
+        StmtKind.Assign(place, op, value) => scan_expr(program, value, params, true, ctx, sigs, moved),
+        StmtKind.If(cond, then, otherwise) => scan_branch(program, cond, then, otherwise, params, ctx, sigs, moved),
+        StmtKind.IfLet(name, scrutinee, then, otherwise) => scan_if_let(program, scrutinee, then, otherwise, params, ctx, sigs, moved),
+        StmtKind.While(cond, body) => scan_head(program, cond, body, params, ctx, sigs, moved),
+        StmtKind.For(var_name, iter, body) => scan_head(program, iter, body, params, ctx, sigs, moved),
+        StmtKind.Every(interval, body) => scan_stmts(program, body, params, ctx, sigs, moved),
+        StmtKind.Parallel(var_name, iter, limit, body) => scan_head(program, iter, body, params, ctx, sigs, moved),
+        StmtKind.Try(body, catch_name, catch_body) => scan_two_blocks(program, body, catch_body, params, ctx, sigs, moved),
+        StmtKind.Return(value) => scan_expr(program, value, params, true, ctx, sigs, moved),
+        StmtKind.ExprStmt(value) => scan_expr(program, value, params, false, ctx, sigs, moved),
+        _ => moved,
+    }
+}
+
+fn scan_branch(borrow program: Program, head: int, borrow first: list<int>, borrow second: list<int>, borrow params: map<string, string>, borrow ctx: BorrowCtx, borrow sigs: map<string, list<bool>>, moved: list<string>) -> list<string> {
+    let a = scan_expr(program, head, params, false, ctx, sigs, moved)
+    let b = scan_stmts(program, first, params, ctx, sigs, a)
+    return scan_stmts(program, second, params, ctx, sigs, b)
+}
+
+fn scan_if_let(borrow program: Program, scrutinee: int, borrow first: list<int>, borrow second: list<int>, borrow params: map<string, string>, borrow ctx: BorrowCtx, borrow sigs: map<string, list<bool>>, moved: list<string>) -> list<string> {
+    var head_move = false
+    let pp = param_path(program, scrutinee, params)
+    if pp.root != "" {
+        let ty = resolve_param_path_ty(pp, params, ctx)
+        if ty == "" || moves_ty(ctx, ty) {
+            head_move = true
+        }
+    }
+    let a = scan_expr(program, scrutinee, params, head_move, ctx, sigs, moved)
+    let b = scan_stmts(program, first, params, ctx, sigs, a)
+    return scan_stmts(program, second, params, ctx, sigs, b)
+}
+
+fn scan_head(borrow program: Program, head: int, borrow body: list<int>, borrow params: map<string, string>, borrow ctx: BorrowCtx, borrow sigs: map<string, list<bool>>, moved: list<string>) -> list<string> {
+    let a = scan_expr(program, head, params, false, ctx, sigs, moved)
+    return scan_stmts(program, body, params, ctx, sigs, a)
+}
+
+fn scan_two_blocks(borrow program: Program, borrow first: list<int>, borrow second: list<int>, borrow params: map<string, string>, borrow ctx: BorrowCtx, borrow sigs: map<string, list<bool>>, moved: list<string>) -> list<string> {
+    let a = scan_stmts(program, first, params, ctx, sigs, moved)
+    return scan_stmts(program, second, params, ctx, sigs, a)
+}
+
+fn no_moved() -> list<string> {
+    var empty: list<string> = []
+    return empty
+}
+
+fn borrowable_ty(borrow enum_names: map<string, bool>, borrow record_names: map<string, bool>, ty: string) -> bool {
+    if is_copy_ty(clone(ty)) {
+        return false
+    }
+    if manifest.starts_with(clone(ty), "fn(") {
+        return false
+    }
+    if map.get(enum_names, clone(ty)) != none() {
+        return false
+    }
+    if map.get(record_names, clone(ty)) != none() {
+        return true
+    }
+    return str.contains(ty, "<")
+}
+
+fn add_local(locals: list<string>, name: string) -> list<string> {
+    if len(name) == 0 || contains(locals, clone(name)) {
+        return locals
+    }
+    var out = locals
+    list.push(out, name)
+    return out
+}
+
+fn add_fn_value(values: map<string, bool>, name: string) -> map<string, bool> {
+    if len(name) == 0 {
+        return values
+    }
+    var out = values
+    map.insert(out, name, true)
+    return out
+}
+
+/// Thu tên mọi biến cục bộ khai báo trong danh sách câu lệnh (đệ quy vào khối con).
+/// Dùng để bỏ qua biến cục bộ trùng tên hàm cấp cao khi thu `program_fn_values`
+/// (L9, docs/20261221.md §7.2). Giới hạn: tên cục bộ tính theo cả hàm (không theo từng
+/// khối), và tham số lambda chưa tính.
+fn block_locals(borrow program: Program, borrow ids: list<int>, out: list<string>) -> list<string> {
+    var acc = out
+    for id in ids {
+        acc = stmt_locals(program, id, acc)
+    }
+    return acc
+}
+
+fn stmt_locals(borrow program: Program, id: int, out: list<string>) -> list<string> {
+    if id < 0 || id >= len(program.stmt_nodes) {
+        return out
+    }
+    return match program.stmt_nodes[id].kind {
+        StmtKind.Let(mutable, name, ty, value) => add_local(out, name),
+        StmtKind.For(var_name, iter, body) => block_locals(program, body, add_local(out, var_name)),
+        StmtKind.Parallel(var_name, iter, limit, body) => block_locals(program, body, add_local(out, var_name)),
+        StmtKind.IfLet(name, scrutinee, then, otherwise) => block_locals(program, otherwise, block_locals(program, then, add_local(out, name))),
+        StmtKind.Try(body, catch_name, catch_body) => block_locals(program, catch_body, block_locals(program, body, add_local(out, catch_name))),
+        StmtKind.If(cond, then, otherwise) => block_locals(program, otherwise, block_locals(program, then, out)),
+        StmtKind.While(cond, body) => block_locals(program, body, out),
+        StmtKind.Every(interval, body) => block_locals(program, body, out),
+        _ => out,
+    }
+}
+
+record FnValCtx {
+    module_name: string,
+    alias_targets: map<string, string>,
+}
+
+/// Tên hàm được **dùng như giá trị** (không phải callee gọi trực tiếp). Hàm loại này
+/// không tự đổi tham số record sang `borrow`: kiểu `fn(Record, …)` do nơi nhận quyết định.
+fn program_fn_values(borrow program: Program, borrow ctx: FnValCtx, values: map<string, bool>) -> map<string, bool> {
+    var out = values
+    for decl in program.fns {
+        var locals: list<string> = []
+        for param in decl.params {
+            list.push(locals, clone(param.name))
+        }
+        locals = block_locals(program, decl.body, locals)
+        out = stmts_fn_values(program, decl.body, locals, ctx, out)
+    }
+    for decl in program.jobs {
+        let locals = block_locals(program, decl.body, [])
+        out = stmts_fn_values(program, decl.body, locals, ctx, out)
+    }
+    let top_locals = block_locals(program, program.stmts, [])
+    return stmts_fn_values(program, program.stmts, top_locals, ctx, out)
+}
+
+fn stmts_fn_values(borrow program: Program, borrow ids: list<int>, borrow locals: list<string>, borrow ctx: FnValCtx, values: map<string, bool>) -> map<string, bool> {
+    var out = values
+    for id in ids {
+        out = stmt_fn_values(program, id, locals, ctx, out)
+    }
+    return out
+}
+
+fn stmt_fn_values(borrow program: Program, id: int, borrow locals: list<string>, borrow ctx: FnValCtx, values: map<string, bool>) -> map<string, bool> {
+    if id < 0 || id >= len(program.stmt_nodes) {
+        return values
+    }
+    return match program.stmt_nodes[id].kind {
+        StmtKind.Let(mutable, name, ty, value) => expr_fn_values(program, value, locals, ctx, values),
+        StmtKind.Assign(place, op, value) => expr_fn_values(program, value, locals, ctx, values),
+        StmtKind.If(cond, then, otherwise) => head_fn_values(program, cond, then, otherwise, locals, ctx, values),
+        StmtKind.IfLet(name, scrutinee, then, otherwise) => head_fn_values(program, scrutinee, then, otherwise, locals, ctx, values),
+        StmtKind.While(cond, body) => body_fn_values(program, cond, body, locals, ctx, values),
+        StmtKind.For(var_name, iter, body) => body_fn_values(program, iter, body, locals, ctx, values),
+        StmtKind.Every(interval, body) => body_fn_values(program, interval, body, locals, ctx, values),
+        StmtKind.Parallel(var_name, iter, limit, body) => body_fn_values(program, iter, body, locals, ctx, values),
+        StmtKind.Try(body, catch_name, catch_body) => stmts_fn_values(program, catch_body, locals, ctx, stmts_fn_values(program, body, locals, ctx, values)),
+        StmtKind.Return(value) => expr_fn_values(program, value, locals, ctx, values),
+        StmtKind.ExprStmt(value) => expr_fn_values(program, value, locals, ctx, values),
+        _ => values,
+    }
+}
+
+fn head_fn_values(borrow program: Program, head: int, borrow first: list<int>, borrow second: list<int>, borrow locals: list<string>, borrow ctx: FnValCtx, values: map<string, bool>) -> map<string, bool> {
+    let a = expr_fn_values(program, head, locals, ctx, values)
+    let b = stmts_fn_values(program, first, locals, ctx, a)
+    return stmts_fn_values(program, second, locals, ctx, b)
+}
+
+fn body_fn_values(borrow program: Program, head: int, borrow body: list<int>, borrow locals: list<string>, borrow ctx: FnValCtx, values: map<string, bool>) -> map<string, bool> {
+    let a = expr_fn_values(program, head, locals, ctx, values)
+    return stmts_fn_values(program, body, locals, ctx, a)
+}
+
+fn expr_fn_values(borrow program: Program, id: int, borrow locals: list<string>, borrow ctx: FnValCtx, values: map<string, bool>) -> map<string, bool> {
+    if id < 0 {
+        return values
+    }
+    return match program.exprs[id].kind {
+        ExprKind.Path(parts) => path_fn_values(parts, locals, ctx, values),
+        ExprKind.Call(callee, args) => call_fn_values(program, args, locals, ctx, values),
+        ExprKind.Binary(op, left, right) => pair_fn_values(program, left, right, locals, ctx, values),
+        ExprKind.Unary(op, inner) => expr_fn_values(program, inner, locals, ctx, values),
+        ExprKind.ListLit(items) => list_fn_values(program, items, locals, ctx, values),
+        ExprKind.MapLit(keys, vals) => list_fn_values(program, vals, locals, ctx, values),
+        ExprKind.RecordLit(name, fields) => init_fn_values(program, fields, locals, ctx, values),
+        ExprKind.Field(base, field) => expr_fn_values(program, base, locals, ctx, values),
+        ExprKind.Index(base, index) => pair_fn_values(program, base, index, locals, ctx, values),
+        ExprKind.Lambda(param, body) => expr_fn_values(program, body, locals, ctx, values),
+        ExprKind.TryExpr(inner) => expr_fn_values(program, inner, locals, ctx, values),
+        ExprKind.Match(scrutinee, arms) => arm_fn_values(program, scrutinee, arms, locals, ctx, values),
+        _ => values,
+    }
+}
+
+fn path_fn_values(parts: list<string>, borrow locals: list<string>, borrow ctx: FnValCtx, values: map<string, bool>) -> map<string, bool> {
+    if len(parts) == 0 {
+        return values
+    }
+    // Path có gốc là biến cục bộ (kể cả `s.total`) là truy cập biến/field, không phải tên hàm.
+    if contains(locals, clone(parts[0])) {
+        return values
+    }
+    if len(parts) == 1 {
+        var out = add_fn_value(values, clone(parts[0]))
+        if len(ctx.module_name) > 0 {
+            out = add_fn_value(out, ctx.module_name + "__" + clone(parts[0]))
+        }
+        return out
+    }
+    if len(parts) == 2 {
+        if let target = map.get(ctx.alias_targets, clone(parts[0])) {
+            return add_fn_value(values, target + "__" + clone(parts[1]))
+        }
+    }
+    return values
+}
+
+fn call_fn_values(borrow program: Program, args: list<Arg>, borrow locals: list<string>, borrow ctx: FnValCtx, values: map<string, bool>) -> map<string, bool> {
+    var out = values
+    for arg in args {
+        out = expr_fn_values(program, arg.value, locals, ctx, out)
+    }
+    return out
+}
+
+fn pair_fn_values(borrow program: Program, first: int, second: int, borrow locals: list<string>, borrow ctx: FnValCtx, values: map<string, bool>) -> map<string, bool> {
+    let a = expr_fn_values(program, first, locals, ctx, values)
+    return expr_fn_values(program, second, locals, ctx, a)
+}
+
+fn list_fn_values(borrow program: Program, borrow ids: list<int>, borrow locals: list<string>, borrow ctx: FnValCtx, values: map<string, bool>) -> map<string, bool> {
+    var out = values
+    for id in ids {
+        out = expr_fn_values(program, id, locals, ctx, out)
+    }
+    return out
+}
+
+fn init_fn_values(borrow program: Program, fields: list<Init>, borrow locals: list<string>, borrow ctx: FnValCtx, values: map<string, bool>) -> map<string, bool> {
+    var out = values
+    for field in fields {
+        out = expr_fn_values(program, field.value, locals, ctx, out)
+    }
+    return out
+}
+
+fn arm_fn_values(borrow program: Program, scrutinee: int, arms: list<Arm>, borrow locals: list<string>, borrow ctx: FnValCtx, values: map<string, bool>) -> map<string, bool> {
+    var out = expr_fn_values(program, scrutinee, locals, ctx, values)
+    for arm in arms {
+        out = expr_fn_values(program, arm.body, locals, ctx, out)
+    }
+    return out
+}
+
+fn path_dotted(kind: ExprKind) -> string {
+    return match kind {
+        ExprKind.Path(parts) => str.join(parts, "."),
+        _ => "",
+    }
+}
+
+/// Đổi `ExprKind.Path([alias, fn_name])` (khi dùng hàm module như giá trị `fn(...)`)
+/// thành `ExprKind.Path([target__fn_name])`, bỏ qua nếu `alias` là biến cục bộ.
+fn rewrite_fn_paths(program: Program, borrow alias_targets: map<string, string>, borrow all_fn_names: map<string, bool>, borrow hidden: map<string, string>, package: string, file: string) -> result<Program, error> {
+    var rewrites: map<string, string> = {}
+    for decl in program.fns {
+        var locals: list<string> = []
+        for param in decl.params {
+            list.push(locals, clone(param.name))
+        }
+        locals = block_locals(program, decl.body, locals)
+        rewrites = stmts_fn_path_rewrites(program, decl.body, locals, alias_targets, all_fn_names, rewrites)
+    }
+    for decl in program.jobs {
+        let locals = block_locals(program, decl.body, [])
+        rewrites = stmts_fn_path_rewrites(program, decl.body, locals, alias_targets, all_fn_names, rewrites)
+    }
+    let top_locals = block_locals(program, program.stmts, [])
+    rewrites = stmts_fn_path_rewrites(program, program.stmts, top_locals, alias_targets, all_fn_names, rewrites)
+    if map.len(rewrites) == 0 {
+        return ok(program)
+    }
+    var exprs: list<Expr> = []
+    var idx = 0
+    for expr in program.exprs {
+        if let mangled = map.get(rewrites, str(idx)) {
+            if let owner_pkg = map.get(hidden, clone(mangled)) {
+                if owner_pkg != package {
+                    let shown = path_dotted(expr.kind)
+                    return err(resolve.in_file(clone(file), "E2019: hàm '" + shown + "' của package '" + owner_pkg + "' không `pub` nên không gọi được từ ngoài tại dòng " + str(expr.line) + ":" + str(expr.column)))
+                }
+            }
+            list.push(exprs, Expr { kind: ExprKind.Path([mangled]), line: expr.line, column: expr.column })
+        } else {
+            list.push(exprs, expr)
+        }
+        idx += 1
+    }
+    var out = program
+    out.exprs = exprs
+    return ok(out)
+}
+
+fn stmts_fn_path_rewrites(borrow program: Program, borrow ids: list<int>, borrow locals: list<string>, borrow alias_targets: map<string, string>, borrow all_fn_names: map<string, bool>, rewrites: map<string, string>) -> map<string, string> {
+    var out = rewrites
+    for id in ids {
+        out = stmt_fn_path_rewrites(program, id, locals, alias_targets, all_fn_names, out)
+    }
+    return out
+}
+
+fn stmt_fn_path_rewrites(borrow program: Program, id: int, borrow locals: list<string>, borrow alias_targets: map<string, string>, borrow all_fn_names: map<string, bool>, rewrites: map<string, string>) -> map<string, string> {
+    if id < 0 || id >= len(program.stmt_nodes) {
+        return rewrites
+    }
+    return match program.stmt_nodes[id].kind {
+        StmtKind.Let(mutable, name, ty, value) => expr_fn_path_rewrites(program, value, locals, alias_targets, all_fn_names, rewrites),
+        StmtKind.Assign(place, op, value) => expr_fn_path_rewrites(program, value, locals, alias_targets, all_fn_names, rewrites),
+        StmtKind.If(cond, then, otherwise) => head_fn_path_rewrites(program, cond, then, otherwise, locals, alias_targets, all_fn_names, rewrites),
+        StmtKind.IfLet(name, scrutinee, then, otherwise) => head_fn_path_rewrites(program, scrutinee, then, otherwise, locals, alias_targets, all_fn_names, rewrites),
+        StmtKind.While(cond, body) => body_fn_path_rewrites(program, cond, body, locals, alias_targets, all_fn_names, rewrites),
+        StmtKind.For(var_name, iter, body) => body_fn_path_rewrites(program, iter, body, locals, alias_targets, all_fn_names, rewrites),
+        StmtKind.Every(interval, body) => body_fn_path_rewrites(program, interval, body, locals, alias_targets, all_fn_names, rewrites),
+        StmtKind.Parallel(var_name, iter, limit, body) => body_fn_path_rewrites(program, iter, body, locals, alias_targets, all_fn_names, rewrites),
+        StmtKind.Try(body, catch_name, catch_body) => stmts_fn_path_rewrites(program, catch_body, locals, alias_targets, all_fn_names, stmts_fn_path_rewrites(program, body, locals, alias_targets, all_fn_names, rewrites)),
+        StmtKind.Return(value) => expr_fn_path_rewrites(program, value, locals, alias_targets, all_fn_names, rewrites),
+        StmtKind.ExprStmt(value) => expr_fn_path_rewrites(program, value, locals, alias_targets, all_fn_names, rewrites),
+        _ => rewrites,
+    }
+}
+
+fn head_fn_path_rewrites(borrow program: Program, head: int, borrow first: list<int>, borrow second: list<int>, borrow locals: list<string>, borrow alias_targets: map<string, string>, borrow all_fn_names: map<string, bool>, rewrites: map<string, string>) -> map<string, string> {
+    let a = expr_fn_path_rewrites(program, head, locals, alias_targets, all_fn_names, rewrites)
+    let b = stmts_fn_path_rewrites(program, first, locals, alias_targets, all_fn_names, a)
+    return stmts_fn_path_rewrites(program, second, locals, alias_targets, all_fn_names, b)
+}
+
+fn body_fn_path_rewrites(borrow program: Program, head: int, borrow body: list<int>, borrow locals: list<string>, borrow alias_targets: map<string, string>, borrow all_fn_names: map<string, bool>, rewrites: map<string, string>) -> map<string, string> {
+    let a = expr_fn_path_rewrites(program, head, locals, alias_targets, all_fn_names, rewrites)
+    return stmts_fn_path_rewrites(program, body, locals, alias_targets, all_fn_names, a)
+}
+
+fn expr_fn_path_rewrites(borrow program: Program, id: int, borrow locals: list<string>, borrow alias_targets: map<string, string>, borrow all_fn_names: map<string, bool>, rewrites: map<string, string>) -> map<string, string> {
+    if id < 0 {
+        return rewrites
+    }
+    return match program.exprs[id].kind {
+        ExprKind.Path(parts) => record_fn_path_rewrite(id, parts, locals, alias_targets, all_fn_names, rewrites),
+        ExprKind.Call(callee, args) => call_fn_path_rewrites(program, args, locals, alias_targets, all_fn_names, rewrites),
+        ExprKind.Binary(op, left, right) => pair_fn_path_rewrites(program, left, right, locals, alias_targets, all_fn_names, rewrites),
+        ExprKind.Unary(op, inner) => expr_fn_path_rewrites(program, inner, locals, alias_targets, all_fn_names, rewrites),
+        ExprKind.ListLit(items) => list_fn_path_rewrites(program, items, locals, alias_targets, all_fn_names, rewrites),
+        ExprKind.MapLit(keys, vals) => list_fn_path_rewrites(program, vals, locals, alias_targets, all_fn_names, rewrites),
+        ExprKind.RecordLit(name, fields) => init_fn_path_rewrites(program, fields, locals, alias_targets, all_fn_names, rewrites),
+        ExprKind.Field(base, field) => expr_fn_path_rewrites(program, base, locals, alias_targets, all_fn_names, rewrites),
+        ExprKind.Index(base, index) => pair_fn_path_rewrites(program, base, index, locals, alias_targets, all_fn_names, rewrites),
+        ExprKind.Lambda(param, body) => expr_fn_path_rewrites(program, body, locals, alias_targets, all_fn_names, rewrites),
+        ExprKind.TryExpr(inner) => expr_fn_path_rewrites(program, inner, locals, alias_targets, all_fn_names, rewrites),
+        ExprKind.Match(scrutinee, arms) => arm_fn_path_rewrites(program, scrutinee, arms, locals, alias_targets, all_fn_names, rewrites),
+        _ => rewrites,
+    }
+}
+
+fn record_fn_path_rewrite(id: int, parts: list<string>, borrow locals: list<string>, borrow alias_targets: map<string, string>, borrow all_fn_names: map<string, bool>, rewrites: map<string, string>) -> map<string, string> {
+    if len(parts) != 2 || contains(locals, clone(parts[0])) {
+        return rewrites
+    }
+    if let target = map.get(alias_targets, clone(parts[0])) {
+        let mangled = target + "__" + clone(parts[1])
+        if map.get(all_fn_names, clone(mangled)) != none() {
+            var out = rewrites
+            map.insert(out, str(id), mangled)
+            return out
+        }
+    }
+    return rewrites
+}
+
+fn call_fn_path_rewrites(borrow program: Program, args: list<Arg>, borrow locals: list<string>, borrow alias_targets: map<string, string>, borrow all_fn_names: map<string, bool>, rewrites: map<string, string>) -> map<string, string> {
+    var out = rewrites
+    for arg in args {
+        out = expr_fn_path_rewrites(program, arg.value, locals, alias_targets, all_fn_names, out)
+    }
+    return out
+}
+
+fn pair_fn_path_rewrites(borrow program: Program, first: int, second: int, borrow locals: list<string>, borrow alias_targets: map<string, string>, borrow all_fn_names: map<string, bool>, rewrites: map<string, string>) -> map<string, string> {
+    let a = expr_fn_path_rewrites(program, first, locals, alias_targets, all_fn_names, rewrites)
+    return expr_fn_path_rewrites(program, second, locals, alias_targets, all_fn_names, a)
+}
+
+fn list_fn_path_rewrites(borrow program: Program, borrow ids: list<int>, borrow locals: list<string>, borrow alias_targets: map<string, string>, borrow all_fn_names: map<string, bool>, rewrites: map<string, string>) -> map<string, string> {
+    var out = rewrites
+    for id in ids {
+        out = expr_fn_path_rewrites(program, id, locals, alias_targets, all_fn_names, out)
+    }
+    return out
+}
+
+fn init_fn_path_rewrites(borrow program: Program, fields: list<Init>, borrow locals: list<string>, borrow alias_targets: map<string, string>, borrow all_fn_names: map<string, bool>, rewrites: map<string, string>) -> map<string, string> {
+    var out = rewrites
+    for field in fields {
+        out = expr_fn_path_rewrites(program, field.value, locals, alias_targets, all_fn_names, out)
+    }
+    return out
+}
+
+fn arm_fn_path_rewrites(borrow program: Program, scrutinee: int, arms: list<Arm>, borrow locals: list<string>, borrow alias_targets: map<string, string>, borrow all_fn_names: map<string, bool>, rewrites: map<string, string>) -> map<string, string> {
+    var out = expr_fn_path_rewrites(program, scrutinee, locals, alias_targets, all_fn_names, rewrites)
+    for arm in arms {
+        out = expr_fn_path_rewrites(program, arm.body, locals, alias_targets, all_fn_names, out)
+    }
+    return out
+}
+
+fn has_inferred_borrow(borrow sig: list<bool>, borrow explicit: list<bool>) -> bool {
+    var i = 0
+    while i < len(sig) && i < len(explicit) {
+        if sig[i] && !explicit[i] {
+            return true
+        }
+        i += 1
+    }
+    return false
+}
+
+fn fixed_point_program(borrow program: Program, borrow ctx: BorrowCtx, sigs: map<string, list<bool>>, changed: bool) -> FixStep {
+    var cur_sigs = sigs
+    var any_changed = changed
+    for decl in program.fns {
+        if let cur_sig = map.get(cur_sigs, clone(decl.name)) {
+            if let explicit = map.get(ctx.fn_param_explicit, clone(decl.name)) {
+                if !has_inferred_borrow(cur_sig, explicit) {
+                    continue
+                }
+                var params: map<string, string> = {}
+                for param in decl.params {
+                    if !param.ref_mut {
+                        map.insert(params, clone(param.name), clone(param.ty))
+                    }
+                }
+                let moved = scan_stmts(program, decl.body, params, ctx, cur_sigs, no_moved())
+                var updated = false
+                var next_sig: list<bool> = []
+                var i = 0
+                while i < len(decl.params) && i < len(cur_sig) && i < len(explicit) {
+                    var flag = cur_sig[i]
+                    if flag && !explicit[i] && contains(moved, clone(decl.params[i].name)) {
+                        flag = false
+                        updated = true
+                    }
+                    list.push(next_sig, flag)
+                    i += 1
+                }
+                if updated {
+                    map.insert(cur_sigs, clone(decl.name), next_sig)
+                    any_changed = true
+                }
+            }
+        }
+    }
+    return FixStep { sigs: cur_sigs, changed: any_changed }
+}
+
+/// Thân hàm có `ensures` (`<tên>__contract_body`) lấy quyền sở hữu tham số mà `ensures` còn đọc: truyền bản sao,
+/// để người viết contract không gặp E2004 vì cách compiler hạ contract (docs/formal.md §6).
+fn keep_ensures_params(program: Program, borrow ctx: BorrowCtx, borrow sigs: map<string, list<bool>>) -> Program {
+    var out = program
+    for decl in clone(out.fns) {
+        if decl.body_fn == "" {
+            continue
+        }
+        var sig: list<bool> = []
+        if let found = map.get(sigs, clone(decl.body_fn)) {
+            sig = found
+        }
+        let read = contract.ensures_names(out.exprs, decl.contracts)
+        var i = 0
+        for param in decl.params {
+            let moved = i >= len(sig) || !sig[i]
+            if moved && !param.ref_mut && moves_ty(ctx, clone(param.ty)) && contains(read, clone(param.name)) {
+                out = contract.clone_body_arg(out, decl, i)
+            }
+            i += 1
+        }
+    }
+    return out
+}
+
+/// Ghi kết quả suy ra vào AST (chỉ đổi `borrow` của tham số theo `sigs`, không quét lại).
+fn apply_borrow(program: Program, borrow sigs: map<string, list<bool>>) -> Program {
+    var fns: list<FnDecl> = []
+    for decl in program.fns {
+        var sig: list<bool> = []
+        if let found = map.get(sigs, clone(decl.name)) {
+            sig = found
+        }
+        var params: list<Param> = []
+        var i = 0
+        for param in decl.params {
+            // `borrow x: int` là đọc giá trị: truyền thẳng, không phát `&i64` (rustc E0308 khi `let y = x`).
+            var borrow = param.borrow && !is_scalar_ty(clone(param.ty))
+            if i < len(sig) && sig[i] {
+                borrow = true
+            }
+            list.push(params, Param { name: param.name, ty: param.ty, ref_mut: param.ref_mut, borrow: borrow })
+            i += 1
+        }
+        list.push(fns, FnDecl {
+                name: decl.name,
+                params: params,
+                ret: decl.ret,
+                body: decl.body,
+                annotations: decl.annotations,
+                contracts: decl.contracts,
+                body_fn: decl.body_fn,
+                line: decl.line,
+                column: decl.column,
+            })
+    }
+    return Program {
+        has_async: program.has_async,
+        services: program.services,
+        uses: program.uses,
+        enums: program.enums,
+        records: program.records,
+        fns: fns,
+        pub_fns: program.pub_fns,
+        pub_types: program.pub_types,
+        jobs: program.jobs,
+        exprs: program.exprs,
+        stmt_nodes: program.stmt_nodes,
+        stmts: program.stmts,
+    }
+}

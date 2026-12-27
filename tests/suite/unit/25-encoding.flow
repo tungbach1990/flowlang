@@ -1,0 +1,26 @@
+let src = bytes.from_string("xin chào")
+let hex = bytes.to_hex(src)
+let from_h = bytes.from_hex(hex)
+print(str(bytes.equal(src, from_h)))
+print(bytes.to_string(from_h))
+
+let b64 = bytes.to_base64(bytes.from_string("foobar"))
+print(b64)
+let from_b = bytes.from_base64(b64)
+print(bytes.to_string(from_b))
+
+let digest = bytes.sha256(bytes.from_string("abc"))
+print(bytes.to_hex(digest))
+
+let mac = bytes.hmac_sha256(
+    bytes.from_string("key"),
+    bytes.from_string("The quick brown fox jumps over the lazy dog")
+)
+print(bytes.to_hex(mac))
+
+try {
+    let bad = bytes.from_hex("0aZz")
+    print(bytes.to_text(bad))
+} catch e {
+    print(e.code)
+}

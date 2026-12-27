@@ -1,0 +1,134 @@
+# Module redis — Redis/Valkey (specs/db.md §9, docs/astrareview.md §5.5). Cần feature `db-redis` của flow-std.
+# Scope `db.redis`: glob trên `host:port` như viết trong URL, kiểm trước DNS.
+# `set`/`set_bytes`/`incr` có `ttl` **bắt buộc** (không có default) — thiếu là lỗi build.
+# `secret = true`: giá trị không được vào span/log/lỗi (test canary ở crates/flow-std/tests/secrets.rs).
+
+module = "redis"
+crate = "flow_std"
+version = "0.1.0"
+
+[[api]]
+id = "redis.connect"
+rust = "flow_std::redis::connect"
+description = "Mở kết nối Redis đặt tên; TLS mặc định bắt buộc, tls=disable chỉ cho loopback"
+capabilities = ["db.redis"]
+params = [
+  { name = "url", type = "string", pass = "ref", secret = true },
+  { name = "name", type = "string", pass = "ref", default = "default" },
+  { name = "tls", type = "string", pass = "ref", default = "require" },
+  { name = "connect_timeout", type = "duration", default = "5s" },
+  { name = "max_connections", type = "int", default = 1, min = 1, max = 64 },  # >1 = thêm kết nối phụ để lệnh song song không xếp hàng sau mutex (docs/perf.md §Redis)
+]
+returns = "result<unit, error>"
+errors = ["E3002", "E4002", "E4003", "E4005", "E4010", "E4016"]
+dispatch = "registry"
+
+[[api]]
+id = "redis.get"
+rust = "flow_std::redis::get"
+description = "Đọc string theo key; none nếu key không có"
+capabilities = ["db.redis"]
+params = [
+  { name = "key", type = "string", pass = "ref" },
+  { name = "conn", type = "string", pass = "ref", default = "default" },
+  { name = "timeout", type = "duration", default = "5s" },
+]
+returns = "result<option<string>, error>"
+errors = ["E4002", "E4003", "E4005", "E4006", "E4007", "E4016"]
+dispatch = "registry"
+
+[[api]]
+id = "redis.set"
+rust = "flow_std::redis::set"
+description = "Ghi string với ttl bắt buộc (≥ 1s, dưới đó là E4005)"
+capabilities = ["db.redis"]
+params = [
+  { name = "key", type = "string", pass = "ref" },
+  { name = "value", type = "string", pass = "ref" },
+  { name = "ttl", type = "duration" },
+  { name = "conn", type = "string", pass = "ref", default = "default" },
+  { name = "timeout", type = "duration", default = "5s" },
+]
+returns = "result<unit, error>"
+errors = ["E4002", "E4003", "E4005", "E4006", "E4007", "E4016"]
+dispatch = "registry"
+destructive = true
+
+[[api]]
+id = "redis.set_forever"
+rust = "flow_std::redis::set_forever"
+description = "Ghi string không hết hạn (tên dài có chủ ý để review thấy)"
+capabilities = ["db.redis"]
+params = [
+  { name = "key", type = "string", pass = "ref" },
+  { name = "value", type = "string", pass = "ref" },
+  { name = "conn", type = "string", pass = "ref", default = "default" },
+  { name = "timeout", type = "duration", default = "5s" },
+]
+returns = "result<unit, error>"
+errors = ["E4002", "E4003", "E4006", "E4007", "E4016"]
+dispatch = "registry"
+destructive = true
+
+[[api]]
+id = "redis.delete"
+rust = "flow_std::redis::delete"
+description = "Xoá key; trả true nếu key có tồn tại"
+capabilities = ["db.redis"]
+params = [
+  { name = "key", type = "string", pass = "ref" },
+  { name = "conn", type = "string", pass = "ref", default = "default" },
+  { name = "timeout", type = "duration", default = "5s" },
+]
+returns = "result<bool, error>"
+errors = ["E4002", "E4003", "E4006", "E4007", "E4016"]
+dispatch = "registry"
+destructive = true
+
+[[api]]
+id = "redis.incr"
+rust = "flow_std::redis::incr"
+description = "Tăng nguyên tử; đặt ttl chỉ khi key chưa có hạn (cần Redis 7.0+), đủ cho rate-limit"
+capabilities = ["db.redis"]
+params = [
+  { name = "key", type = "string", pass = "ref" },
+  { name = "by", type = "int", default = 1 },
+  { name = "ttl", type = "duration" },
+  { name = "conn", type = "string", pass = "ref", default = "default" },
+  { name = "timeout", type = "duration", default = "5s" },
+]
+returns = "result<int, error>"
+errors = ["E4001", "E4002", "E4003", "E4005", "E4006", "E4007", "E4016"]
+dispatch = "registry"
+destructive = true
+
+[[api]]
+id = "redis.get_bytes"
+rust = "flow_std::redis::get_bytes"
+description = "Đọc payload nhị phân theo key; none nếu key không có"
+capabilities = ["db.redis"]
+params = [
+  { name = "key", type = "string", pass = "ref" },
+  { name = "conn", type = "string", pass = "ref", default = "default" },
+  { name = "timeout", type = "duration", default = "5s" },
+]
+returns = "result<option<bytes>, error>"
+errors = ["E4002", "E4003", "E4006", "E4007", "E4016"]
+dispatch = "registry"
+
+[[api]]
+id = "redis.set_bytes"
+rust = "flow_std::redis::set_bytes"
+description = "Ghi payload nhị phân với ttl bắt buộc (≥ 1s)"
+capabilities = ["db.redis"]
+params = [
+  { name = "key", type = "string", pass = "ref" },
+  { name = "value", type = "bytes", pass = "ref" },
+  { name = "ttl", type = "duration" },
+  { name = "conn", type = "string", pass = "ref", default = "default" },
+  { name = "timeout", type = "duration", default = "5s" },
+]
+returns = "result<unit, error>"
+errors = ["E4002", "E4003", "E4005", "E4006", "E4007", "E4016"]
+dispatch = "registry"
+destructive = true

@@ -1,0 +1,18 @@
+// expect: E2009
+// flowc: E2009
+//
+// Match có nhánh variant không tồn tại: nếu phủ đủ variant thật thì coverage không bắt;
+// rustc mới báo E0599.
+
+enum E {
+    A,
+    B,
+}
+
+let e = E.A
+let n = match e {
+    E.A => 1,
+    E.B => 2,
+    E.C => 3,
+}
+print(str(n))

@@ -1,0 +1,45 @@
+use http
+use lifecycle
+use log
+
+// ws-chat-server — phòng chat WebSocket khai báo bằng `service` + `@route`.
+//
+//   flow run demos/ws-chat-server/main.flow
+//   # rồi nối bằng client WebSocket bất kỳ tới ws://127.0.0.1:8091/room
+//
+// Handler chạy trên worker của service; mỗi kết nối một `WsConn`. Không có state chia sẻ
+// giữa các kết nối — muốn "phòng" thật thì state phải ra ngoài (file/db/service khác).
+
+service chat {
+    address "127.0.0.1:8091"
+    docs false
+    threads 2
+}
+
+@chat.get("/health")
+fn health() -> result<string, error> {
+    return ok("ok")
+}
+
+@chat.ws("/room")
+fn room(conn: WsConn) -> result<unit, error> {
+    conn.send("chào phòng chat; gõ /quit để thoát")?
+    var open = true
+    while open {
+        let message = conn.recv()?
+        if len(message) == 0 {
+            // Kết nối đã đóng: `recv` trả chuỗi rỗng.
+            open = false
+        } else if message == "/quit" {
+            conn.close(1000)?
+            open = false
+        } else {
+            conn.send("echo: " + message)?
+        }
+    }
+    log.info("đóng kết nối", fields: {"route": "/room"})
+    return ok(())
+}
+
+log.info("ws-chat-server", fields: {"ws": "ws://127.0.0.1:8091/room", "health": "/health"})
+lifecycle.ready()

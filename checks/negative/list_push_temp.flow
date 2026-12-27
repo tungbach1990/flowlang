@@ -1,0 +1,7 @@
+// expect: E2002
+// flowc: E2002
+//
+// list.push trên biểu thức tạm: API sửa tại chỗ cần biến var.
+
+list.push([1], 2)
+print("ok")

@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/flow-core",
+    "crates/flow-std",
+    "crates/flow-cli",
+    "crates/flow-tools",
+]
+
+[workspace.package]
+version = "0.7.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/tungbach1990/flowlang"
+
+[workspace.dependencies]
+flow-core = { path = "crates/flow-core" }
+flow-std = { path = "crates/flow-std" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

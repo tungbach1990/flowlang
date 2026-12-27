@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// so sánh khác kiểu (int với string) — Rust báo E0308. `check` sạch mà `build` hỏng là phá bất biến check ⇒ build
+// (docs/review20261213.md §2.1) — lô dò thứ hai, 2026-12-14.
+
+let same = 1 == "1"
+print(str(same))

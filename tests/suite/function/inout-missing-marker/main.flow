@@ -1,0 +1,8 @@
+// Thiếu `inout` ở lời gọi khi hàm khai báo tham số inout → E2017 (specs/language.md §4.1).
+fn bump(inout n: int) -> result<unit, error> {
+    n += 1
+    return ok(())
+}
+
+var n = 0
+bump(n)

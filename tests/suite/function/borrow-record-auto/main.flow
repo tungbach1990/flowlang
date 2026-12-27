@@ -1,0 +1,19 @@
+// Tham số record chỉ đọc được suy ra `borrow` tự động -> `&Record` (specs/language.md §4.1b).
+record Crate {
+    items: list<int>,
+    name: string,
+}
+
+fn total(c: Crate) -> int {
+    return len(c.items)
+}
+
+fn title(c: Crate) -> string {
+    return c.name
+}
+
+let boxed = Crate { items: [1, 2, 3], name: "a" }
+print(str(total(boxed)))
+print(str(total(boxed)))
+print(title(boxed))
+print(boxed.name)

@@ -1,0 +1,5 @@
+// expect: E2007
+// flowc: E2007
+
+use nope
+print("x")

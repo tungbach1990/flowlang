@@ -1,0 +1,75 @@
+// Kiểm chứng parser `Flow.toml` bằng chính Flow, trên manifest thật của repo.
+//
+//   flow run compiler-v3/cli/manifest_check.flow
+//
+// In "ok: N ca" nếu tất cả đúng; sai thì dừng với thông điệp cụ thể.
+
+use compiler.manifest
+use fs
+use log
+
+fn expect(name: string, cond: bool, detail: string) -> result<unit, error> {
+    if !cond {
+        return err("manifest_check: " + name + " — " + detail)
+    }
+    return ok(())
+}
+
+fn check_file(path: string, want_name: string, want_src: string) -> result<int, error> {
+    let text = fs.read_text(path)?
+    let m = manifest.parse(text)?
+    expect(path, clone(m.name) == want_name, "name=" + m.name + " (mong đợi " + want_name + ")")?
+    expect(path, clone(m.src) == want_src, "src=" + m.src + " (mong đợi " + want_src + ")")?
+    print("  " + path + " → " + m.name + " · src=" + m.src + " · " + str(len(m.grants)) + " capability")
+    if len(m.grants) > 0 {
+        print("    grants: " + str.join(clone(m.grants), ", "))
+    }
+    log.debug("parsed", fields: {"file": path, "grants": str(len(m.grants))})
+    return ok(1)
+}
+
+fn run_check() -> result<unit, error> {
+    var count = 0
+    count += check_file("demos/todo-cli/Flow.toml", "todo-cli", ".")?
+    count += check_file("demos/game-web/Flow.toml", "game-web", ".")?
+    count += check_file("examples/Flow.toml", "flow-examples", ".")?
+    count += check_file("compiler-v3/Flow.toml", "flowc-v3", ".")?
+
+    // Bảng có mảng nhiều phần tử + quote trong giá trị.
+    let examples = manifest.parse(fs.read_text("examples/Flow.toml")?)?
+    expect("examples", index_of(clone(examples.grants), "fs.read") >= 0, "thiếu grant fs.read")?
+    expect("examples", len(examples.grants_text) > 0, "grants_text rỗng")?
+    expect("examples", str.contains(clone(examples.grants_text), "fs.read"), "grants_text thiếu fs.read")?
+
+    // `[limits]` + `[runtime]` cùng đổ vào limits_text.
+    let todo = manifest.parse(fs.read_text("demos/todo-cli/Flow.toml")?)?
+    expect("todo-cli", str.contains(clone(todo.limits_text), "max_delete_entries"), "limits_text thiếu max_delete_entries")?
+
+    // Manifest hỏng phải trả lỗi, không panic và không đoán.
+    var rejected = false
+    try {
+        let broken = manifest.parse("[project]\nversion = \"0.1.0\"\n")?
+        print("  lạ: parse được manifest thiếu name — " + broken.name)
+        rejected = false
+    } catch e {
+        rejected = true
+    }
+    expect("broken", rejected, "thiếu [project] name mà vẫn parse được")?
+    count += 1
+
+    print("ok: " + str(count) + " ca manifest")
+    return ok(())
+}
+
+fn index_of(items: list<string>, needle: string) -> int {
+    var index = 0
+    while index < len(items) {
+        if items[index] == needle {
+            return index
+        }
+        index += 1
+    }
+    return -1
+}
+
+run_check()?

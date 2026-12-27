@@ -1,0 +1,15 @@
+// expect: ok
+// flowc: ok
+//
+// Job hợp lệ: gọi hàm, dùng `?` trên result (job fn codegen trả FlowResult<()>).
+
+fn work() -> result<int, error> {
+    return ok(1)
+}
+
+job tick every 5s {
+    let x = work()?
+    print(str(x))
+}
+
+print("ok")

@@ -1,0 +1,7 @@
+// expect: E1001
+// flowc: E1001
+//
+// Từ khoá nghiêm ngặt của Rust (`enum`) không được dùng làm tên khai báo.
+
+let enum = 1
+print(enum)

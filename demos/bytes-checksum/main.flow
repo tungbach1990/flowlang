@@ -1,0 +1,22 @@
+// bytes-checksum — dùng **cả 9 API** của module `bytes` (specs/types.md §2).
+//
+// Chạy: flow run demos/bytes-checksum/main.flow
+//
+// Vì sao cần `bytes`: string của Flow là UTF-8 hợp lệ, nên payload nhị phân (protobuf, file
+// nén, hash) không đi qua string được. `bytes` là kiểu move như list.
+
+var payload = bytes.new()
+bytes.push(payload, 70)?
+bytes.push(payload, 76)?
+bytes.push(payload, 79)?
+bytes.push(payload, 87)?
+
+// Tách rồi ghép lại để chứng minh concat/slice không sửa tham số.
+let head = bytes.slice(payload, 0, 2)?
+let tail = bytes.slice(payload, 2, bytes.len(payload))?
+let full = bytes.concat(head, tail)
+
+print("text = " + bytes.to_string(full)?)
+print("size = " + str(bytes.len(full)))
+print("preview = " + bytes.to_text(full))
+print("same = " + str(bytes.equal(full, bytes.from_string("FLOW"))))

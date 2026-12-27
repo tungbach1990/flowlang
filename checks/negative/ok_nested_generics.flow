@@ -1,0 +1,19 @@
+// expect: ok
+// flowc: ok
+//
+// map<string, list<int>> + record chứa container + index lồng đều phải **được nhận** (lô dò cấu trúc lồng, 2026-12-14: 10/10 ca chạy đúng).
+
+record Bag {
+    xs: list<int>,
+}
+
+var m: map<string, list<int>> = {}
+map.insert(m, "a", [1, 2])
+let xs = map.get(m, "a")
+if let v = xs {
+    print(str(len(v)) + str(v[1]))
+}
+
+var b = Bag { xs: [1] }
+list.push(b.xs, 2)
+print(str(len(b.xs)))

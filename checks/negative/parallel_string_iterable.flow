@@ -1,0 +1,14 @@
+// expect: E2003
+// flowc: E2003
+//
+// parallel chỉ nhận list; string trước đây check sạch rồi rustc E0599 (String không into_iter).
+
+fn f() -> result<unit, error> {
+    parallel c in "ab" limit 2 {
+        print(c)
+    }
+    return ok(())
+}
+
+f()
+print("ok")

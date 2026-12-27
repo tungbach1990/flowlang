@@ -1,0 +1,13 @@
+var d = 0
+var i = 0
+while i < 1 {
+    d = d + 0
+    i += 1
+}
+if false && (10 / d == 1) {
+    print("sai: && không short-circuit")
+}
+if true || (10 / d == 1) {
+    print("ok")
+}
+print(str(!false))

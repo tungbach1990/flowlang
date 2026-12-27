@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// Lambda capture trong list literal kiểu list<fn(...)>: closure không coerce (rustc E0308).
+
+let y = 10
+let fs: list<fn(int) -> int> = [x => x + y]
+print(str(len(fs)))

@@ -1,0 +1,10 @@
+// Trả về một tham số `borrow` là move ⇒ E2016 (specs/language.md §4.2).
+record Crate {
+    n: int,
+}
+
+fn steal(borrow c: Crate) -> Crate {
+    return c
+}
+
+print(str(steal(Crate { n: 1 }).n))

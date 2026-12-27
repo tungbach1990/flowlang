@@ -1,0 +1,590 @@
+//! `web.*` — canvas, vòng lặp frame, phím/chuột. Chỉ có trên nền wasm.
+//!
+//! Vòng lặp **không chặn**: `web.loop` lưu state + handler rồi trả về ngay; trình duyệt gọi
+//! `__flow_loop_frame(dt)` mỗi frame qua `requestAnimationFrame`. Nhờ vậy main thread vẫn xử lý
+//! được event, timer và worker.
+//!
+//! State được **move** vào handler và move ra: giữa hai frame chỉ có đúng một bản, không clone,
+//! không biến global trong chương trình Flow.
+
+use flow_core::{FlowError, FlowResult};
+
+/// Handler của một frame: nhận state và `dt`, trả state mới.
+pub type FrameHandler<T> = fn(T, f64) -> FlowResult<T>;
+
+/// Closure của vòng lặp đang chạy (giữ state giữa hai frame).
+#[cfg(target_arch = "wasm32")]
+type FrameSlot = Box<dyn FnMut(f64) -> FlowResult<()>>;
+
+/// Tách `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"` thành bốn kênh 0..1.
+pub(crate) fn parse_color(color: &str) -> FlowResult<(f64, f64, f64, f64)> {
+    let text = color.trim();
+    let Some(hex) = text.strip_prefix('#') else {
+        return Err(FlowError::new(
+            "E4005",
+            format!("màu '{color}' không hợp lệ; dùng \"#rgb\", \"#rrggbb\" hoặc \"#rrggbbaa\""),
+        ));
+    };
+    let digits: Vec<u8> = hex
+        .chars()
+        .map(|c| c.to_digit(16).map(|d| d as u8))
+        .collect::<Option<Vec<u8>>>()
+        .unwrap_or_default();
+    let byte = |pair: &[u8]| (pair[0] * 16 + pair[1]) as f64 / 255.0;
+    match digits.len() {
+        3 => Ok((
+            (digits[0] * 16 + digits[0]) as f64 / 255.0,
+            (digits[1] * 16 + digits[1]) as f64 / 255.0,
+            (digits[2] * 16 + digits[2]) as f64 / 255.0,
+            1.0,
+        )),
+        6 => Ok((
+            byte(&digits[0..2]),
+            byte(&digits[2..4]),
+            byte(&digits[4..6]),
+            1.0,
+        )),
+        8 => Ok((
+            byte(&digits[0..2]),
+            byte(&digits[2..4]),
+            byte(&digits[4..6]),
+            byte(&digits[6..8]),
+        )),
+        _ => Err(FlowError::new(
+            "E4005",
+            format!("màu '{color}' không hợp lệ; dùng \"#rgb\", \"#rrggbb\" hoặc \"#rrggbbaa\""),
+        )),
+    }
+}
+
+// ---------------------------------------------------------------- host: không có web
+#[cfg(not(target_arch = "wasm32"))]
+mod host {
+    use super::*;
+
+    fn off_platform() -> FlowError {
+        FlowError::new(
+            "E2015",
+            "web.*: chỉ có trên wasm — nền này dùng `gui` (Windows) hoặc API riêng của nền",
+        )
+    }
+
+    pub fn width() -> i64 {
+        0
+    }
+    pub fn height() -> i64 {
+        0
+    }
+    pub fn clear(color: &str) -> FlowResult<()> {
+        // Màu sai là E4005 trên mọi nền; hết lỗi tham số mới báo nền không hỗ trợ.
+        parse_color(color)?;
+        Err(off_platform())
+    }
+    pub fn key(_name: &str) -> bool {
+        false
+    }
+    pub fn pressed(_name: &str) -> bool {
+        false
+    }
+    pub fn mouse_x() -> f64 {
+        0.0
+    }
+    pub fn mouse_y() -> f64 {
+        0.0
+    }
+    pub fn mouse_down() -> bool {
+        false
+    }
+    pub fn clicked() -> bool {
+        false
+    }
+    pub fn r#loop<T: 'static>(_state: T, _update: FrameHandler<T>) -> FlowResult<()> {
+        Err(off_platform())
+    }
+    pub fn rect(_x: f64, _y: f64, _w: f64, _h: f64, _color: &str) -> FlowResult<()> {
+        Err(off_platform())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn sprite(
+        _image: i64,
+        _x: f64,
+        _y: f64,
+        _frame: i64,
+        _scale: f64,
+        _rotate: f64,
+        _alpha: f64,
+        _flip: bool,
+    ) -> FlowResult<()> {
+        Err(off_platform())
+    }
+
+    pub fn text(_text: &str, _x: f64, _y: f64, _size: f64, _color: &str) -> FlowResult<()> {
+        Err(off_platform())
+    }
+
+    pub fn image(_path: &str, _cols: i64, _rows: i64) -> FlowResult<i64> {
+        Err(off_platform())
+    }
+
+    pub fn loaded() -> bool {
+        false
+    }
+
+    pub fn sound(_path: &str) -> FlowResult<i64> {
+        Err(off_platform())
+    }
+
+    pub fn play(_sound: i64, _volume: f64, _repeat: bool) -> FlowResult<()> {
+        Err(off_platform())
+    }
+
+    pub fn save(_key: &str, _value: &str) -> FlowResult<()> {
+        Err(off_platform())
+    }
+
+    pub fn load(_key: &str) -> Option<String> {
+        None
+    }
+    /// Khung hình không tồn tại trên host.
+    pub fn frame(_dt: f64) -> FlowResult<()> {
+        Err(off_platform())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use host::*;
+
+// ---------------------------------------------------------------- wasm
+
+#[cfg(target_arch = "wasm32")]
+mod wasm {
+    use super::*;
+    use std::cell::RefCell;
+
+    // JS đã bắt phím/chuột và vẽ canvas; Rust chỉ đọc snapshot và màu đã tách kênh.
+    #[wasm_bindgen::prelude::wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_name = __flowWebSize)]
+        fn js_size() -> Vec<f64>;
+        #[wasm_bindgen(js_name = __flowWebClear)]
+        fn js_clear(red: f64, green: f64, blue: f64, alpha: f64);
+        #[wasm_bindgen(js_name = __flowWebKey)]
+        fn js_key(name: &str) -> bool;
+        #[wasm_bindgen(js_name = __flowWebPressed)]
+        fn js_pressed(name: &str) -> bool;
+        #[wasm_bindgen(js_name = __flowWebMouse)]
+        fn js_mouse() -> Vec<f64>;
+        #[wasm_bindgen(js_name = __flowWebClicked)]
+        fn js_clicked() -> bool;
+        #[wasm_bindgen(js_name = __flowWebStartLoop)]
+        fn js_start_loop();
+    }
+
+    thread_local! {
+        /// Handler của frame hiện tại. `None` = chưa gọi `web.loop` hoặc vòng lặp đã dừng.
+        static FRAME: RefCell<Option<FrameSlot>> =
+            const { RefCell::new(None) };
+    }
+
+    pub fn width() -> i64 {
+        js_size().first().copied().unwrap_or(0.0) as i64
+    }
+
+    pub fn height() -> i64 {
+        js_size().get(1).copied().unwrap_or(0.0) as i64
+    }
+
+    pub fn clear(color: &str) -> FlowResult<()> {
+        let (red, green, blue, alpha) = parse_color(color)?;
+        js_clear(red, green, blue, alpha);
+        Ok(())
+    }
+
+    pub fn key(name: &str) -> bool {
+        js_key(name)
+    }
+
+    pub fn pressed(name: &str) -> bool {
+        js_pressed(name)
+    }
+
+    pub fn mouse_x() -> f64 {
+        js_mouse().first().copied().unwrap_or(0.0)
+    }
+
+    pub fn mouse_y() -> f64 {
+        js_mouse().get(1).copied().unwrap_or(0.0)
+    }
+
+    pub fn mouse_down() -> bool {
+        js_mouse().get(2).copied().unwrap_or(0.0) != 0.0
+    }
+
+    /// Vừa bấm/nhấn một lần trong frame này (edge-triggered).
+    pub fn clicked() -> bool {
+        js_clicked()
+    }
+
+    /// Lưu state + handler rồi nhờ trình duyệt gọi `frame(dt)` mỗi frame.
+    pub fn r#loop<T: 'static>(state: T, update: FrameHandler<T>) -> FlowResult<()> {
+        if FRAME.with(|slot| slot.borrow().is_some()) {
+            return Err(FlowError::new("E4001", "web.loop: vòng lặp đã chạy rồi"));
+        }
+        // State chỉ tồn tại trong closure này: giữa hai frame có đúng một bản.
+        let mut state = Some(state);
+        FRAME.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move |dt: f64| {
+                let Some(current) = state.take() else {
+                    return Err(FlowError::new(
+                        "E4001",
+                        "web.loop: mất state giữa hai frame",
+                    ));
+                };
+                let next = update(current, dt)?;
+                state = Some(next);
+                Ok(())
+            }));
+        });
+        js_start_loop();
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ vẽ (batch)
+
+    use std::collections::BTreeMap;
+
+    // Một atlas duy nhất (trắng đặc + glyph + ảnh) ⇒ khung hình chỉ còn **một** draw call.
+    const ATLAS: i64 = 0;
+
+    #[wasm_bindgen::prelude::wasm_bindgen]
+    extern "C" {
+        /// `[u0, v0, u1, v1, advance, width]` của một ký tự ở cỡ chữ; ô trống có width 0.
+        #[wasm_bindgen(js_name = __flowWebGlyph)]
+        fn js_glyph(ch: u32, size: f64) -> Vec<f64>;
+        /// Bắt đầu tải ảnh, trả id (>= 2).
+        #[wasm_bindgen(js_name = __flowWebImage)]
+        fn js_image(path: &str) -> f64;
+        /// `[tex, u0, v0, u1, v1, w, h]`; toàn số 0 khi chưa tải xong.
+        #[wasm_bindgen(js_name = __flowWebImageInfo)]
+        fn js_image_info(id: f64) -> Vec<f64>;
+        #[wasm_bindgen(js_name = __flowWebImageReady)]
+        fn js_image_ready(id: f64) -> bool;
+        /// Bắt đầu tải âm thanh, trả id.
+        #[wasm_bindgen(js_name = __flowWebSound)]
+        fn js_sound(path: &str) -> f64;
+        #[wasm_bindgen(js_name = __flowWebPlay)]
+        fn js_play(sound: f64, volume: f64, repeat: bool);
+        #[wasm_bindgen(js_name = __flowWebSave)]
+        fn js_save(key: &str, value: &str) -> bool;
+        /// Chuỗi rỗng = không có giá trị (localStorage trả `null`).
+        #[wasm_bindgen(js_name = __flowWebLoad)]
+        fn js_load(key: &str) -> String;
+        /// Đẩy cả khung hình: `verts` 8 float/đỉnh, `batches` bộ ba (texture, bắt đầu, số đỉnh).
+        #[wasm_bindgen(js_name = __flowWebFlush)]
+        fn js_flush(verts: &[f32], batches: &[f32]);
+    }
+
+    thread_local! {
+        /// Toạ độ đỉnh của khung hình hiện tại: `[x, y, u, v, r, g, b, a]` mỗi đỉnh.
+        static VERTS: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
+        /// `[texture, first_vertex, vertex_count]` cho từng lần vẽ.
+        static BATCHES: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
+        /// `[tex, u0, v0, u1, v1, w, h]` theo id ảnh; w = 0 khi chưa tải xong.
+        static IMAGES: RefCell<BTreeMap<i64, [f64; 7]>> = const { RefCell::new(BTreeMap::new()) };
+        /// Số cột/hàng của sprite sheet theo id.
+        static SHEETS: RefCell<BTreeMap<i64, (i64, i64)>> = const { RefCell::new(BTreeMap::new()) };
+        /// Cache số đo glyph theo (ký tự, cỡ chữ).
+        static GLYPH_CACHE: RefCell<BTreeMap<(u32, i64), [f64; 6]>> =
+            const { RefCell::new(BTreeMap::new()) };
+        static NEXT_IMAGE: RefCell<i64> = const { RefCell::new(2) };
+    }
+
+    /// Thêm một quad (4 góc + 4 uv) vào lô của `texture`.
+    fn push_quad(
+        texture: i64,
+        corners: [(f64, f64); 4],
+        uv: [(f64, f64); 4],
+        color: (f64, f64, f64, f64),
+    ) {
+        let (r, g, b, a) = color;
+        // Hai tam giác: 0-1-2, 0-2-3.
+        let order = [0usize, 1, 2, 0, 2, 3];
+        VERTS.with(|verts| {
+            let mut verts = verts.borrow_mut();
+            BATCHES.with(|batches| {
+                let mut batches = batches.borrow_mut();
+                let last = batches.len();
+                let start = verts.len() / 8;
+                let continues = last >= 3
+                    && (batches[last - 3] as i64) == texture
+                    && (batches[last - 2] as usize + batches[last - 1] as usize) == start;
+                if continues {
+                    let count = batches[last - 1] + 6.0;
+                    batches[last - 1] = count;
+                } else {
+                    batches.extend_from_slice(&[texture as f32, start as f32, 6.0]);
+                }
+                for index in order {
+                    let (x, y) = corners[index];
+                    let (u, v) = uv[index];
+                    verts.extend_from_slice(&[
+                        x as f32, y as f32, u as f32, v as f32, r as f32, g as f32, b as f32,
+                        a as f32,
+                    ]);
+                }
+            });
+        });
+    }
+
+    fn axis_rect(x: f64, y: f64, w: f64, h: f64) -> [(f64, f64); 4] {
+        [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+    }
+
+    fn unit_uv(u0: f64, v0: f64, u1: f64, v1: f64) -> [(f64, f64); 4] {
+        [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+    }
+
+    pub fn rect(x: f64, y: f64, w: f64, h: f64, color: &str) -> FlowResult<()> {
+        let (r, g, b, a) = parse_color(color)?;
+        // Bốn góc cùng một uv = pixel trắng ở góc atlas (mọi texture đều nằm trong atlas).
+        let white = 0.5 / 2048.0;
+        push_quad(
+            ATLAS,
+            axis_rect(x, y, w, h),
+            unit_uv(white, white, white, white),
+            (r, g, b, a),
+        );
+        Ok(())
+    }
+
+    pub fn image(path: &str, cols: i64, rows: i64) -> FlowResult<i64> {
+        let id = js_image(path) as i64;
+        if id < 2 {
+            return Err(FlowError::new(
+                "E4005",
+                format!("không nạp được ảnh '{path}'"),
+            ));
+        }
+        SHEETS.with(|sheets| sheets.borrow_mut().insert(id, (cols.max(1), rows.max(1))));
+        IMAGES.with(|images| {
+            images.borrow_mut().entry(id).or_insert([0.0; 7]);
+        });
+        Ok(id)
+    }
+
+    /// `[tex, u0, v0, u1, v1, w, h]` của ảnh, cache tới khi tải xong.
+    ///
+    /// Ảnh nằm trong atlas chung nên `tex` = 0 và uv là một phần của atlas.
+    fn image_info(id: i64) -> Option<[f64; 7]> {
+        if let Some(info) = IMAGES.with(|images| images.borrow().get(&id).copied()) {
+            if info[5] > 0.0 {
+                return Some(info);
+            }
+        }
+        let raw = js_image_info(id as f64);
+        if raw.len() < 7 || raw[5] <= 0.0 {
+            return None;
+        }
+        let mut info = [0.0; 7];
+        info.copy_from_slice(&raw[..7]);
+        IMAGES.with(|images| images.borrow_mut().insert(id, info));
+        Some(info)
+    }
+
+    pub fn loaded() -> bool {
+        let ids: Vec<i64> = IMAGES.with(|images| images.borrow().keys().copied().collect());
+        ids.iter().all(|id| js_image_ready(*id as f64))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn sprite(
+        image: i64,
+        x: f64,
+        y: f64,
+        frame: i64,
+        scale: f64,
+        rotate: f64,
+        alpha: f64,
+        flip: bool,
+    ) -> FlowResult<()> {
+        let (cols, rows) = SHEETS
+            .with(|sheets| sheets.borrow().get(&image).copied())
+            .ok_or_else(|| {
+                FlowError::new("E4005", format!("ảnh {image} chưa được nạp bằng web.image"))
+            })?;
+        // Ảnh chưa tải xong: bỏ qua frame này, không phải lỗi.
+        let Some([tex, au0, av0, au1, av1, w, h]) = image_info(image) else {
+            return Ok(());
+        };
+        if w <= 0.0 || h <= 0.0 {
+            return Ok(());
+        }
+        let cell_w = w / cols as f64 * scale;
+        let cell_h = h / rows as f64 * scale;
+        let total = cols * rows;
+        let frame = if total > 0 {
+            frame.rem_euclid(total)
+        } else {
+            0
+        };
+        let col = frame % cols;
+        let row = frame / cols;
+        // uv của ô nằm **trong** vùng ảnh của atlas.
+        let span_u = au1 - au0;
+        let span_v = av1 - av0;
+        let u0 = au0 + span_u * col as f64 / cols as f64;
+        let u1 = au0 + span_u * (col + 1) as f64 / cols as f64;
+        let v0 = av0 + span_v * row as f64 / rows as f64;
+        let v1 = av0 + span_v * (row + 1) as f64 / rows as f64;
+        let (u0, u1) = if flip { (u1, u0) } else { (u0, u1) };
+        let corners = if rotate == 0.0 {
+            axis_rect(x, y, cell_w, cell_h)
+        } else {
+            let (cx, cy) = (x + cell_w / 2.0, y + cell_h / 2.0);
+            let (sin, cos) = rotate.sin_cos();
+            let mut out = [(0.0, 0.0); 4];
+            let base = axis_rect(-cell_w / 2.0, -cell_h / 2.0, cell_w, cell_h);
+            for (index, (px, py)) in base.iter().enumerate() {
+                out[index] = (cx + px * cos - py * sin, cy + px * sin + py * cos);
+            }
+            out
+        };
+        push_quad(
+            tex as i64,
+            corners,
+            unit_uv(u0, v0, u1, v1),
+            (1.0, 1.0, 1.0, alpha.clamp(0.0, 1.0)),
+        );
+        Ok(())
+    }
+
+    pub fn text(text: &str, x: f64, y: f64, size: f64, color: &str) -> FlowResult<()> {
+        let (r, g, b, a) = parse_color(color)?;
+        let size = size.max(1.0);
+        let mut pen = x;
+        for ch in text.chars() {
+            let key = (ch as u32, size as i64);
+            let metrics = GLYPH_CACHE
+                .with(|cache| cache.borrow().get(&key).copied())
+                .unwrap_or_else(|| {
+                    let raw = js_glyph(ch as u32, size);
+                    let mut out = [0.0; 6];
+                    for (index, value) in raw.iter().take(6).enumerate() {
+                        out[index] = *value;
+                    }
+                    GLYPH_CACHE.with(|cache| cache.borrow_mut().insert(key, out));
+                    out
+                });
+            let [u0, v0, u1, v1, advance, width] = metrics;
+            if width > 0.0 {
+                push_quad(
+                    ATLAS,
+                    axis_rect(pen, y, width, size),
+                    unit_uv(u0, v0, u1, v1),
+                    (r, g, b, a),
+                );
+            }
+            pen += advance;
+        }
+        Ok(())
+    }
+
+    pub fn sound(path: &str) -> FlowResult<i64> {
+        let id = js_sound(path) as i64;
+        if id < 0 {
+            return Err(FlowError::new(
+                "E4005",
+                format!("không nạp được âm thanh '{path}'"),
+            ));
+        }
+        Ok(id)
+    }
+
+    /// Phát âm thanh. Trước lần click/phím đầu tiên của người dùng, trình duyệt chặn audio:
+    /// khi đó lệnh bị **bỏ qua**, không phải lỗi (đúng như hành vi của trình duyệt).
+    pub fn play(sound: i64, volume: f64, repeat: bool) -> FlowResult<()> {
+        js_play(sound as f64, volume.clamp(0.0, 1.0), repeat);
+        Ok(())
+    }
+
+    pub fn save(key: &str, value: &str) -> FlowResult<()> {
+        if js_save(key, value) {
+            Ok(())
+        } else {
+            Err(FlowError::new(
+                "E4001",
+                format!("không lưu được '{key}' (localStorage đầy hoặc bị chặn)"),
+            ))
+        }
+    }
+
+    pub fn load(key: &str) -> Option<String> {
+        let value = js_load(key);
+        if value.is_empty() {
+            None
+        } else {
+            Some(value)
+        }
+    }
+    /// Đẩy khung hình đã gom xuống WebGL2. JS gọi sau mỗi frame, Flow không phải gọi.
+    pub fn flush() {
+        let verts = VERTS.with(|verts| std::mem::take(&mut *verts.borrow_mut()));
+        let batches = BATCHES.with(|batches| std::mem::take(&mut *batches.borrow_mut()));
+        js_flush(&verts, &batches);
+    }
+    /// Gọi một frame. Trả `Err` thì vòng lặp dừng (JS in lỗi ra console).
+    pub fn frame(dt: f64) -> FlowResult<()> {
+        // Tab bị ẩn rồi quay lại: `dt` có thể là vài giây, nhân vật sẽ nhảy cóc.
+        let dt = if dt.is_finite() {
+            dt.clamp(0.0, 0.1)
+        } else {
+            0.0
+        };
+        FRAME.with(|slot| match slot.borrow_mut().as_mut() {
+            Some(handler) => handler(dt),
+            None => Err(FlowError::new("E4001", "web.loop: vòng lặp chưa chạy")),
+        })
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub use wasm::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bốn dạng màu hợp lệ và các dạng sai đều bị từ chối bằng E4005.
+    #[test]
+    fn color_parsing_accepts_three_six_and_eight_digits() {
+        assert_eq!(parse_color("#fff").unwrap(), (1.0, 1.0, 1.0, 1.0));
+        assert_eq!(parse_color("#000000").unwrap(), (0.0, 0.0, 0.0, 1.0));
+        assert_eq!(
+            parse_color("#ff000080").unwrap(),
+            (1.0, 0.0, 0.0, 128.0 / 255.0)
+        );
+        for bad in ["fff", "#ff", "#fffff", "#gggggg", ""] {
+            assert_eq!(parse_color(bad).unwrap_err().code, "E4005", "{bad}");
+        }
+    }
+
+    /// Host không có canvas: mọi API trả E2015, không im lặng trả giá trị giả.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicked_is_false_on_host() {
+        // Trên host không có canvas/pointer: `web.clicked()` trả `false` (không lỗi), giống
+        // `web.key`/`web.mouse_down`.
+        assert!(!super::clicked());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn host_reports_unsupported() {
+        assert_eq!(clear("#fff").unwrap_err().code, "E2015");
+        assert_eq!(r#loop(0i64, |n, _| Ok(n)).unwrap_err().code, "E2015");
+        assert_eq!(frame(0.016).unwrap_err().code, "E2015");
+        assert!(!key("a"));
+        assert_eq!(width(), 0);
+    }
+}

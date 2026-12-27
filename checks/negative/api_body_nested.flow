@@ -1,0 +1,13 @@
+// expect: E6004
+// Trước 0.7.0 `check` cho qua rồi build hỏng (`E5003`).
+record Con { a: int }
+record Cha { ten: string, con: Con }
+
+service app {
+    address "127.0.0.1:18080"
+}
+
+@app.post("/cha")
+fn nhan(c: Cha) -> result<string, error> {
+    return ok(c.ten)
+}

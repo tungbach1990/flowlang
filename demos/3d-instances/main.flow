@@ -1,0 +1,50 @@
+// 3d-instances — 1 000 hộp, **một** draw call, transform gửi trong **một** lời gọi `gfx.draw_batch`.
+//
+// Build: flow build demos/3d-instances/main.flow --target web --release --out dist
+//
+// Vì sao có demo này: `gfx.draw` gọi wasm→JS một lần cho mỗi vật; với hàng nghìn vật thì đó là
+// nghẽn (đo: 100k instance 47 FPS, xem docs/perf.md). `gfx.draw_batch` nhận cả mảng transform.
+
+use math
+use gfx
+
+record World {
+    angle: float,
+}
+
+fn grid_transforms(angle: float) -> result<list<float>, error> {
+    var out: list<float> = []
+    var i = 0
+    while i < 1000 {
+        let x = float(i % 32) - 16.0
+        let z = float(i / 32) - 16.0
+        let spin = math.mat4_rotate_y(angle + float(i) * 0.01)
+        let placed = math.mat4_mul(math.mat4_translate(x, 0.6, z), spin)?
+        var k = 0
+        for value in placed {
+            list.push(out, value)
+            k += 1
+        }
+        i += 1
+    }
+    return ok(out)
+}
+
+fn frame(world: World, dt: float) -> result<World, error> {
+    gfx.clear("#0b1020")?
+    gfx.camera(math.vec3(14.0, 10.0, 14.0), math.vec3(0.0, 0.0, 0.0), 0.9)?
+    gfx.light(math.vec3(0.4, -1.0, -0.3))?
+
+    let cube = gfx.mesh_box()?
+    let paint = gfx.material(0.35, 0.7, 0.95)?
+    gfx.draw_batch(cube, paint, grid_transforms(world.angle)?)?
+
+    let floor = gfx.mesh_plane()?
+    let ground = gfx.material(0.16, 0.18, 0.24)?
+    gfx.draw(floor, ground, math.mat4_identity())?
+
+    gfx.flush()?
+    return ok(World { angle: world.angle + dt * 0.8 })
+}
+
+web.loop(World { angle: 0.0 }, frame)?

@@ -1,0 +1,147 @@
+use log
+use thread
+use web
+
+// web-chat-client — sổ chat cục bộ trên wasm: lưu lịch sử vào localStorage, phát tiếng báo khi
+// gửi, và chấm điểm từng tin bằng worker (thread.submit).
+//
+//   flow build demos/web-chat-client/main.flow --target web --out target/web-chat
+//   # mở target/web-chat/index.html qua HTTP
+//
+// Chưa có WebSocket client trên wasm (P6), nên đây là client **cục bộ**: gõ tin, Enter để gửi,
+// lịch sử còn nguyên sau khi reload trang (localStorage của trang).
+
+record Chat {
+    lines: list<string>,
+    draft: string,
+    note: string,
+    frame: int,
+    sound: int,
+    job: int,
+}
+
+/// Chấm "độ dài chuẩn hoá" của một tin — chạy trong Web Worker.
+fn score(item: string) -> result<string, error> {
+    var chars = 0
+    for ch in str.chars(item) {
+        chars += 1
+    }
+    return ok(str(chars))
+}
+
+fn append(line: string, lines: list<string>) -> result<list<string>, error> {
+    var next = lines
+    list.push(next, line)
+    // Giữ tối đa 20 dòng gần nhất: localStorage có hạn.
+    while len(next) > 20 {
+        next = list.slice(clone(next), 1, len(next))?
+    }
+    return ok(next)
+}
+
+fn step(chat: Chat, dt: float) -> result<Chat, error> {
+    var c = chat
+    c.frame += 1
+
+    // Nạp lịch sử đã lưu ở frame đầu.
+    if c.frame == 1 && len(c.lines) == 0 {
+        if let saved = web.load("chat.lines") {
+            if len(saved) > 0 {
+                c.lines = str.split(saved, "\n")
+                c.note = "nạp lại " + str(len(c.lines)) + " dòng"
+            }
+        }
+    }
+
+    // Gõ chữ ASCII: mỗi phím một ký tự; Enter gửi; Backspace xoá.
+    var code = 65
+    while code <= 90 {
+        if web.pressed(char_of(code)) {
+            c.draft = c.draft + char_of(code)
+        } else if web.pressed(lower_of(code)) {
+            c.draft = c.draft + lower_of(code)
+        }
+        code += 1
+    }
+    if web.pressed(" ") {
+        c.draft = c.draft + " "
+    }
+    if web.pressed("Backspace") && len(c.draft) > 0 {
+        c.draft = str.substring(clone(c.draft), 0, len(c.draft) - 1)?
+    }
+
+    if web.pressed("Enter") && len(c.draft) > 0 {
+        let text = c.draft
+        c.lines = append("tôi: " + text, clone(c.lines))?
+        c.draft = ""
+        // Gửi cho worker chấm điểm; kết quả về ở frame sau (không chặn frame này).
+        c.note = "đang chấm…"
+        try {
+            c.job = thread.submit([text], "score")?
+        } catch e {
+            c.note = "worker không có trên nền này"
+        }
+        web.play(c.sound, volume: 0.6)?
+        web.save("chat.lines", str.join(clone(c.lines), "\n"))?
+    }
+
+    // Kết quả worker (nếu có) — `poll` trả `option`, chưa xong thì `none`.
+    if c.job > 0 {
+        try {
+            if let results = thread.poll(c.job)? {
+                if len(results) > 0 {
+                    c.note = "tin dài " + results[0] + " ký tự"
+                    c.job = 0
+                }
+            }
+        } catch e {
+            c.note = "chấm lỗi: " + e.message
+            c.job = 0
+        }
+    }
+
+    // ---- vẽ
+    web.clear("#11151c")?
+    web.text("web-chat-client · gõ chữ, Enter để gửi · " + str(len(c.lines)) + " dòng", 12.0, 8.0, size: 13.0, color: "#8ecae6")?
+    var row = 0
+    for line in clone(c.lines) {
+        let y = 34.0 + float(row) * 17.0
+        web.text(line, 14.0, y, size: 12.0, color: "#e9ecef")?
+        row += 1
+    }
+    let draft_y = 34.0 + float(len(c.lines)) * 17.0
+    web.text("> " + c.draft + "_", 14.0, draft_y, size: 12.0, color: "#feca57")?
+    web.text(c.note, 14.0, 330.0, size: 11.0, color: "#6c757d")?
+    if web.loaded() {
+        web.rect(610.0, 8.0, 18.0, 18.0, "#2a9d8f")?
+    }
+
+    if c.frame % 600 == 0 {
+        log.info("chat còn sống", fields: {"dòng": str(len(c.lines))})
+    }
+    return ok(c)
+}
+
+/// `char_of(65)` → "A": bảng chữ dựng sẵn, không cần API chuyển mã.
+fn char_of(code: int) -> string {
+    let table = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"]
+    let index = code - 65
+    if index < 0 || index >= len(table) {
+        return ""
+    }
+    return table[index]
+}
+
+fn lower_of(code: int) -> string {
+    let table = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"]
+    let index = code - 65
+    if index < 0 || index >= len(table) {
+        return ""
+    }
+    return table[index]
+}
+
+let ping = web.sound("assets/ping.wav")?
+let chat = Chat { lines: [], draft: "", note: "sẵn sàng", frame: 0, sound: ping, job: 0 }
+web.loop(chat, step)?
+print("web-chat-client sẵn sàng")

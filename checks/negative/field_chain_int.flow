@@ -1,0 +1,7 @@
+// expect: E2009
+// flowc: E2009
+//
+// Chuỗi field trên int.
+
+let x = 1
+print(str(x.a.b))

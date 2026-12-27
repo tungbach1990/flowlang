@@ -1,0 +1,16 @@
+// @generated từ .proto — không sửa tay (sinh lại: `flowc proto <file> --flow`)
+// Field number lấy từ .proto, xem `specs/grpc.md`.
+
+record Ping {
+    text: string,
+}
+
+// Schema protobuf của `Ping` — codegen dùng để sinh encode/decode.
+fn pb_schema_Ping() -> list<string> {
+    return [
+        "text 1 string",
+    ]
+}
+
+// rpc Ping: Ping -> Ping (chưa có route, xem specs/grpc.md)
+

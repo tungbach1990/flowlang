@@ -1,0 +1,17 @@
+// expect: ok
+// flowc: ok
+//
+// Tên hàm một tham số là giá trị `fn(T)->U`; gọi biến hàm và truyền tên hàm phải chạy.
+
+fn inc(x: int) -> int {
+    return x + 1
+}
+
+fn twice(g: fn(int) -> int, x: int) -> int {
+    return g(g(x))
+}
+
+let f = inc
+let g: fn(int) -> int = inc
+let h = twice(inc, 1)
+print(str(f(1)) + str(g(2)) + str(h))

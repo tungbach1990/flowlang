@@ -1,0 +1,9 @@
+// expect: ok
+// flowc: ok
+//
+// min/max/round/abs với đúng kiểu registry vẫn hợp lệ.
+
+print(str(abs(0 - 3)))
+print(str(min(3, 9)))
+print(str(max(3, 9)))
+print(str(round(2.5)))

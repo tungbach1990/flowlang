@@ -1,0 +1,9 @@
+use a.token
+
+pub fn issue(v: int) -> token.Token {
+    return token.make(v)
+}
+
+pub fn read(t: token.Token) -> int {
+    return token.value(t)
+}

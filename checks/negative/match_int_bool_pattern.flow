@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// Match int với pattern bool.
+
+let n = match 1 {
+    true => 1,
+    _ => 2,
+}
+print(str(n))

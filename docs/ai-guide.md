@@ -1,0 +1,1215 @@
+# Viết Flow cho AI
+
+> Danh sách **đầy đủ 226 API** (chữ ký, capability, mã lỗi, lưu ý): [`api-reference.md`](api-reference.md)
+> — file đó **tự sinh** từ `registry/*.toml`, đừng sửa tay.
+
+Đọc hết file này **trước khi** sinh code Flow. Mục tiêu: code chạy được ngay lần
+`flow check` đầu, người review đọc nhanh.
+
+Ngôn ngữ này được thiết kế quanh một ý: **mỗi việc chỉ có một cách chuẩn**. Khi
+phân vân giữa hai cách viết, chọn cách ngắn hơn trong file này; nếu không có
+trong file này thì cú pháp đó không tồn tại.
+
+## 0. Lấy API thật trước khi viết
+
+Không đoán tên API. Chạy:
+
+```text
+flow ai context fs json http log gui os process      # luật + chữ ký theo module
+flow api list                                        # toàn bộ API
+flow api show fs.find                                # chữ ký + default + mã lỗi
+```
+
+Mọi thứ gọi được đều nằm trong **20 module**: `core` (prelude, không cần `use`), `fs`, `os`,
+`process`, `json`, `http`, `log`, `clipboard`, `thread`, `desktop`, `vision`, `gui`, `ws`,
+`lifecycle`, `web` (chỉ wasm), `math` (vector 3 + ma trận 4×4), `gfx` (vẽ 3D WebGL2, chỉ wasm), `sql` (giá trị tham số/hàng, dùng chung), `pg` (PostgreSQL, feature `db-postgres`), `redis` (Redis, feature `db-redis`). Ngoài ra chỉ có `fn` do bạn tự viết.
+
+## 1. Quy trình 7 bước
+
+1. Chọn module → viết `use <module>` ở đầu file (mỗi module một dòng).
+2. Tra chữ ký API (bước 0), ghi nhớ kiểu trả về: `result` hay `option` hay giá trị.
+3. Viết script ở top-level; lời gọi có thể lỗi tự propagate (`?` không bắt buộc).
+4. **Ghi `requires`/`ensures` cho mọi hàm tính toán** (§7, bắt buộc).
+5. Chạy `flow check <file>` — lặp tới khi in `<file>: ok`.
+6. **Chạy `flow test`** — lặp tới khi không còn `FAIL` (§7, bắt buộc).
+7. Chạy `flow fmt <file>`.
+
+Xong khi: `flow check` in `ok`, `flow test` thoát với mã 0, đã đọc lý do của từng dòng `BỎ QUA`, và mọi capability
+bạn thật sự dùng đã khai trong `[permissions]` của `Flow.toml`.
+
+## 2. Bản đồ cú pháp
+
+```flow
+use fs
+use json
+
+let ten = "Flow"              // bất biến
+var dem = 0                   // gán lại được
+let tuoi: int = 3             // có thể ghi kiểu; thiếu thì suy ra
+
+dem += 1                      // có += và -=
+dem = dem * 2
+
+if dem > 3 {
+    print("lớn")
+} else if dem > 1 {
+    print("vừa")
+} else {
+    print("nhỏ")
+}
+
+while dem > 0 {
+    dem -= 1
+    if dem == 2 {
+        continue
+    }
+    if dem == 1 {
+        break
+    }
+}
+
+for item in ["a", "b"] {      // list, map (theo khoá), string (theo ký tự)
+    print(item)
+}
+
+fn cong(a: int, b: int) -> int {
+    return a + b
+}
+
+let tong = cong(1, 2)         // gọi hàm
+print(str(tong))              // str() cho mọi giá trị in được
+```
+
+Kiểu dữ liệu: `int`, `float`, `bool`, `string`, `duration` (`500ms`, `5s`, `2m`,
+`1h`), `datetime` (mili giây UTC, lấy bằng `now()`), `unit` (`()`), `list<T>`,
+`map<string, T>`, `option<T>`, `result<T, error>`, `fn(T) -> U` (một tham số), và
+tên `record`/`enum` bạn khai (enum được đệ quy trực tiếp — xem §4).
+
+## 3. Quy tắc bắt buộc
+
+1. **Named args cho tham số tuỳ chọn.** `fs.find("src", "*.flow", limit: 10)`.
+   Tham số bắt buộc truyền theo vị trí, phần còn lại theo tên.
+2. **`let` mặc định; `var` chỉ khi cần gán lại.** Gán vào `let` → `E2002`.
+3. **`result` tự propagate — đừng viết `?`, không có ngoại lệ.** Chỗ nào cần `T` mà biểu thức là
+   `result<T, error>` thì giá trị được lấy ra, còn `err` đi lên scope gọi: `for f in fs.list(".")`,
+   `if let x = f()`, `match f()`, `fs.list(".")[0]`, `process.run("x").stdout`,
+   `list.map(list.slice(xs, 1, 3), x => x * 2)`. Viết `?` vẫn đúng và không đổi nghĩa. Hàm không trả `result` thì không
+   có đường cho lỗi đi lên: `E2003`. Muốn giữ nguyên `result` thì khai báo kiểu tường minh:
+   `let r: result<T, error> = ...` (dùng `r` ở chỗ cần giá trị là move `r`, dùng lại là `E2004`).
+   `option` không tự unwrap — dùng `if let`.
+4. **`if let x = <option>`** để lấy giá trị trong `option`; không bind khi `none`.
+5. **`match` phải exhaustive.** Với `enum`: liệt kê đủ variant. Với `string`/
+   `int`/`bool`: bắt buộc có nhánh `_`. Mỗi nhánh là **một biểu thức**; nhiều
+   bước thì tách hàm.
+6. **Không có ngoại lệ ẩn.** Lỗi chỉ đến từ `result` và `fail()`.
+7. **`fail("...")`** dừng chương trình (exit 1). Dùng cho lỗi người dùng không
+   thể tiếp tục.
+8. **I/O chỉ qua API có tên.** Không có side effect trong biểu thức.
+9. **Capability phải khai trong `Flow.toml`**: `[permissions]` với tên có dấu
+   chấm phải quote. Thiếu → `E3001` lúc check.
+10. **Mỗi file phải tự `use` từng module *người dùng* mà nó gọi**, đặt ở đầu file, trước mọi statement.
+    20 module dựng sẵn (`fs`, `json`, `http`, `os`, `process`, `log`… — danh sách ở §0)
+    gọi được **không cần** `use`.
+11. **`list.push`/`map.insert` chỉ nhận place đơn giản** (một biến). Viết `list.push(xs[i], v)`,
+    `list.push(r.items, v)` hay `list.push(f[i].p, v)` sẽ ra `B3: place không hỗ trợ ở đây`.
+    Tách ra biến rồi gán lại:
+    ```flow
+    record R { items: list<int> }
+
+    var r = R { items: [1] }
+    var items = clone(r.items)
+    list.push(items, 2)
+    r = R { items: items }
+    print(str(len(r.items)))
+    ```
+12. **Code chưa kiểm chứng là code chưa xong.** Hàm tính toán phải có `requires`/`ensures`; `flow test` phải xanh.
+    Compiler không ép luật này, bạn phải tự giữ. Cách làm: §7.
+
+## 4. Muốn X thì viết Y
+
+| Muốn | Viết trong Flow |
+|---|---|
+| `&mut T` (hàm sửa tại chỗ, không clone) | `fn f(inout x: T)`; gọi `f(inout biến)`. Chỉ dùng khi **cần sửa**; đọc thôi thì để tham số thường |
+| `a ? b : c` | `match` để **chọn giá trị**: `match c { true => a, _ => b }`. `if`/`else` giữ cho side effect hoặc nhiều bước. **`if` không phải biểu thức** — `let x = if …` là `E1001` |
+| `"x = ${x}"` (nội suy) | `"x = " + str(x)` |
+| sửa một field/ô trong record lồng nhau | gán thẳng place: `w.enemies[i].pos.x += dx` (gốc phải `var`; gán qua index không làm phần đã move sống lại) |
+| `arr.push(v)` | `list.push(arr, v)` (arr phải `var`) |
+| `arr.length` | `len(arr)` |
+| `s.length` | `len(s)` (đếm theo ký tự Unicode) |
+| `s.slice(a, b)` | `str.substring(s, a, b)?` |
+| `s.split(sep)` | `str.split(s, sep)` |
+| `s.includes(t)` | `str.contains(s, t)` |
+| `s.toUpperCase()` / `toLowerCase()` | `str.upper(s)` / `str.lower(s)` (cả tiếng Việt có dấu) |
+| `s.startsWith(t)` / `endsWith(t)` | `str.starts_with(s, t)` / `str.ends_with(s, t)` |
+| `s.indexOf(t)` | `str.index_of(s, t)` → `option<int>` (vị trí theo ký tự, không có `-1`) |
+| `s.split("\n")` | `str.lines(s)` (nhận cả `\r\n`) |
+| `s.repeat(n)` | `str.repeat(s, n)` (`E4005` nếu `n < 0` hoặc kết quả > 64 MB) |
+| `arr.includes(v)` / `arr.reverse()` | `list.contains(arr, v)` / `list.reverse(arr)` (trả list mới) |
+| base64 / hex / SHA-256 / HMAC | `bytes.to_base64`, `bytes.to_hex`, `bytes.sha256`, `bytes.hmac_sha256` — nhận và trả `bytes`; từ chuỗi: `bytes.from_string(s)`; chiều ngược: `bytes.from_base64`, `bytes.from_hex` |
+| `encodeURIComponent(s)` | `str.url_encode(s)` / `str.url_decode(s)` (`+` giữ nguyên) |
+| đọc bàn phím / pipe | `os.read_line()` → `option<string>` (`none` khi hết), `os.read_all()`; không cần capability |
+| `Math.random()` | `math.random_int(1, 6)` (gồm cả hai đầu). **Không** dùng cho mật khẩu/token — mật khẩu/token: `bytes.to_hex(bytes.random(32))` |
+| `Object.keys(m)` | `map.keys(m)` |
+| `m.size` / đếm key | `map.len(m)` (O(1); đừng `len(map.keys(m))`) |
+| `m[k]` (map) | `map.get(m, k)` → `option<T>` |
+| `m[k] = v` | `map.insert(m, k, v)` (m phải `var`) |
+| `for (let i = 0; i < n; i++)` | `for i in list.range(0, n) { }` (không tạo list; `n` không gồm). Ngoài `for`, `list.range` cấp phát **đủ** `n` phần tử và không có trần: kiểm `n` trước nếu nó đến từ người dùng |
+| `for (const x of arr)` | `for x in arr { }` |
+| `arr.map(f)` / `filter` / `sort` | `list.map(arr, x => ...)`, `list.filter(arr, x => ...)`, `list.sort_by(arr, x => ..., desc: true)` |
+| `x++` | `x += 1` |
+| `throw new Error("m")` | `return err("m")` trong hàm, hoặc `fail("m")` ở top-level |
+| `try/catch` | `try { ... } catch e { print(e.message) }` |
+| `null` / `undefined` | `option<T>` + `if let`, hoặc `result` |
+| class + method | `record` + `fn` nhận record đó |
+| global state | biến `var` top-level, hoặc `record` + `var` |
+| async/await | không có; I/O đồng bộ, `parallel` cho nhiều việc |
+| phép bit (`&`, `\|`, `^`, `<<`, `>>`) | viết trực tiếp trên `int`: `1 << 3`, `a & 255` (chưa có literal hex `0x`); ưu tiên như Rust (`1 << 2 + 1` = 8); float/string → `E2003` |
+| hàm như giá trị | `let f: fn(int) -> int = x => x + 1`; truyền tên hàm `twice(inc, 1)`; gọi `f(2)`. **Một tham số**, lambda phải có ngữ cảnh kiểu |
+| cây / dữ liệu đệ quy | `enum Tree { Leaf, Node(left: Tree, right: Tree) }` — `match` bind ra giá trị đã mở hộp; record tự chứa/chu trình chéo → `E2015` (spec §4.1c) |
+| `assert` đầu vào/đầu ra của hàm | contract ở chữ ký: `requires n > 0`, `ensures result >= 0` (§5.13). Dữ liệu người dùng nhập thì trả `err(...)`, không dùng `requires` |
+| `console.log` | `print(...)`; log có cấu trúc: `log.info("m", fields: {"k": "v"})` |
+| `db.query("... where id = " + id)` (SQL ghép chuỗi) | `pg.query("... where id = $1", [sql.int(id)])` — câu SQL **phải là string literal** (`E2020`), giá trị đi qua `params`; URL không chứa mật khẩu literal (`E2021`) |
+| game loop trên web | `web.loop(state, fn frame(game, dt) -> result<Game, error>)`; vẽ bằng `web.clear`/`web.rect`/`web.sprite`/`web.text`, đọc phím bằng `web.key`/`web.pressed`, lưu bằng `web.save`/`web.load` |
+| dùng package ngoài | `flow add github.com/<chủ>/<repo>@v1.2.0` (hoặc đường dẫn máy), rồi `use <pkg>.<mod>` ở đầu file và gọi `mod.f(...)` (`docs/packages.md`) |
+| kiểu của package | luôn viết kèm module: `mod.Type`, biến thể `mod.Enum.Variant` (cả trong `match`); tên trần không trỏ sang package khác |
+| hai module trùng tên gọi | `use a.util as util_a` và `use b.util as util_b` (bí danh chỉ có hiệu lực trong file đó) |
+| `class Foo { state }` đổi trạng thái | `enum` trạng thái + hàm thuần nhận trạng thái cũ, trả trạng thái mới (§5.14) |
+| Express / FastAPI | khối `service` + `@app.get("/x/{id}")` (§5.16); cần tự đặt status hay header thì `http.serve` (§5.9) |
+| `Promise.all(xs.map(f))` | `parallel x in xs limit 8 { }` (§5.18); không trả giá trị ra ngoài |
+| `setInterval` / cron | `job tên every 30s { }` hoặc `job tên cron "0 2 * * *" { }` (§5.8) |
+| `child_process.exec("git log")` | `process.run("git", args: ["log"], timeout: 30s)`: không qua shell, đối số là list (§5.19) |
+| `Date.now()` / định dạng ngày | `now()` → `datetime`; `time.format(now(), "%Y-%m-%d")`; mili giây: `int(now())` |
+| test đơn vị | contract cho hàm thuần, file `tests/x.flow` + `tests/x.out` cho phần còn lại (§7) |
+| viết package | `flow init --package --name kit`; đánh dấu `pub` cho `fn`/`record`/`enum` công khai; test ở `tests/` là người gọi ngoài (`docs/packages.md`) |
+
+## 5. Mẫu hoàn chỉnh
+
+### 5.1 Đọc và ghi file
+
+```flow
+use fs
+
+let text = fs.read_text("target/docs-demo/in.txt")
+print("đọc được " + str(len(text)) + " ký tự")
+
+fs.write_text("target/docs-demo/out.txt", text + "\n", overwrite: true)
+print("đã ghi")
+```
+
+### 5.2 JSON lồng nhau
+
+```flow
+use json
+
+let raw = "{\"name\":\"flow\",\"tags\":[\"a\",\"b\"],\"version\":1}"
+let doc = json.parse(raw)
+
+if let name = json.get_at(doc, "name") {
+    print("name = " + str(name))          // str(JsonValue) in dạng JSON
+}
+if let version = json.get_at(doc, "version") {
+    print("version = " + str(int(version)))
+}
+print(json.stringify(doc))
+```
+
+### 5.3 Danh sách: map / filter / sort
+
+```flow
+let nums = [3, 1, 2]
+
+let doubled = list.map(nums, x => x * 2)       // đọc nums, không move
+let evens = list.filter(nums, x => x % 2 == 0)
+let sorted = list.sort_by(nums, x => x, desc: true)
+
+var stack: list<string> = []
+list.push(stack, "a")
+list.push(stack, "b")
+
+print(str(len(doubled)) + " " + str(len(evens)) + " " + str(len(sorted)))
+print(str(len(stack)))
+```
+
+### 5.4 Hàm trả `result`, xử lý bằng `try/catch`
+
+```flow
+use fs
+
+fn first_line(path: string) -> result<string, error> {
+    let text = fs.read_text(path)
+    if len(text) == 0 {
+        return err("file rỗng")
+    }
+    return ok(str.split(text, "\n")[0])
+}
+
+try {
+    let line = first_line("target/docs-demo/missing.txt")
+    print(line)
+} catch e {
+    print("lỗi " + e.code + ": " + e.message)
+}
+```
+
+### 5.5 HTTP (cần `network.http`)
+
+```flow
+use http
+
+try {
+    let res = http.get("https://example.com/health", timeout: 5s, retries: 2)
+    print("status = " + str(res.status))
+} catch e {
+    print("không gọi được: " + e.code)
+}
+```
+
+### 5.5b PostgreSQL (cần `"db.postgres" = ["host:port"]`, feature `db-postgres`)
+
+```flow
+use pg
+use sql
+use os
+
+fn load(owner: string) -> result<list<string>, error> {
+    let rows = pg.query("select title from todo where owner = $1 order by id", [sql.text(owner)], max_rows: 100)?
+    var titles: list<string> = []
+    for row in rows {
+        list.push(titles, sql.get_text(row, "title")?)
+    }
+    return ok(titles)
+}
+
+pg.connect(os.env.get("DATABASE_URL")?, tls: "disable")?
+print(len(load("an")?))
+```
+
+- Kết nối đặt tên (`name: "default"`), mở **ở top-level trước `ready()`**; gọi theo `conn: "tên"`.
+- `tls = "require"` mặc định; `"disable"` chỉ cho `localhost`/`127.0.0.0/8`/`[::1]` (`E4005` nếu khác).
+- `idle_timeout` (mặc định `5m`, `0s` = tắt): kết nối phụ rảnh quá lâu thì bị bỏ để trả slot cho server. Đặt
+  `0s` khi server có `max_connections` rộng và muốn giữ kết nối ấm; đặt ngắn (`1m`) khi có nhiều tiến trình dùng
+  chung một server.
+- Cột `numeric`/`json`/`uuid`/… chưa đọc được trực tiếp: ép `::text` trong SQL rồi `sql.get_text`.
+- Quá `max_rows` là `E4019` (không cắt cụt); lỗi ràng buộc `E4017`; deadlock/serialize `E4018` (retryable).
+- **Transaction**: `pg.transaction(state, handler)` — `handler` là *tên* hàm `fn(T, PgTx) -> result<T, error>`; `ok` = COMMIT, `err` = ROLLBACK. Trong handler dùng `pg.tx_query(tx, …)`/`pg.tx_execute(tx, …)`; không đưa `PgTx` vào record/list/kiểu trả (`E2022`). Hết suất `max_transactions` → `E4015`. **Đừng nuốt lỗi** của `tx_*` rồi trả `ok`: Postgres đã huỷ transaction, `pg.transaction` sẽ trả `E4001`. Muốn đặt `SET` thì dùng `set local` trong transaction (kết nối được dùng lại). Chi tiết `specs/db.md` §8.
+- **Luật hệ thống** (vi phạm là lỗi build; nguồn: `registry/rules.toml`, in lại bằng `flowc ai pg`/`flowc ai redis`):
+  `E2020` `sql.literal-query` — câu SQL của `pg.query/execute/tx_query/tx_execute` phải là string literal;
+  `E2021` `db.no-credential-literal` — URL của `pg.connect`/`redis.connect` không được là literal có `user:password`. Chi tiết `specs/rules.md`.
+- Chưa có: pool (`specs/db.md` §10).
+
+### 5.5c Redis (cần `"db.redis" = ["host:port"]`, feature `db-redis`)
+
+```flow
+use redis
+use os
+
+redis.connect(os.env.get("REDIS_URL")?, tls: "disable")?
+redis.set("session:42", "an", ttl: 30m)?
+if let who = redis.get("session:42")? {
+    print(who)
+}
+print(redis.incr("rate:an", ttl: 60s)?)
+```
+
+- `ttl` của `redis.set`/`set_bytes`/`incr` là **bắt buộc**, ≥ 1s; muốn không hết hạn dùng `redis.set_forever`.
+- `redis.incr` cần Redis ≥ 7.0 (đặt hạn bằng `PEXPIRE … NX`); `redis.get` trả `option` (key không có = `none`).
+- `max_connections` (mặc định 1): >1 thì mở thêm kết nối phụ cho lệnh **song song** — đo được nhanh hơn 3,3× ở
+  16 luồng (`docs/perf.md`). Đổi lại: tốn thêm kết nối phía server, và hai lệnh cùng tên có thể chạy trên hai
+  kết nối khác nhau nên **đừng dựa vào thứ tự chéo lệnh**. Mỗi lệnh đơn (kể cả `incr` = một `MULTI`) vẫn nguyên tử.
+- Cùng luật kết nối/TLS/URL-không-có-mật-khẩu với `pg` (`E2021`, `E4005`); quá hạn `timeout` là `E4002`.
+- Chưa có: pub/sub, stream, script, cluster (`specs/db.md` §9).
+
+### 5.6 Tham số dòng lệnh và capability
+
+```flow
+use os
+use fs
+
+let args = os.args()
+if len(args) < 1 {
+    fail("dùng: flow run script.flow -- <path>")
+}
+
+let path = args[0]
+if !fs.exists(path) {
+    fail("không thấy file: " + path)
+}
+print("ok: " + path)
+```
+
+Manifest tương ứng (`Flow.toml`):
+
+```text
+[permissions]
+"fs.read" = ["target/**"]
+```
+
+### 5.7 Form GUI (Windows, cần `"ui.show" = true`)
+
+```flow
+use gui
+
+let win = gui.window("Xin chào", width: 380, height: 200)
+let name = gui.input(win, "name", "")
+let hello = gui.button(win, "hello", "Chào")
+gui.show(win)
+
+while true {
+    let event = gui.next_event(win)
+    if event.kind == "close" {
+        break
+    }
+    if event.kind == "click" && event.id == "hello" {
+        gui.msgbox("Xin chào " + gui.text(name))
+    }
+}
+gui.close(win)
+```
+
+Build không console: `flow build app.flow --gui --out app.exe`.
+
+**Span từng API mặc định KHÔNG in** (vòng lặp nóng sinh ~10^5 span/giây ⇒ 156 MB/s).
+Cần soi một lần chạy thì `flow run app.flow --trace` (hoặc `FLOW_OBS=stderr`). `log.*`
+và lỗi top-level luôn được ghi; dòng lifecycle chỉ có ở chương trình có service (hoặc khi bật như trên). Xem `specs/observability.md` §1.
+
+### 5.8 Job định kỳ
+
+```flow
+use log
+
+job health every 30s {
+    log.info("health tick")
+}
+
+log.info("đã đăng ký job")
+```
+
+`cron "0 2 * * *"` là UTC. Script có `job` chạy như daemon;
+`flow run app.flow --job health` chạy đúng một lần. Thân job được check trong scope riêng (không thấy
+biến top-level); `?` hợp lệ vì job fn trả `FlowResult<()>`; job chỉ ở file entry.
+
+### 5.9 Service tự phục vụ — khai báo, không vòng lặp
+
+HTTP service **không** cần `while` để sống. Khai báo xong, runtime giữ tiến trình và
+worker tự nhận request cho tới khi có tín hiệu dừng:
+
+```flow
+use http
+
+fn hi(req: HttpRequest) -> result<HttpResponse, error> {
+    return http.response(status: 200, body: "ok")
+}
+
+http.serve(address: "127.0.0.1:8080", handler: hi)
+```
+
+Chạy `flow run app.flow` (hoặc build rồi chạy binary): bind ngay, phục vụ, **Ctrl-C**
+→ `phase:"draining"` → chờ request đang chạy (mặc định 10 s) → exit 0.
+
+Chỉ cần `lifecycle.ready()` khi muốn **code khác chạy song song ngay** — worker chỉ nhận
+request từ pha `RUNNING`, nên nếu top-level có vòng lặp dài trước đó thì cổng đã bind
+nhưng chưa phục vụ:
+
+```flow
+use http
+use lifecycle
+
+fn hi(req: HttpRequest) -> result<HttpResponse, error> {
+    return http.response(status: 200, body: "ok")
+}
+
+http.serve(address: "127.0.0.1:8090", handler: hi)
+lifecycle.ready()
+// từ đây server nhận request, code dưới vẫn chạy bình thường
+```
+
+| Thành phần | Giữ process sống? | Nhận việc từ pha |
+|---|---|---|
+| `http.serve` | **có** (critical service) | `RUNNING` (sau `ready()`) |
+| `job` | **có** | `RUNNING` |
+| Cổng giám sát `[observability]` | **không** | pha 1 (ngay khi bind) |
+| Script chỉ có `print`/`fs` | không | — |
+
+`flow run app.flow` đứng ở foreground vì nó chờ tiến trình con; dừng bằng Ctrl-C.
+Hai `http.serve` = hai service critical: một cái chết là cả app shutdown.
+
+## 5.10 Async ẩn (không cần `async`/`await`)
+Flow không có `async`/`await` trong source. Một số API **tự bất đồng bộ**: `sleep`, `http.get`,
+`http.post`, `process.run`, `fs.read_text`, `fs.write_text`, `fs.append_text`.
+
+```flow
+fn fetch_user(id: int) -> result<string, error> {
+    let r = http.get("http://127.0.0.1:9/u/" + str(id), timeout: 200ms, retries: 0)
+    return ok(r.body)
+}
+
+print("start")
+let user = fetch_user(7)
+print(user)
+```
+(Ví dụ trên build được; chạy sẽ lỗi mạng vì cổng 9 không có server.)
+
+Điều cần nhớ:
+- **Viết y như sync**; compiler tự sinh `async fn`/`.await`. Đừng thêm `async`/`await` (không có cú pháp đó).
+- Hàm nào gọi API async thì **cả chuỗi gọi** thành async; đừng lo, cứ viết bình thường.
+- `fs` async **không nhanh hơn** bản sync (bên dưới vẫn là blocking + permit), chỉ không chiếm worker thread.
+- `Ctrl-C` huỷ được lời gọi đang chờ trong ≤ 50 ms; riêng việc blocking thuần (GUI, CPU) không huỷ được.
+- Đừng tự gọi `tokio::spawn`/`block_on` — không có trong ngôn ngữ.
+
+### 5.11 Vòng lặp game trên web (chỉ wasm, cần `"web.canvas" = true`)
+
+Vòng lặp nhận **state vào, state ra** — không có biến global để handler thấy:
+
+```flow
+use web
+
+record Game { x: float }
+
+fn frame(game: Game, dt: float) -> result<Game, error> {
+    var g = game
+    if web.key("ArrowRight") {
+        g.x += 200.0 * dt
+    }
+    web.clear("#101018")
+    return ok(g)
+}
+
+web.loop(Game { x: 10.0 }, frame)
+```
+
+- `web.loop` trả về **ngay**; trình duyệt gọi `frame` mỗi frame. `dt` là giây đã kẹp 0.1.
+- Handler phải đúng `fn(T, float) -> result<T, error>`; sai là `E2003`.
+- Trả `err` trong handler ⇒ dừng vòng lặp và in lỗi ra console.
+- Trên host mọi `web.*` trả `E2015`; muốn chạy ở cả hai nền thì kiểm bằng `os.platform()`.
+### 5.12 `inout` — hàm sửa tại chỗ (không clone)
+
+Dùng khi hàm **cần sửa** giá trị của người gọi. Đọc thôi thì để tham số thường (engine tự
+mượn); chỉ khi có `=`, `+=` vào tham số mới cần `inout`.
+
+```flow
+fn bump(inout n: int) -> result<unit, error> {
+    n += 1
+    return ok(())
+}
+
+record Stats { hits: int }
+
+fn record_hit(inout s: Stats, by: int) -> result<unit, error> {
+    s.hits += by
+    return ok(())
+}
+
+var n = 0
+bump(inout n)
+print("n = " + str(n))          // n = 1
+
+var s = Stats { hits: 0 }
+record_hit(inout s, 3)
+print("hits = " + str(s.hits))  // hits = 3
+```
+
+Luật (vi phạm → `E2017`):
+- Viết `inout` ở **cả** khai báo và lời gọi. `bump(n)` khi hàm khai báo `inout` là lỗi.
+- Đối số phải là place gốc `var`: `bump(inout n)`, `record_hit(inout s)`, `f(inout xs[i])`.
+  `bump(inout n + 1)` và `bump(inout let_var)` là lỗi.
+- Trong một lời gọi không được truyền cùng place hai lần hoặc vừa `inout` vừa đọc:
+  `f(inout s, inout s)` và `f(inout s, s)` đều lỗi.
+- API dựng sẵn không có `inout`: `print(inout n)` là lỗi.
+
+### 5.13 Contract — `requires` / `ensures`
+
+Bắt buộc cho hàm tính toán. Khi nào viết, chạy và đọc kết quả thế nào: §7.
+
+```flow
+fn chia_trang(tong: int, co: int) -> int
+    requires tong >= 0 && co >= 1
+    ensures result >= 0
+    ensures (result - 1) * co < tong
+{
+    if tong == 0 {
+        return 0
+    }
+    return (tong - 1) / co + 1
+}
+
+fn them(inout xs: list<int>, x: int)
+    ensures len(xs) == len(old(xs)) + 1
+{
+    list.push(xs, x)
+}
+
+print(chia_trang(41, 20))       // 3
+var ds = [1]
+them(inout ds, 2)
+```
+
+- Đứng sau kiểu trả về, trước `{`. Mọi `requires` trước mọi `ensures`, mỗi dòng một điều kiện `bool`.
+- `result` = giá trị trả về (hàm trả `result<T, error>` thì là `T`, chỉ kiểm khi `ok`); `old(x)` = tham số `x` lúc vào
+  hàm, chỉ cần cho `inout`.
+- Điều kiện phải thuần: không `print`, `fs.*`, `now()`… → `E2024`. Sai lúc chạy → `E4020`, `try` không bắt được.
+
+### 5.14 `record` + `enum` + `match`: máy trạng thái
+
+```flow
+enum TrangThai { Moi, DaTra(tien: int), Huy(ly_do: string) }
+
+record Don {
+    ma: string,
+    trang_thai: TrangThai,
+}
+
+fn mo_ta(t: TrangThai) -> string {
+    return match t {
+        TrangThai.Moi => "mới",
+        TrangThai.DaTra(tien) => "đã trả " + str(tien),
+        TrangThai.Huy(ly_do) => "huỷ: " + ly_do,
+    }
+}
+
+fn tra_tien(don: Don, tien: int) -> result<Don, error> {
+    if tien <= 0 {
+        return err("số tiền phải dương")
+    }
+    return ok(Don { ma: don.ma, trang_thai: TrangThai.DaTra(tien) })
+}
+
+let don = tra_tien(Don { ma: "A1", trang_thai: TrangThai.Moi }, 5000)
+print(don.ma + ": " + mo_ta(don.trang_thai))
+```
+
+- Khởi tạo `record` phải ghi **đủ** field. Biến thể có field dựng theo vị trí: `TrangThai.DaTra(5000)`.
+- Nhánh `match` là một biểu thức. Không dùng tới field thì viết `_`: `TrangThai.DaTra(_) => true`.
+- `record`/`enum` so sánh được bằng `==`, không in thẳng được: viết hàm như `mo_ta`.
+
+### 5.15 Project nhiều file
+
+```text
+kho/
+  Flow.toml            # [project] name, version, src = "src"
+  src/main.flow        # entry: câu lệnh top-level, job, service
+  src/kho/gia.flow     # module: chỉ fn, record, enum, use
+  tests/gia.flow       # test, kèm tests/gia.out
+```
+
+```text
+// src/kho/gia.flow
+record Hang { ten: string, gia: int }
+
+fn vat(tien: int) -> int
+    requires tien >= 0 && tien <= 1000000000000
+    ensures result >= 0 && result <= tien
+{
+    return tien / 10
+}
+
+// src/main.flow
+use kho.gia
+
+let h = Hang { ten: "bút", gia: 5000 }     // kiểu của app dùng tên trần, ở file nào cũng vậy
+print(gia.vat(h.gia))                      // hàm gọi qua tên module
+```
+
+- Đường dẫn `use a.b` → `src/a/b.flow`. Module của bạn phải nằm trong **ít nhất một thư mục con**: `use gia` luôn tìm
+  module dựng sẵn và ra `E2007`.
+- Mỗi file tự `use` module nó gọi. Hai file `use` lẫn nhau → `E2008`: tách phần chung ra file thứ ba.
+- Module không có câu lệnh top-level hay `job` (`E2015`). Trong app không viết `pub` (`E2019`).
+
+### 5.16 API server: `service` + route
+
+```flow
+record Item {
+    ten: string,
+    gia: int,
+}
+
+service app {
+    address "127.0.0.1:8080"
+    docs true
+    threads 8
+    max_body "1MiB"
+}
+
+@app.get("/items/{id}")
+fn xem(id: int) -> result<string, error> {
+    return ok("item " + str(id))
+}
+
+@app.get("/tim")
+fn tim(q: string, gioi_han: int) -> result<string, error> {
+    return ok(q + ":" + str(gioi_han))
+}
+
+@app.post("/items")
+fn tao(item: Item) -> result<Item, error> {
+    return ok(item)
+}
+```
+
+Cần `"net.listen" = ["127.0.0.1:8080"]`. Method: `get`, `post`, `put`, `patch`, `delete`, `ws`, `grpc`.
+
+| Tham số của handler | Lấy từ |
+|---|---|
+| trùng tên `{id}` trong path | path; chỉ `int`, `string`, `float`, `bool` (`E6003`) |
+| kiểu đơn còn lại | query `?q=…&gioi_han=…`; **bắt buộc có**, thiếu → 422 |
+| một `record` | body JSON |
+
+| Client nhận | Khi |
+|---|---|
+| 200 | `ok(string)` → text; `ok(record)` → JSON; `ok(())` → body rỗng |
+| 422 | path, query hoặc body sai kiểu, thiếu field |
+| 404 / 405 | route lạ / sai method |
+| 500 | handler trả `err(...)`, tràn số, contract sai… Body chỉ có mã; lý do ở log của server |
+
+- `record` của body và response chỉ có field `int`, `string`, `float`, `bool`; field `list`, `map`, `option`, `record` →
+  `E6004`. Khai `record` đó ngay trong file entry.
+- Route **không** tự đặt được status hay header, và không trả được `HttpResponse`, `list<...>` (`E6004`). Cần 201, 400,
+  404 tuỳ ý, hay JSON lồng nhau: dùng `http.serve` với `http.response(status: …, body: json.stringify(...))` (§5.9).
+- `GET /health` có sẵn. `docs true` thêm `/docs` và `/openapi.json`, chỉ trên loopback.
+- Khoá trong khối `service` chỉ có `address`, `docs`, `threads`, `max_body`. **Gõ sai tên khoá thì bị bỏ qua im lặng.**
+- `service` và `@app.*` còn `experimental`: có thể đổi ở bản phụ. Luật đầy đủ: `specs/api-server.md`.
+
+### 5.17 WebSocket và gRPC
+
+```flow
+service chat {
+    address "127.0.0.1:8091"
+    threads 4
+}
+
+@chat.ws("/room")
+fn room(conn: WsConn) -> result<unit, error> {
+    var mo = true
+    while mo {
+        let tin = conn.recv()
+        if len(tin) == 0 {
+            mo = false                 // client đã đóng
+        } else {
+            conn.send("echo: " + tin)
+        }
+    }
+    conn.close(1000)
+    return ok(())
+}
+```
+
+- `conn.recv()`, `conn.send(...)`, `conn.close(mã)` là ba method duy nhất của Flow. Mỗi kết nối chiếm một `threads`.
+  Chỉ có message text; chưa có TLS (`wss`): đặt sau reverse proxy.
+- gRPC: `@rpc.grpc("/pkg.Service/Method")` trên hàm nhận đúng một `record`, trả `result<record, error>` (`E6012`). Sinh
+  `record` từ `.proto`: `flow proto x.proto --flow`. Chỉ unary, cần proxy cho HTTP/2: `specs/grpc.md`, `demos/grpc-echo`.
+
+### 5.18 Chạy song song: `parallel`
+
+```flow
+use http
+use log
+
+parallel url in ["https://example.com/a", "https://example.com/b"] limit 4 {
+    try {
+        let r = http.get(url, timeout: 3s)
+        log.info("xong", fields: {"url": url, "status": str(r.status)})
+    } catch e {
+        log.warn("hỏng", fields: {"url": url, "ly_do": e.message})
+    }
+}
+```
+
+- Chỉ lặp trên `list`; chạy tối đa `min(limit, [runtime] max_concurrency)` việc cùng lúc.
+- Biến ngoài được chép vào từng việc và **chỉ đọc**: gán hay `list.push` ra ngoài → `E2002`. Cần gom kết quả thì ghi ra
+  file/DB, hoặc dùng `for`.
+- Một việc trả lỗi mà không `try` thì các việc chưa chạy bị huỷ và lỗi đầu tiên đi ra ngoài.
+- `every 5s { }` lặp mãi tại chỗ (thoát bằng `break`); việc định kỳ chạy nền thì dùng `job` (§5.8).
+- Trên wasm thì dùng `thread.submit`/`thread.poll` (Web Worker, `specs/wasm.md` §7).
+
+### 5.19 Chạy lệnh ngoài, thời gian, log
+
+```flow
+use process
+use log
+
+let r = process.run("git", args: ["status", "--short"], timeout: 30s)
+if r.exit_code != 0 {
+    fail("git lỗi: " + r.stderr)
+}
+
+let luc = time.format(now(), "%Y-%m-%d %H:%M:%S")     // UTC
+log.info("đã xem trạng thái", fields: {"luc": luc, "dong": str(len(str.lines(r.stdout)))})
+```
+
+- Cần `"process.spawn" = true`. Exit code khác 0 **không** phải `err`: tự kiểm `r.exit_code`.
+- Không qua shell: không có `|`, `>`, `*`. Lệnh dựng sẵn của shell thì gọi shell đó, ví dụ `process.run("cmd", args: ["/c", "dir"])`.
+- `log.*` ghi một dòng JSON ra stderr. Đừng ghi mật khẩu hay token.
+
+### 5.20 Module theo nền
+
+| Module | Dùng để | Đọc |
+|---|---|---|
+| `desktop`, `vision` | tìm cửa sổ, bấm, gõ phím, chụp và dò ảnh. Windows; trên Linux chỉ có `desktop` (X11), `vision` và `gui` trả `E2015` | `specs/platform.md`, `demos/window-automation` |
+| `clipboard` | `clipboard.get()`, `clipboard.put(s)` | `demos/clipboard-helper` |
+| `web`, `gfx`, `math` | game 2D/3D chạy trong trình duyệt; `math` chạy ở mọi nền | §5.11, `specs/wasm.md` §10–§12 |
+| `thread` | Web Worker, chỉ wasm | `specs/wasm.md` §7 |
+
+## 6. Lỗi AI hay mắc
+
+| Triệu chứng | Mã | Sửa |
+|---|---|---|
+| `let x = ...` rồi `x += 1` | `E2002` | đổi sang `var x` |
+| `opt?` | `E2003` | `if let x = opt { }` |
+| thiếu nhánh `_` trong `match` scalar | `E2005` | thêm `_ => ...` |
+| thiếu variant trong `match` enum | `E2005` | liệt kê đủ, hoặc `_` |
+| `use` tên không tồn tại | `E2007` | 20 module dựng sẵn: `core fs os process json http log clipboard thread desktop vision gui ws lifecycle web math gfx sql pg redis` |
+| statement/job top-level trong file module | `E2015` | module chỉ chứa `fn`/`use`/`enum`/`record`; chuyển logic vào hàm được gọi từ entry |
+| tên hàm trùng sau mangle (`fn b__f` ở entry với module `b.f`, hoặc `job__<tên>`) | `E2006` | đổi tên hàm/job; module dùng tiền tố `<alias>__` |
+| gọi `fs.read_text` nhưng manifest không cấp | `E3001` | thêm `"fs.read" = [...]` |
+| path ngoài scope | `E3002` (runtime) | nới glob hoặc đổi path |
+| `println!`, `console.log`, `printf` | `E2001` | `print(...)` / `log.info(...)` |
+| dùng biến sau khi chuyển cho `list`/`map`/`record`, list/map literal, hoặc sau khi đưa vào `list.push(xs, v)`/`map.insert(m, k, v)`/`some(v)`/`ok(v)`/`err(v)` | `E2004` | `clone(x)` khi thật cần bản sao; các vị trí này move giá trị `v` |
+| `clone` opaque không Clone (`WsConn`) hoặc record/enum/container của nó, kể cả đọc `xs[i]`/`for`/`parallel`/`list.map`/`list.filter`/`list.sort`/`list.sort_by`/`list.concat`/`list.slice`/`map.get` trên list/map chứa nó, hoặc biến non-Clone trong scope của `parallel` | `E2003` | chỉ kiểu Clone mới dùng được các thao tác clone ngầm (`registry/types.toml` khai `clone_ok = false`); tách `WsConn` ra scope/hàm khác trước `parallel` |
+| `list.push(x.field, v)` với `let x` | `E2002` | `var x` |
+| `?` trong đối số API nơi closure không trả `Result` | trước 0.3.3: `E5003` | đã sửa: compiler hoist đối số ra biến tạm (`let __flow_a0 = …`), viết `log.info(str(int(x)?))` được |
+| trả `ok(...)` trong hàm không khai `result` | `E2003` | khai `-> result<T, error>` |
+| `return x` (với `x: T`) trong hàm `-> result<T, error>`, hoặc `let r: result<T, error> = x` | `E2003` | `return ok(x)`: Flow tự lấy giá trị ra khỏi `result`, không tự bọc vào |
+| `break`/`continue` ngoài `while`/`for` | `E1003` | chỉ dùng trong vòng lặp |
+| `break`/`continue`/`return` **trong thân `try`** | `E2015` | thân try là closure: đặt cờ hoặc gán kết quả rồi thoát sau khối try (thân `catch` thì `return` được) |
+| `return` trong `try` lồng nhau | `E2015` | gán kết quả vào biến rồi return sau khối try |
+| `if let` trên giá trị không phải option | `E2003` | `if let` chỉ cho `option<T>`; giá trị thường dùng `if` |
+| `list.push(xs, v)` sai kiểu phần tử | `E2003` | `xs` là `list<T>` thì `v` phải là `T` |
+| `for`/`parallel` trên số (`for i in 5`) | `E2003` | `for i in list.range(0, 5)` |
+| `?` trong hàm không trả `result` | `E2003` | hàm phải khai `-> result<T, error>`, hoặc bọc trong `try` |
+| `?` trên giá trị `unit` (`list.push(...)?`) | `E2003` | bỏ `?`: hàm này không trả result |
+| `return ok(...)` trong hàm trả kiểu thường | `E2003` | bỏ `ok(...)`, hoặc đổi kiểu trả về thành `result` |
+| `str(f())` khi `f` trả `unit` | `E2003` | `unit` không in được — bỏ `str(...)`/`print` giá trị đó |
+| so sánh/nối khác kiểu (`1 == "1"`, `"a" + 1`) | `E2003` | đổi cho khớp kiểu (`str(1)`, `int(...)?`) |
+| dùng kiểu chưa khai báo (`NoSuchType`, `list<NoSuch>`, `option<NoSuch>`) hoặc kiểu nội bộ `unknown` trong source | `E2003` | khai báo record/enum hoặc dùng kiểu dựng sẵn; kiểu opaque hợp lệ nằm trong registry/types.toml; `unknown` không dùng trong source |
+| dựng variant enum thiếu/thừa field, sai kiểu, hoặc dùng trần variant có field | `E2003` | `E.A(1, 2)` đủ field đúng kiểu; variant có field luôn gọi như hàm dựng |
+| `match` nhắc variant lạ, pattern viết enum khác, thiếu binding, binding trùng tên, pattern literal sai kiểu (`match 1 { "a" => … }`), các nhánh trả kiểu khác nhau hoặc trộn nhánh `result` với nhánh thường, `match` bool chỉ có hai nhánh `true` trùng nhau | `E2009` / `E2003` / `E2005` | chỉ dùng variant của enum đang xét; bind đủ field (có thể dùng `_`); không bind trùng tên; pattern literal cùng kiểu scrutinee; mọi nhánh trả cùng kiểu và không trộn result/thường; `bool` cần đủ `true`/`false` hoặc `_` |
+| dùng binding của arm `match` sau khi match kết thúc | `E2001` | binding chỉ sống trong arm; khai báo biến ngoài nếu cần dùng tiếp |
+| truyền đối số theo tên cho hàm người dùng, variant enum hoặc biến hàm (`f(a: 1)`, `E.A(x: 1)`) | `E2003` | bỏ tên, truyền theo vị trí; named arg chỉ dành cho tham số tuỳ chọn của API dựng sẵn |
+| gán/truyền tên hàm nhiều tham số vào `fn(T)->U`, gọi biến hàm sai kiểu/sai số đối số | `E2003` | chỉ hàm **một** tham số dùng làm giá trị `fn(T)->U`; gọi đúng một đối số đúng kiểu |
+| gán `map.get(...)`/`map.remove(...)`/`list.map(...)[i]`/`list.sort`/`list.slice` vào sai kiểu | `E2003` | `list.map` suy ra `list<kiểu lambda>`, `map.get`/`map.remove` suy ra `option<kiểu value>`, `list.sort`/`concat` ra `list<T>`, `list.slice` ra `result<list<T>,error>`; ép/khai báo đúng kiểu |
+| `list.map(xs, f)`, `list.filter(xs, f)`, `list.sort_by(xs, f)` với `f` là tên hàm hoặc biến hàm | `E2003` | viết lambda tại chỗ: `list.map(xs, x => f(x))` |
+| `list.sort` trên list<record>/list<enum>/opaque/function | `E2003` | `list.sort` cần phần tử có thứ tự tự nhiên: int/float/string/bool/bytes/duration/datetime hoặc list/map/option của chúng; dùng `list.sort_by(xs, x => key)` |
+| `list.push`/`map.insert`/`map.remove`/`bytes.push` trên biến `let`/tham số/biểu thức tạm | `E2002` | API sửa tại chỗ cần place gốc `var` (`x`, `x.f`, `xs[i]`); đổi `let` thành `var` hoặc gán vào biến `var` |
+| ép ngầm `int`/`float` ở `let`, gán, `return`, tham số, field record/enum, `list.push` (`let x: int = 1.0`) | `E2003` | đổi kiểu tường minh bằng `int(...)`/`float(...)`; không trộn số ở vị trí giá trị |
+| `if let`/`match` trên `none()` hoặc trên chuỗi `some`/`ok` bọc `none()` (kể cả lồng nhau), hoặc chuỗi đó bỏ làm statement | `E2003` | luôn sai/không suy ra kiểu; gán cho biến có kiểu cụ thể rồi dùng `if let`/`match`, hoặc bỏ statement |
+| lambda không có ngữ cảnh `fn(T)->U` (`let f = x => …`, `str(lambda)`) | `E2003` | gán vào biến/tham số có kiểu `fn(T)->U` trước khi dùng |
+| `str`/`print`/`log.*` message trên list/map/record/enum/`bytes`/giá trị hàm | `E2003` | chỉ in scalar/`JsonValue`/`duration`/`datetime`/`error`; `bytes` dùng `bytes.to_text`; container dùng `list.map`/`json.stringify` |
+| `+=`/`-=` sai kiểu (`x += "a"`, `s += 1`, `float += int`, `s -= "b"`) | `E2003` | `+=` cho số cùng kiểu hoặc `string + string`; `-=` chỉ số |
+| chỉ số list không phải int (`xs["a"]`, `xs[1.0]`) — cả đọc lẫn gán | `E2003` | chỉ số phải `int` |
+| list/map literal trộn kiểu phần tử/value (kể cả `int` + `float`) | `E2003` | mọi phần tử/value cùng kiểu; ép kiểu tường minh hoặc tách list; `result` tự unwrap/`unknown` vẫn hợp lệ |
+| toán tử một ngôi sai kiểu (`-"a"`, `!1`) | `E2003` | `-` cho số; `!` cho bool |
+| hàm trả giá trị thiếu `return` trên mọi đường | `E2003` | thêm `return`; `fail(...)` cũng tính là thoát (diverging) |
+| `?` trong hàm trả `unit` (không phải top-level/try) | `E2003` | top-level/try/`result` mới dùng `?`; bọc vào `try` hoặc đổi hàm trả `result` |
+| dùng biến `for`/`parallel`, biến `catch`, hoặc biến khai báo trong thân `while`/`for`/`parallel`/`try`/`catch`/nhánh `if`/`if let` sau khối | `E2001` | biến chỉ sống trong khối; `catch` không thấy biến khai báo trong thân `try`; nhánh `else` không rò ra ngoài |
+| biến trùng tên hàm top-level rồi gọi `f()` khi biến không phải `fn` | `E2003` | biến che hàm; đổi tên biến, hoặc nếu muốn gọi hàm thì bỏ biến trùng tên |
+| field trên tên chưa khai báo (`e.message`) | `E2001` | khai báo biến trước; `check_path` không còn trả `unknown` cho root lạ |
+| so sánh `error` bằng `==`/`!=`/`<`… | `E2003` | so sánh `e.code`/`e.message`; hiển thị bằng `str(e)`/`print(e)` vẫn được |
+| `err(message)`/`fail(message)` với message không phải string (list/record/…) | `E2003` | đổi message thành string (`str(...)` nếu cần) |
+| `return fail("x")` trong hàm trả giá trị | hợp lệ | `fail` diverging; `return fail(...)` và `fail(...)` (statement) đều được |
+| `==`/`!=` trên opaque không `PartialEq` (`ProcessResult`, `HttpResponse`, `WsConn`…), container, hoặc khai record/enum chứa field không Clone/PartialEq | `E2003` | record/enum derive Clone/PartialEq/Debug nên mọi field phải Clone+PartialEq (JsonValue/Point/Match/SqlValue/SqlRow ok; enum đệ quy vẫn được) |
+| so sánh `int` với `float` (`1 == 1.0`, `1 < 1.0`), hoặc `<`/`<=`/`>`/`>=` trên record/enum/opaque/function | `E2003` | đổi kiểu tường minh `int(...)`/`float(...)`; chỉ so sánh thứ tự trên kiểu có thứ tự tự nhiên (record/enum chỉ `==`/`!=`; result tự unwrap payload) |
+| `&&`/`||` không phải bool; `+` không phải số/string; `-`/`*`/`/`/`%` không phải số | `E2003` | ép về đúng kiểu; `bytes` ghép bằng `bytes.concat`, không dùng `+` |
+| `int(...)`/`float(...)`/`bool(...)` nhận list/map/record/enum/bytes/opaque/function | `E2003` | chỉ nhận int/float/bool/string/JsonValue; int/float nhận thêm datetime/duration; result tự unwrap payload |
+| truyền `float` cho tham số `int` của API (`min`, `max`, `abs`…) hoặc `int` cho tham số `float` (`round`) | `E2003` | đổi kiểu tường minh `int(...)`/`float(...)` theo chữ ký registry |
+| dùng giá trị `result` ở `let`/đối số/điều kiện/list/map/field/toán hạng trong hàm không trả `result`, hoặc `return` result từ hàm không trả result | `E2003` | chỉ tự unwrap khi top-level/try/hàm trả `result`; gán vào biến `result` hoặc dùng `try` |
+| `for`/`if let`/`match`/`x[i]`/`x.f` trên result trong hàm không trả `result` | `E2003` | khai `-> result<T, error>` cho hàm, hoặc bọc trong `try` |
+| `parallel` trong hàm không trả `result` (không phải top-level/`try`) | `E2003` | đặt `parallel` ở top-level, trong `try`, hoặc hàm trả `result` |
+| `parallel` lặp trên `map`/`string` | `E2003` | `parallel` chỉ nhận `list`; dùng `for` cho map/string hoặc chuyển sang list |
+| gán biến ngoài / `return` / `break` / `continue` trong thân `parallel` (kể cả `list.push`, `inout`) | `E2002` / `E2003` | biến ngoài chỉ đọc (clone vào item); `return`/`break`/`continue` chỉ dùng trong vòng lặp khai báo bên trong item |
+| thân lambda dùng tên chưa khai báo / sai kiểu, `?`/tự unwrap result trong thân lambda, move biến ngoài trong lambda, lambda capture biến ngoài (kể cả gọi method `conn.close`) làm giá trị `fn(...)`/tham số/field/giá trị trả về/list/map literal/đối số không phải HOF, lambda trực tiếp trong value map literal, hoặc lambda trong `let` list annotation `fn(...)` trả sai kiểu, hoặc `list.filter` trả không phải bool / `list.sort_by` trả không phải int, hoặc lambda trả `result<…>` vào HOF/fn không trả result | `E2001` / `E2003` | thân lambda được check theo ngữ cảnh; filter trả bool, sort_by trả int; map trả kiểu tuỳ ý; lambda không nhận `?`/tự unwrap result và không move biến ngoài; capture chỉ hợp lệ trong HOF `list.map/filter/sort_by`; map literal cần gán lambda ra biến fn trước; đọc `xs[i]` là clone nên hợp lệ; binding `match` che biến ngoài cùng tên |
+| gọi API thiếu tham số bắt buộc / tên tham số lạ hoặc trùng / sai kiểu đối số (`json.parse(1)`, `map.get(m, 1)`, `len(1)`, `list.map(1, …)`, `process.run("x", args: 1)`) | `E2023` / `E2003` | đối chiếu `registry/*.toml`: truyền đủ tham số, đúng tên, đúng kiểu kể cả `list<…>`/`map<…>`/union; `list.*` nhận list, `map.*` nhận map |
+| hai `fn`/`record`/`enum`/tham số/variant/field cùng tên (record/enum kể cả khác file), field lặp khi khởi tạo record, hoặc record/enum trùng tên kiểu dựng sẵn (`int`, `error`, `Point`, `HttpRequest`, …) / tên Rust mà codegen phát (`String`, `i64`, `FlowResult`, `std`, `flow_core`, …) | `E2006` / `E2003` | đổi tên (kiểu record/enum là toàn cục sau khi merge; tên builtin/Rust do codegen quản lý) |
+| khởi tạo record thiếu field | `E2009` | liệt kê **đủ** mọi field |
+| field trên kiểu nguyên thủy/container (`x.foo`, `xs.foo` với `int`/`string`/`list`/`map`/`option`/`result`/`bytes`/`duration`/`datetime`/`fn`), enum, record rỗng, đường dẫn enum có field (`E.A.foo`), hoặc field lạ trên `error` | `E2009` | các kiểu này không có field; `error` chỉ có `code`/`message`; variant dữ liệu dùng `E.Variant(...)`/pattern |
+| tên biến/hàm/field trùng từ khoá Rust (`where`, `type`, `pub`, `box`, …), bắt đầu `__flow_`, hoặc binding/tên hàm `Some`/`None`/`Ok`/`Err` | `E1001` | đổi tên; segment lời gọi như `desktop.move` thì hợp lệ; `Some`/`None`/`Ok`/`Err` trùng variant prelude Rust do codegen phát |
+| int literal vượt i64 | `E2003` | dùng string hoặc float |
+| `none()` không annotate rồi in qua `if let` | build hỏng (rustc `E0282`/`E0277` — kiểu `unknown` rò ra codegen) | annotate: `let o: option<int> = none()` |
+| đệ quy sâu | `E4005` "đệ quy quá sâu" (dòng N); trong handler HTTP trần thấp hơn (768 KiB) | dùng vòng lặp |
+| tưởng `try/catch` bắt được `fail("x")` | chương trình dừng (exit 1, `E4001: x`), catch **không** chạy | `fail` là **fatal** (spec §5); muốn bắt được thì trả `err("x")` rồi dùng `?`/`try` |
+| `let v = try { … } catch e { … }` | `E1003: map cần key string` (kèm gợi ý) | `try`/`match`/`if` **không phải biểu thức** — gán trong từng nhánh hoặc dùng biến ngoài |
+| `let v = f()` với `f` trả `result<T, error>` rồi muốn xem lỗi | `v` có kiểu `T` (đã tự unwrap, lỗi được propagate) | muốn xem lỗi thì `try { let v = f() } catch e { print(e.message) }` (`match` không nhận `ok(x)`/`err(e)`) |
+| chia/chia lấy dư cho **hằng 0** | build hỏng (`E5003`, rustc bắt lúc biên dịch) | kiểm `n != 0` trước, hoặc dùng biến để không bị hằng-hoá |
+| viết GUI trên Linux | `E2015` | GUI chỉ Windows; kiểm bằng `--gui` trên Windows |
+| gọi API không có trong registry | `E2015` | đọc `registry/*.toml`; không đoán tên |
+| record tự chứa, hoặc chu trình kiểu (enum chéo, record chéo, enum↔record, `option<Self>`) | `E2015` | enum tự trỏ **trực tiếp** được phép (Box) — `enum Tree { Leaf, Node(left: Tree) }`; gián tiếp dùng `list<Self>`/`map<string, Self>`; record dùng `list<Self>` + arena |
+| `map<int, string>` (khoá ≠ string) | `E2003` | `map` chỉ nhận khoá `string`; cần khoá khác thì dùng `list<record { key, value }>` |
+| `xs.len()` / `s.trim()` (gọi method) | `E2003` | Flow không có method: `len(xs)`, `str.trim(s)`… ngoại lệ duy nhất là `WsConn.send/recv/close` |
+| dùng biến `list`/`map`/`record` sau khi đã chuyển cho hàm/`return`/field khác | `E2004` | `clone(x)` nếu thật cần hai bản; tên field (`r.f`) cũng là place |
+| move `r.f` rồi dùng cả `r` | `E2004` | dùng `r.g` thì được, dùng cả `r` thì không — như Rust |
+| cần tạo thư mục trước khi ghi file | `fs.mkdir(path, parents: true)?` | idempotent: đã có thì bỏ qua, không lỗi |
+| đặt tên file/báo cáo theo ngày | `time.format(now(), "%Y-%m-%d")` | `datetime` là ms Unix **UTC**; `time.parse` để đọc lại |
+| đặt tên biến/hàm/field trùng từ khoá Rust (`where`, `impl`, `type`, `pub`, `box`, `move`, …) hoặc bắt đầu `__flow_` | **không được** — `E1001` | đổi tên (`data`, `kind`, `visible`, …); segment của lời gọi như `desktop.move` thì hợp lệ |
+| đặt tên hàm `main` (người dùng) | **không được** — `E2006` (trùng `fn main()` codegen sinh) | đổi tên, ví dụ `run` |
+| ghép đường dẫn | `path.join(["out", ngày, "x.json"])` | dùng separator của nền đang chạy; đừng cộng `"/"` |
+| nối list string / sắp xếp / cắt list | `str.join(xs, sep)`, `list.sort(xs)`, `list.slice(xs, start, end)` | slice: `end` không gồm, ngoài biên là `E4003` |
+| điều kiện contract gọi `print`, `fs.*`, `now()`, hàm có `inout`, hoặc dùng `result`/`old` sai chỗ | `E2024` | điều kiện chỉ gọi hàm thuần; cần dữ liệu ngoài thì truyền vào bằng tham số |
+| chương trình dừng với "vi phạm requires/ensures" | `E4020` | `requires`: sửa **nơi gọi** (dòng ghi ở cuối thông báo); `ensures`: sửa thân hàm. Không xoá contract, không bọc `try` |
+| `xs[10]` ngoài biên / tràn số / chia 0 lúc chạy | `E4001` / `E4005` kèm `(dòng N)` | `N` là dòng Flow của câu lệnh đơn đang chạy trên thread chính; trong thread khác (parallel, handler) và trong điều kiện if/while thì là câu lệnh đơn trước đó hoặc không có |
+| kiểm map có key, xoá key | `map.has(m, k)`, `map.remove(m, k)` | remove trả `option<T>`, xoá tại chỗ nên `m` phải là `var` |
+| sửa một nhánh JSON | `json.set(v, "a.b", giá_trị)?` | trả cây mới (không sửa `v`); tạo object trung gian, array phải có sẵn |
+| kiểm/dừng tiến trình, liệt kê tiến trình | `process.exists(pid)`, `process.kill(pid)?`, `process.list()?` | `kill` từ chối pid ≤ 4 và pid hiện tại; cần capability `process.spawn` |
+| copy/paste giữa chương trình | `clipboard.put(text)?`, `clipboard.get()?` | cần capability `clipboard.read`/`clipboard.write`; Linux cần `xclip` |
+| viết tên trần (`Plan`) cho kiểu của package khác | `E2003` | viết `mod.Plan` (biến thể `mod.Enum.Variant`); tên trần chỉ tìm trong cùng app/package |
+| dùng `pub` trong app | `E2019` | bỏ `pub`; app không có người gọi ngoài, `pub` chỉ dùng trong package |
+| `json.stringify(record)` (hoặc `enum`/`option`/`duration`) | `E2003` | dựng `map<string, …>` rồi truyền vào `json.stringify` |
+| gọi `mod.f()` mà file đó chưa `use` module | `E2001` (kèm gợi ý) | thêm `use <pkg>.<mod>` hoặc `use <thư-mục>.<mod>` ở đầu chính file đó |
+
+Bảy chỗ đã làm AI viết sai khi đo thật (2026-12-05, 50 đề, xem `docs/ai-eval.md`):
+
+1. **`print` nhận thẳng `int`/`bool`/`float`** (`coerce = printable`), không cần `str()`.
+   `print(42)` và `print(str(42))` cùng ra `42`.
+2. **Phần lớn API core trả `result`**, không trả giá trị trần: `int()`, `float()`, `bool()`,
+   `str.substring`, `fs.exists`, `fs.list`, `fs.find`, `fs.copy`, `fs.delete`, `os.hostname`,
+   `os.env.get`, `process.*`, `list.slice`. Lỗi của chúng tự đi lên (bắt bằng `try`) — riêng `str.split`,
+   `str.replace`, `str.trim`, `str.contains`, `str.char_at`, `str.chars`, `len`,
+   `list.map/filter/sort/sort_by/concat/push`, `map.*`, `json.stringify` thì không
+   (`json.get_at` trả `option` ⇒ `if let`).
+3. **`str(JsonValue)` của một JSON string in ra nội dung trần**, không có nháy: `json.parse("\"hi\"")`
+   → `str(...)` = `hi`.
+4. **`use` không bắt buộc cho module dựng sẵn** — `fs.*`, `json.*`… gọi được mà không cần `use`.
+   `use` chỉ cần cho module người dùng (≥ 2 segment) và phải trỏ đúng file: `use helpers.math`
+   → `<src>/helpers/math.flow`.
+5. **Ghép đường dẫn bằng `path.join([...])`** (core prelude, không cần capability, dùng
+   separator của nền): `path.join(["out", ngày, "x.json"])`. Đừng cộng `'/'` thủ công —
+   sai trên Windows. `path.base`/`path.dir`/`path.ext` đi kèm. `fs.write_text` mặc định
+   `overwrite: false`, `fs.delete` mặc định `dry_run: true` — thiếu named arg thì `check` vẫn
+   sạch, chỉ chết lúc chạy.
+6. **Map rỗng nên khai kiểu tường minh.** `var m: map<string, int> = {}`. `flow check` chấp
+   nhận `var m = {}` nhờ suy từ usage (`map.insert(m, "a", 1)` ⇒ `map<string, int>`), nhưng
+   khai kiểu vẫn rõ hơn và tránh `E5003` khi kiểu chỉ suy được ở chỗ dùng quá muộn (ví dụ
+   truyền thẳng vào hàm generic).
+7. **Chuyển cách đếm của đề sang API**: đề nói "phần tử thứ N" → index `N - 1`; độ dài `L` →
+   `str.substring(s, start, start + L)`, vì `end` **không** được tính.
+
+Cảnh báo `capability không dùng` in ra stderr nhưng exit vẫn 0 — không phải lỗi.
+
+### 6.1 Đọc chẩn đoán của `flow check`
+
+Từ 0.3.2 (2026-12-13), mọi chẩn đoán có **mã ổn định** và **vị trí**:
+
+```text
+E1003: g1.flow:1:9: cần (
+E2003: src/helpers/util.flow:2:5: return string nhưng hàm trả int
+```
+
+- Mã `E1xxx` = **parse** (cú pháp): `E1001` token lạ · `E1002` hết file · `E1003` thiếu token ·
+  `E1004` literal/escape sai. `E2xxx` = tên/kiểu/ngữ nghĩa, `E3xxx` = capability, `E4xxx` = runtime,
+  `E5xxx` = tooling. Danh sách đầy đủ: `specs/errors.md`.
+- Dạng text: `E<code>: <file>:<dòng>:<cột>: <nội dung>` — **file là file gây lỗi** (có thể là file
+  module, không phải file bạn truyền vào `check`).
+- `flow check --json <file>` in
+  `{"valid":false,"diagnostics":[{"code","severity","file","line","column","message"}]}` — dùng cái
+  này khi cần máy đọc; `line`/`column` bằng `0` nghĩa là chẩn đoán không có vị trí (ví dụ `E2007`
+  không tìm thấy module).
+- Một lần `check` gom **tới 10 lỗi** (2026-12-14): lỗi đầu là dòng `E<code>: file:line:col: …` in ra
+  trước, các lỗi sau in tiếp trên các dòng kế; `--json` trả cả mảng `diagnostics`. Sửa hết rồi chạy lại.
+  Lỗi **không có vị trí** (ví dụ `E2007`) dừng việc gom — khi đó chỉ có lỗi đầu.
+- Lỗi `E5003` (build Rust thất bại) là lỗi của **compiler/codegen**, không phải cú pháp của bạn:
+  nếu `check` đã sạch mà gặp `E5003`, ghi lại đoạn mã tối thiểu — đó là bug cần báo.
+
+### 6.2 Các mã lỗi còn lại
+
+Bảng ở trên theo triệu chứng; bảng này để tra ngược từ mã. Định nghĩa gốc: `specs/errors.md`.
+
+| Mã | Gặp khi | Sửa |
+|---|---|---|
+| `E1005` | dùng từ khoá làm tên | đổi tên |
+| `E2008` | hai file `use` vòng nhau, hoặc `use` ngược về file entry | tách phần chung ra module thứ ba |
+| `E2010` | lambda ở chỗ API không nhận | gán vào biến có kiểu `fn(T) -> U`, hoặc dùng vòng `for` |
+| `E2012` | `?` ngoài ngữ cảnh `result` | bỏ `?`; `option` thì dùng `if let` |
+| `E2016` | move hoặc sửa thứ đang bị `for` hay tham số `borrow` mượn | `clone` trước vòng lặp, hoặc gom thay đổi rồi áp sau vòng lặp |
+| `E2018` | tên dependency trùng thư mục trong `src` | đổi tên thư mục |
+| `E3003` | vượt `[limits]`, ví dụ `fs.delete` quá `max_delete_entries` | thu hẹp thao tác; chỉ nới giới hạn khi người dùng đồng ý |
+| `E4004` | hệ điều hành từ chối quyền file | chạy bằng tài khoản có quyền; không phải lỗi `[permissions]` |
+| `E4006` | bị huỷ (Ctrl-C, việc khác trong `parallel` lỗi) | không cần sửa |
+| `E4007` | không thấy file, lệnh, cửa sổ, biến môi trường | kiểm bằng `fs.exists`, `process.which`; `os.env.get` thì bọc `try` |
+| `E4008` | control GUI đã đóng hoặc sai thread | gọi `gui.*` trước `gui.close`, trên thread chính |
+| `E4009` | cổng đang bị chiếm | đổi cổng hoặc dừng tiến trình cũ |
+| `E4010` | `http.serve`/`pg.connect`/`redis.connect` sau `lifecycle.ready()`, hoặc trùng tên kết nối | mở kết nối ở top-level, trước `ready()` |
+| `E4011` | service không khởi động xong trong 10 giây | xem lỗi ngay trước đó trong log |
+| `E4012`, `E4013` | transport HTTP hỏng bên trong runtime | báo lỗi Flow kèm log |
+| `E4014` | quá tải, đã trả 503 | tăng `[runtime] max_concurrency`, hoặc làm handler nhanh hơn |
+| `E4016` | DB từ chối đăng nhập hoặc thiếu quyền | kiểm URL và quyền của user DB |
+| `E5002`, `E5006` | gói Flow bị trộn hai phiên bản | giải nén lại nguyên gói |
+| `E5004` | `Flow.toml` sai: khoá lạ, sai kiểu, capability scoped viết `true` | xem §10.4 |
+| `E5005` | build hai lần ra khác nhau | lỗi của compiler: báo lại |
+| `E5007`, `E5008` | package cần Flow mới hơn / xung đột phiên bản, tag bị dời | `docs/packages.md` §3 |
+| `E6001`, `E6002` | trùng route / path sai (`/x/{id}`, bắt đầu bằng `/`) | sửa path |
+| `E6003`, `E6004` | tham số path thiếu hoặc sai kiểu / kiểu body, response không hỗ trợ | §5.16 |
+| `E6005`, `E6006`, `E6007` | decorator sai chỗ / service không tồn tại / method lạ | `@<tên service>.<get\|post\|put\|patch\|delete\|ws\|grpc>("/…")` ngay trên `fn` |
+| `E6008`, `E6009`, `E6010` | trùng `address` / tổng `threads` quá 64 / trùng tên service | sửa khối `service` |
+| `E6011`, `E6012` | handler WebSocket / gRPC sai chữ ký | §5.17 |
+| `E6020`, `E6021`, `E6022`, `E6023` | client WebSocket sai giao thức, message quá lớn, quá số kết nối | phía client; hoặc tăng `max_body`, `threads` |
+
+## 7. Kiểm chứng — bắt buộc
+
+Luật của dự án Flow, áp cho mọi AI viết hay sửa code Flow:
+
+1. **Mọi hàm tính toán** bạn viết hoặc sửa phải có `requires`/`ensures`.
+2. **Mọi hành vi còn lại** mà người dùng nhìn thấy phải có ít nhất một test `tests/*.flow` so output.
+3. Chưa chạy `flow test` tới khi thoát mã 0 thì **chưa được báo là xong**. Báo kèm dòng tổng kết nó in ra.
+
+Compiler không ép ba điều này (`flow check` vẫn `ok`), nên bỏ qua là lỗi của người viết. Luật đầy đủ của contract,
+cách sinh đầu vào và giới hạn: `docs/formal.md`.
+
+### 7.1 Hàm nào kiểm bằng gì
+
+| Hàm | Kiểm bằng |
+|---|---|
+| Tiền, số lượng, phân trang, giới hạn, ngày tháng, chuyển đổi, parse, sắp xếp, lọc, chuyển trạng thái | contract + `flow test` |
+| Đọc/ghi file, HTTP, DB, lệnh ngoài | tách phần tính ra hàm thuần có contract; phần I/O còn lại có `tests/*.flow` |
+| Handler `service` | contract ở hàm tính mà nó gọi; dữ liệu client gửi thì kiểm bằng `err(...)`, không dùng `requires` |
+| GUI, desktop, game | tách luật chơi, tính điểm, toạ độ ra hàm thuần có contract; phần nhìn thì chạy thử tay |
+| Hàm một dòng chỉ gọi hàm khác, hàm in ra màn hình | không cần contract |
+
+### 7.2 Làm từng bước
+
+**Bước 1. Viết contract trước thân hàm.** Trả lời ba câu: đầu vào nào là hợp lệ (`requires`), kết quả luôn thoả gì
+(`ensures`), cái gì phải bảo toàn (tổng, độ dài, chiều ngược). Sáu mẫu chép được: `docs/formal.md` §5.1.
+
+```flow
+/// Giá sau giảm. `phan_tram` là 0..100.
+fn gia_sau_giam(gia: int, phan_tram: int) -> int
+    requires gia >= 0
+    requires phan_tram >= 0 && phan_tram <= 100
+    ensures result >= 0 && result <= gia
+{
+    return gia - gia * phan_tram / 100
+}
+
+print(gia_sau_giam(200, 10))
+```
+
+**Bước 2. Chạy `flow test`** trong thư mục project. Hàm trên hỏng, dù nhìn thì đúng:
+
+```text
+FAIL contract gia.gia_sau_giam — E4005: tràn số (dòng 7)
+     gia.gia_sau_giam(gia: 1152921504606846977, phan_tram: 8)
+contract: 1 hàm, 0 pass, 1 fail, 0 bỏ qua (seed 1)
+```
+
+**Bước 3. Sửa đúng chỗ.** Dòng dưới `FAIL` là lời gọi nhỏ nhất tìm được, dán lại chạy được. Ở đây `gia * phan_tram` tràn.
+Chọn một: ghi giới hạn thật (`requires gia >= 0 && gia <= 1000000000000`), hoặc đổi cách tính nếu số lớn là hợp lệ.
+
+**Bước 4. Chạy lại** tới khi xanh, rồi chạy một lần rộng hơn với seed khác:
+
+```text
+$ flow test
+ok contract gia.gia_sau_giam — 200 ca
+contract: 1 hàm, 1 pass, 0 fail, 0 bỏ qua (seed 1)
+$ flow test --cases 5000 --seed 2
+```
+
+### 7.3 Đọc kết quả
+
+| Dòng | Nghĩa | Làm gì |
+|---|---|---|
+| `ok contract f — 200 ca` | 200 đầu vào hợp lệ, không ca nào hỏng | xong |
+| `ok … bỏ N ca quá chậm` | N ca vượt 200 ms bị loại | ghi giới hạn cỡ đầu vào vào `requires` |
+| `FAIL … E4020: vi phạm ensures` | kết quả sai | sửa thân hàm |
+| `FAIL … E4020: vi phạm requires của g` | hàm này gọi `g` sai điều kiện | sửa chỗ gọi `g` |
+| `FAIL … E4005` | tràn số, chia 0, đệ quy sâu | giới hạn trong `requires` hoặc đổi cách tính |
+| `FAIL … E4001` | index ngoài biên, `fail(...)` | kiểm `len` trước khi đọc |
+| `BỎ QUA contract f — <lý do>` | **chưa kiểm gì cả**, mã thoát vẫn 0 | tách phần thuần ra; không được thì viết `tests/*.flow` và nói rõ khi báo cáo |
+
+### 7.4 Test so output cho phần có I/O
+
+`tests/<tên>.flow` là một chương trình; `flow test` build, chạy rồi so:
+
+| File cạnh nó | Test đạt khi |
+|---|---|
+| `tests/<tên>.out` | thoát mã 0 và stdout giống hệt (bỏ khoảng trắng cuối) |
+| `tests/<tên>.err` | thoát mã **khác 0** và stderr **chứa** nội dung file này, ví dụ `E4020` |
+
+Thiếu cả hai → `FAIL`. Test dùng `Flow.toml` của project, nên quyền và `use` như trong app. Output phải tất định: không in
+giờ, đường dẫn tuyệt đối, hay thứ tự phụ thuộc `parallel`.
+
+### 7.5 Không được làm
+
+- Xoá hay nới contract để `flow test` xanh. Contract sai thật thì sửa, và nói lý do.
+- Chép công thức trong thân hàm vào `ensures`: sai cùng nhau thì không bắt được gì.
+- Dùng `requires` cho dữ liệu người dùng, file, mạng: đó là `err(...)`.
+- Gọi chính hàm đó trong contract của nó (đệ quy tới `E4005`).
+- Báo "đã chứng minh đúng". Đây là thử nhiều ca: xanh nghĩa là **chưa tìm ra lỗi**. Flow chưa có chứng minh hình thức.
+
+## 8. Checklist trước khi trả lời
+
+- [ ] Không gọi API ngoài registry; `use` cho module người dùng trỏ đúng `<src>/<a>/<b>.flow`.
+- [ ] `flow check <file>` in `ok` (đã chạy thật, không đoán).
+- [ ] Mọi `result` có đường ra: `fn` trả `result`, `try/catch`, hoặc để nó tự
+      propagate (`?` không bắt buộc).
+- [ ] `option` xử lý bằng `if let`/`match`, không dùng `?`.
+- [ ] `match` exhaustive (enum) hoặc có `_` (scalar).
+- [ ] `var` chỉ ở biến thật sự bị gán lại.
+- [ ] Capability dùng tới đã khai trong `Flow.toml`.
+- [ ] **Kiểm chứng (§7):** mọi hàm tính toán có `requires`/`ensures`; phần còn lại có `tests/*.flow`; `flow test` thoát mã
+      0; đã đọc và xử lý từng dòng `BỎ QUA`; câu trả lời có kèm dòng tổng kết của `flow test`.
+- [ ] Đã chạy `flow fmt`.
+
+## 9. Nguồn sự thật
+
+| Cần gì | Ở đâu |
+|---|---|
+| Ngữ nghĩa ngôn ngữ | `specs/language.md` |
+| Contract, property test | `docs/formal.md` |
+| Kiểu, move, in được | `specs/types.md` |
+| Chữ ký API (máy đọc) | `flow ai context`, `flow api show` (nhúng sẵn trong `flow`, sinh từ `registry/*.toml`) |
+| Mã lỗi | `specs/errors.md` |
+| Capability | `specs/capabilities.md` |
+| Nền wasm, `thread.*`, `web.*`, số đo | `specs/wasm.md` |
+| Ví dụ chạy được | `examples/*.flow` |
+
+## 10. Sử dụng Flow từ CLI đến build
+
+Trạng thái tài liệu hiện tại (v0.7.0): **20 module, 226 API, 19 capability, 73 mã lỗi**, 31 demo, 28 example.
+Phiên bản và bốn số đầu do `flow-tools check-m0` kiểm.
+
+### 10.1 Bản đồ tài liệu
+
+| Cần gì | Đọc |
+|---|---|
+| Cú pháp, mẫu viết code, lỗi hay mắc | file này (`docs/ai-guide.md`) |
+| **Kiểm chứng**: contract, property test, mẫu theo loại hàm | §7, `docs/formal.md` |
+| Chữ ký API, capability, lỗi | `docs/api-reference.md` (tự sinh từ `registry/*.toml`) |
+| Ví dụ cho **từng API** | `docs/api-examples.md` (226 mục) |
+| Dùng, viết và phát hành package | `docs/packages.md` (luật đầy đủ: `specs/packages.md`) |
+| Ngôn ngữ, kiểu, move, ngữ pháp | `specs/language.md`, `specs/types.md`, `specs/grammar.pest` |
+| Mã lỗi, quyền | `specs/errors.md`, `specs/capabilities.md` |
+| API server, WebSocket, gRPC | `specs/api-server.md`, `specs/websocket.md`, `specs/grpc.md` |
+| PostgreSQL, Redis, luật SQL | `specs/db.md`, `specs/rules.md` |
+| Vòng đời, dừng, giới hạn tài nguyên | `specs/runtime.md` |
+| Log, span, metrics, health | `specs/observability.md` |
+| Nền tảng, wasm, web, GUI | `specs/platform.md`, `specs/wasm.md` |
+| App mẫu lớn | `demos/`, `examples/` |
+
+Chỉ có trong repo phát triển Flow, không có trong gói phát hành: `registry/`, `tests/`, `specs/toolchain.md`,
+`specs/bootstrap-gaps.md` (chỗ compiler chưa hỗ trợ), `docs/ai-eval.md`, `docs/perf.md`, công cụ `flow-tools`.
+
+### 10.2 Lệnh CLI cần biết
+
+```text
+flow --version
+flow help
+flow ai context fs http web [--json] # luật + chữ ký theo module
+flow api list
+flow api show web.image
+flow run [file.flow] [--release] [--trace] [--offline] [--job <tên>] [-- <args>…]
+flow check [file.flow] [--json]      # không build; nhanh nhất
+flow emit  [file.flow]               # in mã Rust sinh ra (gỡ lỗi compiler)
+flow fmt [file.flow] [--check]       # không tên file: mọi .flow trong src và tests
+flow build src/main.flow --out app.exe [--release] [--gui] [--offline] [--emit-rust]
+flow build src/main.flow --release --min-size --target web --out dist
+flow test [--cases <n>] [--seed <n>] # tests/**/*.flow so với .out/.err, rồi property test cho contract
+flow init [--name <tên>] [--service]
+flow init --package [--name <tên>]   # tạo khung package mới
+flow add <nguồn>[@phiên bản] | <đường dẫn> [--offline]
+flow remove <tên>
+flow doc [<tên | đường dẫn | nguồn git>]   # phần `pub` kèm `///` và quyền package cần
+flow grants src/main.flow            # capability đang được cấp
+flow inspect src/main.flow [--json] [--fail-on-destructive]   # quyền, thao tác phá huỷ; dùng trong CI
+flow diff trước.flow sau.flow --json
+flow proto x.proto [--flow]          # xem .proto, hoặc sinh record Flow
+flow vendor [--out <dir>]            # chuẩn bị build không mạng
+flow cache size | clean
+```
+
+- Không ghi tên file thì `run`, `check`, `build`, `emit`, `inspect`, `grants` dùng file chính của project:
+  `<src>/main.flow` theo `Flow.toml` gần nhất (tìm từ thư mục hiện tại đi lên), hoặc `main.flow` ở thư mục hiện tại.
+  Không có cả hai: `E4001`. Project mới: `flow init --name x && flow run`.
+- `flow check` chỉ phân tích, không gọi `cargo`; đây là gate nhanh nhất khi viết code. Trong thư mục package (`[package]`), `flow check` kiểm mọi file trong `src/` và `tests/`.
+- `flow build` gọi Rust/cargo. `--target host` là mặc định; `--target web` tạo wasm +
+  `index.html`/`thread-glue.js`/`worker.js` trong thư mục `--out`.
+- `flow run` build rồi chạy, stdout chỉ có output của chương trình (đường dẫn exe in bởi `flow build`); `--trace` (hoặc `FLOW_OBS=stderr`) bật span quan sát; `--job <tên>`
+  chạy đúng một job định kỳ; `--offline` dùng crate đã vendor/cache.
+- `flow run` **dừng chương trình sau 30 phút**. Service hay job chạy lâu: `flow build --release` rồi chạy thẳng file ra.
+- `flow test` thoát mã 1 khi có `FAIL`; `BỎ QUA` không làm đổi mã thoát, nên phải đọc output (§7.3).
+- `flow grants` in capability đã khai trong `Flow.toml`; thiếu capability là `E3001` lúc check.
+
+### 10.3 Build và toolchain
+
+- Không phải cài gì trước. Lần `flow build`/`flow run` đầu tự tải bộ dịch đúng phiên bản (~230 MB, một lần, cần
+  mạng, khoảng một phút); tiến độ in ra stderr. `flow check` không cần. Muốn dùng Rust riêng: `FLOW_TOOLCHAIN`.
+- `--target web` tự tải thêm phần wasm và `wasm-bindgen` ở lần đầu (hoặc chỉ định `FLOW_WASM_BINDGEN`).
+- Lần build đầu cần mạng để tải crate; sau đó cache ở
+  `%LOCALAPPDATA%\flow\target\<version>` (Windows) hoặc `~/.cache/flow/target/<version>` (Linux).
+- `E5001` khi build là thiếu công cụ hoặc mất mạng, không phải lỗi trong code Flow: làm theo thông báo rồi chạy lại.
+
+### 10.4 Manifest và capability
+
+`Flow.toml` đủ các mục. Chỉ `[project]` là bắt buộc:
+
+```text
+[project]
+name = "app"
+version = "0.1.0"
+src = "src"
+
+[dependencies]                          # do `flow add` ghi
+retry = "../packages/retry"
+
+[permissions]                           # không khai = không có quyền
+"fs.read" = ["data/**"]                 # có phạm vi: mảng glob
+"fs.write" = ["out/**"]
+"fs.delete" = ["out/tmp/**"]
+"network.http" = ["api.example.com:443/**"]
+"net.listen" = ["127.0.0.1:8080"]
+"db.postgres" = ["127.0.0.1:5432"]
+"db.redis" = ["127.0.0.1:6379"]
+"env.read" = true                       # bật/tắt: true hoặc false
+"process.spawn" = true
+
+[limits]
+max_delete_entries = 100                # quá → E3003
+dry_run_required = true                 # cấm fs.delete(dry_run: false)
+
+[runtime]
+max_concurrency = 64                    # trần cho parallel và request đồng thời
+shutdown_timeout = "10s"
+keepalive_idle = "30s"
+max_workers = 4                         # Web Worker, chỉ wasm
+
+[observability]                         # mặc định tắt; chỉ loopback
+http = true
+address = "127.0.0.1:9801"              # cần thêm vào "net.listen"
+```
+
+- Quyền bật/tắt còn lại: `window.manage`, `input.mouse`, `input.keyboard`, `screen.capture`, `ui.show`, `clipboard.read`,
+  `clipboard.write`, `thread.spawn`, `web.canvas`, `web.gpu`. Khoá lạ ở bất kỳ mục nào → `E5004`.
+- Quyền được nhúng vào file chạy lúc build: sửa `Flow.toml` thì phải build lại. Xem đang cấp gì: `flow grants`.
+- Package dùng `[package]` thay `[project]` và không có `[permissions]`: `docs/packages.md`.
+- Tên capability có dấu chấm phải quote; quyền phải khai đúng cái code dùng.
+- Runtime job/service/GUI/web cần quyền tương ứng; xem `specs/capabilities.md`.
+- `flow init` tạo sẵn `Flow.toml` + `src/main.flow`; sửa manifest trước khi thêm API cần quyền.
+- Không có quyền ngầm: code check sạch nhưng thiếu quyền sẽ ra `E3001`; quyền thừa chỉ là cảnh báo.
+
+Biến môi trường:
+
+| Biến | Tác dụng |
+|---|---|
+| `FLOW_OBS=stderr` | in span từng API (như `flow run --trace`) |
+| `FLOW_OFFLINE=1` | cấm mọi lần tải (như `--offline`) |
+| `HTTPS_PROXY` | proxy khi tải bộ dịch và thư viện |
+| `FLOW_TOOLCHAIN` | dùng Rust có sẵn thay cho bản Flow tự tải |
+| `FLOW_TARGET_DIR` | đổi chỗ cache build (đường dẫn ASCII, không dấu cách) |
+| `FLOW_HOME` | thư mục gói Flow, khi `flow` không nằm cạnh `lib/` |
+| `FLOW_JOB=<tên>` | file đã build chạy đúng một job rồi thoát |
+
+### 10.5 Khi thay đổi API hoặc hành vi (chỉ khi sửa chính Flow, trong repo)
+
+1. Sửa `registry/*.toml` (source of truth), không chỉ sửa docs.
+2. Chạy `cargo run -p flow-tools -- emit-registry` và `api-doc` nếu registry đổi.
+3. Thêm/cập nhật ví dụ trong `docs/api-examples.md` và demo trong `demos/`; cập nhật
+   `docs/ai-guide.md` nếu có quy tắc/cách viết mới.
+4. Chạy tối thiểu: `check-m0`, `check-docs`, `check-examples`, `check-demos`;
+   thay đổi compiler/runtime thì chạy thêm `suite`, `selfhost-cli`, `checker-parity`.
+5. Không sửa tiêu chí test cho xanh; đỏ là tín hiệu.
+
+### 10.6 Giới hạn cần nhớ
+
+- `web.*` chỉ có trên wasm; gọi trên host trả `E2015`.
+- GUI/vision chỉ Windows x64; desktop Linux cần X11/công cụ hệ thống (xem `specs/platform.md`).
+- Contract không phải chứng minh: xanh là chưa tìm ra lỗi (§7.5). Không có `forall`, không có bất biến cho `record` hay vòng lặp.
+- `service` chưa tự đặt được status/header và chưa trả được JSON lồng nhau (§5.16).
+- `pg`/`redis` là feature tùy chọn (`db-postgres`/`db-redis`); không có sẵn trong mọi binary.
+- Không có exception ẩn; lỗi chỉ đến từ `result`/`fail()`. `check` sạch chưa chắc build được —
+  luôn chạy `flow build` khi cần binary thật.
+- Mã nguồn compiler không nằm trong gói phát hành: từ gói không build lại được chính Flow.

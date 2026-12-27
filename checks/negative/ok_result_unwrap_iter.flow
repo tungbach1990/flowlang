@@ -1,0 +1,25 @@
+// expect: ok
+// flowc: ok
+//
+// Trong hàm trả result, for/if let với `?` tường minh vẫn hợp lệ.
+
+fn work() -> result<list<int>, error> {
+    return ok([1, 2])
+}
+
+fn opt() -> result<option<int>, error> {
+    return ok(some(3))
+}
+
+fn f() -> result<unit, error> {
+    for x in work()? {
+        print(str(x))
+    }
+    if let v = opt()? {
+        print(str(v))
+    }
+    return ok(())
+}
+
+f()
+print("ok")

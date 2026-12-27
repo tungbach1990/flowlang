@@ -1,0 +1,5 @@
+syntax = "proto2";
+
+message Old {
+  required int32 x = 1;
+}

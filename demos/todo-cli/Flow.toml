@@ -1,0 +1,12 @@
+# todo-cli — quản lý việc bằng file JSON trong target/demo-todo.
+[project]
+name = "todo-cli"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"fs.read" = ["target/demo-todo/**"]
+"fs.write" = ["target/demo-todo/**"]
+
+[limits]
+max_delete_entries = 10

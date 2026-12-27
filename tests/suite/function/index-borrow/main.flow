@@ -1,0 +1,26 @@
+// Đọc qua index (`xs[i]`, `ps[0].name`) không move tham số container
+// (L1, docs/20261221.md, specs/language.md §4.1b).
+fn get(xs: list<int>, i: int) -> int {
+    let v = xs[i]
+    return v
+}
+fn n(xs: list<int>) -> int {
+    return len(xs)
+}
+let xs = [1, 2, 3]
+print(str(n(xs)))
+print(str(n(xs)))
+print(str(get(xs, 1)))
+print(str(get(xs, 2)))
+
+record P {
+    name: string,
+}
+// Biến cục bộ `n` trùng tên hàm `n`: hàm `n` vẫn mượn tham số (L9, docs/20261221.md §7.2).
+fn first_name(ps: list<P>) -> string {
+    let n = ps[0].name
+    return n
+}
+let ps = [P { name: "a" }]
+print(first_name(ps))
+print(first_name(ps))

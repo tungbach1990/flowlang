@@ -1,0 +1,18 @@
+// 19 — parallel.flow: concurrency có giới hạn, lỗi xử lý theo từng item
+
+use http
+use log
+
+let urls = [
+    "https://example.com/a",
+    "https://example.com/b",
+]
+
+parallel url in urls limit 4 {
+    try {
+        let r = http.get(url, timeout: 3s)?
+        log.info("ok", fields: {"url": url, "status": str(r.status)})
+    } catch e {
+        log.warn("fail", fields: {"url": url, "reason": e.message})
+    }
+}

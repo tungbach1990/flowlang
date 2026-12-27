@@ -1,0 +1,362 @@
+// Lexer V3 — quét tuyến tính trên `str.chars(source)`.
+//
+// Khác V2 ở chỗ giữ vị trí dòng:cột trong **một** vòng quét (không quét lại chuỗi
+// sau string literal) và gom token vào list một lần. Bộ token, text đã decode và
+// thông điệp lỗi giữ y hệt V2 để so sánh token dump từng byte.
+
+use compiler.tok
+
+fn is_space(c: string) -> bool {
+    return c == " " || c == "\t" || c == "\r" || c == "\n"
+}
+
+fn is_digit(c: string) -> bool {
+    return c >= "0" && c <= "9"
+}
+
+fn is_ident_start(c: string) -> bool {
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c == "_"
+}
+
+fn is_ident_char(c: string) -> bool {
+    return is_ident_start(c) || is_digit(c)
+}
+
+fn keyword_kind(word: string) -> option<TokenKind> {
+    return match word {
+        "use" => some(TokenKind.KwUse),
+        "service" => some(TokenKind.KwService),
+        "fn" => some(TokenKind.KwFn),
+        "job" => some(TokenKind.KwJob),
+        "enum" => some(TokenKind.KwEnum),
+        "record" => some(TokenKind.KwRecord),
+        "if" => some(TokenKind.KwIf),
+        "else" => some(TokenKind.KwElse),
+        "for" => some(TokenKind.KwFor),
+        "in" => some(TokenKind.KwIn),
+        "while" => some(TokenKind.KwWhile),
+        "every" => some(TokenKind.KwEvery),
+        "parallel" => some(TokenKind.KwParallel),
+        "limit" => some(TokenKind.KwLimit),
+        "try" => some(TokenKind.KwTry),
+        "catch" => some(TokenKind.KwCatch),
+        "return" => some(TokenKind.KwReturn),
+        "break" => some(TokenKind.KwBreak),
+        "continue" => some(TokenKind.KwContinue),
+        "match" => some(TokenKind.KwMatch),
+        "let" => some(TokenKind.KwLet),
+        "var" => some(TokenKind.KwVar),
+        "inout" => some(TokenKind.KwInout),
+        "cron" => some(TokenKind.KwCron),
+        "true" => some(TokenKind.KwTrue),
+        "false" => some(TokenKind.KwFalse),
+        _ => none(),
+    }
+}
+
+fn unescape_one(c: string) -> string {
+    return match c {
+        "n" => "\n",
+        "t" => "\t",
+        "r" => "\r",
+        "\"" => "\"",
+        "\\" => "\\",
+        _ => c,
+    }
+}
+
+record Punct {
+    kind: TokenKind,
+    len: int,
+}
+
+fn punct_kind(two: string, one: string) -> option<Punct> {
+    return match two {
+        "==" => some(Punct { kind: TokenKind.EqEq, len: 2 }),
+        "!=" => some(Punct { kind: TokenKind.Ne, len: 2 }),
+        "<=" => some(Punct { kind: TokenKind.Le, len: 2 }),
+        ">=" => some(Punct { kind: TokenKind.Ge, len: 2 }),
+        "&&" => some(Punct { kind: TokenKind.AndAnd, len: 2 }),
+        "||" => some(Punct { kind: TokenKind.OrOr, len: 2 }),
+        "+=" => some(Punct { kind: TokenKind.PlusEq, len: 2 }),
+        "-=" => some(Punct { kind: TokenKind.MinusEq, len: 2 }),
+        "->" => some(Punct { kind: TokenKind.Arrow, len: 2 }),
+        "=>" => some(Punct { kind: TokenKind.FatArrow, len: 2 }),
+        _ => punct_one(one),
+    }
+}
+
+fn punct_one(one: string) -> option<Punct> {
+    return match one {
+        "(" => some(Punct { kind: TokenKind.LParen, len: 1 }),
+        ")" => some(Punct { kind: TokenKind.RParen, len: 1 }),
+        "{" => some(Punct { kind: TokenKind.LBrace, len: 1 }),
+        "}" => some(Punct { kind: TokenKind.RBrace, len: 1 }),
+        "[" => some(Punct { kind: TokenKind.LBracket, len: 1 }),
+        "]" => some(Punct { kind: TokenKind.RBracket, len: 1 }),
+        "," => some(Punct { kind: TokenKind.Comma, len: 1 }),
+        ":" => some(Punct { kind: TokenKind.Colon, len: 1 }),
+        "." => some(Punct { kind: TokenKind.Dot, len: 1 }),
+        "?" => some(Punct { kind: TokenKind.Question, len: 1 }),
+        "@" => some(Punct { kind: TokenKind.At, len: 1 }),
+        "=" => some(Punct { kind: TokenKind.Eq, len: 1 }),
+        "<" => some(Punct { kind: TokenKind.Lt, len: 1 }),
+        ">" => some(Punct { kind: TokenKind.Gt, len: 1 }),
+        "!" => some(Punct { kind: TokenKind.Not, len: 1 }),
+        "+" => some(Punct { kind: TokenKind.Plus, len: 1 }),
+        "-" => some(Punct { kind: TokenKind.Minus, len: 1 }),
+        "*" => some(Punct { kind: TokenKind.Star, len: 1 }),
+        "/" => some(Punct { kind: TokenKind.Slash, len: 1 }),
+        "%" => some(Punct { kind: TokenKind.Percent, len: 1 }),
+        // Phép bit (một ký tự): `<<`/`>>` do parser ghép từ hai token `<`/`>` để không phá
+        // generic lồng (`list<list<int>>`).
+        "&" => some(Punct { kind: TokenKind.Amp, len: 1 }),
+        "|" => some(Punct { kind: TokenKind.Pipe, len: 1 }),
+        "^" => some(Punct { kind: TokenKind.Caret, len: 1 }),
+        _ => none(),
+    }
+}
+
+fn tokenize(source: string) -> result<list<Token>, error> {
+    // Bỏ BOM nếu file được lưu bằng editor Windows (mirror `parse.rs` của seed).
+    var text_source = source
+    let head = str.char_at(clone(text_source), 0)
+    if let first = head {
+        if first == "﻿" {
+            text_source = str.substring(clone(text_source), 1, len(text_source))?
+        }
+    }
+    let chars = str.chars(text_source)
+    let total = len(chars)
+    var tokens: list<Token> = []
+    var pos = 0
+    var line = 1
+    var column = 1
+
+    while pos < total {
+        let c = chars[pos]
+
+        if c == "\n" {
+            line += 1
+            column = 1
+            pos += 1
+            continue
+        }
+        if is_space(c) {
+            pos += 1
+            column += 1
+            continue
+        }
+        if c == "/" && pos + 1 < total && chars[pos + 1] == "/" {
+            var i = pos
+            while i < total && chars[i] != "\n" {
+                i += 1
+            }
+            pos = i
+            continue
+        }
+
+        let start_line = line
+        let start_column = column
+
+        if is_ident_start(c) {
+            var end = pos
+            var word = ""
+            while end < total && is_ident_char(chars[end]) {
+                word = word + chars[end]
+                end += 1
+            }
+            var kind = TokenKind.Ident
+            if let keyword = keyword_kind(word) {
+                kind = keyword
+            }
+            list.push(tokens, Token { kind: kind, text: word, line: start_line, column: start_column })
+            column += end - pos
+            pos = end
+            continue
+        }
+
+        if is_digit(c) {
+            var end = pos
+            var text = ""
+            while end < total && is_digit(chars[end]) {
+                text = text + chars[end]
+                end += 1
+            }
+            var kind = TokenKind.Int
+            if end + 1 < total && chars[end] == "." && is_digit(chars[end + 1]) {
+                text = text + "."
+                end += 1
+                while end < total && is_digit(chars[end]) {
+                    text = text + chars[end]
+                    end += 1
+                }
+                kind = TokenKind.Float
+            } else if end + 1 < total && chars[end] == "m" && chars[end + 1] == "s" {
+                text = text + "ms"
+                end += 2
+                kind = TokenKind.Duration
+            } else if end < total && (chars[end] == "s" || chars[end] == "m" || chars[end] == "h" || chars[end] == "d") {
+                text = text + chars[end]
+                end += 1
+                kind = TokenKind.Duration
+            }
+            list.push(tokens, Token { kind: kind, text: text, line: start_line, column: start_column })
+            column += end - pos
+            pos = end
+            continue
+        }
+
+        if c == "\"" {
+            var text = ""
+            var end = pos + 1
+            // Vị trí cập nhật ngay trong vòng quét: V2 quét lại chuỗi sau khi xong,
+            // V3 chỉ đi một lượt nên không có bước quét lại.
+            var cur_line = start_line
+            // Nháy mở đã chiếm một cột (V2 đếm nó trong lượt quét lại).
+            var cur_column = start_column + 1
+            while true {
+                if end >= total {
+                    return err(tok.diag("E1004", "string chưa đóng", start_line, start_column))
+                }
+                let ch = chars[end]
+                if ch == "\n" {
+                    cur_line += 1
+                    cur_column = 1
+                } else {
+                    cur_column += 1
+                }
+                if ch == "\"" {
+                    end += 1
+                    break
+                }
+                if ch == "\\" {
+                    if end + 1 >= total {
+                        return err(tok.diag("E1004", "escape ở cuối file", start_line, start_column))
+                    }
+                    text = text + unescape_one(chars[end + 1])
+                    if chars[end + 1] == "\n" {
+                        cur_line += 1
+                        cur_column = 1
+                    } else {
+                        cur_column += 1
+                    }
+                    end += 2
+                    continue
+                }
+                text = text + ch
+                end += 1
+            }
+            list.push(tokens, Token { kind: TokenKind.Str, text: text, line: start_line, column: start_column })
+            line = cur_line
+            column = cur_column
+            pos = end
+            continue
+        }
+
+        let one = c
+        var two = ""
+        if pos + 1 < total {
+            two = c + chars[pos + 1]
+        }
+        if let punct = punct_kind(two, one) {
+            var text = one
+            if punct.len == 2 {
+                text = two
+            }
+            list.push(tokens, Token { kind: punct.kind, text: text, line: start_line, column: start_column })
+            pos += punct.len
+            column += punct.len
+            continue
+        }
+
+        return err(tok.diag("E1001", "ký tự không hỗ trợ: " + c, start_line, start_column))
+    }
+
+    list.push(tokens, Token { kind: TokenKind.Eof, text: "", line: line, column: column })
+    return ok(tokens)
+}
+
+fn kind_name(kind: TokenKind) -> string {
+    return match kind {
+        TokenKind.Ident => "Ident",
+        TokenKind.Int => "Int",
+        TokenKind.Float => "Float",
+        TokenKind.Str => "Str",
+        TokenKind.Duration => "Duration",
+        TokenKind.KwUse => "KwUse",
+        TokenKind.KwService => "KwService",
+        TokenKind.At => "At",
+        TokenKind.KwFn => "KwFn",
+        TokenKind.KwJob => "KwJob",
+        TokenKind.KwEnum => "KwEnum",
+        TokenKind.KwRecord => "KwRecord",
+        TokenKind.KwIf => "KwIf",
+        TokenKind.KwElse => "KwElse",
+        TokenKind.KwFor => "KwFor",
+        TokenKind.KwIn => "KwIn",
+        TokenKind.KwWhile => "KwWhile",
+        TokenKind.KwEvery => "KwEvery",
+        TokenKind.KwParallel => "KwParallel",
+        TokenKind.KwLimit => "KwLimit",
+        TokenKind.KwTry => "KwTry",
+        TokenKind.KwCatch => "KwCatch",
+        TokenKind.KwReturn => "KwReturn",
+        TokenKind.KwBreak => "KwBreak",
+        TokenKind.KwContinue => "KwContinue",
+        TokenKind.KwMatch => "KwMatch",
+        TokenKind.KwLet => "KwLet",
+        TokenKind.KwVar => "KwVar",
+        TokenKind.KwInout => "KwInout",
+        TokenKind.KwCron => "KwCron",
+        TokenKind.KwTrue => "KwTrue",
+        TokenKind.KwFalse => "KwFalse",
+        TokenKind.LParen => "LParen",
+        TokenKind.RParen => "RParen",
+        TokenKind.LBrace => "LBrace",
+        TokenKind.RBrace => "RBrace",
+        TokenKind.LBracket => "LBracket",
+        TokenKind.RBracket => "RBracket",
+        TokenKind.Comma => "Comma",
+        TokenKind.Colon => "Colon",
+        TokenKind.Dot => "Dot",
+        TokenKind.Question => "Question",
+        TokenKind.Arrow => "Arrow",
+        TokenKind.FatArrow => "FatArrow",
+        TokenKind.Eq => "Eq",
+        TokenKind.EqEq => "EqEq",
+        TokenKind.Ne => "Ne",
+        TokenKind.Lt => "Lt",
+        TokenKind.Le => "Le",
+        TokenKind.Gt => "Gt",
+        TokenKind.Ge => "Ge",
+        TokenKind.AndAnd => "AndAnd",
+        TokenKind.OrOr => "OrOr",
+        TokenKind.Plus => "Plus",
+        TokenKind.Minus => "Minus",
+        TokenKind.Star => "Star",
+        TokenKind.Slash => "Slash",
+        TokenKind.Percent => "Percent",
+        TokenKind.PlusEq => "PlusEq",
+        TokenKind.MinusEq => "MinusEq",
+        TokenKind.Not => "Not",
+        TokenKind.Amp => "Amp",
+        TokenKind.Pipe => "Pipe",
+        TokenKind.Caret => "Caret",
+        TokenKind.Eof => "Eof",
+    }
+}
+
+fn escape(text: string) -> string {
+    var out = text
+    out = str.replace(out, "\\", "\\\\")
+    out = str.replace(out, "\n", "\\n")
+    out = str.replace(out, "\t", "\\t")
+    out = str.replace(out, "\r", "\\r")
+    out = str.replace(out, "\"", "\\\"")
+    return out
+}
+
+fn dump(token: Token) -> string {
+    return kind_name(token.kind) + " " + escape(token.text) + " " + str(token.line) + ":" + str(token.column)
+}

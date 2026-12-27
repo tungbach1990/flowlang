@@ -1,0 +1,8 @@
+// expect: E2002
+// flowc: E2002
+//
+// map.insert trên biến let: trước đây check sạch, rustc E0596.
+
+let m = {"a": 1}
+map.insert(m, "b", 2)
+print(str(len(m)))

@@ -1,0 +1,17 @@
+// expect: E2003
+// flowc: E2003
+//
+// if let trên result chưa unwrap: codegen không chèn ? ở scrutinee if let (rustc E0308).
+
+fn work() -> result<option<int>, error> {
+    return ok(some(1))
+}
+
+fn f() {
+    if let x = work() {
+        print(str(x))
+    }
+}
+
+f()
+print("ok")

@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// Gọi biến hàm với sai kiểu đối số (rustc E0308); trước đây bị E2001 do không nhận biến hàm.
+
+fn inc(x: int) -> int {
+    return x + 1
+}
+
+let f = inc
+print(str(f("a")))

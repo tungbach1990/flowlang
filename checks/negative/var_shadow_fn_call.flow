@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// Biến cùng tên hàm che hàm trong codegen; gọi biến kiểu int -> trước đây check sạch, rustc E0618.
+
+fn f() -> int {
+    return 1
+}
+
+let f = 2
+print(str(f()))

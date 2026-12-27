@@ -1,0 +1,16 @@
+// expect: E2004
+// flowc: E2004
+//
+// `for` trên biến kiểu result tự unwrap là move biến đó (Rust E0382 nếu dùng lại).
+
+fn work() -> result<list<int>, error> {
+    return ok([1, 2])
+}
+
+let r: result<list<int>, error> = work()
+for x in r {
+    print(str(x))
+}
+for x in r {
+    print(str(x))
+}

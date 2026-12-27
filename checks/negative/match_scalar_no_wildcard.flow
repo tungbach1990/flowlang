@@ -1,0 +1,12 @@
+// expect: E2005
+// flowc: E2005
+//
+// `match` trên số không có nhánh `_` — Rust báo E0004 (non-exhaustive). `check` sạch mà `build` hỏng là phá bất biến check ⇒ build
+// (docs/review20261213.md §2.1) — lô dò thứ ba, 2026-12-14.
+
+let n = 5
+let s = match n {
+    1 => "a",
+    2 => "b",
+}
+print(s)

@@ -1,0 +1,255 @@
+// AST cho compiler V2 — token, expression/statement dạng arena (id int).
+//
+// Không có đệ quy dữ liệu: node con là id trong list<Expr>/list<Stmt>.
+// Kiểu được chuẩn hoá thành string canonical ("int", "list<int>",
+// "result<unit,error>") để checker so sánh chuỗi.
+
+
+
+record Field {
+    name: string,
+    ty: string,
+}
+
+record Param {
+    name: string,
+    ty: string,
+    /// `inout`: hàm sửa tại chỗ giá trị của người gọi (phát `&mut T`). Xem specs/language.md §4.1.
+    ref_mut: bool,
+    /// `borrow`: hàm chỉ đọc, không lấy quyền sở hữu (phát `&T`). Xem specs/language.md §4.2.
+    borrow: bool,
+}
+
+record Variant {
+    name: string,
+    fields: list<Field>,
+}
+
+record EnumDecl {
+    name: string,
+    variants: list<Variant>,
+    line: int,
+    column: int,
+}
+
+record RecordDecl {
+    name: string,
+    fields: list<Field>,
+    line: int,
+    column: int,
+}
+
+record UseDecl {
+    path: list<string>,
+    /// Tên gọi sau `as` (rỗng = dùng segment cuối của `path`).
+    alias: string,
+    line: int,
+    column: int,
+}
+
+record Arg {
+    name: string,
+    value: int,
+    /// Đối số viết `inout` tại lời gọi (chỉ hợp lệ với tham số `inout`).
+    ref_mut: bool,
+}
+
+record Init {
+    name: string,
+    value: int,
+}
+
+enum Pattern {
+    Wild,
+    Bind(name: string),
+    IntLit(text: string),
+    StrLit(text: string),
+    BoolLit(flag: bool),
+    Variant(enum_name: string, variant: string, bindings: list<string>),
+}
+
+record Arm {
+    pattern: Pattern,
+    body: int,
+}
+
+enum ExprKind {
+    IntLit(text: string),
+    FloatLit(text: string),
+    StrLit(text: string),
+    BoolLit(flag: bool),
+    DurationLit(text: string),
+    UnitLit,
+    Path(parts: list<string>),
+    Binary(op: string, left: int, right: int),
+    Unary(op: string, expr: int),
+    Call(callee: list<string>, args: list<Arg>),
+    ListLit(items: list<int>),
+    MapLit(keys: list<string>, values: list<int>),
+    RecordLit(name: string, fields: list<Init>),
+    Field(base: int, name: string),
+    Index(base: int, index: int),
+    Lambda(param: string, body: int),
+    TryExpr(expr: int),
+    Match(scrutinee: int, arms: list<Arm>),
+}
+
+record Expr {
+    kind: ExprKind,
+    line: int,
+    column: int,
+}
+
+enum PlaceStep {
+    Field(name: string),
+    Index(expr: int),
+}
+
+record Place {
+    base: string,
+    steps: list<PlaceStep>,
+}
+
+enum StmtKind {
+    Let(mutable: bool, name: string, ty: string, value: int),
+    Assign(place: Place, op: string, value: int),
+    If(cond: int, then: list<int>, otherwise: list<int>),
+    IfLet(name: string, scrutinee: int, then: list<int>, otherwise: list<int>),
+    While(cond: int, body: list<int>),
+    For(var_name: string, iter: int, body: list<int>),
+    Every(interval: int, body: list<int>),
+    Parallel(var_name: string, iter: int, limit: int, body: list<int>),
+    Try(body: list<int>, catch_name: string, catch_body: list<int>),
+    Return(value: int),
+    Break,
+    Continue,
+    ExprStmt(value: int),
+}
+
+record Stmt {
+    kind: StmtKind,
+    line: int,
+    column: int,
+}
+
+record ServiceDecl {
+    name: string,
+    settings: list<Setting>,
+    line: int,
+    column: int,
+}
+
+record Setting {
+    key: string,
+    value: string,
+}
+
+record Annotation {
+    /// Tên service đích (không dùng `service` vì trùng keyword).
+    target: string,
+    method: string,
+    path: string,
+    line: int,
+    column: int,
+}
+
+/// Một dòng `requires`/`ensures` (docs/formal.md).
+record Contract {
+    /// "requires" hoặc "ensures".
+    kind: string,
+    /// Chữ của điều kiện, dùng trong thông báo E4020.
+    text: string,
+    /// Id biểu thức điều kiện trong arena.
+    cond: int,
+    line: int,
+    column: int,
+}
+
+record FnDecl {
+    name: string,
+    params: list<Param>,
+    ret: string,
+    body: list<int>,
+    annotations: list<Annotation>,
+    contracts: list<Contract>,
+    /// Hàm chứa thân thật khi có `ensures` ("" = thân nằm ngay ở đây), xem `contract.lower`.
+    body_fn: string,
+    line: int,
+    column: int,
+}
+
+record JobDecl {
+    name: string,
+    schedule: string,
+    cron: string,
+    interval_text: string,
+    body: list<int>,
+    line: int,
+    column: int,
+}
+
+record Program {
+    uses: list<UseDecl>,
+    enums: list<EnumDecl>,
+    records: list<RecordDecl>,
+    fns: list<FnDecl>,
+    /// Tên hàm khai báo `pub` (tên gốc chưa mangle).
+    pub_fns: list<string>,
+    /// Tên record/enum khai báo `pub` (tên gốc chưa mangle).
+    pub_types: list<string>,
+    jobs: list<JobDecl>,
+    /// Có call tới API async (`sleep`) — hint để codegen bật suy luận async.
+    has_async: bool,
+    services: list<ServiceDecl>,
+    /// Arena node; `stmts` là id của statement top-level.
+    exprs: list<Expr>,
+    stmt_nodes: list<Stmt>,
+    stmts: list<int>,
+}
+
+/// Một dòng `use` đã resolve: tên gọi trong file → module đích.
+record UseLink {
+    /// Tên gọi trong file (segment cuối, hoặc tên sau `as`).
+    name: string,
+    /// `module_name` đã mangle của Unit đích.
+    target: string,
+    /// Package chứa module đích ("" = app).
+    package: string,
+    /// Đường dẫn như người dùng viết (`retry.policy`).
+    path: string,
+    line: int,
+    column: int,
+}
+
+/// Một module đã nạp (module_name = tên đích đã mangle, "" cho entry).
+record Unit {
+    module_name: string,
+    program: Program,
+    /// Package chứa module ("" = code của app) — dùng cho `inspect` (specs/packages.md).
+    package: string,
+    /// Đường dẫn file nguồn như loader đã đọc.
+    file: string,
+    /// Các dòng `use` đã resolve của file này.
+    links: list<UseLink>,
+}
+
+/// Entry + các module đã nạp; fn trong module đã đổi tên `<alias>__<tên>`,
+/// lời gọi chéo đã viết lại. Mỗi unit giữ arena riêng (id không trộn).
+record Project {
+    entry: Program,
+    units: list<Unit>,
+    entry_dir: string,
+    /// Nguyên văn `[permissions]`/`[limits]` của Flow.toml để nhúng vào binary.
+    grants_text: string,
+    /// `[permissions]` đã parse: capability + scope (scope rỗng = boolean true), phát literal Rust.
+    grant_caps: list<string>,
+    grant_scopes: list<list<string>>,
+    /// `[limits]` + `[runtime]` đã parse key/value để codegen phát literal.
+    limit_keys: list<string>,
+    limit_values: list<string>,
+    limits_text: string,
+    /// Địa chỉ cổng giám sát (`FLOW_OBS=<addr>`): rỗng = không bật (specs/observability.md).
+    obs_address: string,
+    /// Hàm cần chạy property test; khác rỗng thì codegen phát chương trình kiểm contract (docs/formal.md §4).
+    property_fns: list<string>,
+}

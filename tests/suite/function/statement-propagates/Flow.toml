@@ -1,0 +1,7 @@
+[project]
+name = "statement-propagates"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"fs.write" = ["target/suite/allowed/**"]

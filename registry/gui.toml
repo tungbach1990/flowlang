@@ -1,0 +1,203 @@
+# Module gui — giao diện của chính chương trình Flow (Windows x64).
+#
+# Khác `desktop`: `desktop` điều khiển cửa sổ của ứng dụng khác; `gui` tạo và
+# quản lý cửa sổ/hộp thoại của tiến trình đang chạy. Mọi API ở đây cần
+# capability `ui.show` và chỉ có trên Windows.
+#
+# Quy ước kết quả: chuỗi thường, không dùng cờ số. Sai tên nút/icon/filter là
+# E4005, không âm thầm dùng mặc định.
+
+module = "gui"
+crate = "flow_std"
+version = "1.0.0"
+platform = "windows"
+
+[[api]]
+id = "gui.msgbox"
+rust = "flow_std::gui::msgbox"
+description = "Hộp thoại thông báo; trả tên nút đã bấm"
+capabilities = ["ui.show"]
+params = [
+  { name = "text", type = "string" },
+  { name = "title", type = "string", default = "Flow" },
+  { name = "buttons", type = "string", default = "ok", enum = ["ok", "ok_cancel", "yes_no", "yes_no_cancel", "retry_cancel"] },
+  { name = "icon", type = "string", default = "info", enum = ["none", "info", "warning", "error", "question"] },
+]
+returns = "result<string, error>"
+errors = ["E4005", "E4001"]
+
+[[api]]
+id = "gui.inputbox"
+rust = "flow_std::gui::inputbox"
+description = "Hỏi một dòng chữ; Cancel trả none, OK rỗng trả some(string rỗng)"
+capabilities = ["ui.show"]
+params = [
+  { name = "prompt", type = "string" },
+  { name = "title", type = "string", default = "Flow" },
+  { name = "value", type = "string", default = "" },
+  { name = "password", type = "bool", default = false },
+]
+returns = "result<option<string>, error>"
+errors = ["E4001"]
+
+[[api]]
+id = "gui.open_file"
+rust = "flow_std::gui::open_file"
+description = "Chọn một file có sẵn; Cancel trả none"
+capabilities = ["ui.show"]
+params = [
+  { name = "title", type = "string", default = "Chọn file" },
+  { name = "filter", type = "string", default = "*.*" },
+]
+returns = "result<option<string>, error>"
+errors = ["E4001"]
+
+[[api]]
+id = "gui.save_file"
+rust = "flow_std::gui::save_file"
+description = "Chọn đường dẫn để lưu (không ghi file); Cancel trả none"
+capabilities = ["ui.show"]
+params = [
+  { name = "title", type = "string", default = "Lưu file" },
+  { name = "name", type = "string", default = "" },
+  { name = "filter", type = "string", default = "*.*" },
+]
+returns = "result<option<string>, error>"
+errors = ["E4001"]
+
+[[api]]
+id = "gui.pick_folder"
+rust = "flow_std::gui::pick_folder"
+description = "Chọn một thư mục có sẵn; Cancel trả none"
+capabilities = ["ui.show"]
+params = [{ name = "title", type = "string", default = "Chọn thư mục" }]
+returns = "result<option<string>, error>"
+errors = ["E4001"]
+
+[[api]]
+id = "gui.window"
+rust = "flow_std::gui::window"
+description = "Tạo cửa sổ (chưa hiện); control xếp dọc tự động nếu không đặt toạ độ"
+capabilities = ["ui.show"]
+params = [
+  { name = "title", type = "string" },
+  { name = "width", type = "int", default = 420, min = 120, max = 8000 },
+  { name = "height", type = "int", default = 240, min = 80, max = 8000 },
+  { name = "resizable", type = "bool", default = false },
+]
+returns = "result<GuiWindow, error>"
+errors = ["E4001"]
+
+[[api]]
+id = "gui.label"
+rust = "flow_std::gui::label"
+description = "Nhãn tĩnh; x/y/width/height = -1 nghĩa là xếp dọc tự động"
+capabilities = ["ui.show"]
+params = [
+  { name = "window", type = "GuiWindow" },
+  { name = "id", type = "string" },
+  { name = "text", type = "string" },
+  { name = "x", type = "int", default = -1 },
+  { name = "y", type = "int", default = -1 },
+  { name = "width", type = "int", default = -1 },
+  { name = "height", type = "int", default = -1 },
+]
+returns = "result<GuiControl, error>"
+errors = ["E4001", "E4005", "E4008"]
+
+[[api]]
+id = "gui.input"
+rust = "flow_std::gui::input"
+description = "Ô nhập một dòng; x/y/width/height = -1 nghĩa là xếp dọc tự động"
+capabilities = ["ui.show"]
+params = [
+  { name = "window", type = "GuiWindow" },
+  { name = "id", type = "string" },
+  { name = "value", type = "string", default = "" },
+  { name = "x", type = "int", default = -1 },
+  { name = "y", type = "int", default = -1 },
+  { name = "width", type = "int", default = -1 },
+  { name = "height", type = "int", default = -1 },
+]
+returns = "result<GuiControl, error>"
+errors = ["E4001", "E4005", "E4008"]
+
+[[api]]
+id = "gui.button"
+rust = "flow_std::gui::button"
+description = "Nút bấm; bấm phát sự kiện click mang id này"
+capabilities = ["ui.show"]
+params = [
+  { name = "window", type = "GuiWindow" },
+  { name = "id", type = "string" },
+  { name = "text", type = "string" },
+  { name = "x", type = "int", default = -1 },
+  { name = "y", type = "int", default = -1 },
+  { name = "width", type = "int", default = -1 },
+  { name = "height", type = "int", default = -1 },
+]
+returns = "result<GuiControl, error>"
+errors = ["E4001", "E4005", "E4008"]
+
+[[api]]
+id = "gui.show"
+rust = "flow_std::gui::show"
+description = "Hiện cửa sổ đã tạo"
+capabilities = ["ui.show"]
+params = [{ name = "window", type = "GuiWindow" }]
+returns = "result<unit, error>"
+errors = ["E4008"]
+
+[[api]]
+id = "gui.close"
+rust = "flow_std::gui::close"
+description = "Đóng cửa sổ; control của nó hết hiệu lực, đóng lại là no-op"
+capabilities = ["ui.show"]
+params = [{ name = "window", type = "GuiWindow" }]
+returns = "result<unit, error>"
+errors = ["E4008"]
+
+[[api]]
+id = "gui.text"
+rust = "flow_std::gui::text"
+description = "Đọc nội dung hiện tại của control"
+capabilities = ["ui.show"]
+params = [{ name = "control", type = "GuiControl" }]
+returns = "result<string, error>"
+errors = ["E4008"]
+
+[[api]]
+id = "gui.set_text"
+rust = "flow_std::gui::set_text"
+description = "Đổi nội dung control"
+capabilities = ["ui.show"]
+params = [
+  { name = "control", type = "GuiControl" },
+  { name = "value", type = "string" },
+]
+returns = "result<unit, error>"
+errors = ["E4008"]
+
+[[api]]
+id = "gui.set_enabled"
+rust = "flow_std::gui::set_enabled"
+description = "Bật hoặc tắt control"
+capabilities = ["ui.show"]
+params = [
+  { name = "control", type = "GuiControl" },
+  { name = "enabled", type = "bool" },
+]
+returns = "result<unit, error>"
+errors = ["E4008"]
+
+[[api]]
+id = "gui.next_event"
+rust = "flow_std::gui::next_event"
+description = "Chờ sự kiện kế tiếp; timeout_ms âm nghĩa là chờ không giới hạn"
+capabilities = ["ui.show"]
+params = [
+  { name = "window", type = "GuiWindow" },
+  { name = "timeout_ms", type = "int", default = -1 },
+]
+returns = "result<GuiEvent, error>"
+errors = ["E4008"]

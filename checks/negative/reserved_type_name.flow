@@ -1,0 +1,11 @@
+// expect: E2006
+// flowc: E2006
+//
+// Enum người dùng trùng tên kiểu opaque dựng sẵn (`HttpRequest` trong registry/types.toml):
+// codegen sẽ hiểu `HttpRequest` là kiểu builtin; phải chặn ở check.
+
+enum HttpRequest {
+    A,
+}
+
+print("ok")

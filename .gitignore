@@ -1,0 +1,15 @@
+target/
+dist/
+*.pdb
+*.exe
+.DS_Store
+# Do examples/files.flow sinh ra khi chạy e2e.
+examples/out.txt
+# Output build (build/main.rs).
+build/
+# Gói test tay (compiler + demo) là artifact, không commit.
+manual-test/
+# Python cache của server FastAPI trong bench.
+__pycache__/
+# Cấu hình cargo riêng của từng máy (target-dir ngoài repo), không commit.
+.cargo/config.toml

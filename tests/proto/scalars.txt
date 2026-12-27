@@ -1,0 +1,10 @@
+syntax proto3
+package demo.v1
+message Sample
+  field 1 x int64
+  field 2 y int64
+  field 3 weight double
+  field 4 visible bool
+  field 5 label string
+  field 6 delta sint32
+

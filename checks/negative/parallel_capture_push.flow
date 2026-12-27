@@ -1,0 +1,16 @@
+// expect: E2002
+// flowc: E2002
+//
+// Sửa biến ngoài qua API (list.push) trong parallel: trước đây check sạch và chỉ sửa bản clone.
+
+fn f() -> result<unit, error> {
+    var xs = [1]
+    parallel i in [1] limit 2 {
+        list.push(xs, i)
+    }
+    print(str(len(xs)))
+    return ok(())
+}
+
+f()
+print("ok")

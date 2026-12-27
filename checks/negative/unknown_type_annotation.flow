@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// `unknown` là kiểu nội bộ của checker/codegen, không dùng trong source: `fn f() -> unknown`
+// trước đây check sạch rồi rustc báo E0308 (return `()` so với giá trị).
+
+fn f() -> unknown {
+    return 1
+}
+
+print("ok")

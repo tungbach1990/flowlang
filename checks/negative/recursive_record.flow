@@ -1,0 +1,12 @@
+// expect: E2015
+// flowc: E2015
+//
+// Record tự chứa vẫn bị chặn: chỉ **enum** được bọc Box (spec §4.1c). Record đệ quy cần
+// `list<Self>` hoặc arena — Flow chưa có Box cho record.
+
+record Node2 {
+    next: Node2,
+}
+
+let n = Node2 { next: Node2 { next: Node2 { next: Node2 { next: n } } } }
+print("x")

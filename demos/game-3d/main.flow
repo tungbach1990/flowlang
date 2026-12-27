@@ -1,0 +1,121 @@
+// game-3d — game 3D nhỏ chạy trên web: đi bằng WASD, hứng hộp, HUD bằng chữ.
+//
+// Build: flow build demos/game-3d/main.flow --target web --release --out dist
+//        (mở dist/index.html qua HTTP; cần "web.canvas" + "web.gpu")
+//
+// Toàn bộ bằng Flow: `math` cho ma trận, `gfx` cho vẽ (mỗi loại vật một draw call), `web.*` cho input/HUD.
+//
+// Không dùng sin/cos (module `math` chưa có) nên 10 hộp xếp trên lưới 5×2 — cố ý, để demo chỉ phụ
+// thuộc API đang có.
+
+use math
+use gfx
+
+record World {
+    px: float,
+    pz: float,
+    score: int,
+    t: float,
+}
+
+fn clampf(value: float, low: float, high: float) -> float {
+    if value < low {
+        return low
+    }
+    if value > high {
+        return high
+    }
+    return value
+}
+
+/// 10 hộp xếp trên vòng tròn bán kính 7 (dùng `math.sin`/`math.cos`).
+fn prize_xs() -> result<list<float>, error> {
+    var out: list<float> = []
+    var i = 0
+    while i < 10 {
+        list.push(out, 7.0 * math.cos(0.6283185307 * float(i)))
+        i += 1
+    }
+    return ok(out)
+}
+
+fn prize_zs() -> result<list<float>, error> {
+    var out: list<float> = []
+    var i = 0
+    while i < 10 {
+        list.push(out, 7.0 * math.sin(0.6283185307 * float(i)))
+        i += 1
+    }
+    return ok(out)
+}
+
+fn frame(world: World, dt: float) -> result<World, error> {
+    // --- di chuyển WASD, giới hạn trong sân 10×10
+    var px = world.px
+    var pz = world.pz
+    let step = dt * 8.0
+    if web.key("a") {
+        px = px - step
+    }
+    if web.key("d") {
+        px = px + step
+    }
+    if web.key("w") {
+        pz = pz - step
+    }
+    if web.key("s") {
+        pz = pz + step
+    }
+    px = clampf(px, -10.0, 10.0)
+    pz = clampf(pz, -10.0, 10.0)
+
+    // --- camera nhìn chéo từ trên xuống, bám theo người chơi
+    gfx.clear("#0b1020")?
+    gfx.camera(math.vec3(px + 5.0, 8.0, pz + 7.0), math.vec3(px, 0.0, pz), 0.9)?
+    gfx.light(math.vec3(0.4, -1.0, -0.3))?
+
+    // --- sàn
+    let floor = gfx.mesh_plane()?
+    let ground = gfx.material(0.14, 0.16, 0.22)?
+    gfx.draw(floor, ground, math.mat4_identity())?
+
+    // --- người chơi: hộp xanh cao 1.4
+    let cube = gfx.mesh_box()?
+    let me = gfx.material(0.30, 0.75, 0.95)?
+    let body = math.mat4_mul(math.mat4_translate(px, 0.7, pz), math.mat4_scale(0.8, 1.4, 0.8))?
+    gfx.draw(cube, me, body)?
+
+    // --- 10 hộp cần hứng: nhấp nhô theo thời gian, hộp nào bị chạm thì tính điểm
+    let prize = gfx.material(0.95, 0.80, 0.25)?
+    let xs = prize_xs()?
+    let zs = prize_zs()?
+    var score = 0
+    var i = 0
+    while i < 10 {
+        let bx = xs[i]
+        let bz = zs[i]
+        let dx = px - bx
+        let dz = pz - bz
+        // Bình phương khoảng cách (không cần sqrt): chạm khi < 1.6² = 2.56.
+        if dx * dx + dz * dz < 2.56 {
+            score = score + 1
+        }
+        let bob = 0.6 + 0.1 * float(i % 3) * 0.3
+        let placed = math.mat4_mul(math.mat4_translate(bx, bob, bz), math.mat4_scale(0.5, 0.5, 0.5))?
+        gfx.draw(cube, prize, placed)?
+        i += 1
+    }
+
+    // --- hướng tới hộp gần nhất (dùng `atan2`, `sqrt`) — hiện trong HUD để thấy API có tác dụng
+    let dx0 = px - xs[0]
+    let dz0 = pz - zs[0]
+    let heading = math.atan2(dz0, dx0)
+    let dist = math.sqrt(dx0 * dx0 + dz0 * dz0)
+
+    // --- HUD (dùng lớp 2D của `web.text`)
+    web.text("score " + str(score) + " · WASD để đi · góc " + str(heading) + " · cách " + str(dist), 16.0, 28.0, 18.0, "#e8f0ff")?
+    gfx.flush()?
+    return ok(World { px: px, pz: pz, score: score, t: world.t + dt })
+}
+
+web.loop(World { px: 0.0, pz: 0.0, score: 0, t: 0.0 }, frame)?

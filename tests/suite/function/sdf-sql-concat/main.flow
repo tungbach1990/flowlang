@@ -1,0 +1,9 @@
+use pg
+
+fn find(name: string) -> result<unit, error> {
+    let rows = pg.query("select id from t where n = '" + name + "'")?
+    print(len(rows))
+    return ok(())
+}
+
+let r = find("x")

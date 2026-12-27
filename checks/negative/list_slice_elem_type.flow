@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// list.slice trả result<list<int>>; sau `?` là list<int>.
+
+let xs = list.slice([1, 2], 0, 1)?
+let y: string = xs[0]
+print(y)

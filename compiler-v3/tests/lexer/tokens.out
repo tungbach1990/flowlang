@@ -1,0 +1,25 @@
+KwLet let 1:1
+Ident x 1:5
+Colon : 1:6
+Ident int 1:8
+Eq = 1:12
+Int 1 1:14
+Plus + 1:16
+Float 2.5 1:18
+KwIf if 2:1
+Ident x 2:4
+Ge >= 2:6
+Int 2 2:9
+AndAnd && 2:11
+KwTrue true 2:14
+LBrace { 2:19
+Ident print 3:5
+LParen ( 3:10
+Str hé\n 3:11
+RParen ) 3:17
+RBrace } 4:1
+KwEvery every 5:1
+Duration 500ms 5:7
+LBrace { 5:13
+RBrace } 5:14
+Eof  6:1

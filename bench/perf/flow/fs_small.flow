@@ -1,0 +1,13 @@
+use fs
+
+let path = "target/perf/data/small.txt"
+let body = "0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij"
+var i = 0
+var total = 0
+while i < 2000 {
+    fs.write_text(path, body, overwrite: true)?
+    let text = fs.read_text(path)?
+    total += len(text)
+    i += 1
+}
+print(str(total))

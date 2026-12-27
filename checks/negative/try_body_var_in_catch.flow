@@ -1,0 +1,12 @@
+// expect: E2001
+// flowc: E2001
+//
+// Biến khai báo trong thân try là local của closure, catch không được thấy.
+
+try {
+    let x = 1
+    print(str(x))
+} catch e {
+    print(str(x))
+}
+print("ok")

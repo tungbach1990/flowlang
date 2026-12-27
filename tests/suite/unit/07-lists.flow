@@ -1,0 +1,18 @@
+let nums = [3, 1, 2]
+let doubled = list.map(nums, x => x * 2)
+let evens = list.filter(nums, x => x % 2 == 0)
+let sorted = list.sort_by(nums, x => x, desc: true)
+for n in doubled {
+    print("d:" + str(n))
+}
+for n in evens {
+    print("e:" + str(n))
+}
+for n in sorted {
+    print("s:" + str(n))
+}
+var stack: list<string> = []
+list.push(stack, "a")
+list.push(stack, "b")
+print(str(len(stack)))
+print(str(len(list.filter(nums, x => x > 1))))

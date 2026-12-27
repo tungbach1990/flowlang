@@ -1,0 +1,106 @@
+record Bag {
+    items: list<int>,
+    o: option<list<int>>,
+    total: int,
+}
+
+fn take_let(s: Bag) -> int {
+    let x = s.items
+    return len(x)
+}
+
+fn take_assign(s: Bag) -> int {
+    var out: list<int> = []
+    out = s.items
+    return len(out)
+}
+
+fn take_return(s: Bag) -> list<int> {
+    return s.items
+}
+
+fn eat(xs: list<int>) -> int {
+    let owned = xs
+    return len(owned)
+}
+
+fn feed(s: Bag) -> int {
+    return eat(s.items)
+}
+
+fn first_opt(o: option<list<int>>) -> int {
+    if let xs = o {
+        return len(xs)
+    }
+    return 0
+}
+
+fn first_field(s: Bag) -> int {
+    if let xs = s.o {
+        return len(xs)
+    }
+    return 0
+}
+
+fn opt_int(o: option<int>) -> int {
+    if let v = o {
+        return v
+    }
+    return 0
+}
+
+fn add_res(r: result<int, error>) -> result<int, error> {
+    return ok(r + 1)
+}
+
+fn total(xs: list<int>) -> int {
+    var sum = 0
+    for x in xs {
+        sum += x
+    }
+    return sum
+}
+
+fn bag_total(s: Bag) -> int {
+    return total(s.items) + s.total
+}
+
+fn chain_c(xs: list<int>) -> list<int> {
+    return xs
+}
+
+fn chain_b(xs: list<int>) -> list<int> {
+    return chain_c(xs)
+}
+
+fn chain_a(s: Bag) -> list<int> {
+    return chain_b(s.items)
+}
+
+let a1 = Bag { items: [1, 2], o: none(), total: 0 }
+let a2 = Bag { items: [1, 2, 3], o: none(), total: 0 }
+let a3 = Bag { items: [4, 5], o: none(), total: 0 }
+print(str(take_let(a1)))
+print(str(take_assign(a2)))
+print(str(len(take_return(a3))))
+
+let b1 = Bag { items: [10, 20, 30], o: none(), total: 0 }
+print(str(feed(b1)))
+
+let o1: option<list<int>> = some([7, 8])
+let c1 = Bag { items: [], o: some([1, 2, 3, 4]), total: 0 }
+print(str(first_opt(o1)))
+print(str(first_field(c1)))
+
+let oi: option<int> = some(42)
+print(str(opt_int(oi) + opt_int(oi)))
+
+let r1: result<int, error> = ok(9)
+print(str(add_res(r1)))
+
+let shared = Bag { items: [1, 2, 3], o: none(), total: 10 }
+print(str(bag_total(shared)))
+print(str(bag_total(shared)))
+
+let ch = Bag { items: [5, 6, 7], o: none(), total: 0 }
+print(str(len(chain_a(ch))))

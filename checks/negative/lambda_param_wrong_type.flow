@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// Lambda truyền cho tham số fn(int)->int phải trả int — trước đây check không nhìn thân.
+
+fn twice(g: fn(int) -> int, x: int) -> int {
+    return g(g(x))
+}
+
+print(str(twice(x => x + "a", 1)))

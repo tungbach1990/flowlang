@@ -1,0 +1,18 @@
+syntax proto3
+package user
+message User
+  field 1 id int64
+  field 2 name string
+  field 3 tags string repeated
+  field 4 age int32 optional
+  field 5 meta map<string,string>
+  field 6 status Status
+enum Status
+  value 0 ACTIVE
+  value 1 BANNED
+service UserService
+  rpc GetUser UserRequest -> User
+  rpc Watch UserRequest -> User stream
+message UserRequest
+  field 1 id int64
+

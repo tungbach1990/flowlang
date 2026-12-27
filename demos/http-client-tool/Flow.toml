@@ -1,0 +1,14 @@
+# http-client-tool — gọi API ra ngoài và ghi báo cáo.
+[project]
+name = "http-client-tool"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"network.http" = ["**"]
+"fs.read" = ["target/demo-http/**"]
+"fs.write" = ["target/demo-http/**"]
+"env.read" = true
+
+[limits]
+max_delete_entries = 10

@@ -1,0 +1,5 @@
+[project]
+name = "package-ambiguous"
+
+[dependencies]
+greet = "packages/greet"

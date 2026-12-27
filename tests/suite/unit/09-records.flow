@@ -1,0 +1,16 @@
+record Coord {
+    x: int,
+    y: int,
+}
+
+record Line {
+    from: Coord,
+    to: Coord,
+}
+
+var p = Coord { x: 1, y: 2 }
+print(str(p.x) + "," + str(p.y))
+p.x = 5
+print(str(p.x))
+let line = Line { from: Coord { x: 0, y: 0 }, to: p }
+print(str(line.to.x) + "," + str(line.to.y))

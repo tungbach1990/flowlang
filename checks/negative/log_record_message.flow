@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// `log.*` message coerce printable nên cũng không nhận record.
+
+record R {
+    x: int,
+}
+
+log.info(R { x: 1 })
+print("ok")

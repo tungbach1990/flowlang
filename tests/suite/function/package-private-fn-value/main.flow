@@ -1,0 +1,7 @@
+use lib.a
+
+fn apply(f: fn(int) -> int, x: int) -> int {
+    return f(x)
+}
+
+print(str(apply(a.secret, 1)))

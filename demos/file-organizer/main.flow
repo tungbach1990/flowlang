@@ -1,0 +1,126 @@
+use fs
+use log
+use os
+
+// file-organizer — phân loại file trong một thư mục theo đuôi, rồi (tuỳ chọn) copy vào
+// thư mục đích theo nhóm.
+//
+//   flow run demos/file-organizer/main.flow -- <thư-mục>            # chỉ báo cáo
+//   flow run demos/file-organizer/main.flow -- <thư-mục> --apply    # copy thật
+//
+// Mặc định **không** sửa gì: chỉ đếm và in kế hoạch.
+
+fn count_of(counts: map<string, int>, group: string) -> int {
+    if let value = map.get(counts, group) {
+        return value
+    }
+    return 0
+}
+
+fn bucket(ext: string) -> string {
+    // Thư mục không có đuôi: `str.contains(x, "")` luôn đúng nên phải chặn trước.
+    if len(ext) == 0 {
+        return "other"
+    }
+    if str.contains("png,jpg,jpeg,gif,webp", ext) {
+        return "images"
+    }
+    if str.contains("md,txt,doc,docx,pdf", ext) {
+        return "docs"
+    }
+    if str.contains("json,toml,yaml,yml,csv", ext) {
+        return "data"
+    }
+    if str.contains("flow,rs,js,ts,sh,ps1", ext) {
+        return "code"
+    }
+    return "other"
+}
+
+fn organize() -> result<unit, error> {
+    let args = os.args()
+    if len(args) == 0 {
+        fail("dùng: file-organizer <thư-mục> [--apply]")
+    }
+    let source = args[0]
+    var apply = false
+    var index = 1
+    while index < len(args) {
+        if args[index] == "--apply" {
+            apply = true
+        }
+        index += 1
+    }
+
+    let entries = fs.list(source)
+    if len(entries) == 0 {
+        log.warn("thư mục rỗng", fields: {"thư mục": source})
+        return ok(())
+    }
+
+    var counts: map<string, int> = {}
+    var plan: list<string> = []
+    var total = 0
+    for name in entries {
+        let full = path.join([source, name])
+        let ext = path.ext(name)
+        let group = bucket(str.trim(ext))
+        if len(str.trim(ext)) > 0 {
+            total += 1
+        }
+        if let current = map.get(counts, group) {
+            map.insert(counts, group, current + 1)
+        } else {
+            map.insert(counts, group, 1)
+        }
+        list.push(plan, group + "/" + path.base(name))
+        // Chỉ đếm file có đuôi; thư mục hiện thành "other" ở trên nhưng không tính vào tổng.
+    }
+
+    print("nguồn: " + source + " (" + str(total) + " file)")
+    for group in map.keys(counts) {
+        let count = count_of(clone(counts), group)
+        print("  " + group + ": " + str(count))
+    }
+
+    // Nhóm lớn nhất — để biết nên ưu tiên dọn chỗ nào.
+    var biggest = ""
+    var biggest_count = 0
+    for group in map.keys(counts) {
+        let count = count_of(clone(counts), group)
+        if count > biggest_count {
+            biggest = group
+            biggest_count = count
+        }
+    }
+    let share = round(float(biggest_count) / float(max(total, 1)) * 100.0)
+    print("nhóm lớn nhất: " + biggest + " (" + str(share) + "%)")
+
+    if !apply {
+        print("chưa đổi gì; thêm --apply để copy thật")
+        log.info("chế độ mô phỏng", fields: {"file": str(total), "nhóm": str(map.len(counts))})
+        return ok(())
+    }
+
+    let target_root = "target/demo-organizer"
+    for group in map.keys(counts) {
+        fs.mkdir(path.join([target_root, group]), parents: true)
+    }
+    var copied = 0
+    for name in entries {
+        if len(str.trim(path.ext(name))) == 0 {
+            continue
+        }
+        let full = path.join([source, name])
+        let group = bucket(str.trim(path.ext(name)))
+        let dest = path.join([target_root, group, path.base(name)])
+        fs.copy(full, dest, overwrite: true)
+        copied += 1
+        list.push(plan, dest)
+    }
+    log.info("đã copy", fields: {"file": str(copied), "đích": target_root})
+    print("đã copy " + str(copied) + " file vào " + target_root)
+    return ok(())
+}
+
+organize()

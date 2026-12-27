@@ -1,0 +1,82 @@
+// todo-api-pg — todo trên PostgreSQL: `pg` + `sql`, câu SQL là literal, giá trị qua params.
+use os
+use pg
+use sql
+
+record Todo {
+    id: int,
+    title: string,
+    done: bool,
+    score: float,
+    note: option<string>,
+    priority: option<int>,
+    tag_blob: int,
+}
+
+fn row_to_todo(row: SqlRow) -> result<Todo, error> {
+    return ok(Todo {
+            id: sql.get_int(row, "id")?,
+            title: sql.get_text(row, "title")?,
+            done: sql.get_bool(row, "done")?,
+            score: sql.get_float(row, "score")?,
+            note: sql.get_opt_text(row, "note")?,
+            priority: sql.get_opt_int(row, "priority")?,
+            tag_blob: len(sql.get_bytes(row, "tag")?),
+        })
+}
+
+fn setup() -> result<unit, error> {
+    pg.execute("create table if not exists todo_demo (id serial primary key, owner text not null, title text not null, done bool not null default false, score float8 not null default 0, note text, priority int, tag bytea not null default ''::bytea)")?
+    // Bảng riêng của demo + reset về trạng thái ban đầu: chạy lại bao nhiêu lần cũng ra cùng kết quả
+    // (`restart identity` đưa `serial` về 1). Đừng trỏ demo vào database có dữ liệu thật.
+    pg.execute("truncate todo_demo restart identity")?
+    return ok(())
+}
+
+fn add(owner: string, title: string, note: string, priority: int) -> result<int, error> {
+    var note_value = sql.null()
+    if len(note) > 0 {
+        note_value = sql.text(note)
+    }
+    let rows = pg.query("insert into todo_demo (owner, title, note, score, tag, priority) values ($1, $2, $3, $4, $5, $6) returning id",
+        [sql.text(owner), sql.text(title), note_value, sql.float(1.5), sql.bytes(bytes.from_string("t")), sql.int(priority)])?
+    return sql.get_int(rows[0], "id")
+}
+
+fn finish(ids: list<int>) -> result<int, error> {
+    return pg.execute("update todo_demo set done = $1 where id = any($2)", [sql.bool(true), sql.int_list(ids)])
+}
+
+fn by_owner(owner: string, tags: list<string>) -> result<list<Todo>, error> {
+    let rows = pg.query("select id, title, done, score, note, priority, tag from todo_demo where owner = $1 and ($2::text[] = '{}' or title = any($2)) order by id",
+        [sql.text(owner), sql.text_list(tags)], max_rows: 200)?
+    var out: list<Todo> = []
+    for row in rows {
+        list.push(out, row_to_todo(row)?)
+    }
+    return ok(out)
+}
+
+record Move { from: int, to: int, points: int }
+
+/// Chuyển điểm giữa hai todo: hai UPDATE cùng COMMIT hoặc cùng ROLLBACK.
+fn move_points(m: Move, tx: PgTx) -> result<Move, error> {
+    pg.tx_execute(tx, "update todo_demo set score = score - $1 where id = $2", [sql.int(m.points), sql.int(m.from)])?
+    pg.tx_execute(tx, "update todo_demo set score = score + $1 where id = $2", [sql.int(m.points), sql.int(m.to)])?
+    let rows = pg.tx_query(tx, "select score from todo_demo where id = $1", [sql.int(m.from)], max_rows: 1)?
+    if sql.get_float(rows[0], "score")? < 0.0 {
+        return err("điểm không đủ")
+    }
+    return ok(m)
+}
+
+pg.connect(os.env.get("DATABASE_URL")?, tls: "disable", connect_timeout: 3s, max_transactions: 2)?
+setup()?
+let first = add("an", "viết docs", "", 1)?
+let second = add("an", "đo hiệu năng", "sau khi có số", 2)?
+finish([first])?
+for todo in by_owner("an", [])? {
+    print(str(todo.id) + " " + todo.title + " done=" + str(todo.done))
+}
+let moved = pg.transaction(Move { from: first, to: second, points: 1 }, move_points)?
+print("moved " + str(moved.points))

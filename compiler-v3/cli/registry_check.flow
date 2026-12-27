@@ -1,0 +1,13 @@
+﻿use compiler.registry_data
+
+// Kiểm module dữ liệu registry sinh tự động: số API + vài chữ ký.
+let all = registry_data.all()
+print("api: " + str(len(all)))
+var shown = 0
+for item in all {
+    if item.module == "os" {
+        print("  " + item.signature)
+        shown += 1
+    }
+}
+print("os: " + str(shown))

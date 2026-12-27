@@ -1,0 +1,13 @@
+// expect: ok
+// flowc: ok
+//
+// Biến ngoài bị shadow trong try/catch vẫn còn sau khối.
+
+let x = 10
+try {
+    let x = 1
+    print(str(x))
+} catch e {
+    print(e.message)
+}
+print(str(x))

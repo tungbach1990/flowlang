@@ -1,0 +1,18 @@
+fn positive(n: int) -> result<int, error> {
+    if n <= 0 {
+        return err("cần số dương: " + str(n))
+    }
+    return ok(n)
+}
+
+fn twice(n: int) -> result<int, error> {
+    let v = positive(n)?
+    return ok(v * 2)
+}
+
+print(str(twice(3)?))
+try {
+    print(str(twice(-1)?))
+} catch e {
+    print("bắt: " + e.message + " (" + e.code + ")")
+}

@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// `return ok(...)` trong hàm trả `int` — Rust báo E0308. `check` sạch mà `build` hỏng là phá bất biến check ⇒ build
+// (docs/review20261213.md §2.1) — lô dò thứ hai, 2026-12-14.
+
+fn f() -> int {
+    return ok(1)
+}
+
+print(str(f()))

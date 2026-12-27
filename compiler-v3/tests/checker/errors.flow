@@ -1,0 +1,25 @@
+// Checker V2: bắt tên chưa khai báo (E2001) và sai kiểu (E2003).
+
+use compiler.ast
+use compiler.tok
+use compiler.lexer
+use compiler.parser
+use compiler.checker
+
+try {
+    let tokens = lexer.tokenize("let x: int = 1\nprint(str(y))\n")?
+    let program = parser.parse_program(tokens)?
+    checker.check_program(program)?
+    print("không lỗi")
+} catch e {
+    print(e.message)
+}
+
+try {
+    let tokens = lexer.tokenize("let x: int = \"s\"\n")?
+    let program = parser.parse_program(tokens)?
+    checker.check_program(program)?
+    print("không lỗi")
+} catch e {
+    print(e.message)
+}

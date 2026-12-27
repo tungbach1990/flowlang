@@ -1,0 +1,13 @@
+// expect: ok
+// flowc: ok
+//
+// Suy luận kiểu trả của list.sort/list.slice/map.remove phải đúng.
+
+var m: map<string, string> = {"a": "v"}
+let xs = list.sort([1, 2])
+let ys = list.slice(xs, 0, 1)?
+let n: int = ys[0]
+if let s = map.remove(m, "a") {
+    let t: string = s
+    print(t + str(n))
+}

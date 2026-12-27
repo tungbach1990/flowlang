@@ -1,0 +1,37 @@
+[package]
+name = "flow-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Runtime tối thiểu của Flow: error, result, option"
+
+[features]
+# Chỉ bật khi script có `job ... cron` (compiler bật theo codegen).
+default = []
+cron = ["dep:croner", "dep:chrono"]
+# Bật khi script dùng time.* (compiler bật theo codegen).
+time = ["dep:chrono"]
+# Bật khi chương trình dùng API async (compiler quyết định theo codegen).
+async = ["dep:tokio"]
+# Bật khi chương trình có [observability] (dashboard cần alloc_bytes/alloc_count).
+alloc-stats = []
+# Không còn tác dụng (FlowString luôn là Arc từ 2026-12-23); giữ để snapshot bootstrap/flowc và project đã sinh vẫn build.
+arc-strings = []
+
+[dependencies]
+# Trong danh sách dependency MVP đã duyệt ở PLAN §14.
+croner = { version = "3", optional = true }
+chrono = { version = "0.4", optional = true, default-features = false, features = [
+    "clock",
+] }
+tokio = { version = "1", optional = true, default-features = false, features = [
+    "rt-multi-thread",
+    "time",
+    "sync",
+] }
+# Entropy bảo mật từ OS/trình duyệt cho `bytes.random` và hạt giống `math.random_int`.
+getrandom = "0.2"
+# `print` trên wasm đi qua console.log (stdout không tồn tại trong trình duyệt).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys = { version = "0.3.107", features = ["console"] }
+getrandom = { version = "0.2", features = ["js"] }

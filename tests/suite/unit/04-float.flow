@@ -1,0 +1,5 @@
+print(str(2.5 + 0.5))
+print(str(1.0 / 4.0))
+print(str(int(2.9)) + " " + str(int(-2.9)))
+print(str(float(3)))
+print(str(int("42")?))

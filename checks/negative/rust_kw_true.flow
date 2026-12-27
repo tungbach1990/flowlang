@@ -1,0 +1,7 @@
+// expect: E1001
+// flowc: E1001
+//
+// Từ khoá nghiêm ngặt của Rust (`true`) không được dùng làm tên khai báo.
+
+let true = 1
+print(true)

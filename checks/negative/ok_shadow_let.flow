@@ -1,0 +1,10 @@
+// expect: ok
+// flowc: ok
+//
+// Ca **phải được nhận**: hai `let` cùng tên (shadowing) là hợp lệ.
+// Lưới chống báo oan — ba luật ở vòng 15–18 từng báo oan code hợp lệ
+// (`manifest.flow` return trong catch, `demos/todo-cli` match bool, `list_elem` cắt chuỗi).
+
+let x = 1
+let x = x + 1
+print(str(x))

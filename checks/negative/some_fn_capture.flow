@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// Lambda capture trong some(...) kiểu fn(...): closure không coerce (rustc E0308).
+
+let y = 10
+let o: option<fn(int) -> int> = some(x => x + y)
+print("ok")

@@ -1,0 +1,19 @@
+// expect: E2003
+// flowc: E2003
+//
+// match trên result trong hàm không trả result -> E2003.
+
+fn work() -> result<int, error> {
+    return ok(1)
+}
+
+fn f() {
+    let label = match work() {
+        1 => "one",
+        _ => "other"
+    }
+    print(label)
+}
+
+f()
+print("ok")

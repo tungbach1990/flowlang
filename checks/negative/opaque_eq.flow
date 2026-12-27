@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// ProcessResult không PartialEq; trước đây check sạch, rustc E0369.
+
+fn same(x: ProcessResult) -> bool {
+    return x == x
+}
+
+print("ok")

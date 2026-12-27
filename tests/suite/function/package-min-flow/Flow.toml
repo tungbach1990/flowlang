@@ -1,0 +1,5 @@
+[project]
+name = "package-min-flow"
+
+[dependencies]
+future = "packages/future"

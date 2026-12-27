@@ -1,0 +1,16 @@
+// expect: E2002
+// flowc: E2002
+//
+// Biến ngoài được clone vào từng item parallel nên chỉ đọc; gán trước đây check sạch rồi rustc E0594.
+
+fn f() -> result<unit, error> {
+    var x = 0
+    parallel i in [1] limit 2 {
+        x = 1
+    }
+    print(str(x))
+    return ok(())
+}
+
+f()
+print("ok")

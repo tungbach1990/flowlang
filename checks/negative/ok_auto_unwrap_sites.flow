@@ -1,0 +1,69 @@
+// expect: ok
+// flowc: ok
+//
+// Tự unwrap `result` ở cả 7 vị trí cần giá trị (docs/learngo.md §2),
+// dùng hàm người dùng trả result (không cần capability) ở top-level và trong hàm trả result.
+
+record BoxItem {
+    field: int,
+}
+
+fn res_list() -> result<list<int>, error> {
+    return ok([10, 20, 30, 40])
+}
+
+fn res_opt() -> result<option<int>, error> {
+    return ok(some(7))
+}
+
+fn res_int() -> result<int, error> {
+    return ok(1)
+}
+
+fn res_rec() -> result<BoxItem, error> {
+    return ok(BoxItem { field: 42 })
+}
+
+fn run_all() -> result<unit, error> {
+    var total = 0
+    for item in res_list() {
+        total += item
+    }
+    if let picked = res_opt() {
+        total += picked
+    }
+    parallel p in res_list() limit 2 {
+        print(str(p))
+    }
+    let label = match res_int() {
+        1 => "one",
+        _ => "other"
+    }
+    let first = res_list()[0]
+    let val = res_rec().field
+    let xs = [1, 2, 3, 4, 5]
+    let mapped = list.map(list.slice(xs, 1, 3), x => x + 1)
+    print(str(total) + " " + label + " " + str(first) + " " + str(val) + " " + str(len(mapped)))
+    return ok(())
+}
+
+run_all()
+var sum = 0
+for item in res_list() {
+    sum += item
+}
+if let picked = res_opt() {
+    sum += picked
+}
+parallel p in res_list() limit 2 {
+    print(str(p))
+}
+let label = match res_int() {
+    1 => "one",
+    _ => "other"
+}
+let first = res_list()[0]
+let val = res_rec().field
+let xs = [1, 2, 3, 4, 5]
+let mapped = list.map(list.slice(xs, 1, 3), x => x + 1)
+print(str(sum) + " " + label + " " + str(first) + " " + str(val) + " " + str(len(mapped)))

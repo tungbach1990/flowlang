@@ -1,0 +1,7 @@
+# Kiểm tra web.* trên wasm — chạy: powershell -File tools/wasm/run-probe.ps1 -Dist <dist>
+[project]
+name = "web-demo"
+version = "0.1.0"
+
+[permissions]
+"web.canvas" = true

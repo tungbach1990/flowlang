@@ -1,0 +1,11 @@
+// expect: ok
+// flowc: ok
+//
+// Trả lambda không capture dưới dạng fn pointer vẫn hợp lệ.
+
+fn make() -> fn(int) -> int {
+    return x => x + 1
+}
+
+let f = make()
+print(str(f(2)))

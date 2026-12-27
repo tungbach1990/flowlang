@@ -1,0 +1,16 @@
+// expect: E2006
+// flowc: E2006
+//
+// hai `record` cùng tên — Rust báo E0428. `check` sạch mà `build` hỏng là phá bất biến check ⇒ build
+// (docs/review20261213.md §2.1) — đo được bằng lô 18 ca dò ngày 2026-12-14.
+
+record P {
+    x: int,
+}
+
+record P {
+    y: int,
+}
+
+let p = P { x: 1 }
+print(str(p.x))

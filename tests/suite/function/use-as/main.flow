@@ -1,0 +1,10 @@
+use x.text
+use y.text as ytext
+
+fn apply(f: fn(string) -> string, s: string) -> string {
+    return f(s)
+}
+
+print(text.name())
+print(ytext.name())
+print(apply(ytext.shout, "hi"))

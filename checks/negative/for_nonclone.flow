@@ -1,0 +1,12 @@
+// expect: E2003
+// flowc: E2003
+//
+// for trên list<WsConn> clone phần tử nên cần Clone (rustc E0599).
+
+fn each(xs: list<WsConn>) {
+    for x in xs {
+        print("x")
+    }
+}
+
+print("ok")

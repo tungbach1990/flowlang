@@ -1,0 +1,5 @@
+// `bytes` là kiểu move: dùng lại sau khi gán sang biến khác là E2004.
+var data = bytes.new()
+let other = data
+print(bytes.to_text(data))
+print(bytes.to_text(other))

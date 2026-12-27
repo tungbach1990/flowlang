@@ -1,0 +1,9 @@
+// expect: ok
+// flowc: ok
+//
+// Literal vẫn phải chấp nhận `option<unknown>`/`result` tự unwrap — luật trộn int/float không
+// được báo oan các ca này.
+
+let xs = [some(1), none()]
+let ys = [ok(1), 2]
+print("ok")

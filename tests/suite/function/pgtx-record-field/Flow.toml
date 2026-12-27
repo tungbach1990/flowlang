@@ -1,0 +1,5 @@
+[project]
+name = "pgtx-record-field"
+
+[permissions]
+"db.postgres" = ["localhost:5432"]

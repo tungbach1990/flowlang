@@ -1,0 +1,6 @@
+// Lỗi phải nổi lên thành mã ổn định (E4005) chứ không bị nuốt.
+fn parse_number(text: string) -> result<int, error> {
+    return ok(int(text)?)
+}
+
+print(str(parse_number("không-phải-số")?))

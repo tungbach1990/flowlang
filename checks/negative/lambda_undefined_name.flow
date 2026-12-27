@@ -1,0 +1,7 @@
+// expect: E2001
+// flowc: E2001
+//
+// Thân lambda trước đây không được check: `no_such` qua check sạch rồi rustc báo E0425.
+
+let r = list.map([1], x => no_such)
+print("ok")

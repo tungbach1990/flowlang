@@ -1,0 +1,63 @@
+use web
+
+// Benchmark P3: 200 nhân vật (sprite + bóng + tên) + 2000 hạt, đúng kịch bản game.
+//
+// Không dùng `web.loop`: bench.html tự gọi `frame` theo nhịp để đo chính xác thời gian
+// một frame, rồi đọc số draw call của khung hình vừa vẽ.
+
+record Game {
+    hero: int,
+    t: float,
+}
+
+fn frame(game: Game, dt: float) -> result<Game, error> {
+    var g = game
+    g.t += dt
+    web.clear("#0b0f14")?
+
+    // 200 nhân vật: bóng, sprite, tên.
+    var i = 0
+    while i < 200 {
+        let x = 20.0 + float(i % 40) * 15.0
+        let y = 40.0 + float(i / 40) * 60.0
+        web.rect(x + 2.0, y + 26.0, 12.0, 4.0, "#00000080")?
+        web.sprite(g.hero, x, y, frame: i % 16, scale: 0.75)?
+        web.text("hero " + str(i), x - 6.0, y - 12.0, size: 10.0)?
+        i += 1
+    }
+
+    // 2000 hạt.
+    var p = 0
+    while p < 2000 {
+        let px = float(p % 80) * 8.0
+        let py = 300.0 + float(p % 7) * 6.0
+        web.rect(px, py, 2.0, 2.0, "#feca5766")?
+        p += 1
+    }
+
+    return ok(g)
+}
+
+// Cho bench.html: nạp ảnh rồi trả handle dưới dạng chuỗi.
+fn setup(unused: string) -> result<string, error> {
+    let hero = web.image("assets/hero.png", cols: 4, rows: 4)?
+    return ok(str(hero))
+}
+
+fn ready(unused: string) -> result<string, error> {
+    return ok(str(web.loaded()))
+}
+
+// spec = "<số frame>"; trả "xong" để bench biết đã chạy hết.
+fn run(spec: string) -> result<string, error> {
+    let frames = int(spec)?
+    var game = Game { hero: 2, t: 0.0 }
+    var f = 0
+    while f < frames {
+        game = frame(game, 0.016)?
+        f += 1
+    }
+    return ok("xong " + str(game.t))
+}
+
+print("bench sẵn sàng")

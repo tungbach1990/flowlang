@@ -1,0 +1,17 @@
+// expect: E2016
+// flowc: E2016
+//
+// Nhánh `match` trả tham số `borrow` kiểu move ⇒ E2016.
+
+record R {
+    x: int,
+}
+
+fn f(borrow r: R) -> R {
+    return match true {
+        true => r,
+        false => R { x: 0 },
+    }
+}
+
+print(f(R { x: 1 }).x)

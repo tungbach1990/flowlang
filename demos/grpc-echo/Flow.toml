@@ -1,0 +1,11 @@
+[project]
+name = "grpc-echo"
+version = "0.1.0"
+src = "."
+
+[runtime]
+timeout = "30s"
+max_concurrency = 4
+
+[permissions]
+"net.listen" = ["127.0.0.1:18932"]

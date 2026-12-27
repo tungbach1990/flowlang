@@ -1,0 +1,17 @@
+// expect: E2015
+// flowc: E2015
+//
+// Enum đệ quy chéo: checker phải bắt ở check (không có Box cho chu trình chéo), nếu không
+// rustc báo E0072 (infinite size) — check sạch mà build hỏng.
+
+enum A {
+    End,
+    B(x: B),
+}
+
+enum B {
+    End,
+    A(x: A),
+}
+
+print("ok")

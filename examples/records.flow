@@ -1,0 +1,16 @@
+// 08 — records.flow: record, literal, field của biến var
+
+record Device {
+    id: string,
+    name: string,
+    online: bool,
+}
+
+var device = Device { id: "dev-1", name: "camera-01", online: false }
+device.online = true
+
+if device.online {
+    print(device.id + " " + device.name + " online")
+} else {
+    print(device.id + " offline")
+}

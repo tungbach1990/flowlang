@@ -1,0 +1,28 @@
+// 11 — results.flow: result, ?, ok/err, try/catch
+
+use fs
+
+fn count_lines(path: string) -> result<int, error> {
+    let text = fs.read_text(path)?
+    if len(text) == 0 {
+        return ok(0)
+    }
+    return ok(len(str.split(text, "\n")))
+}
+
+fn parse_positive(s: string) -> result<int, error> {
+    let n = int(s)?
+    if n <= 0 {
+        return err("cần số dương, nhận " + str(n))
+    }
+    return ok(n)
+}
+
+print("dòng trong hello.flow = " + str(count_lines("examples/hello.flow")?))
+
+try {
+    print("parse 42 -> " + str(parse_positive("42")?))
+    print("dòng này không chạy: " + str(parse_positive("-1")?))
+} catch e {
+    print("lỗi " + e.code + ": " + e.message)
+}

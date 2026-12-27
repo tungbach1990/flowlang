@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// list.contains với giá trị sai kiểu phần tử (list<int> với string) phải báo E2003.
+
+let xs = [1, 2, 3]
+let found = list.contains(xs, "a")
+print(str(found))

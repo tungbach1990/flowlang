@@ -1,0 +1,17 @@
+// Quyết định có thử lại hay không — hàm thuần.
+
+/// Còn được thử lại khi đã thử `attempts` lần trên tối đa `max_attempts` lần.
+pub fn should_retry(attempts: int, max_attempts: int) -> bool {
+    return attempts < max_attempts
+}
+
+/// Thông điệp lỗi có dấu hiệu tạm thời (mạng/quá tải) đáng thử lại không.
+/// So khớp **phân biệt hoa thường** (Flow chưa có `str.lower`): dấu hiệu viết thường.
+pub fn is_transient(message: string) -> bool {
+    for hint in ["timeout", "timed out", "connection reset", "connection refused", "temporarily", "unavailable", "429", "503", "504"] {
+        if str.contains(clone(message), hint) {
+            return true
+        }
+    }
+    return false
+}

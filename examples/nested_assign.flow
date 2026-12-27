@@ -1,0 +1,53 @@
+// Gán vào place ở mọi độ sâu: field lồng nhau, phần tử list, list lồng list.
+//
+// Trước đây `w.enemies[i].pos.x = ...` báo E2015 và cách duy nhất là dựng lại cả
+// list mỗi frame. Giờ sửa tại chỗ, không copy phần tử nào.
+
+record Vec2 {
+    x: float,
+    y: float,
+}
+
+record Enemy {
+    pos: Vec2,
+    vx: float,
+    hp: int,
+    name: string,
+}
+
+record Wave {
+    enemies: list<Enemy>,
+    grid: list<list<int>>,
+    tick: int,
+}
+
+fn spawn(name: string) -> Enemy {
+    return Enemy { pos: Vec2 { x: 0.0, y: 0.0 }, vx: 10.0, hp: 3, name: name }
+}
+
+fn step(wave: Wave, dt: float) -> Wave {
+    var w = wave
+    var i = 0
+    while i < len(w.enemies) {
+        w.enemies[i].pos.x += w.enemies[i].vx * dt
+        w.enemies[i].pos.y -= 1.0
+        w.enemies[i].hp -= 1
+        w.enemies[i].name = w.enemies[i].name + "*"
+        i += 1
+    }
+    w.grid[1][0] += 5
+    w.tick += 1
+    return w
+}
+
+var wave = Wave {
+    enemies: [spawn("a"), spawn("b")],
+    grid: [[0, 0], [0, 0]],
+    tick: 0,
+}
+wave = step(wave, 0.5)
+
+for e in wave.enemies {
+    print(e.name + " " + str(e.pos.x) + " " + str(e.pos.y) + " " + str(e.hp))
+}
+print(str(wave.grid[1][0]) + " " + str(wave.tick))

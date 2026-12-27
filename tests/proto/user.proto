@@ -1,0 +1,29 @@
+// Ví dụ proto3 cho bước 4.5.
+syntax = "proto3";
+
+package user;
+
+option go_package = "example/user";
+
+message User {
+  int64 id = 1;
+  string name = 2;
+  repeated string tags = 3;
+  optional int32 age = 4;
+  map<string, string> meta = 5;
+  Status status = 6;
+}
+
+enum Status {
+  ACTIVE = 0;
+  BANNED = 1;
+}
+
+service UserService {
+  rpc GetUser (UserRequest) returns (User);
+  rpc Watch (UserRequest) returns (stream User);
+}
+
+message UserRequest {
+  int64 id = 1;
+}

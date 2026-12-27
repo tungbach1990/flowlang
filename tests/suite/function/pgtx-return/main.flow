@@ -1,0 +1,7 @@
+use pg
+
+fn keep(tx: PgTx) -> PgTx {
+    return tx
+}
+
+print("x")

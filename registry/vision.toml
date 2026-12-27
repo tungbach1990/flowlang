@@ -1,0 +1,57 @@
+# Module vision — chỉ Windows x64 trong v0.1.
+# Frame/Point/Match là giá trị opaque; không tạo được trong script.
+# confidence của vision.find là điểm tương quan chuẩn hoá trong [0,1],
+# KHÔNG phải xác suất.
+# region (find/pixel_search) = "x,y,width,height" trong pixel của Frame;
+# color (pixel_search) = "#RRGGBB".
+
+module = "vision"
+crate = "flow_std"
+version = "1.0.0"
+
+[[api]]
+id = "vision.capture"
+rust = "flow_std::vision::capture"
+description = "Chụp nội dung cửa sổ thành Frame"
+capabilities = ["screen.capture"]
+params = [{ name = "window", type = "Window" }]
+returns = "result<Frame, error>"
+errors = ["E4001", "E4004"]
+
+[[api]]
+id = "vision.find"
+rust = "flow_std::vision::find"
+description = "Tìm ảnh mẫu trong Frame; none nếu điểm khớp thấp hơn confidence"
+capabilities = ["screen.capture", "fs.read"]
+params = [
+  { name = "frame", type = "Frame" },
+  { name = "image", type = "string" },
+  { name = "confidence", type = "float", default = 0.95, min = 0, max = 1 },
+  { name = "region", type = "string", required = false },
+]
+returns = "result<option<Match>, error>"
+errors = ["E3002", "E4001", "E4007"]
+
+[[api]]
+id = "vision.pixel_search"
+rust = "flow_std::vision::pixel_search"
+description = "Tìm pixel gần màu cho trước trong Frame; none nếu không có"
+capabilities = ["screen.capture"]
+params = [
+  { name = "frame", type = "Frame" },
+  { name = "color", type = "string" },
+  { name = "tolerance", type = "int", default = 0, min = 0, max = 255 },
+  { name = "region", type = "string", required = false },
+]
+returns = "result<option<Point>, error>"
+errors = ["E4001", "E4005"]
+
+[[api]]
+id = "vision.save"
+rust = "flow_std::vision::save"
+description = "Ghi Frame ra file PNG"
+capabilities = ["fs.write"]
+destructive = true
+params = [{ name = "frame", type = "Frame" }, { name = "path", type = "string" }]
+returns = "result<unit, error>"
+errors = ["E4001", "E4004"]

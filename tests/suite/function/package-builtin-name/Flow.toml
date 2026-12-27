@@ -1,0 +1,5 @@
+[project]
+name = "package-builtin-name"
+
+[dependencies]
+fs = "packages/fs"

@@ -1,0 +1,12 @@
+[project]
+name = "perf"
+version = "0.1.0"
+src = "flow"
+
+[permissions]
+"fs.read" = ["**"]
+"fs.write" = ["**"]
+"fs.delete" = ["**"]
+"network.http" = ["127.0.0.1:8080/**"]
+"process.spawn" = true
+"net.listen" = ["127.0.0.1:8080"]

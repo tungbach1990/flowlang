@@ -1,0 +1,13 @@
+# window-automation — điều khiển cửa sổ ứng dụng khác (Windows x64).
+[project]
+name = "window-automation"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"window.manage" = true
+"input.mouse" = true
+"input.keyboard" = true
+
+[limits]
+max_delete_entries = 10

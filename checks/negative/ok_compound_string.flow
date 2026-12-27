@@ -1,0 +1,8 @@
+// expect: ok
+// flowc: ok
+//
+// `+=` string + string vẫn hợp lệ (codegen dùng push_str) — không được báo oan.
+
+var s = "a"
+s += "b"
+print(s)

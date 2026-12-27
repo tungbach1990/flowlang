@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// Value của map.insert phải khớp value type của map; trước đây check sạch rồi rustc E0308.
+
+var m: map<string, int> = {}
+map.insert(m, "k", "s")
+print("ok")

@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// Lambda gán vào biến không có annotation: không suy ra kiểu tham số/trả về.
+// Trước đây check sạch rồi rustc E0369 (closure nhận `()`).
+
+let f = x => x + 1
+print("ok")

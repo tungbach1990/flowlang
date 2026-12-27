@@ -1,0 +1,29 @@
+use web
+
+record Game {
+    frames: int,
+}
+
+fn frame(game: Game, dt: float) -> result<Game, error> {
+    var g = game
+    g.frames += 1
+    web.clear("#0b0f14")?
+    web.rect(20.0, 20.0, 40.0, 40.0, "#4cc9f0")?
+    if g.frames == 2 {
+        web.save("demo.frames", str(g.frames))?
+        if let saved = web.load("demo.frames") {
+            print("đã lưu và đọc lại: " + saved)
+        }
+        if let missing = web.load("khong.co") {
+            print("sai: phải là none, thấy " + missing)
+        } else {
+            print("khoá chưa có ⇒ none")
+        }
+        // Trước lần click đầu tiên trình duyệt chặn audio: lệnh bị bỏ qua, không lỗi.
+        web.play(0, volume: 0.5, repeat: false)?
+        print("gọi web.play trước click: không lỗi")
+    }
+    return ok(g)
+}
+
+web.loop(Game { frames: 0 }, frame)?

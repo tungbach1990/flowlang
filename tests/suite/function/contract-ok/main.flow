@@ -1,0 +1,110 @@
+// Contract đúng thì chương trình chạy như không có contract, kể cả với tham số bị move, inout, async, đệ quy.
+record Don {
+    ten: string,
+    so: list<int>,
+}
+
+fn rut_tien(so_du: int, so_tien: int) -> int
+    requires so_tien > 0 && so_tien <= so_du
+    ensures result == so_du - so_tien
+{
+    return so_du - so_tien
+}
+
+fn them(inout xs: list<int>, x: int)
+    ensures len(xs) == len(old(xs)) + 1
+    ensures xs[len(xs) - 1] == x
+{
+    list.push(xs, x)
+}
+
+// Thân hàm move `ten` và `so` vào record, `ensures` vẫn đọc được chúng.
+fn tao(ten: string, so: list<int>) -> Don
+    requires ten != ""
+    ensures result.ten == ten && result.so == so
+{
+    return Don { ten: ten, so: so }
+}
+
+fn doi_ten(don: Don, ten: string) -> Don
+    ensures result.ten == ten && len(result.so) == len(old(don).so)
+{
+    var moi = don
+    moi.ten = ten
+    return moi
+}
+
+fn dai(borrow a: string, borrow b: string) -> bool
+    requires a != "" && b != ""
+    ensures result == (len(a) > len(b))
+{
+    return len(a) > len(b)
+}
+
+fn giai_thua(n: int) -> int
+    requires n >= 0 && n <= 20
+    ensures result >= 1
+{
+    if n < 2 {
+        return 1
+    }
+    return n * giai_thua(n - 1)
+}
+
+fn chia(tong: int, nguoi: int) -> result<int, error>
+    requires tong >= 0
+    ensures nguoi != 1 || result == tong
+{
+    if nguoi <= 0 {
+        return err("số người phải dương")
+    }
+    return ok(tong / nguoi)
+}
+
+fn kiem(n: int) -> result<unit, error>
+    ensures n > 0
+{
+    if n <= 0 {
+        return err("n phải dương")
+    }
+    return ok(())
+}
+
+fn cho(ms: int) -> int
+    requires ms > 0
+    ensures result == ms + 1
+{
+    sleep(1ms)
+    return ms + 1
+}
+
+// `requires`, `ensures`, `result`, `old` vẫn là tên thường ở chỗ khác.
+fn ten_thuong(requires: int) -> int {
+    let ensures = requires + 1
+    let result = ensures * 2
+    let old = result - 1
+    return old
+}
+
+print(rut_tien(100, 30))
+var ds = [1, 2]
+them(inout ds, 3)
+print(len(ds))
+let don = tao("a", [1, 2])
+print(doi_ten(don, "b").ten)
+print(dai("abc", "ab"))
+print(giai_thua(5))
+print(chia(10, 1)?)
+try {
+    print(chia(10, 0)?)
+} catch e {
+    print(e.message)
+}
+kiem(1)?
+try {
+    kiem(0)?
+} catch e {
+    print(e.message)
+}
+print(cho(4))
+print(ten_thuong(3))

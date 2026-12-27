@@ -1,0 +1,7 @@
+// expect: E2024
+fn f(x: int) -> int
+    requires result > x
+{
+    return x
+}
+print(f(1))

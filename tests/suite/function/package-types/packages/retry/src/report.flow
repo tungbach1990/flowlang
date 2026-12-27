@@ -1,0 +1,9 @@
+use retry.policy
+
+pub fn describe(plan: Plan) -> string {
+    let first = match policy.next(clone(plan), 0) {
+        Step.Wait(ms) => str(ms),
+        Step.Stop => "stop",
+    }
+    return "plan:" + str(plan.times) + ":" + first
+}

@@ -1,0 +1,13 @@
+// 21 — modules_math.flow: module nhiều file + enum-free logic
+
+use helpers.math
+
+print(str(math.add(2, 3)))
+
+let nums = [1, 2, 3, 4]
+
+for n in nums {
+    if math.is_even(n) {
+        print(str(n) + " chẵn")
+    }
+}

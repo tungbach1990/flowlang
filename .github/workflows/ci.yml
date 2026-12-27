@@ -1,0 +1,179 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS: kiểm phần đa nền (core/fs/process/json/http/jobs). desktop/gui/vision
+        # trên macOS dùng stub trả E2015 (specs/platform.md) nên chỉ build, không chạy.
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Toolchain (pin theo rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: fmt
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo fmt --all --check
+
+      - name: clippy
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # Chứng minh "Flow build được Flow": seed → flowc1 → flowc2 → flowc3, cả ba phát Rust
+      # giống nhau và flowc3 check sạch 30 demo + build 58 chương trình.
+      - name: selfhost-cli (Flow tự build CLI)
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo run -q -p flow-tools -- selfhost-cli
+      # Windows/macOS cần flowc3 cho các bước test/build phía sau; dùng --quick (3 stage +
+      # check demo) để không nhân đôi thời gian CI.
+      - name: selfhost-cli --quick (cung cấp flowc3)
+        if: matrix.os != 'ubuntu-latest'
+        run: cargo run -q -p flow-tools -- selfhost-cli --quick
+      - name: test (unit + golden + determinism + CLI end-to-end)
+        run: cargo test --workspace
+
+      # `cron` là feature riêng của flow-core (job ... cron); bật tường minh để
+      # test cron_delay chạy trong CI.
+      - name: test cron feature
+        run: cargo test -p flow-core --features cron
+
+      # `gui` chỉ có trên Windows; trên Linux module rỗng nhưng vẫn biên dịch.
+      - name: test gui feature
+        run: cargo test -p flow-std --features gui
+
+      # Mọi feature cùng lúc (db-postgres, db-redis, obs, vision, gui…): test của các feature
+      # này từng đỏ nhiều tháng vì không bước nào chạy chúng. Windows vì vision/gui chỉ chạy thật ở đó.
+      - name: clippy + test --all-features
+        if: matrix.os == 'windows-latest'
+        run: |
+          cargo clippy --workspace --all-targets --all-features -- -D warnings
+          cargo test --workspace --all-features
+
+      - name: spec + registry (M0 checker)
+        run: cargo run -q -p flow-tools -- check-m0
+
+      # Codegen phải tất định: cùng file ở **hai tiến trình** phải phát Rust giống từng byte
+      # (AGENTS #7; gate cũ chỉ chạy trong một tiến trình).
+      - name: determinism (codegen 2 tiến trình)
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo run -q -p flow-tools -- determinism
+
+      # Checker tự host phải báo **cùng mã lỗi** với seed trên `checks/negative/`
+      # (gồm `ok_*.flow` = ca phải nhận, lưới chống báo oan).
+      - name: checker parity (seed vs flowc)
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo run -q -p flow-tools -- checker-parity
+
+      # Bất biến "check sạch ⇒ build được": Ubuntu chạy đầy đủ (có rustc), nền khác chạy
+      # check+emit cho nhanh.
+      - name: check ⇒ emit + build (ubuntu)
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo run -q -p flow-tools -- check-build-parity
+      - name: check ⇒ emit (windows/macos)
+        if: matrix.os != 'ubuntu-latest'
+        run: cargo run -q -p flow-tools -- check-build-parity --no-build
+
+      # Code mẫu trong docs/ai-guide.md phải `flow check` được (chống lệch docs).
+      - name: build flow CLI
+        run: cargo build -p flow-cli
+
+      - name: docs code samples
+        run: cargo run -q -p flow-tools -- check-docs
+
+      # Mỗi API phải có ví dụ chạy được (docs/api-examples.md).
+      - name: api examples
+        run: cargo run -q -p flow-tools -- check-examples
+
+      # Bộ conformance của ngôn ngữ (tests/flow/*.flow + .out/.err): build + chạy thật.
+      - name: flow test (conformance suite)
+        run: cargo run -q -p flow-cli -- test
+
+      # Một cửa: unit + function + migration (selfbuild chạy ở job `selfhost`).
+      - name: suite (unit, function, migration)
+        run: |
+          cargo run -q -p flow-tools -- suite unit
+          cargo run -q -p flow-tools -- suite function
+          cargo run -q -p flow-tools -- suite migration
+
+      # Move checker phải cùng kết luận với borrow checker của Rust trên bộ ca
+      # (trừ 2 ca khác có chủ ý — xem docs/borrow-check.md §4).
+      - name: move checker vs rustc (Windows)
+        if: matrix.os == 'windows-latest'
+        run: powershell -File bench/borrow/compare.ps1
+
+      # macOS: desktop/gui/vision là stub trả E2015 ⇒ build được nhưng không chạy ví dụ GUI.
+      - name: e2e examples (build thật bằng cargo)
+        if: matrix.os != 'macos-latest'
+        run: cargo run -q -p flow-tools -- e2e
+
+  selfhost:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS: kiểm phần đa nền (core/fs/process/json/http/jobs). desktop/gui/vision
+        # trên macOS dùng stub trả E2015 (specs/platform.md) nên chỉ build, không chạy.
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Toolchain (pin theo rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: build flow CLI
+        run: cargo build
+
+      # Bootstrap đa stage: snapshot bootstrap/flowc -> flowc1 -> flowc2 -> flowc3, ba stage phát Rust giống từng byte.
+      - name: self-host 3 stage
+        run: cargo run -q -p flow-tools -- selfhost-cli
+
+      # selfbuild 4 stage: flowc3 tự build flowc4, hai bên phát Rust giống từng byte.
+      - name: suite selfbuild
+        run: cargo run -q -p flow-tools -- suite selfbuild
+
+      # Rust sinh ra cho 16 chương trình phải khớp golden (bắt hồi quy codegen).
+      - name: golden
+        run: cargo run -q -p flow-tools -- golden
+
+      # 50 task benchmark build + chạy thật: lưới duy nhất phủ tổ hợp cú pháp lạ
+      # (`int(2.9)?` từng hỏng build mà không gate nào bắt — commit 8e89203).
+      - name: benchmark 50 task
+        run: cargo run -q -p flow-tools -- benchmark
+
+  # Alpine = musl: chứng minh workspace + chương trình Flow sinh ra build và chạy được
+  # trên libc khác glibc. Dùng đúng script mà dev chạy trong tools/matrix.
+  alpine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build image
+        run: docker build -f tools/matrix/docker/alpine.Dockerfile -t flow-matrix-alpine .
+      - name: Chạy ma trận trong Alpine
+        run: docker run --rm -v "$PWD:/work" flow-matrix-alpine

@@ -1,0 +1,15 @@
+// expect: E2001
+// flowc: E2001
+//
+// Biến parallel không được rò ra sau khối.
+
+fn f() -> result<unit, error> {
+    parallel i in [1] limit 2 {
+        print(str(i))
+    }
+    print(str(i))
+    return ok(())
+}
+
+f()
+print("ok")

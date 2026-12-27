@@ -1,0 +1,3 @@
+use pg
+
+pg.connect("postgres://app:hunter2@localhost/db", tls: "disable")?

@@ -1,0 +1,12 @@
+// expect: ok
+// flowc: ok
+//
+// Có `return` rồi statement sau (không đạt tới) vẫn là hàm trả đủ — không được báo oan
+// "thiếu return" (rustc chỉ cảnh báo unreachable code).
+
+fn f() -> int {
+    return 1
+    print("x")
+}
+
+print(str(f()))

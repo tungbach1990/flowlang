@@ -1,0 +1,14 @@
+// expect: E2003
+// flowc: E2003
+//
+// Không return một giá trị result trong hàm trả int: codegen không tự unwrap ở return.
+
+fn work() -> result<int, error> {
+    return ok(1)
+}
+
+fn f() -> int {
+    return work()
+}
+
+print(str(f()))

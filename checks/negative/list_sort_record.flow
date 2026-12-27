@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// list.sort trên record: R không derive Ord; trước đây check sạch, rustc E0277.
+
+record R {
+    v: int,
+}
+
+let xs = list.sort([R { v: 2 }, R { v: 1 }])
+print(str(xs[0].v))

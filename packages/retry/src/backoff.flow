@@ -1,0 +1,28 @@
+// Lịch chờ giữa các lần thử lại — hàm thuần, không I/O.
+//
+// Flow chưa đổi được `int` mili-giây thành `duration` lúc chạy, nên package chỉ **tính** số mili-giây;
+// nơi gọi chọn `sleep(...)` phù hợp (hoặc dùng `retries` có sẵn của `http.get`). Xem README.
+
+/// Chờ trước lần thử thứ `attempt` (0 = lần đầu, không chờ): `base_ms * 2^(attempt-1)`, tối đa `cap_ms`.
+pub fn delay_ms(attempt: int, base_ms: int, cap_ms: int) -> int
+    ensures result >= 0
+    ensures cap_ms < 0 || result <= cap_ms
+{
+    if attempt <= 0 || base_ms <= 0 || cap_ms <= 0 {
+        return 0
+    }
+    var delay = base_ms
+    var step = 1
+    while step < attempt {
+        // So trước khi nhân: nhân đôi rồi mới so thì tràn số khi `cap_ms` rất lớn.
+        if delay > cap_ms / 2 {
+            return cap_ms
+        }
+        delay = delay * 2
+        step += 1
+    }
+    if delay > cap_ms {
+        return cap_ms
+    }
+    return delay
+}

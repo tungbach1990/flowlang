@@ -1,0 +1,13 @@
+[package]
+name = "async-core-spike"
+version = "0.0.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

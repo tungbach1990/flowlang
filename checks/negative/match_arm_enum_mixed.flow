@@ -1,0 +1,16 @@
+// expect: E2003
+// flowc: E2003
+//
+// Match enum với hai nhánh trả kiểu khác nhau.
+
+enum E {
+    A,
+    B,
+}
+
+let e = E.A
+let x = match e {
+    E.A => 1,
+    E.B => "a",
+}
+print(str(x))

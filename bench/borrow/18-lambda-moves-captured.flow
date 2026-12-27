@@ -1,0 +1,8 @@
+fn take(a: list<int>) -> int {
+    return len(a)
+}
+
+var ys = [1]
+let z = list.map([1, 2], x => take(ys) + x)
+print(str(len(z)))
+print(str(len(ys)))

@@ -1,0 +1,12 @@
+// expect: E2009
+// flowc: E2009
+//
+// Enum không có variant `C`: trước đây check sạch, rustc báo E0423/E0599.
+
+enum E {
+    A,
+    B,
+}
+
+let e = E.C
+print("ok")

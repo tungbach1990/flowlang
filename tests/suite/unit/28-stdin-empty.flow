@@ -1,0 +1,5 @@
+if let line = os.read_line() {
+    print("đọc: " + line)
+} else {
+    print("eof")
+}

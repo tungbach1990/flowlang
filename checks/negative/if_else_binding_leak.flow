@@ -1,0 +1,12 @@
+// expect: E2001
+// flowc: E2001
+//
+// Biến khai báo trong nhánh else không được rò ra sau if.
+
+if false {
+    print("a")
+} else {
+    let z = 1
+    print(str(z))
+}
+print(str(z))

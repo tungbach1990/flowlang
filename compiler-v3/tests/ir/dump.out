@@ -1,0 +1,10 @@
+use fs
+record P
+  field x: int
+job tick every 500ms
+fn f(p: P) -> int
+  return p.x
+fn job__tick() -> result<unit, error>
+  expr call print("x")
+let a = 1
+

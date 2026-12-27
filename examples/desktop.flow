@@ -1,0 +1,18 @@
+// 20 — desktop.flow: automation cửa sổ (chỉ Windows x64)
+//
+// Cần một cửa sổ có tiêu đề chứa "Notepad" và file target.png nếu muốn tìm ảnh.
+
+use desktop
+use vision
+
+let win = desktop.window("Notepad")?
+
+let frame = vision.capture(win)?
+print("frame = " + str(frame.width) + "x" + str(frame.height))
+
+if let hit = vision.find(frame, "target.png", confidence: 0.95)? {
+    desktop.click(win, hit.x, hit.y)?
+    print("click tại " + str(hit.center.x) + "," + str(hit.center.y))
+} else {
+    desktop.key_press(win, ["ctrl", "s"])?
+}

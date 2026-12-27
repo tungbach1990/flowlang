@@ -1,0 +1,16 @@
+// expect: E2003
+// flowc: E2003
+//
+// `?` trong hàm không trả result — Rust báo E0277. `check` sạch mà `build` hỏng là phá bất biến check ⇒ build
+// (docs/review20261213.md §2.1) — lô dò thứ hai, 2026-12-14.
+
+fn g() -> result<int, error> {
+    return ok(1)
+}
+
+fn f() -> int {
+    let x = g()?
+    return x
+}
+
+print(str(f()))

@@ -1,0 +1,25 @@
+// 04 — control.flow: if/else if/else, while, break, continue
+
+var i = 0
+var evens = 0
+
+while i < 20 {
+    i += 1
+
+    if i % 2 == 0 && i < 10 {
+        evens += 1
+        continue
+    }
+
+    if i > 15 {
+        break
+    }
+}
+
+if evens > 3 {
+    print("nhiều số chẵn: " + str(evens))
+} else if evens > 0 {
+    print("vài số chẵn")
+} else {
+    print("không có số chẵn")
+}

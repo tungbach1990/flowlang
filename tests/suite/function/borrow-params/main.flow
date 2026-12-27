@@ -1,0 +1,21 @@
+// `borrow` = chỉ đọc, người gọi giữ quyền sở hữu (specs/language.md §4.2).
+record Crate {
+    items: list<int>,
+}
+
+fn total(borrow c: Crate) -> int {
+    return len(c.items)
+}
+
+fn first_of(borrow items: list<string>) -> string {
+    return items[0]
+}
+
+let boxed = Crate { items: [1, 2, 3] }
+// Truyền **hai lần** không bị E2004: tham số borrow nên không move.
+print(str(total(boxed)))
+print(str(total(boxed)))
+
+let names = ["a", "b"]
+print(first_of(names))
+print(first_of(names))

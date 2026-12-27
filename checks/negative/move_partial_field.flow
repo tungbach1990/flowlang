@@ -1,0 +1,8 @@
+// expect: E2004
+// flowc: E2004
+
+record R { items: list<int>, other: int }
+let r = R { items: [1], other: 2 }
+let picked = r.items
+print(str(r.other))
+print(str(len(r.items)) + str(len(picked)))

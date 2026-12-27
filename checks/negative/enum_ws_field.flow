@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// Enum chứa field WsConn: derive Debug/Clone/PartialEq của enum sẽ hỏng (rustc E0277/E0599).
+
+enum Wrapper {
+    A(c: WsConn),
+    B,
+}
+
+print("ok")

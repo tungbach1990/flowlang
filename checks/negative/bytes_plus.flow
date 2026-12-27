@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// `+` trên bytes: không có Add; trước đây check sạch, rustc E0369.
+
+let a = bytes.from_string("a")
+let b = bytes.from_string("b")
+print(str(len(a + b)))

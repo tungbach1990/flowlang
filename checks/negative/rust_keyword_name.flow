@@ -1,0 +1,9 @@
+// expect: E1001
+// flowc: E1001
+//
+// `where` là từ khoá Rust nhưng **không** phải từ khoá Flow: codegen phát thẳng tên thành định danh
+// Rust nên `check` sạch rồi rustc báo `E5003`. Chặn ở checker (không chặn segment lời gọi như
+// `desktop.move`, vì segment đi qua registry chứ không thành định danh Rust).
+
+let where = 1
+print(str(where))

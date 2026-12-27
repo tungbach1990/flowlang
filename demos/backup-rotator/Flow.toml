@@ -1,0 +1,13 @@
+# backup-rotator — sao lưu và dọn bản cũ trong target/demo-backup.
+[project]
+name = "backup-rotator"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"fs.read" = ["target/demo-backup/**"]
+"fs.write" = ["target/demo-backup/**"]
+"fs.delete" = ["target/demo-backup/**"]
+
+[limits]
+max_delete_entries = 10

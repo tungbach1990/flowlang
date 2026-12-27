@@ -1,0 +1,6 @@
+[project]
+name = "http-post-defaults"
+version = "0.1.0"
+
+[permissions]
+"network.http" = ["example.com:443/**"]

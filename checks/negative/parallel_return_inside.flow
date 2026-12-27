@@ -1,0 +1,14 @@
+// expect: E2003
+// flowc: E2003
+//
+// return trong thân parallel: mỗi item là closure; trước đây check sạch và build được.
+
+fn f() -> result<unit, error> {
+    parallel i in [1] limit 2 {
+        return ok(())
+    }
+    return ok(())
+}
+
+f()
+print("ok")

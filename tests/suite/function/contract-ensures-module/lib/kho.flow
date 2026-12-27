@@ -1,0 +1,6 @@
+fn tru(ton: int, ban: int) -> int
+    requires ton >= 0
+    ensures result >= 0
+{
+    return ton - ban
+}

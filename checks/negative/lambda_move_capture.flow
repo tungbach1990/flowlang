@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// Lambda move biến ngoài: closure FnMut không move ra được (rustc E0507).
+
+let x = [1, 2]
+let ys = list.map([1], y => x)
+print(str(len(x)))

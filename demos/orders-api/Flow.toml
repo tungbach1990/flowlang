@@ -1,0 +1,8 @@
+[project]
+name = "orders-api"
+version = "0.1.0"
+src = "."
+
+[dependencies]
+retry = "../../packages/retry"
+paginate = "../../packages/paginate"

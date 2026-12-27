@@ -1,0 +1,7 @@
+// expect: ok
+// flowc: ok
+//
+// bool có thứ tự tự nhiên nên list.sort vẫn được phép.
+
+let xs = list.sort([true, false])
+print(str(xs[0]))

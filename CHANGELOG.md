@@ -1,0 +1,202 @@
+# Changelog
+
+## Lịch sử luật checker (rút từ `specs/language.md`, 2026-12-21)
+
+Spec chỉ giữ luật hiện tại; lịch sử nằm ở đây. Dòng "ra đời" ghi ngày luật xuất hiện. Các dòng
+còn lại ghi hành vi cũ (thường là qua `flow check` sạch rồi mới hỏng ở rustc) → mã lỗi Flow
+checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đây".
+
+- 2026-12-11 — ra đời: §4.2 `borrow` — tham số chỉ đọc, §4.5 đổi số là không lỗi.
+- 2026-12-13 — ra đời: §4.0 ba luật checker chặn "check sạch mà build hỏng" (cập nhật 2026-12-15).
+- 2026-12-13 — §4.0: ba hình dạng (record đệ quy, `map` khoá không `string`, method trên giá trị) trước qua `flow check` rồi chết ở codegen/rustc → nay bị checker từ chối (`E2015`/`E2003`).
+- 2026-12-14 — ra đời: §1 chốt tự host; §4 phép bit, ngữ nghĩa lặp; §4.1c kiểu đệ quy (enum); §4.1d hàm-làm-giá-trị.
+- 2026-12-14 — §4: vòng `for` trên `map`/`string` trước qua `check` sạch mà `build` hỏng (`E0271`: `.iter()` của map trả cặp `(k, v)`, `String` không có `.iter()`) → nay lặp key `string`/từng ký tự `string`.
+- 2026-12-15 — §3 Module: tên sau mangle trùng (entry khai `fn b__f` cùng module `b.f`) → nay `E2006`; trước đó qua `check` sạch rồi rustc E0428.
+- 2026-12-15 — §4: `+=`/`-=` sai kiểu (`x += "a"`, `s += 1`, `f += 1`) → nay `E2003`; trước đó qua `check` sạch rồi rustc E0277/E0308.
+- 2026-12-15 — §4: field trên kiểu nguyên thủy/container (`x.foo`/`xs.foo`) → nay `E2009`; trước đó qua `check` sạch rồi rustc báo E0610/E0609.
+- 2026-12-15 — §4: đường dẫn enum có field (`E.A.foo`, kể cả variant dữ liệu) → nay `E2009`; trước đó qua `check` sạch rồi rustc E0423.
+- 2026-12-15 — §4: trộn `int` ↔ `float` ở so sánh (`1 == 1.0`, `1 < 1.0`) → nay `E2003`; trước đó qua `check` sạch rồi rustc E0308.
+- 2026-12-15 — §4: `true + true`, `a + b` với `bytes`, `1 && 1` → nay `E2003`; trước đó qua `check` sạch rồi rustc E0308/E0369.
+- 2026-12-15 — §4: `let`/biểu thức tạm cho API sửa tại chỗ → nay `E2002`/`E2016`; trước đó qua `check` rồi rustc báo `E0596`.
+- 2026-12-15 — §4: `match` `bool` thiếu nhánh (kể cả hai nhánh `true` trùng) → nay `E2005`; trước đó qua `check` sạch rồi rustc E0004.
+- 2026-12-15 — §4.0: ép ngầm `int` ↔ `float` ở vị trí giá trị (`let x: int = 1.0`, `f(1.0)` với `f(x: int)`, `return 1` trong hàm `-> float`, `min(1, 2.0)`, `round(1)`) → nay `E2003`; trước đó qua `check` sạch rồi build hỏng (rustc E0308/E0599).
+- 2026-12-15 — §4.0: đối số API sai (`json.parse(1)`, `map.get(m, 1)`, `len(1)`, `list.map(1, …)`, `process.run("x", args: 1)`) → nay `E2003` theo registry; trước đó qua `check` sạch rồi rustc báo `E0308`/`E0599`/`E0277`.
+- 2026-12-15 — §4.0: biến `for`/`while`/`parallel`, `catch` và nhánh `else` rò ra env checker → nay chỉ sống trong khối; trước đó `check` sạch rồi rustc báo `E0425`.
+- 2026-12-15 — §4.0: biến không phải `fn` gọi như hàm → nay `E2003`; trước đó qua `check` rồi rustc E0618.
+- 2026-12-15 — §4.1c: đệ quy chéo (`enum` ↔ `enum`, `record` ↔ `record`, `enum` ↔ `record`) → nay `E2015`; trước đó `check` sạch rồi rustc báo `E0072`.
+- 2026-12-15 — §4.1d: thân lambda trước bị bỏ qua hoàn toàn nên `check` sạch mà rustc báo E0425/E0308 → nay kiểm thân (`E2001`/`E2003`).
+- 2026-12-15 — §4.1d: `list.sort` trên record/enum/opaque/function trước `check` sạch rồi rustc báo E0277 (`list_sort<T: Ord>`) → nay `E2003`.
+- 2026-12-15 — §4.1d: các hàm cắt chuỗi kiểu không còn coi `>` của `->` là ngoặc đóng.
+- 2026-12-15 — §5: dùng `result` ở vị trí tự propagate trong hàm không trả `result` → nay `E2003`; trước đó qua `check` sạch rồi rustc báo `E0277`.
+- 2026-12-15 — §6: thân job trước bị bỏ qua nên tên lạ/sai kiểu qua `check` rồi build hỏng → nay thân job được check trong scope riêng.
+- 2026-12-16 — áp dụng: §4.1b mượn cả `record` không bị move trong thân.
+- 2026-12-16 — §4: `err([1])`/`fail([1])` → nay `E2003`; trước đó qua `check` sạch rồi rustc E0277.
+- 2026-12-16 — §4.1b: borrow inference trước coi `some(v)`/`ok(v)`/`err(v)` là mượn `&Vec` rồi rustc E0308 → nay các call này là move.
+- 2026-12-16 — §4.1b: list literal `[v]` trước không mark move, map literal `{"k": v}` clone ngầm (map chứa `WsConn` lỗi E0599 và dùng `v` sau map vẫn qua `check`) → nay cả hai move `v`.
+- 2026-12-16 — §4.1b: `clone(x)` trên kiểu non-Clone (`WsConn` hoặc record/enum/container chứa nó) → nay `E2003`; trước đó qua `check` sạch rồi rustc E0599.
+- 2026-12-16 — §4.5: `int([1])`, `float([1])` → nay `E2003`; trước đó qua `check` sạch rồi rustc E0277/E0605.
+- 2026-12-21 — ra đời: §4.0 hằng chia 0 / tràn số (panic lúc chạy map thành `E4005`); §4.1b đọc qua index không move tham số container.
+- (không ghi ngày) — §4: khai record/enum chứa `ProcessResult`/`WsConn` (trực tiếp hoặc qua container) → nay `E2003`; trước đây rustc E0277/E0369/E0599.
+- (không ghi ngày) — §4.0: kiểu không tồn tại → nay `E2003`; trước đây rustc báo `E0412`.
+- (không ghi ngày) — §4.0: đặt tên đối số cho hàm người dùng/variant enum (`f(a: 1)`, `E.A(x: 1)`) → nay `E2003`; trước đây codegen bỏ qua tên nên chạy sai thứ tự.
+- (không ghi ngày) — §4.0: field trên tên chưa khai báo (`e.message`) → nay `E2001`; trước đây `check_path` trả `unknown`.
+- (không ghi ngày) — §4.1d: gán `xs[0]`/`map.get` vào `int` → nay `E2003`; trước đây `unknown` che mất, rustc mới báo E0308.
+- (không ghi ngày) — §4.1b: phần tử/value clone ngầm cần `Clone` → nay `E2003` (WsConn hoặc record chứa nó); trước đây rustc E0599.
+- (không ghi ngày) — §6: `parallel` trong hàm `unit`/không trả `result` → nay `E2003`; trước đây qua `check` rồi rustc E0308 (codegen sinh `return Err`).
+- 2026-12-25 — §5: `result` ở `for`/`if let`/`parallel`/`match`, gốc của `x[i]` và đối số generic bắt viết `?` (`E2003`) → nay tự unwrap như mọi chỗ khác.
+- 2026-12-25 — §5: `process.run("x").stdout` (field trên lời gọi trả `result`) qua `check` sạch rồi build hỏng (`E5003`) → nay tự unwrap, chạy được.
+
+## 0.7.0 — 2026-12-27
+
+### Đổi hành vi (code 0.6.0 có thể phải sửa)
+
+- Route có body hoặc response là `record` chứa field không phải kiểu đơn → `E6004` lúc `check` (trước: body thì build
+  hỏng `E5003`, response thì chạy ra 501).
+- Tham số lạ của `flow test` là lỗi (trước bị bỏ qua im lặng).
+- `packages/retry` và `packages/paginate` lên 0.3.0, đòi `min_flow = "0.7.0"`.
+
+### Mới và sửa
+
+- **Mã nguồn mở**: repo công khai ở <https://github.com/tungbach1990/flowlang>, giấy phép **MIT** (trước là
+  `MIT OR Apache-2.0`).
+
+- **Contract `requires`/`ensures`** ở chữ ký hàm, kiểm mỗi lần gọi (`E4020`), điều kiện phải thuần (`E2024`). Spec:
+  `docs/formal.md`.
+- **`flow test` tự sinh property test** từ contract: đầu vào ngẫu nhiên tất định, tự thu nhỏ ca hỏng, thêm `--cases` và
+  `--seed`. Project không có contract chạy như cũ.
+- Registry có trường `pure`; `flow fmt` thụt dòng contract; `flow doc` in contract; `check-docs` kiểm cả `docs/formal.md`.
+- Sửa: so sánh tham số `borrow` với giá trị thường (`borrow s: string` rồi `s == ""`) trước qua `check` sạch mà build hỏng
+  (`E5003`, rustc E0277).
+- Sửa: `int(...)`/`float(...)` của `datetime` hay `duration` trong hàm không trả `result` trước qua `check` sạch mà build
+  hỏng (`E5003`).
+- Sửa nhờ contract tìm ra: `retry.backoff.delay_ms`, `paginate.page.page_count` và `offset` tràn số với đầu vào lớn;
+  `paginate.page.clamp_size` nay đòi `max_size >= 1` (trước trả trang cỡ 0).
+- **`docs/ai-guide.md` thành hướng dẫn đủ cho AI**: mục 7 "Kiểm chứng — bắt buộc", ví dụ cho mọi mảng (service, WebSocket,
+  gRPC, `parallel`, job, project nhiều file), đủ mã lỗi, CLI và `Flow.toml`. `check-m0` canh: thiếu mã lỗi, capability
+  hoặc lệnh CLI trong guide là đỏ. `flow ai context` in kèm luật kiểm chứng. Gói phát hành có thêm `docs/formal.md`.
+- Sửa: panic (gồm vi phạm contract `E4020`) trong handler HTTP/gRPC/WebSocket và job nay ghi lý do ra stderr; trước đó máy
+  chủ im lặng, client chỉ thấy 500 hoặc app tự dừng.
+- Sửa: handler của `http.serve` panic thì client nhận 500 kèm mã lỗi; trước đó kết nối đóng mà không có trả lời.
+- Sửa: `path.join(["/tmp", "a"])` làm mất `/` ở đầu (ra `tmp/a`). Trên Linux lỗi này khiến cache của Flow (build, package
+  git) nằm trong thư mục project thay vì `~/.cache/flow`; thư mục thừa `home/` hoặc `root/` trong project cũ xoá được.
+- Sửa: `list.map`/`filter`/`sort_by` nhận tên hàm (`list.map(xs, f)`) qua `check` sạch rồi build hỏng; nay `E2003` kèm
+  cách viết đúng (`x => f(x)`).
+- Sửa: tham số đường dẫn kiểu `float`/`bool` của route build được nhưng luôn trả 501.
+
+## 0.6.0 — 2026-12-26
+
+### Đổi hành vi (code 0.5.0 có thể phải sửa)
+
+- Hàm của package phải đánh dấu `pub` mới gọi được từ ngoài (`E2019`).
+- Kiểu của package không còn dùng tên trần; viết `mod.Type` và `mod.Enum.Variant`.
+- Mỗi file phải tự `use` module nó gọi (trước đây một file `use` là cả project dùng được).
+- File test của package (`tests/`) là người gọi ngoài: phải `use <package>.<mod>` và chỉ thấy phần `pub`.
+- `use` ngược về file entry → `E2008`.
+- `json.stringify` với `record`/`enum`/`option`/`duration` → `E2003` (trước đây qua `check` rồi build hỏng).
+- `flow init <tên>` → báo lỗi thay vì bỏ qua đối số (dùng `flow init --name <tên>`).
+- `flow check` trong thư mục package kiểm mọi file (`src/**/*.flow` và `tests/**/*.flow`).
+
+### Mới
+
+- Package từ git qua HTTPS, `Flow.lock` khoá commit; lệnh `flow add`, `flow remove`, `flow doc`, `flow init --package`.
+- Ranh giới package: `pub`, kiểu theo module `mod.Type`, bí danh `use … as`; mã lỗi mới `E2019`, `E5008`.
+
+### Sửa lỗi
+
+- Hai package có module cùng tên khiến lời gọi đi nhầm sang hàm của package kia.
+- Hai file dùng hai module khác đường dẫn nhưng cùng segment cuối báo `E2006` sai.
+- Lỗi cú pháp trong file module bị gán vị trí cho file chính.
+- `flow diff` bỏ sót code nằm trong package.
+- `flow test` khi build hỏng không in lý do.
+- Thông báo lỗi in tên đã mangle (`a__f`) thay vì `a.f`.
+
+## 0.5.0 — 2026-12-26
+
+### Đổi hành vi (code 0.4.0 có thể phải sửa)
+
+- `return x` với `x` không phải `result` trong hàm `-> result<T, error>`, và `let r: result<…> = x` → `E2003`; viết `ok(x)`.
+  Trước đây qua `check` rồi build hỏng.
+- `process.kill`, clipboard, `desktop.*`, `gui.*`, `vision.*` kiểm quyền cả lúc chạy → `E3002` nếu `Flow.toml` không cấp.
+- `borrow` trên `WsConn` rồi gọi `send/recv/close` → `E2016`.
+- `time.format` với mẫu hỏng dừng bằng `E4005` có tên mẫu, thay cho panic của thư viện thời gian.
+- `math.random_int` lấy hạt giống từ hệ điều hành: dãy số khác bản cũ, trên web không còn lặp lại sau mỗi lần tải trang.
+- Script không có service không in JSON lifecycle ra stderr (đặt `FLOW_OBS=stderr` để có lại).
+- Lỗi của `flow check` có thêm hai dòng trích đoạn nguồn; dòng đầu giữ nguyên dạng `MÃ: file:dòng:cột: …`.
+
+### Mới
+
+- 22 API (tổng 226), gồm `bytes.random`; `flow run`/`check`/`build` không cần tên file trong project.
+- `result` tự unwrap ở mọi vị trí giá trị. Suy luận `borrow` chạy ở mọi kích thước chương trình.
+
+### Sửa lỗi ("check sạch" mà build hỏng hoặc chạy sai)
+
+- `http.post` thiếu tham số mặc định; `list.reverse/sort/concat/slice`, `map.remove` trên phần tử không phải số; `list.sort` trên
+  `float`; move trong nhánh `match`; dùng lại `option<string>`/`error`; `if let` trên `option<int>` mượn; handler gRPC và WebSocket
+  nhận tham số mượn; `inout conn: WsConn`; chương trình dùng `vision.*` không build được trên Linux. Danh sách đủ: `docs/neon-review.md` §3 và §7.
+
+### Compiler
+
+- `check` nhanh hơn ~3,5 lần, codegen ~12 lần trên chính compiler (`docs/perf.md`).
+
+## 0.4.0 — 2026-12-17
+
+### Đóng gói
+
+- Gói phát hành thêm **`flow.linux`** — CLI/compiler Linux x64 static musl, build trên Linux từ
+  cùng source; dùng để tự build lại Flow và build app trên Linux (`chmod +x flow.linux`).
+
+### Tài liệu
+
+- `docs/ai-guide.md` bổ sung mục 9: bản đồ tài liệu, CLI, build host/web, toolchain, manifest,
+  quy trình cập nhật API và giới hạn nền tảng hiện tại.
+- Sửa 12 ví dụ API trong `docs/api-examples.md` để `check-examples` sạch (204/204); đồng bộ
+  README và tài liệu vào gói phát hành.
+
+### Sửa lỗi
+
+- **Câu lệnh trả `result` tự propagate**: `boom()` / `fs.write_text(...)` đứng làm câu lệnh giờ
+  sinh `<expr>?;` (specs/language.md §5), hết nuốt lỗi E4001/E3002 khi người viết không viết `?`.
+  Code sinh ra có `#![deny(unused_must_use)]` để lỗi kiểu này không lọt lại.
+- Suite thêm `unit/statement-propagates` (hàm người dùng, top-level) và
+  `function/statement-propagates` (hàm người dùng + API vượt quyền E3002 trong `try/catch`).
+
+### Runtime
+
+- `RUNTIME_CONTRACT_VERSION`: 2 → **3** do chữ ký giữa code sinh ra và runtime dùng `FlowString`
+  (B7.1: `string` là `FlowString`/Arc mặc định). Spec: `specs/runtime.md` §9.
+
+### Cache build
+
+- Cache mặc định **tuyệt đối, theo phiên bản**: `%LOCALAPPDATA%\flow\target\<version>` (Windows)
+  hoặc `~/.cache/flow/target/<version>` (Linux); `FLOW_TARGET_DIR` vẫn ghi đè.
+- Project sinh ra dùng profile dev gọn: `debug = "line-tables-only"`, `incremental = false`,
+  dependency `debug = false`.
+- Lệnh mới `flow cache size` (dung lượng theo phiên bản) và `flow cache clean` (xoá cache của
+  phiên bản khác bản đang chạy).
+- Build dev (`run`, `test`, build không release) gộp feature thành bậc
+  (`base` → `+net` → thêm `db-postgres`/`db-redis`/`vision`); `--release`, `--min-size`,
+  `--target web` giữ feature chính xác.
+- Pin dependency của project sinh ra bằng `crates/runtime.lock` (chỉ flow-core + flow-std),
+  `flowc` chép thành `Cargo.lock` khi project chưa có.
+
+### Web renderer
+
+- Sửa `compiler-v3/cli/web/thread-glue.js`: lệnh `gl.uniform2f(... u_size ...)` bị dính vào comment
+  (`\n` viết dạng chữ) làm mọi game wasm không vẽ được gì; atlas chung tăng 1024 → 2048,
+  `flow-std/src/web.rs` dùng đúng UV pixel trắng `0.5/2048`; texture riêng cho ảnh lớn trả đúng
+  key và upload `HTMLImageElement` bằng overload nguồn ảnh.
+- Thêm fan-game `ragnarokgame/` (Ragnarok Survivor Idle, Flow + pixel art + wasm).
+- Thêm server HTTP thuần Flow cho game (`ragnarokgame/serve/main.flow`): phục vụ HTML/JS bằng
+  `http.serve`; vì `http.response` hiện chỉ nhận body string nên wasm/PNG được phục vụ qua bản
+  base64 (`flow-serve/`) và giải mã trong trình duyệt.
+- `ragnarokgame` chuyển sang roguelike: bắt buộc Novice, mỗi level +1 skill, Basic Skill bị bắt buộc
+  tới Lv10 rồi chọn 1 trong 3 job (random 3/6 job bậc 1); sau đó skill random & prerequisite chỉ lấy theo class đã chọn;
+  quái tăng dần trong 10 phút; sprite quái/Novice gần Ragnarok hơn, flip theo hướng; tích hợp 17
+  sprite sheet pixelfx (MIT) phủ toàn bộ skill (active cast + passive/basic học).
+
+### Phát hành
+
+- Gói phát hành có `LICENSE-MIT`, `LICENSE-APACHE`, `THIRD-PARTY-NOTICES` và
+  `crates/runtime.lock`; bỏ `flow-seed.exe` (`flow.exe` là flowc3 do Flow tự build).
+- Tải `rustup-init` kiểm SHA-256 (file `.sha256` của static.rust-lang.org) trước khi chạy.
+- `PACKAGE.md` đọc số API/demo/ví dụ từ registry, docs và thư mục `demos/` thay vì ghi cứng.

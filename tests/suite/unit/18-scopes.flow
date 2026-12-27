@@ -1,0 +1,11 @@
+var x = 1
+if x == 1 {
+    var x = 2
+    print(str(x))
+}
+print(str(x))
+var total = 0
+for n in [1, 2, 3] {
+    total += n
+}
+print(str(total))

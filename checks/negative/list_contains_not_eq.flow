@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// list.contains trên phần tử không PartialEq (HttpResponse) phải báo E2003.
+
+fn has_resp(xs: list<HttpResponse>, item: HttpResponse) -> bool {
+    return list.contains(xs, item)
+}

@@ -1,0 +1,10 @@
+// expect: E2006
+// flowc: E2006
+//
+// Hai field cùng tên trong một variant của enum: cùng lớp lỗi E0124 ở rustc.
+
+enum E {
+    A(x: int, x: string),
+}
+
+print("ok")

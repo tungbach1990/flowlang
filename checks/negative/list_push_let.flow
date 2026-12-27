@@ -1,0 +1,8 @@
+// expect: E2002
+// flowc: E2002
+//
+// list.push trên biến let: trước đây check sạch, rustc E0596.
+
+let xs = [1]
+list.push(xs, 2)
+print(str(len(xs)))

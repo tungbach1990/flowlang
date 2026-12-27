@@ -1,0 +1,12 @@
+// expect: E1001
+// flowc: E1001
+//
+// Tên hàm trùng variant prelude Rust (`Some`/`None`/`Ok`/`Err`) cũng không dùng được: codegen
+// phát `Some(...)`/`None`/`Ok(...)` cho tham số tuỳ chọn/API nên hàm người dùng sẽ che mất.
+// `fn Some` + API tuỳ chọn từng `check` sạch rồi rustc báo E0308.
+
+fn Some(x: int) -> int {
+    return x + 1
+}
+
+print(str(Some(1)))

@@ -1,0 +1,135 @@
+use fs
+use json
+use log
+use core
+use os
+
+// bench-harness — đo bằng chính Flow: mỗi bài đo lấy `now()` trước/sau rồi chia cho số lần.
+//
+//   flow run demos/bench-harness/main.flow
+//
+// Ghi kết quả vào target/demo-bench/result.json để so giữa các máy.
+
+record Result {
+    name: string,
+    runs: int,
+    total_ms: int,
+}
+
+fn measure(results: list<Result>, name: string, runs: int, total_ms: int) -> list<Result> {
+    var next = results
+    list.push(next, Result { name: name, runs: runs, total_ms: total_ms })
+    return next
+}
+
+/// Micro giây mỗi lần: số nguyên, tránh `float()` (hàm này không trả `result`).
+fn micros_per_op(result: Result) -> int {
+    if result.runs <= 0 {
+        return 0
+    }
+    return result.total_ms * 1000 / result.runs
+}
+
+fn label(result: Result) -> string {
+    let scaled = micros_per_op(clone(result))
+    let whole = scaled / 1000
+    let frac = scaled % 1000
+    return result.name + ": " + str(whole) + "." + pad(frac) + " ms/lần (" + str(result.runs) + " lần)"
+}
+
+fn pad(value: int) -> string {
+    if value < 10 {
+        return "00" + str(value)
+    }
+    if value < 100 {
+        return "0" + str(value)
+    }
+    return str(value)
+}
+
+fn run_bench() -> result<unit, error> {
+    fs.mkdir("target/demo-bench", parents: true)?
+    var results: list<Result> = []
+
+    // 1) Ghi file: 300 dòng nhỏ.
+    var start = core.now_ms()
+    var index = 0
+    while index < 300 {
+        fs.append_text("target/demo-bench/lines.txt", "dòng " + str(index) + "\n")?
+        index += 1
+    }
+    results = measure(results, "fs.append_text", 300, diff(start))
+
+    // 2) Đọc lại toàn bộ.
+    start = core.now_ms()
+    let text = fs.read_text("target/demo-bench/lines.txt")?
+    results = measure(results, "fs.read_text", 1, diff(start))
+    print("đọc " + str(len(text)) + " ký tự")
+
+    // 3) JSON: parse + stringify 200 lần.
+    start = core.now_ms()
+    index = 0
+    var last = 0
+    while index < 200 {
+        let doc = json.parse("{\"a\":" + str(index) + ",\"b\":[1,2,3]}")?
+        last += len(json.stringify(doc))
+        index += 1
+    }
+    results = measure(results, "json.parse+stringify", 200, diff(start))
+
+    // 4) List: 2.000 phần tử, map + filter.
+    start = core.now_ms()
+    var numbers: list<int> = []
+    index = 0
+    while index < 2000 {
+        list.push(numbers, index)
+        index += 1
+    }
+    let doubled = list.map(clone(numbers), n => n * 2)
+    let evens = list.filter(clone(numbers), n => n % 2 == 0)
+    results = measure(results, "list.push/map/filter (2000)", 1, diff(start))
+
+    // 5) Chuỗi: ghép 500 lần.
+    start = core.now_ms()
+    var text_acc = ""
+    index = 0
+    while index < 500 {
+        text_acc = text_acc + "x"
+        index += 1
+    }
+    results = measure(results, "chuỗi + (500)", 500, diff(start))
+
+    // 6) sleep: độ chính xác của đồng hồ nghỉ.
+    start = core.now_ms()
+    sleep(100ms)
+    results = measure(results, "sleep(100ms)", 1, diff(start))
+
+    // In + ghi file.
+    for result in results {
+        print("  " + label(clone(result)))
+    }
+    var rows: list<map<string, string>> = []
+    for result in results {
+        var row: map<string, string> = {}
+        map.insert(row, "name", result.name)
+        map.insert(row, "runs", str(result.runs))
+        map.insert(row, "total_ms", str(result.total_ms))
+        list.push(rows, row)
+    }
+    // Ghi JSON đúng **một lớp**: `rows` là mảng object thật, không phải chuỗi JSON lồng.
+    // (`map<string, string>` không chứa được mảng, nên ghép đúng hai mảnh đã serialize.)
+    let text = "{\"platform\":" + json.stringify(os.platform()) + ",\"rows\":" + json.stringify(rows) + "}"
+    fs.write_text("target/demo-bench/result.json", text, overwrite: true)?
+    print("ghi target/demo-bench/result.json")
+    log.info("bench xong", fields: {"bài": str(len(results)), "doubled": str(len(doubled)), "evens": str(len(evens)), "last": str(last)})
+    return ok(())
+}
+
+/// Mili giây giữa hai mốc `now()` (datetime là mili giây).
+fn diff(start: int) -> int {
+    // `core.now_ms` trả int nên không cần bắt lỗi/đổi kiểu như `now()` (datetime).
+    let end = core.now_ms()
+    return end - start
+}
+
+run_bench()?

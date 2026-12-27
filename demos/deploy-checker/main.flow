@@ -1,0 +1,135 @@
+use fs
+use http
+use log
+use os
+use process
+
+// deploy-checker — kiểm môi trường trước khi phát hành: công cụ, biến môi trường, cấu hình,
+// và một lần gọi healthcheck. Exit 1 nếu có mục bắt buộc không đạt.
+//
+//   flow run demos/deploy-checker/main.flow
+//   flow run demos/deploy-checker/main.flow -- http://127.0.0.1:8090/health
+//
+// Đây là thứ nên chạy trong CI trước khi deploy.
+
+fn check_tool(name: string, required: bool) -> bool {
+    if let path = process.which(name) {
+        print("  [x] " + name + " → " + path)
+        return true
+    }
+    if required {
+        print("  [ ] " + name + " (bắt buộc, KHÔNG thấy)")
+        return false
+    }
+    print("  [-] " + name + " (tuỳ chọn, không có)")
+    return true
+}
+
+fn check_env(name: string) -> bool {
+    var value = ""
+    try {
+        value = os.env.get(name)?
+    } catch e {
+        value = ""
+    }
+    if len(value) == 0 {
+        print("  [ ] " + name + " (chưa đặt)")
+        return false
+    }
+    print("  [x] " + name + " (" + str(len(value)) + " ký tự)")
+    return true
+}
+
+fn check_file(path: string) -> bool {
+    // Hàm trả `bool` không có chỗ propagate: lời gọi có thể lỗi phải bắt bằng try/catch.
+    var exists = false
+    try {
+        exists = fs.exists(path)?
+    } catch e {
+        exists = false
+    }
+    if exists {
+        print("  [x] " + path)
+    } else {
+        print("  [ ] " + path + " (không thấy)")
+    }
+    return exists
+}
+
+fn check_health(url: string) -> bool {
+    var ok = false
+    try {
+        let response = http.get(url, timeout: 3s, retries: 0)?
+        ok = response.status >= 200 && response.status < 300
+        let mark = match ok {
+            true => "x",
+            false => " ",
+        }
+        print("  [" + mark + "] " + url + " → " + str(response.status))
+    } catch e {
+        print("  [ ] " + url + " → " + e.message)
+        ok = false
+    }
+    return ok
+}
+fn main_check() -> result<unit, error> {
+    let args = os.args()
+    var health_url = ""
+    if len(args) > 0 {
+        health_url = args[0]
+    }
+
+    print("máy: " + os.hostname()? + " · nền: " + os.platform())
+    // Đường dẫn binary đang chạy: trong gói phát hành, `crates/` và `registry/` nằm cạnh nó.
+    print("binary: " + os.exe_path()?)
+    print("cwd: " + os.cwd()?)
+    // `os.args()` rỗng khi không truyền tham số: không index bừa.
+    if len(args) > 0 {
+        print("tham số: " + args[0])
+    } else {
+        print("không có tham số (healthcheck bỏ qua)")
+    }
+
+    var failures = 0
+
+    print("công cụ:")
+    if !check_tool("node", true) {
+        failures += 1
+    }
+    if !check_tool("git", false) {
+        failures += 1
+    }
+
+    print("biến môi trường:")
+    if !check_env("PATH") {
+        failures += 1
+    }
+    // Biến tuỳ chọn: thiếu cũng không sao, chỉ báo.
+    if !check_env("DEMO_DEPLOY_TOKEN") {
+        log.warn("thiếu token deploy", fields: {"biến": "DEMO_DEPLOY_TOKEN"})
+    }
+
+    print("cấu hình:")
+    if !check_file("demos/deploy-checker/Flow.toml") {
+        failures += 1
+    }
+
+    if len(health_url) > 0 {
+        print("healthcheck:")
+        if !check_health(health_url) {
+            failures += 1
+        }
+    }
+
+    // Tổng kết bằng `match` + bool, để thấy nhánh rẽ rõ ràng thay vì cộng chuỗi.
+    let verdict = failures == 0
+    if verdict {
+        print("KẾT LUẬN: đủ điều kiện phát hành")
+        log.info("deploy-check ok", fields: {"mục lỗi": "0"})
+        return ok(())
+    }
+    print("KẾT LUẬN: " + str(failures) + " mục không đạt")
+    return err("deploy-check: " + str(failures) + " mục không đạt")
+}
+
+main_check()?

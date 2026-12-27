@@ -1,0 +1,115 @@
+# Kiểu opaque của engine — nguồn sự thật cho compiler.
+#
+# `flow-tools emit-registry` sinh `types()` cho `compiler-v3`. Thêm kiểu opaque mới = thêm một
+# `[[type]]` ở đây (kèm docs theo AGENTS §11), không sửa `codegen.flow`, `checker.flow` hay `m0.rs`.
+#
+# `move = true` nghĩa là giá trị của kiểu này **chuyển quyền** khi gán/truyền (không copy ngầm),
+# đúng `specs/types.md` §3 và §4. `rust` là đường dẫn kiểu Rust mà codegen phát ra.
+
+[[type]]
+name = "DeleteReport"
+rust = "flow_std::fs::DeleteReport"
+module = "fs"
+move = true
+
+[[type]]
+name = "ProcessResult"
+rust = "flow_std::process::ProcessResult"
+module = "process"
+move = true
+
+[[type]]
+name = "HttpResponse"
+rust = "flow_std::http::HttpResponse"
+module = "http"
+move = true
+
+[[type]]
+name = "HttpRequest"
+rust = "flow_std::http::HttpRequest"
+module = "http"
+move = true
+
+[[type]]
+name = "WsConn"
+rust = "flow_std::ws::WsConn"
+module = "ws"
+move = true
+clone_ok = false
+
+[[type]]
+name = "JsonValue"
+rust = "flow_std::json::JsonValue"
+module = "json"
+move = true
+eq = true
+
+[[type]]
+name = "Window"
+rust = "flow_std::desktop::Window"
+module = "desktop"
+move = true
+
+[[type]]
+name = "WindowInfo"
+rust = "flow_std::desktop::WindowInfo"
+module = "desktop"
+move = true
+
+[[type]]
+name = "Frame"
+rust = "flow_std::vision::Frame"
+module = "vision"
+move = true
+
+[[type]]
+name = "Match"
+rust = "flow_std::vision::Match"
+module = "vision"
+move = true
+eq = true
+
+[[type]]
+name = "Point"
+rust = "flow_std::vision::Point"
+module = "vision"
+move = true
+eq = true
+
+[[type]]
+name = "GuiWindow"
+rust = "flow_std::gui::GuiWindow"
+module = "gui"
+move = true
+
+[[type]]
+name = "GuiControl"
+rust = "flow_std::gui::GuiControl"
+module = "gui"
+move = true
+
+[[type]]
+name = "GuiEvent"
+rust = "flow_std::gui::GuiEvent"
+module = "gui"
+move = true
+
+[[type]]
+name = "SqlValue"
+rust = "flow_std::sql::SqlValue"
+module = "sql"
+move = true
+eq = true
+
+[[type]]
+name = "SqlRow"
+rust = "flow_std::sql::SqlRow"
+module = "sql"
+move = true
+eq = true
+
+[[type]]
+name = "PgTx"
+rust = "flow_std::pg::PgTx"
+module = "pg"
+move = true

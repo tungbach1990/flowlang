@@ -1,0 +1,7 @@
+// log: ba mức ra stderr dạng JSON line; expect.err kiểm mức warn.
+use log
+
+log.info("bắt đầu", fields: {"job": "suite"})
+log.warn("vượt ngưỡng", fields: {"job": "suite", "n": "3"})
+log.error("ví dụ lỗi", fields: {"job": "suite"})
+print("logged")

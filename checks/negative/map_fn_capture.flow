@@ -1,0 +1,8 @@
+// expect: E2003
+// flowc: E2003
+//
+// Lambda capture trong value map literal kiểu fn(...): closure không coerce (rustc E0308).
+
+let y = 10
+let m: map<string, fn(int) -> int> = {"f": x => x + y}
+print(str(len(m)))

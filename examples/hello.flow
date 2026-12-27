@@ -1,0 +1,7 @@
+// 01 — hello.flow: print, string, biến bất biến
+//
+// Chạy: flow run examples/hello.flow
+
+let name = "Flow"
+
+print("Hello, " + name)

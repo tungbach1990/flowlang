@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// Trả lambda capture dưới dạng fn pointer: closure không coerce được (rustc E0308).
+
+fn make(y: int) -> fn(int) -> int {
+    return x => x + y
+}
+
+print("ok")

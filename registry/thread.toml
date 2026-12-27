@@ -1,0 +1,87 @@
+# Module thread — cấu hình worker pool. Số worker **không cố định**:
+# `[runtime] max_workers` trong Flow.toml, hoặc `thread.limit(n)` lúc chạy.
+
+module = "thread"
+crate = "flow_std"
+version = "1.0.0"
+
+[[api]]
+id = "thread.cores"
+rust = "flow_std::thread::cores"
+description = "Số nhân CPU nhìn thấy được (wasm: navigator.hardwareConcurrency)"
+capabilities = []
+destructive = false
+params = []
+returns = "int"
+dispatch = "registry"
+
+[[api]]
+id = "thread.size"
+rust = "flow_std::thread::size"
+description = "Số worker sẽ dùng: limit lúc chạy > [runtime] max_workers > min(cores, 8)"
+capabilities = []
+destructive = false
+params = []
+returns = "int"
+dispatch = "registry"
+
+[[api]]
+id = "thread.limit"
+rust = "flow_std::thread::limit"
+description = "Đặt số worker (kẹp 1..=cores); trả số thực tế"
+capabilities = []
+destructive = false
+params = [
+  { name = "count", type = "int" },
+]
+returns = "int"
+dispatch = "registry"
+
+[[api]]
+id = "thread.submit"
+rust = "flow_std::thread::submit"
+description = "Chuyển từng item sang worker (hàm fn(string)->result<string,error> gọi theo tên), trả id job; chỉ wasm"
+capabilities = ["thread.spawn"]
+destructive = false
+params = [
+  { name = "items", type = "list<string>", pass = "ref" },
+  { name = "worker", type = "string", pass = "ref" },
+]
+returns = "result<int, error>"
+errors = ["E4001"]
+dispatch = "registry"
+
+[[api]]
+id = "thread.poll"
+rust = "flow_std::thread::poll"
+description = "some(kết quả đúng thứ tự item) khi job xong; none khi còn chờ; err nếu có item lỗi"
+capabilities = []
+destructive = false
+params = [
+  { name = "job", type = "int" },
+]
+returns = "result<option<list<string>>, error>"
+errors = ["E4001"]
+dispatch = "registry"
+
+[[api]]
+id = "thread.cancel"
+rust = "flow_std::thread::cancel"
+description = "Huỷ job; kết quả đến muộn bị bỏ qua"
+capabilities = []
+destructive = false
+params = [
+  { name = "job", type = "int" },
+]
+returns = "unit"
+dispatch = "registry"
+
+[[api]]
+id = "thread.stats"
+rust = "flow_std::thread::stats"
+description = "Số đếm pool theo item: submitted, completed, failed, queue_len"
+capabilities = []
+destructive = false
+params = []
+returns = "map<string, int>"
+dispatch = "registry"

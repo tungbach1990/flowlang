@@ -1,0 +1,14 @@
+// expect: E2003
+// flowc: E2003
+//
+// Truyền hàm hai tham số vào tham số `fn(int)->int` (rustc E0308).
+
+fn add(a: int, b: int) -> int {
+    return a + b
+}
+
+fn twice(g: fn(int) -> int, x: int) -> int {
+    return g(g(x))
+}
+
+print(str(twice(add, 1)))

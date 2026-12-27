@@ -1,0 +1,7 @@
+fn name() -> string {
+    return "from-y"
+}
+
+fn shout(s: string) -> string {
+    return s + "!"
+}

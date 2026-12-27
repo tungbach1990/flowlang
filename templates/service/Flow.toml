@@ -1,0 +1,12 @@
+[project]
+name = "deploy"
+version = "0.1.0"
+src = "src"
+
+[runtime]
+timeout = "30m"
+max_concurrency = 10
+
+[permissions]
+"fs.read" = ["out/**"]
+"fs.write" = ["out/**"]

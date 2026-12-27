@@ -1,0 +1,8 @@
+// expect: ok
+// flowc: ok
+//
+// Lambda trong HOF được capture biến ngoài (closure truyền trực tiếp cho list.map).
+
+let outer = 10
+let ys = list.map([1, 2], x => x + outer)
+print(str(len(ys)))

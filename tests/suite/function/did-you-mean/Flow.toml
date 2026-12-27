@@ -1,0 +1,4 @@
+[project]
+name = "did-you-mean"
+version = "0.1.0"
+src = "."

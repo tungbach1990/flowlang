@@ -1,0 +1,7 @@
+// `?` nằm trong **đối số API** (từng là E5003): compiler phải hoist đối số ra biến tạm.
+use fs
+
+let path = "target/suite/arg.txt"
+fs.mkdir("target/suite", parents: true)?
+fs.write_text(path, "n=" + str(int("5")?), overwrite: true)?
+print("written = " + fs.read_text(path)?)

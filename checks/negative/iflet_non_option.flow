@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// `if let` trên giá trị không phải option — Rust báo E0308. `check` sạch mà `build` hỏng là phá bất biến check ⇒ build
+// (docs/review20261213.md §2.1) — lô dò thứ ba, 2026-12-14.
+
+let n = 5
+if let v = n {
+    print(str(v))
+}

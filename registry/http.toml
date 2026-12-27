@@ -1,0 +1,79 @@
+# Module http — client HTTP. TLS dùng rustls (không cần OpenSSL trên máy build).
+# network.http scope dạng "host:port[/path/**]"; scope kiểm tra lúc chạy.
+
+module = "http"
+crate = "flow_std"
+version = "1.1.0"
+
+[[api]]
+id = "http.get"
+rust = "flow_std::http::get"
+description = "GET, đọc hết body vào string"
+capabilities = ["network.http"]
+params = [
+  { name = "url", type = "string" },
+  { name = "timeout", type = "duration", default = "5s" },
+  { name = "retries", type = "int", default = 0, min = 0, max = 5 },
+  { name = "headers", type = "map<string, string>", required = false },
+]
+returns = "result<HttpResponse, error>"
+errors = ["E4001", "E4002", "E4003"]
+
+[[api]]
+id = "http.post"
+rust = "flow_std::http::post"
+description = "POST body, đọc hết body phản hồi vào string"
+capabilities = ["network.http"]
+destructive = true
+params = [
+  { name = "url", type = "string" },
+  { name = "body", type = "string", required = false },
+  { name = "content_type", type = "string", default = "application/json" },
+  { name = "timeout", type = "duration", default = "5s" },
+  { name = "retries", type = "int", default = 0, min = 0, max = 5 },
+  { name = "headers", type = "map<string, string>", required = false },
+]
+returns = "result<HttpResponse, error>"
+errors = ["E4001", "E4002", "E4003"]
+
+[[api]]
+id = "http.download"
+rust = "flow_std::http::download"
+description = "Tải URL về file; từ chối nếu đích tồn tại và overwrite = false"
+capabilities = ["network.http", "fs.write"]
+destructive = true
+params = [
+  { name = "url", type = "string" },
+  { name = "dest", type = "string" },
+  { name = "timeout", type = "duration", default = "30s" },
+  { name = "overwrite", type = "bool", default = false },
+]
+returns = "result<unit, error>"
+errors = ["E4001", "E4002", "E4003", "E4004"]
+
+[[api]]
+id = "http.serve"
+rust = "flow_std::http::serve"
+description = "Mở cổng HTTP, nhận request sau ready() và gọi handler"
+capabilities = ["net.listen"]
+params = [
+  { name = "address", type = "string" },
+  { name = "handler", type = "fn(HttpRequest) -> result<HttpResponse, error>" },
+  { name = "threads", type = "int", default = 1, min = 1, max = 64 },
+  { name = "name", type = "string", default = "default" },
+]
+returns = "result<unit, error>"
+errors = ["E3002", "E4009", "E4011"]
+
+[[api]]
+id = "http.response"
+rust = "flow_std::http::response"
+description = "Tạo response cho http.serve, kiểm status và header"
+capabilities = []
+params = [
+  { name = "status", type = "int", default = 200 },
+  { name = "body", type = "string", default = "" },
+  { name = "headers", type = "map<string, string>", required = false },
+]
+returns = "result<HttpResponse, error>"
+errors = ["E4005"]

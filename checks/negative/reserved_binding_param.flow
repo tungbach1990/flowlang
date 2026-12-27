@@ -1,0 +1,10 @@
+// expect: E1001
+// flowc: E1001
+//
+// Tham số cũng là binding: tên variant prelude Rust bị rustc từ chối.
+
+fn f(Some: int) -> int {
+    return Some
+}
+
+print(str(f(1)))

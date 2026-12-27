@@ -1,0 +1,11 @@
+[project]
+name = "3d-instances"
+version = "0.1.0"
+src = "."
+
+[runtime]
+timeout = "60s"
+
+[permissions]
+"web.canvas" = true
+"web.gpu" = true

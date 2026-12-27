@@ -1,0 +1,114 @@
+# Module fs — thao tác file/thư mục. Mọi đường dẫn đều kiểm tra capability
+# lúc chạy: glob trong [permissions] phải khớp đường dẫn đã resolve (tuyệt đối,
+# không qua symlink ngoài scope).
+
+module = "fs"
+crate = "flow_std"
+version = "1.1.0"
+
+[[api]]
+id = "fs.read_text"
+rust = "flow_std::fs::read_text"
+description = "Đọc toàn bộ file thành string UTF-8"
+capabilities = ["fs.read"]
+params = [{ name = "path", type = "string" }]
+returns = "result<string, error>"
+errors = ["E4001", "E4004", "E4007"]
+
+[[api]]
+id = "fs.write_text"
+rust = "flow_std::fs::write_text"
+description = "Ghi đè file; từ chối nếu đã tồn tại và overwrite = false"
+capabilities = ["fs.write"]
+destructive = true
+params = [
+  { name = "path", type = "string" },
+  { name = "content", type = "string" },
+  { name = "overwrite", type = "bool", default = false },
+]
+returns = "result<unit, error>"
+errors = ["E4001", "E4004"]
+
+[[api]]
+id = "fs.append_text"
+rust = "flow_std::fs::append_text"
+description = "Append string vào file, tạo file nếu chưa có"
+capabilities = ["fs.write"]
+destructive = true
+params = [{ name = "path", type = "string" }, { name = "content", type = "string" }]
+returns = "result<unit, error>"
+errors = ["E4001", "E4004"]
+
+[[api]]
+id = "fs.exists"
+rust = "flow_std::fs::exists"
+description = "Kiểm tra đường dẫn tồn tại"
+capabilities = ["fs.read"]
+params = [{ name = "path", type = "string" }]
+returns = "result<bool, error>"
+errors = ["E4004"]
+
+[[api]]
+id = "fs.list"
+rust = "flow_std::fs::list"
+description = "Liệt kê tên entry trực tiếp trong thư mục, sắp xếp tăng dần"
+capabilities = ["fs.read"]
+params = [{ name = "dir", type = "string" }]
+returns = "result<list<string>, error>"
+errors = ["E4001", "E4004", "E4007"]
+
+[[api]]
+id = "fs.find"
+rust = "flow_std::fs::find"
+description = "Tìm file đệ quy theo glob, có thể lọc theo tuổi file"
+capabilities = ["fs.read"]
+params = [
+  { name = "root", type = "string" },
+  { name = "glob", type = "string" },
+  { name = "older_than", type = "duration", default = "0d" },
+  { name = "limit", type = "int", default = 10000, min = 1, max = 1000000 },
+]
+returns = "result<list<string>, error>"
+errors = ["E4001", "E4004", "E4007"]
+
+[[api]]
+id = "fs.delete"
+rust = "flow_std::fs::delete"
+description = "Xóa file/thư mục theo danh sách; mặc định chỉ mô phỏng (dry_run)"
+capabilities = ["fs.delete"]
+destructive = true
+params = [
+  { name = "paths", type = "string | list<string>" },
+  { name = "limit", type = "int", default = 1000, min = 1, max = 1000000 },
+  { name = "dry_run", type = "bool", default = true },
+]
+returns = "result<DeleteReport, error>"
+errors = ["E3003", "E4001", "E4004", "E4007"]
+
+[[api]]
+id = "fs.copy"
+rust = "flow_std::fs::copy"
+description = "Copy một file; từ chối nếu đích tồn tại và overwrite = false"
+capabilities = ["fs.read", "fs.write"]
+destructive = true
+params = [
+  { name = "from", type = "string" },
+  { name = "to", type = "string" },
+  { name = "overwrite", type = "bool", default = false },
+]
+returns = "result<unit, error>"
+errors = ["E4001", "E4004", "E4007"]
+
+[[api]]
+id = "fs.mkdir"
+rust = "flow_std::fs::mkdir"
+description = "Tạo thư mục; parents = true tạo cả thư mục cha, đã tồn tại thì bỏ qua"
+capabilities = ["fs.write"]
+destructive = false
+params = [
+  { name = "path", type = "string", pass = "ref" },
+  { name = "parents", type = "bool", default = false },
+]
+returns = "result<unit, error>"
+errors = ["E4001", "E4004", "E4007"]
+dispatch = "registry"

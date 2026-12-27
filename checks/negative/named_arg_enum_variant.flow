@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// Field của variant enum cũng chỉ nhận theo vị trí; named arg bị bỏ qua khi codegen.
+
+enum E {
+    A(x: int),
+}
+
+let e = E.A(x: 1)
+print("ok")

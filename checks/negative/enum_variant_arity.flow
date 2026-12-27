@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// Dựng variant sai số field: trước đây check sạch, rustc báo E0559/E0554.
+
+enum E {
+    A(x: int),
+}
+
+let e = E.A(1, 2)
+print("ok")

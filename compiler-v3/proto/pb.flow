@@ -1,0 +1,509 @@
+// Parser proto3 tối thiểu — bước 4.5 của plan gRPC (specs/grpc.md).
+//
+// Vì sao viết bằng Flow: đây là công cụ của compiler, và mục tiêu dài hạn là chính Flow
+// phát triển Flow. Chạy: `flowc proto <file.proto>` → in AST chuẩn hoá.
+//
+// Phạm vi (đúng những gì bước 4.5 cần):
+//   - `syntax = "proto3";`, `package a.b;`, `import "x.proto";`, `option ...;` (bỏ qua)
+//   - `message` với field scalar/message, `repeated`, `optional`, `map<k,v>`
+//   - `enum`
+//   - `service` với `rpc M (Req) returns (Resp);`
+//
+// KHÔNG hỗ trợ (báo lỗi rõ, không im lặng): message/enum/oneof lồng nhau, `rpc` có body
+// `{ }`, proto2 (`required`). `stream` được nhận diện và đánh dấu để route từ chối sau.
+//
+// Đầu ra là **text chuẩn hoá, deterministic** để làm golden: cùng một .proto luôn ra cùng
+// byte (không timestamp, không thứ tự map).
+//
+// Ghi chú thiết kế: state `PbState` được **luồn qua** mọi hàm (kiểu `St` của checker), không dùng
+// `inout`, vì seed Rust vẫn phải biên dịch được `compiler-v3/**` (gate `bootstrap-check`).
+
+record PbTok {
+    /// "ident" | "number" | "string" | "punct" | "eof"
+    kind: string,
+    text: string,
+    line: int,
+}
+
+/// Trạng thái parse: danh sách token, vị trí hiện tại, các dòng AST đã sinh.
+record PbState {
+    toks: list<PbTok>,
+    pos: int,
+    lines: list<string>,
+    /// Dòng source Flow sinh ra (`flowc proto <file> --flow`) — song song với `lines`.
+    gen: list<string>,
+    /// Field của message đang parse (cho schema protobuf sinh cho codegen).
+    fields: list<string>,
+    /// Đang sinh thân record (mỗi field một dòng, có dấu phẩy cuối).
+    in_record: bool,
+    /// Tên record đang sinh.
+    record: string,
+}
+
+fn is_space(c: string) -> bool {
+    return c == " " || c == "\t" || c == "\r" || c == "\n"
+}
+
+fn is_digit(c: string) -> bool {
+    return str.contains("0123456789", clone(c))
+}
+
+fn is_alpha(c: string) -> bool {
+    return str.contains("abcdefghijklmnopqrstuvwxyz", clone(c)) || str.contains("ABCDEFGHIJKLMNOPQRSTUVWXYZ", clone(c)) || c == "_"
+}
+
+fn is_word(c: string) -> bool {
+    return is_alpha(clone(c)) || is_digit(clone(c))
+}
+
+fn lex(text: string) -> result<list<PbTok>, error> {
+    let chars = str.chars(clone(text))
+    var toks: list<PbTok> = []
+    var i = 0
+    var line = 1
+    let total = len(chars)
+    while i < total {
+        let ch = chars[i]
+        if ch == "\n" {
+            line += 1
+            i += 1
+            continue
+        }
+        if is_space(clone(ch)) {
+            i += 1
+            continue
+        }
+        // Comment dòng.
+        if ch == "/" && i + 1 < total && chars[i + 1] == "/" {
+            while i < total && chars[i] != "\n" {
+                i += 1
+            }
+            continue
+        }
+        // Comment khối.
+        if ch == "/" && i + 1 < total && chars[i + 1] == "*" {
+            i += 2
+            while i + 1 < total && !(chars[i] == "*" && chars[i + 1] == "/") {
+                if chars[i] == "\n" {
+                    line += 1
+                }
+                i += 1
+            }
+            i += 2
+            continue
+        }
+        if is_digit(clone(ch)) {
+            var num = ""
+            while i < total && is_digit(clone(chars[i])) {
+                num = num + chars[i]
+                i += 1
+            }
+            list.push(toks, PbTok { kind: "number", text: num, line: line })
+            continue
+        }
+        if is_word(clone(ch)) {
+            var word = ""
+            while i < total && is_word(clone(chars[i])) {
+                word = word + chars[i]
+                i += 1
+            }
+            list.push(toks, PbTok { kind: "ident", text: word, line: line })
+            continue
+        }
+        if ch == "\"" {
+            var body = ""
+            i += 1
+            while i < total && chars[i] != "\"" {
+                body = body + chars[i]
+                i += 1
+            }
+            i += 1
+            list.push(toks, PbTok { kind: "string", text: body, line: line })
+            continue
+        }
+        list.push(toks, PbTok { kind: "punct", text: clone(ch), line: line })
+        i += 1
+    }
+    list.push(toks, PbTok { kind: "eof", text: "", line: line })
+    return ok(toks)
+}
+
+fn cur(p: PbState) -> PbTok {
+    if p.pos < len(p.toks) {
+        return p.toks[p.pos]
+    }
+    return p.toks[len(p.toks) - 1]
+}
+
+fn bump(p: PbState) -> PbState {
+    var next = p
+    if next.pos < len(next.toks) - 1 {
+        next.pos += 1
+    }
+    return next
+}
+
+/// Thông điệp lỗi có số dòng.
+fn at(tok: PbTok, message: string) -> string {
+    return "proto: dòng " + str(tok.line) + ": " + message
+}
+
+fn is_punct(tok: PbTok, text: string) -> bool {
+    return tok.kind == "punct" && tok.text == text
+}
+
+fn expect_punct(p: PbState, text: string) -> result<PbState, error> {
+    let tok = cur(clone(p))
+    if !is_punct(clone(tok), clone(text)) {
+        return err(at(clone(tok), "cần '" + text + "', thấy '" + tok.text + "'"))
+    }
+    return ok(bump(p))
+}
+
+fn expect_name(p: PbState, what: string) -> result<PbIdent, error> {
+    let tok = cur(clone(p))
+    if tok.kind != "ident" {
+        return err(at(clone(tok), "cần " + what + ", thấy '" + tok.text + "'"))
+    }
+    return ok(PbIdent { text: tok.text, p: bump(p) })
+}
+
+record PbIdent {
+    text: string,
+    p: PbState,
+}
+
+/// Bỏ qua tới `;` (dùng cho `option`, `import`, `reserved`).
+fn skip_statement(p: PbState) -> result<PbState, error> {
+    var current = p
+    while true {
+        let tok = cur(clone(current))
+        if tok.kind == "eof" {
+            return err(at(clone(tok), "cần ';'"))
+        }
+        current = bump(current)
+        if is_punct(clone(tok), ";") {
+            return ok(current)
+        }
+    }
+    return ok(current)
+}
+
+/// Tên kiểu: `Foo`, `pkg.Foo`, hoặc `map<string, int32>`.
+fn parse_type(p: PbState) -> result<PbTyped, error> {
+    let tok = cur(clone(p))
+    if tok.kind == "ident" && tok.text == "map" {
+        let after_map = bump(p)
+        let opened = expect_punct(after_map, "<")?
+        let key = expect_name(opened, "kiểu khoá của map")?
+        let comma = expect_punct(key.p, ",")?
+        let value = parse_type(comma)?
+        let closed = expect_punct(value.p, ">")?
+        return ok(PbTyped { text: "map<" + key.text + "," + value.text + ">", p: closed })
+    }
+    var name = expect_name(p, "tên kiểu")?
+    var current = name.p
+    while is_punct(cur(clone(current)), ".") {
+        let dot = bump(current)
+        let part = expect_name(dot, "tên sau '.'")?
+        name = PbIdent { text: name.text + "." + part.text, p: part.p }
+        current = name.p
+    }
+    return ok(PbTyped { text: name.text, p: current })
+}
+
+record PbTyped {
+    text: string,
+    p: PbState,
+}
+
+fn push_line(p: PbState, line: string) -> PbState {
+    var next = p
+    list.push(next.lines, line)
+    return next
+}
+
+/// Thêm một dòng source Flow.
+fn push_gen(p: PbState, line: string) -> PbState {
+    var next = p
+    list.push(next.gen, line)
+    return next
+}
+
+/// Kiểu proto → kiểu Flow. `optional` bọc `option<...>`, `repeated` bọc `list<...>`.
+fn flow_ty(proto_ty: string) -> string {
+    if proto_ty == "int32" || proto_ty == "int64" || proto_ty == "uint32" || proto_ty == "uint64" {
+        return "int"
+    }
+    if proto_ty == "sint32" || proto_ty == "sint64" || proto_ty == "fixed32" || proto_ty == "fixed64" {
+        return "int"
+    }
+    if proto_ty == "sfixed32" || proto_ty == "sfixed64" {
+        return "int"
+    }
+    if proto_ty == "float" || proto_ty == "double" {
+        return "float"
+    }
+    if proto_ty == "bool" {
+        return "bool"
+    }
+    if proto_ty == "string" {
+        return "string"
+    }
+    // `bytes` chưa có kiểu riêng trong Flow: giữ tên để người đọc thấy chỗ cần đổi.
+    if proto_ty == "bytes" {
+        return "Bytes /* chưa có kiểu bytes trong Flow */"
+    }
+    return proto_ty
+}
+
+fn parse_message(p: PbState) -> result<PbState, error> {
+    let name = expect_name(p, "tên message")?
+    var current = push_line(name.p, "message " + name.text)
+    current = push_gen(current, "record " + name.text + " {")
+    current.fields = []
+    current = expect_punct(current, "{")?
+    while !is_punct(cur(clone(current)), "}") {
+        let tok = cur(clone(current))
+        if tok.kind == "eof" {
+            return err(at(clone(tok), "cần '}' đóng message " + name.text))
+        }
+        if tok.kind == "ident" && (tok.text == "message" || tok.text == "enum" || tok.text == "oneof") {
+            return err(at(clone(tok), "'" + tok.text + "' lồng trong message chưa hỗ trợ"))
+        }
+        if tok.kind == "ident" && (tok.text == "option" || tok.text == "reserved") {
+            current = skip_statement(current)?
+            continue
+        }
+        current = parse_field(current, clone(name.text))?
+    }
+    let closed = expect_punct(current, "}")?
+    var after = push_gen(closed, "}")
+    // Schema cho codegen: tên field, số field, kiểu proto (kèm `repeated`/`optional`).
+    // Codegen đọc danh sách này để sinh encode/decode (bước 4.6b của specs/grpc.md).
+    after = push_gen(after, "")
+    after = push_gen(after, "// Schema protobuf của `" + name.text + "` — codegen dùng để sinh encode/decode.")
+    after = push_gen(after, "fn pb_schema_" + name.text + "() -> list<string> {")
+    after = push_gen(after, "    return [")
+    for field in clone(after.fields) {
+        after = push_gen(after, "        \"" + field + "\",")
+    }
+    after = push_gen(after, "    ]")
+    after = push_gen(after, "}")
+    after = push_gen(after, "")
+    after.fields = []
+    return ok(after)
+}
+
+fn parse_field(p: PbState, message: string) -> result<PbState, error> {
+    var label = ""
+    var current = p
+    let tok = cur(clone(current))
+    if tok.kind == "ident" && (tok.text == "repeated" || tok.text == "optional" || tok.text == "required") {
+        if tok.text == "required" {
+            return err(at(clone(tok), "proto2 'required' chưa hỗ trợ; dùng proto3"))
+        }
+        label = tok.text
+        current = bump(current)
+    }
+    let ty = parse_type(current)?
+    let name = expect_name(ty.p, "tên field của " + message)?
+    let eq = expect_punct(name.p, "=")?
+    let num_tok = cur(clone(eq))
+    if num_tok.kind != "number" {
+        return err(at(clone(num_tok), "cần số field, thấy '" + num_tok.text + "'"))
+    }
+    let after_num = bump(eq)
+    let after = expect_punct(after_num, ";")?
+    var line = "  field " + num_tok.text + " " + name.text + " " + ty.text
+    if label != "" {
+        line = line + " " + label
+    }
+    var after = push_line(after, line)
+    // Source Flow: `map<K,V>` chỉ nhận K = string; còn lại bọc `list`/`option`.
+    var base = flow_ty(clone(ty.text))
+    if str.contains(clone(ty.text), "map<") {
+        if !str.contains(clone(ty.text), "map<string,") {
+            return err(at(clone(num_tok), "map chỉ hỗ trợ khoá string ở vòng này, thấy " + ty.text))
+        }
+        // Kiểu **giá trị** cũng phải đổi sang kiểu Flow (`int64` → `int`), nếu không record sinh ra
+        // có `map<string,int64>` — kiểu không tồn tại (specs/grpc.md §6.4).
+        let value_ty = map_value_ty(clone(ty.text))
+        base = "map<string," + flow_ty(clone(value_ty)) + ">"
+    }
+    if label == "repeated" {
+        base = "list<" + base + ">"
+    }
+    if label == "optional" {
+        base = "option<" + base + ">"
+    }
+    var after = push_gen(after, "    " + name.text + ": " + base + ",")
+    // Ghi lại field cho schema của message (số field + kiểu proto gốc).
+    list.push(after.fields, name.text + " " + num_tok.text + " " + ty.text + label_sep(label))
+    return ok(after)
+}
+
+/// Hậu tố nhãn trong schema: ` repeated` / ` optional`, rỗng nếu không có.
+fn label_sep(label: string) -> string {
+    if label == "" {
+        return ""
+    }
+    return " " + label
+}
+
+fn parse_enum(p: PbState) -> result<PbState, error> {
+    let name = expect_name(p, "tên enum")?
+    var current = push_line(name.p, "enum " + name.text)
+    current = push_gen(current, "enum " + name.text + " {")
+    current = expect_punct(current, "{")?
+    while !is_punct(cur(clone(current)), "}") {
+        let tok = cur(clone(current))
+        if tok.kind == "eof" {
+            return err(at(clone(tok), "cần '}' đóng enum " + name.text))
+        }
+        if tok.kind == "ident" && (tok.text == "option" || tok.text == "reserved") {
+            current = skip_statement(current)?
+            continue
+        }
+        let value = expect_name(current, "tên value của enum " + name.text)?
+        let eq = expect_punct(value.p, "=")?
+        let num_tok = cur(clone(eq))
+        if num_tok.kind != "number" {
+            return err(at(clone(num_tok), "cần số value, thấy '" + num_tok.text + "'"))
+        }
+        let after = expect_punct(bump(eq), ";")?
+        current = push_line(after, "  value " + num_tok.text + " " + value.text)
+        current = push_gen(current, "    " + value.text + ",")
+    }
+    let closed = expect_punct(current, "}")?
+    return ok(push_gen(push_gen(closed, "}"), ""))
+}
+
+fn parse_service(p: PbState) -> result<PbState, error> {
+    let name = expect_name(p, "tên service")?
+    var current = push_line(name.p, "service " + name.text)
+    current = expect_punct(current, "{")?
+    while !is_punct(cur(clone(current)), "}") {
+        let tok = cur(clone(current))
+        if tok.kind == "eof" {
+            return err(at(clone(tok), "cần '}' đóng service " + name.text))
+        }
+        if tok.kind == "ident" && tok.text == "option" {
+            current = skip_statement(current)?
+            continue
+        }
+        if !(tok.kind == "ident" && tok.text == "rpc") {
+            return err(at(clone(tok), "cần 'rpc', thấy '" + tok.text + "'"))
+        }
+        let method = expect_name(bump(current), "tên rpc")?
+        let opened = expect_punct(method.p, "(")?
+        var req_stream = false
+        var after_open = opened
+        if cur(clone(after_open)).kind == "ident" && cur(clone(after_open)).text == "stream" {
+            req_stream = true
+            after_open = bump(after_open)
+        }
+        let request = parse_type(after_open)?
+        let after_req = expect_punct(request.p, ")")?
+        if !(cur(clone(after_req)).kind == "ident" && cur(clone(after_req)).text == "returns") {
+            return err(at(cur(clone(after_req)), "cần 'returns'"))
+        }
+        let opened2 = expect_punct(bump(after_req), "(")?
+        var resp_stream = false
+        var after_open2 = opened2
+        if cur(clone(after_open2)).kind == "ident" && cur(clone(after_open2)).text == "stream" {
+            resp_stream = true
+            after_open2 = bump(after_open2)
+        }
+        let response = parse_type(after_open2)?
+        let after_resp = expect_punct(response.p, ")")?
+        if is_punct(cur(clone(after_resp)), "{") {
+            return err(at(cur(clone(after_resp)), "rpc có body '{ }' chưa hỗ trợ; dùng ';'"))
+        }
+        let after = expect_punct(after_resp, ";")?
+        var line = "  rpc " + method.text + " " + request.text + " -> " + response.text
+        if req_stream || resp_stream {
+            line = line + " stream"
+        }
+        current = push_line(after, line)
+        current = push_gen(current, "// rpc " + method.text + ": " + request.text + " -> " + response.text + " (chưa có route, xem specs/grpc.md)")
+    }
+    return ok(expect_punct(current, "}")?)
+}
+
+/// Parse một file `.proto` và trả text chuẩn hoá (deterministic) để so golden.
+fn parse_file(text: string) -> result<PbState, error> {
+    let toks = lex(clone(text))?
+    var p = PbState { toks: toks, pos: 0, lines: [], gen: [], fields: [], in_record: false, record: "" }
+    while cur(clone(p)).kind != "eof" {
+        let tok = cur(clone(p))
+        if is_punct(clone(tok), ";") {
+            p = bump(p)
+            continue
+        }
+        if tok.kind != "ident" {
+            return err(at(clone(tok), "cần khai báo (syntax/package/import/message/enum/service), thấy '" + tok.text + "'"))
+        }
+        if tok.text == "syntax" {
+            let eq = expect_punct(bump(p), "=")?
+            let value = cur(clone(eq))
+            if value.kind != "string" {
+                return err(at(clone(value), "cần chuỗi phiên bản, thấy '" + value.text + "'"))
+            }
+            let after = expect_punct(bump(eq), ";")?
+            if value.text != "proto3" {
+                return err(at(clone(value), "chỉ hỗ trợ proto3, thấy 'syntax = \"" + value.text + "\"'"))
+            }
+            p = push_line(after, "syntax proto3")
+        } else if tok.text == "package" {
+            let name = parse_type(bump(p))?
+            let after = expect_punct(name.p, ";")?
+            p = push_line(after, "package " + name.text)
+        } else if tok.text == "import" {
+            p = skip_statement(p)?
+        } else if tok.text == "option" {
+            p = skip_statement(p)?
+        } else if tok.text == "message" {
+            p = parse_message(bump(p))?
+        } else if tok.text == "enum" {
+            p = parse_enum(bump(p))?
+        } else if tok.text == "service" {
+            p = parse_service(bump(p))?
+        } else {
+            return err(at(clone(tok), "khai báo chưa hỗ trợ: '" + tok.text + "'"))
+        }
+    }
+    return ok(p)
+}
+
+/// AST chuẩn hoá (golden): `flowc proto <file>`.
+fn parse_proto(text: string) -> result<string, error> {
+    let state = parse_file(clone(text))?
+    return ok(str.join(state.lines, "\n") + "\n")
+}
+
+/// Source Flow sinh từ `.proto` (record/enum + ghi chú rpc): `flowc proto <file> --flow`.
+///
+/// Chỉ sinh **kiểu**. Encode/decode và route là bước 4.5b/4.7 (`specs/grpc.md` §4).
+fn parse_proto_flow(text: string) -> result<string, error> {
+    let state = parse_file(clone(text))?
+    var out: list<string> = []
+    list.push(out, "// @generated từ .proto — không sửa tay (sinh lại: `flowc proto <file> --flow`)")
+    list.push(out, "// Field number lấy từ .proto, xem `specs/grpc.md`.")
+    list.push(out, "")
+    for line in state.gen {
+        list.push(out, line)
+    }
+    return ok(str.join(out, "\n") + "\n")
+}
+
+/// Kiểu **giá trị** của `map<string,V>` (chuỗi giữa dấu phẩy đầu và `>` cuối).
+fn map_value_ty(text: string) -> string {
+    let parts = str.split(clone(text), ",")
+    if len(parts) < 2 {
+        return ""
+    }
+    var tail = clone(parts[1])
+    tail = str.replace(clone(tail), ">", "")
+    return str.trim(clone(tail))
+}

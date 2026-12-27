@@ -1,0 +1,89 @@
+use gui
+use log
+use os
+
+// gui-form-app — form đầy đủ control + event loop, và toàn bộ hộp thoại chuẩn.
+//
+//   flow run demos/gui-form-app/main.flow              # mở form (Windows, có người ngồi máy)
+//   flow run demos/gui-form-app/main.flow -- --dialogs # mở lần lượt các hộp thoại
+//
+// GUI chỉ có trên Windows x64. Trên nền khác, mọi `gui.*` trả E2015 — demo kiểm nền trước.
+
+fn open_dialogs() -> result<unit, error> {
+    let button = gui.msgbox("Đây là hộp thoại thông báo", title: "Flow", buttons: "ok_cancel", icon: "info")?
+    print("msgbox → " + button)
+
+    if let typed = gui.inputbox("Nhập gì đó:", title: "Flow", value: "mặc định")? {
+        print("inputbox → " + typed)
+    } else {
+        print("inputbox → huỷ")
+    }
+
+    if let path = gui.open_file("Chọn file", filter: "*.flow")? {
+        print("open_file → " + path)
+    } else {
+        print("open_file → huỷ")
+    }
+
+    if let path = gui.save_file("Lưu thành", name: "out.flow", filter: "*.flow")? {
+        print("save_file → " + path)
+    } else {
+        print("save_file → huỷ")
+    }
+
+    if let dir = gui.pick_folder("Chọn thư mục")? {
+        print("pick_folder → " + dir)
+    } else {
+        print("pick_folder → huỷ")
+    }
+    return ok(())
+}
+
+fn run_form() -> result<unit, error> {
+    let win = gui.window("Flow form", width: 420, height: 240)?
+    let label = gui.label(win, "lbl", "Tên của bạn:", x: 12, y: 12, width: 380, height: 20)?
+    let name = gui.input(win, "name", "", x: 12, y: 36, width: 380, height: 24)?
+    let hello = gui.button(win, "hello", "Chào", x: 12, y: 70, width: 100, height: 28)?
+    let lock = gui.button(win, "lock", "Khoá ô nhập", x: 120, y: 70, width: 130, height: 28)?
+    let quit = gui.button(win, "quit", "Thoát", x: 258, y: 70, width: 100, height: 28)?
+    gui.show(win)?
+    log.info("form đã hiện", fields: {"nút": "hello|lock|quit"})
+
+    var running = true
+    while running {
+        let event = gui.next_event(win, timeout_ms: 100)?
+        if event.kind == "close" {
+            running = false
+        } else if event.kind == "click" && event.id == "hello" {
+            let current = gui.text(clone(name))?
+            let greeting = gui.msgbox("Xin chào " + current, title: "Flow")?
+            print("đã chào, người dùng bấm " + greeting)
+        } else if event.kind == "click" && event.id == "lock" {
+            // Tắt ô nhập để thấy `set_enabled` tác động thật.
+            gui.set_enabled(clone(name), false)?
+            gui.set_text(clone(label), "Đã khoá ô nhập")?
+        } else if event.kind == "click" && event.id == "quit" {
+            running = false
+        }
+    }
+    gui.close(win)?
+    print("đã đóng form")
+    return ok(())
+}
+
+let args = os.args()
+if os.platform() != "windows-x64" {
+    print("GUI chỉ có trên Windows x64; nền hiện tại: " + os.platform())
+} else {
+    var dialogs = false
+    for arg in args {
+        if arg == "--dialogs" {
+            dialogs = true
+        }
+    }
+    if dialogs {
+        open_dialogs()?
+    } else {
+        run_form()?
+    }
+}

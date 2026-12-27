@@ -1,0 +1,20 @@
+// expect: E2003
+// flowc: E2003
+//
+// field trên result trong hàm không trả result -> E2003.
+
+record BoxItem {
+    field: int,
+}
+
+fn work() -> result<BoxItem, error> {
+    return ok(BoxItem { field: 1 })
+}
+
+fn f() {
+    let x = work().field
+    print(str(x))
+}
+
+f()
+print("ok")

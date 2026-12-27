@@ -1,0 +1,10 @@
+// expect: ok
+// flowc: ok
+//
+// Pattern bind `n => ...` phải bind giá trị scrutinee vào env (codegen bind tên n).
+
+let x = 5
+let y = match x {
+    n => n + 1,
+}
+print(str(y))

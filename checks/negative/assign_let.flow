@@ -1,0 +1,6 @@
+// expect: E2002
+// flowc: E2002
+
+let x = 1
+x = 2
+print(str(x))

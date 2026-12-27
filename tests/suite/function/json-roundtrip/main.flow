@@ -1,0 +1,21 @@
+// json: parse → get_at → stringify (thứ tự map là BTreeMap nên ổn định).
+use json
+
+let text = "{\"name\":\"flow\",\"version\":1,\"tags\":[\"a\",\"b\"]}"
+let doc = json.parse(text)?
+
+if let name = json.get_at(doc, "name") {
+    print("name = " + str(name))
+}
+if let version = json.get_at(doc, "version") {
+    print("version = " + str(int(version)?))
+    print("again = " + json.stringify(version))
+}
+if let tags = json.get_at(doc, "tags") {
+    print("tags = " + json.stringify(tags))
+}
+if let missing = json.get_at(doc, "khong-co") {
+    print("sai: " + str(missing))
+} else {
+    print("missing = none")
+}

@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// Lambda làm giá trị fn gọi method trên WsConn ngoài: capture nên không coerce thành fn pointer (rustc E0308).
+
+fn make(c: WsConn) {
+    let f: fn(int) -> unit = x => c.close()
+    f(1)
+}
+
+print("ok")

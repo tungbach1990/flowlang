@@ -1,0 +1,54 @@
+let rev1 = list.reverse(["việt"])
+print(len(rev1[0]))
+
+let rev2 = list.reverse(["a", "b"])
+print(rev2[0] + rev2[1])
+
+let joined = list.concat(["việt"], ["nam"])
+print(str(len(joined[0])) + " " + joined[0] + joined[1])
+
+let sliced = list.slice(["việt", "nam"], 0, 1)
+print(len(sliced[0]))
+
+let sorted = list.sort(["b", "a"])
+let matched = match sorted[0] {
+    "a" => 1,
+    _ => 0,
+}
+print(matched)
+
+let lens = list.map(["việt"], s => len(s))
+print(lens[0])
+
+let doubled = list.map(["a"], s => s + s)
+print(doubled[0])
+
+let mapped_match = list.map(["a"], s => match s {
+        "a" => "ok",
+        _ => "no",
+    })
+print(mapped_match[0])
+
+let long_only = list.filter(["việt", "a"], s => len(s) > 1)
+print(len(long_only[0]))
+
+let by_len = list.sort_by(["việt", "a"], s => len(s))
+print(by_len[0] + ":" + by_len[1])
+
+var m1: map<string, string> = {"k": "việt"}
+if let v1 = map.remove(m1, "k") {
+    print(len(v1))
+}
+
+var m2 = {"k": "việt"}
+if let v2 = map.remove(m2, "k") {
+    print(len(v2))
+}
+
+let s = "việt"
+let nums = list.map([1], s => s + 1)
+print(len(s))
+
+parallel item in nums limit 1 {
+    print(item)
+}

@@ -1,0 +1,10 @@
+// expect: E2009
+// flowc: E2009
+//
+// Field trên record rỗng: trước đây check sạch, rustc E0609.
+
+record Empty {
+}
+
+let e = Empty { }
+print(str(e.foo))

@@ -1,0 +1,42 @@
+// Tính toán phân trang — hàm thuần. Trang đánh số từ 1.
+
+/// Kích thước trang hợp lệ: không nhỏ hơn 1, không lớn hơn `max_size`.
+pub fn clamp_size(size: int, max_size: int) -> int
+    requires max_size >= 1
+    ensures result >= 1
+    ensures result <= max_size
+{
+    if size < 1 {
+        return 1
+    }
+    if size > max_size {
+        return max_size
+    }
+    return size
+}
+
+/// Số trang cần để chứa `total` bản ghi (0 bản ghi → 0 trang).
+pub fn page_count(total: int, size: int) -> int
+    ensures result >= 0
+    ensures total <= 0 || size <= 0 || (result - 1) * size < total
+{
+    if total <= 0 || size <= 0 {
+        return 0
+    }
+    return (total - 1) / size + 1
+}
+
+/// `OFFSET` của trang `page` (trang < 1 coi như trang 1; `size` < 1 → 0). `page` thường do người dùng gửi lên
+/// nên số quá lớn không làm tràn: trả về số nguyên lớn nhất, tức là trang rỗng.
+pub fn offset(page: int, size: int) -> int
+    ensures result >= 0
+{
+    if page < 1 || size < 1 {
+        return 0
+    }
+    let biggest = 9223372036854775807
+    if page - 1 > biggest / size {
+        return biggest
+    }
+    return (page - 1) * size
+}

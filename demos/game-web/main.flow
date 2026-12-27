@@ -1,0 +1,349 @@
+// game-web — game nhỏ chạy trên wasm: có menu, điểm, game over, chơi lại, âm thanh, điểm cao.
+//
+//   flow build demos/game-web/main.flow --target web --min-size --out dist-game
+//   # mở dist-game/index.html qua HTTP (module + worker cần scheme http)
+//
+// Điều khiển: WASD/phím mũi tên để đi; bấm/chạm để bắn (một phát mỗi lần bấm — `web.clicked`);
+// space hoặc chạm để bắt đầu / chơi lại. Trang đã có viewport mobile + chặn scroll/zoom.
+//
+// Mọi thứ vẽ trong một frame nằm trong cùng atlas ⇒ một draw call (specs/wasm.md §10.3).
+
+use log
+use web
+
+enum Scene {
+    Menu,
+    Play,
+    Over,
+}
+
+record Npc {
+    x: float,
+    y: float,
+    vx: float,
+    vy: float,
+    hp: int,
+}
+
+record Game {
+    scene: Scene,
+    hero: int,
+    px: float,
+    py: float,
+    hp: int,
+    npcs: list<Npc>,
+    score: int,
+    best: int,
+    frames: int,
+    fps: float,
+    dt_sum: float,
+    dt_count: int,
+    shoot: int,
+    hit: int,
+    message: string,
+}
+
+fn scene_name(scene: Scene) -> string {
+    return match scene {
+        Scene.Menu => "menu",
+        Scene.Play => "play",
+        Scene.Over => "over",
+    }
+}
+
+/// Chia NPC quanh màn hình, tốc độ ngược nhau theo index.
+fn spawn(count: int) -> result<list<Npc>, error> {
+    var out: list<Npc> = []
+    var index = 0
+    while index < count {
+        let x = 30.0 + float(index % 10) * 60.0
+        let y = 70.0 + float(index / 10) * 45.0
+        // Hướng về giữa màn hình (nơi người chơi xuất hiện) ⇒ tiếp cận trong ~6–8 giây.
+        let vx = (320.0 - x) / 8.0
+        let vy = (220.0 - y) / 8.0
+        list.push(out, Npc { x: x, y: y, vx: vx, vy: vy, hp: 3 })
+        index += 1
+    }
+    return ok(out)
+}
+
+/// Điểm cao nhất đã lưu (`web.load`); hỏng/không có ⇒ 0.
+fn load_best() -> int {
+    var best = 0
+    try {
+        if let text = web.load("game.best") {
+            best = int(text)?
+        }
+    } catch e {
+        best = 0
+    }
+    return best
+}
+
+/// Ghi điểm cao; `localStorage` bị chặn cũng không làm hỏng ván chơi.
+fn save_best(best: int) -> unit {
+    try {
+        web.save("game.best", str(best))?
+    } catch e {
+        log.warn("không lưu được điểm cao", fields: {"lỗi": e.message})
+    }
+    return ()
+}
+
+/// Trạng thái ban đầu: **menu**, chưa có NPC (chỉ vẽ chữ).
+fn new_game(hero: int, shoot: int, hit: int, best: int) -> result<Game, error> {
+    return ok(Game {
+            scene: Scene.Menu,
+            hero: hero,
+            px: 320.0,
+            py: 220.0,
+            hp: 5,
+            npcs: [],
+            score: 0,
+            best: best,
+            frames: 0,
+            fps: 0.0,
+            dt_sum: 0.0,
+            dt_count: 0,
+            shoot: shoot,
+            hit: hit,
+            message: "",
+        })
+}
+
+/// Bắt đầu (hoặc chơi lại): dựng lại ván mới, giữ điểm cao + handle tài nguyên.
+fn start_run(g: Game) -> result<Game, error> {
+    var next = g
+    next.scene = Scene.Play
+    next.px = 320.0
+    next.py = 220.0
+    next.hp = 5
+    next.score = 0
+    next.frames = 0
+    next.message = ""
+    next.npcs = spawn(30)?
+    return ok(next)
+}
+
+fn draw_npcs(g: Game) -> result<unit, error> {
+    var index = 0
+    while index < len(g.npcs) {
+        let npc = g.npcs[index]
+        web.rect(npc.x - 8.0, npc.y + 12.0, 16.0, 3.0, "#00000088")?
+        if g.hero >= 0 {
+            web.sprite(g.hero, npc.x - 10.0, npc.y - 10.0, frame: index % 16, scale: 0.55)?
+        } else {
+            web.rect(npc.x - 8.0, npc.y - 8.0, 16.0, 16.0, "#e76f51")?
+        }
+        web.text(str(npc.hp), npc.x - 2.0, npc.y - 26.0, size: 10.0, color: "#feca57")?
+        index += 1
+    }
+    return ok(())
+}
+
+fn draw_hero(g: Game) -> result<unit, error> {
+    web.rect(g.px - 13.0, g.py + 13.0, 26.0, 4.0, "#000000aa")?
+    if g.hero >= 0 {
+        web.sprite(g.hero, g.px - 13.0, g.py - 13.0, frame: 15, scale: 0.8)?
+    } else {
+        web.rect(g.px - 10.0, g.py - 10.0, 20.0, 20.0, "#2a9d8f")?
+    }
+    // Thanh máu người chơi.
+    web.rect(12.0, 12.0, 120.0, 8.0, "#222f3e")?
+    let ratio = float(g.hp) / 5.0
+    web.rect(12.0, 12.0, 120.0 * ratio, 8.0, "#2ec4b6")?
+    return ok(())
+}
+
+fn draw_hud(g: Game) -> result<unit, error> {
+    // `?` phải ra khỏi đối số: đối số của API được bọc trong closure `|| …` nên `?` trong đó
+    // không hợp lệ (tính ra biến trước — xem docs/ai-guide.md).
+    let fps_text = str(int(g.fps))
+    let size = str(web.width()) + "x" + str(web.height())
+    let line = "điểm " + str(g.score) + " · cao " + str(g.best) + " · " + fps_text + " fps · " + size
+    web.text(line, 142.0, 6.0, size: 14.0, color: "#8ecae6")?
+    return ok(())
+}
+
+fn step_menu(g: Game, dt: float) -> result<Game, error> {
+    web.clear("#0b0f14")?
+    web.text("FLOW GAME", 210.0, 150.0, size: 40.0, color: "#8ecae6")?
+    web.text("WASD để đi · bấm để bắn · chạm cũng được", 150.0, 205.0, size: 14.0, color: "#adb5bd")?
+    web.text("bấm hoặc space để bắt đầu", 215.0, 250.0, size: 16.0, color: "#feca57")?
+    web.text("điểm cao: " + str(g.best), 255.0, 285.0, size: 14.0, color: "#2ec4b6")?
+    if web.clicked() || web.pressed(" ") {
+        log.info("scene", fields: {"scene": "play", "score": "0"})
+        return start_run(g)
+    }
+    return ok(g)
+}
+
+fn step_over(g: Game, dt: float) -> result<Game, error> {
+    web.clear("#140b0b")?
+    draw_npcs(clone(g))?
+    draw_hero(clone(g))?
+    web.text("GAME OVER", 220.0, 150.0, size: 38.0, color: "#e76f51")?
+    web.text("điểm " + str(g.score) + " · cao " + str(g.best), 240.0, 205.0, size: 18.0, color: "#ffd166")?
+    web.text("bấm hoặc space để chơi lại", 215.0, 255.0, size: 16.0, color: "#adb5bd")?
+    if web.clicked() || web.pressed(" ") {
+        log.info("scene", fields: {"scene": "play", "score": "0", "restart": "1"})
+        return start_run(g)
+    }
+    return ok(g)
+}
+
+fn step_play(g: Game, dt: float) -> result<Game, error> {
+    var game = g
+    let speed = 210.0
+
+    if web.key("ArrowLeft") || web.key("a") {
+        game.px -= speed * dt
+    }
+    if web.key("ArrowRight") || web.key("d") {
+        game.px += speed * dt
+    }
+    if web.key("ArrowUp") || web.key("w") {
+        game.py -= speed * dt
+    }
+    if web.key("ArrowDown") || web.key("s") {
+        game.py += speed * dt
+    }
+    if game.px < 16.0 {
+        game.px = 16.0
+    }
+    if game.px > 624.0 {
+        game.px = 624.0
+    }
+    if game.py < 44.0 {
+        game.py = 44.0
+    }
+    if game.py > 336.0 {
+        game.py = 336.0
+    }
+
+    // Bắn: một phát mỗi lần bấm/chạm (edge), không auto-fire.
+    if web.clicked() || web.pressed(" ") {
+        let mx = web.mouse_x()
+        let my = web.mouse_y()
+        var hit_one = false
+        var index = 0
+        while index < len(game.npcs) {
+            let dx = game.npcs[index].x - mx
+            let dy = game.npcs[index].y - my
+            if abs(int(dx)) < 20 && abs(int(dy)) < 20 {
+                game.npcs[index].hp -= 1
+                hit_one = true
+                if game.npcs[index].hp <= 0 {
+                    game.score += 1
+                    game.npcs[index].hp = 3
+                    game.npcs[index].x = 30.0 + float((index * 37) % 560)
+                    game.npcs[index].y = 60.0 + float((index * 53) % 260)
+                    // Marker cho gate tự động (`tools/wasm/play.mjs`): mỗi NPC bị hạ.
+                    log.info("hit", fields: {"điểm": str(game.score)})
+                }
+            }
+            index += 1
+        }
+        if hit_one && game.shoot >= 0 {
+            web.play(game.shoot, volume: 0.6)?
+        }
+    }
+
+    // NPC: di chuyển, nảy ở biên, chạm người chơi thì gây sát thương.
+    var index = 0
+    while index < len(game.npcs) {
+        game.npcs[index].x += game.npcs[index].vx * dt
+        game.npcs[index].y += game.npcs[index].vy * dt
+        if game.npcs[index].x < 20.0 || game.npcs[index].x > 620.0 {
+            game.npcs[index].vx = 0.0 - game.npcs[index].vx
+        }
+        if game.npcs[index].y < 40.0 || game.npcs[index].y > 330.0 {
+            game.npcs[index].vy = 0.0 - game.npcs[index].vy
+        }
+        let dx = game.npcs[index].x - game.px
+        let dy = game.npcs[index].y - game.py
+        if abs(int(dx)) < 22 && abs(int(dy)) < 22 {
+            game.hp -= 1
+            game.npcs[index].vx = 0.0 - game.npcs[index].vx
+            game.npcs[index].vy = 0.0 - game.npcs[index].vy
+            if game.hit >= 0 {
+                web.play(game.hit, volume: 0.8)?
+            }
+        }
+        index += 1
+    }
+
+    // FPS trung bình mỗi 30 frame — để thấy hồi quy ngay trong lúc chơi.
+    game.dt_sum += dt
+    game.dt_count += 1
+    game.frames += 1
+    if game.dt_count >= 30 {
+        game.fps = 30.0 / game.dt_sum
+        game.dt_sum = 0.0
+        game.dt_count = 0
+    }
+    if game.score > game.best {
+        game.best = game.score
+    }
+
+    // Vẽ
+    web.clear("#0b0f14")?
+    draw_npcs(clone(game))?
+    draw_hero(clone(game))?
+    draw_hud(clone(game))?
+    if web.mouse_down() {
+        let mx = web.mouse_x()
+        let my = web.mouse_y()
+        web.rect(mx - 7.0, my - 7.0, 14.0, 14.0, "#ffffff55")?
+    }
+    web.text("WASD đi · bấm bắn · chạm được", 12.0, 344.0, size: 11.0, color: "#495057")?
+
+    if game.hp <= 0 {
+        game.scene = Scene.Over
+        game.message = "hết máu"
+        save_best(game.best)
+        log.info("scene", fields: {"scene": "over", "score": str(game.score)})
+        return ok(game)
+    }
+    if game.frames % 600 == 0 {
+        // `?` trực tiếp trong đối số: `log.info` là call_unit nên compiler hoist ra biến tạm.
+        log.info("vẫn chạy", fields: {"scene": "play", "điểm": str(game.score), "máu": str(game.hp), "fps": str(int(game.fps))})
+    }
+    return ok(game)
+}
+
+fn step(g: Game, dt: float) -> result<Game, error> {
+    let scene = g.scene
+    return match scene {
+        Scene.Menu => step_menu(g, dt),
+        Scene.Play => step_play(g, dt),
+        Scene.Over => step_over(g, dt),
+    }
+}
+
+// --- nạp tài nguyên; host (không có canvas) thì bỏ qua, không làm hỏng build
+var hero = -1
+try {
+    hero = web.image("assets/hero.png")?
+} catch e {
+    hero = -1
+}
+var shoot = -1
+try {
+    shoot = web.sound("assets/shoot.wav")?
+} catch e {
+    shoot = -1
+}
+var hit = -1
+try {
+    hit = web.sound("assets/hit.wav")?
+} catch e {
+    hit = -1
+}
+
+let best = load_best()
+let initial = new_game(hero, shoot, hit, best)?
+print("game-web: sẵn sàng · điểm cao " + str(best))
+log.info("scene", fields: {"scene": scene_name(initial.scene), "điểm cao": str(best)})
+
+web.loop(initial, step)?

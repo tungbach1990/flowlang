@@ -1,0 +1,190 @@
+use fs
+use json
+use log
+use os
+
+// data-migrator — đổi schema một file JSON: tách họ/tên, chuẩn hoá, lọc tuổi, sắp xếp, ghi lại.
+//
+//   flow run demos/data-migrator/main.flow
+//   flow run demos/data-migrator/main.flow -- duong/dan/input.json
+//
+// Input:  [{"full_name":"  nguyễn  an ","age":"30"}, ...]
+// Output: {"version":2,"users":[{"ho":"nguyễn","ten":"an","age":"30"}...],"report":{...}}
+
+fn input_path() -> string {
+    return "target/demo-migrate/input.json"
+}
+
+fn output_path() -> string {
+    return "target/demo-migrate/output.json"
+}
+
+fn sample() -> list<map<string, string>> {
+    var rows: list<map<string, string>> = []
+    let names = ["  nguyễn  an ", "trần bình", "lê   chi", "phạm dũng", "hoàng em"]
+    let ages = ["30", "17", "45", "22", "x"]
+    var index = 0
+    while index < len(names) {
+        var row: map<string, string> = {}
+        map.insert(row, "full_name", names[index])
+        map.insert(row, "age", ages[index])
+        list.push(rows, row)
+        index += 1
+    }
+    return rows
+}
+
+fn seed() -> result<unit, error> {
+    fs.mkdir("target/demo-migrate", parents: true)?
+    if fs.exists(input_path())? {
+        return ok(())
+    }
+    fs.write_text(input_path(), json.stringify(sample()), overwrite: false)?
+    return ok(())
+}
+
+fn read_users(path: string) -> result<list<map<string, string>>, error> {
+    let text = fs.read_text(path)?
+    let doc = json.parse(text)?
+    var rows: list<map<string, string>> = []
+    var index = 0
+    var more = true
+    while more {
+        if let item = json.get_at(doc, "[" + str(index) + "]") {
+            var row: map<string, string> = {}
+            if let name = json.get_at(item, "full_name") {
+                map.insert(row, "full_name", str(name))
+            }
+            if let age = json.get_at(item, "age") {
+                map.insert(row, "age", str(age))
+            }
+            list.push(rows, row)
+            index += 1
+        } else {
+            more = false
+        }
+    }
+    return ok(rows)
+}
+
+fn age_of(row: map<string, string>) -> int {
+    // Tuổi không parse được coi là 0 ⇒ bị lọc; đó là chủ ý, báo trong report.
+    var value = 0
+    try {
+        value = int(field(clone(row), "age"))?
+    } catch e {
+        value = 0
+    }
+    return abs(value)
+}
+
+fn field(row: map<string, string>, key: string) -> string {
+    if let value = map.get(row, key) {
+        return value
+    }
+    return "?"
+}
+
+/// "  nguyễn  an " → họ "nguyễn", tên "an".
+fn split_name(raw: string) -> list<string> {
+    let cleaned = str.trim(str.replace(str.replace(raw, "  ", " "), "  ", " "))
+    let parts = str.split(cleaned, " ")
+    var words: list<string> = []
+    for part in parts {
+        if len(str.trim(part)) > 0 {
+            list.push(words, part)
+        }
+    }
+    if len(words) < 2 {
+        return ["", cleaned]
+    }
+    let ho = words[0]
+    var rest: list<string> = []
+    var index = 1
+    while index < len(words) {
+        list.push(rest, words[index])
+        index += 1
+    }
+    return [ho, str.join(rest, " ")]
+}
+
+fn migrate() -> result<unit, error> {
+    seed()?
+    let rows = read_users(input_path())?
+    print("đọc " + str(len(rows)) + " bản ghi từ " + input_path())
+
+    // 1) Bỏ bản ghi thiếu tuổi (lọc bằng lambda, tuổi tính bằng hàm thuần).
+    let adults = list.filter(clone(rows), row => age_of(clone(row)) >= 18)
+    let dropped = len(rows) - len(adults)
+    print("giữ " + str(len(adults)) + ", bỏ " + str(dropped) + " (tuổi < 18 hoặc không hợp lệ)")
+
+    // 2) Sắp xếp theo tuổi giảm dần.
+    let sorted = list.sort_by(clone(adults), row => age_of(clone(row)), desc: true)
+
+    // 3) Đổi schema từng bản ghi: họ/tên + cờ tên ngắn.
+    let migrated = list.map(clone(sorted), row => new_row(clone(row)))
+
+    // 4) Lấy 2 bản ghi đầu làm mẫu, gộp lại thành danh sách mẫu.
+    let head = list.slice(clone(migrated), 0, 2)?
+    let sample_rows = list.concat(clone(head), [])
+
+    // 5) Report: đếm và liệt kê field lạ.
+    var report: map<string, string> = {}
+    map.insert(report, "input", str(len(rows)))
+    map.insert(report, "kept", str(len(migrated)))
+    map.insert(report, "dropped", str(dropped))
+    map.insert(report, "sample", str(len(sample_rows)))
+    map.insert(report, "max_age", str(age_of(clone(sorted[0]))))
+    map.insert(report, "min_age", str(age_of(clone(migrated[len(migrated) - 1]))))
+    // Field lạ trong dữ liệu cũ: đếm để báo, và `map.remove` để dọn khoá tạm.
+    var legacy = 0
+    for row in clone(rows) {
+        if map.has(clone(row), "nickname") {
+            legacy += 1
+        }
+    }
+    if map.has(clone(report), "legacy") {
+        map.remove(report, "legacy")
+    }
+    map.insert(report, "legacy", str(legacy))
+
+    var doc = json.parse("{\"version\":2}")?
+    doc = json.set(doc, "users", json.parse(json.stringify(migrated)))?
+    doc = json.set(doc, "report", json.parse(json.stringify(report)))?
+    fs.write_text(output_path(), json.stringify(doc), overwrite: true)?
+    print("ghi " + output_path())
+
+    // 6) Vài thông tin suy ra từ chuỗi, để thấy `str.*` làm được gì.
+    let first_name = field(clone(migrated[0]), "ten")
+    if let initial = str.char_at(clone(first_name), 0) {
+        print("chữ đầu của tên đầu tiên: " + initial)
+    }
+    print("số ký tự tên đầu tiên: " + str(len(str.chars(clone(first_name)))))
+    print("3 ký tự đầu: " + str.substring(clone(first_name), 0, 3))
+
+    log.info("đã migrate", fields: {"giữ": str(len(migrated)), "bỏ": str(dropped)})
+    return ok(())
+}
+
+fn initial_of(name: string) -> string {
+    if let ch = str.char_at(clone(name), 0) {
+        return ch
+    }
+    return "?"
+}
+
+fn new_row(row: map<string, string>) -> map<string, string> {
+    let parts = split_name(field(clone(row), "full_name"))
+    var out: map<string, string> = {}
+    map.insert(out, "ho", parts[0])
+    map.insert(out, "ten", parts[1])
+    map.insert(out, "age", str(age_of(clone(row))))
+    map.insert(out, "initial", initial_of(parts[1]))
+    return out
+}
+
+let args = os.args()
+if len(args) > 0 {
+    fs.write_text(input_path(), fs.read_text(args[0])?, overwrite: true)?
+}
+migrate()?

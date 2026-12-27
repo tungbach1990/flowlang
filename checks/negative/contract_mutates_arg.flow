@@ -1,0 +1,8 @@
+// expect: E2024
+fn f(inout xs: list<int>) -> int
+    ensures list.push(xs, 1) == ()
+{
+    return len(xs)
+}
+var a = [1]
+print(f(inout a))

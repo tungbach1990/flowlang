@@ -1,0 +1,10 @@
+// expect: E2003
+// flowc: E2003
+//
+// Không ép ngầm int → float khi return.
+
+fn f() -> float {
+    return 1
+}
+
+print(str(f()))

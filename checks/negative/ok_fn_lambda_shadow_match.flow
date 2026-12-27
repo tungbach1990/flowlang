@@ -1,0 +1,10 @@
+// expect: ok
+// flowc: ok
+//
+// Pattern binding `x` trong match của lambda che biến ngoài `x`; closure không capture nên hợp lệ.
+
+let x = 10
+let f: fn(int) -> int = v => match v {
+    x => x,
+}
+print(str(f(1)))

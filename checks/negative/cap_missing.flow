@@ -1,0 +1,6 @@
+// expect: E3001
+// flowc: E3001
+
+use fs
+let t = fs.read_text("a.txt")?
+print(t)

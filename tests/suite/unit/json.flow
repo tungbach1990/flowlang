@@ -1,0 +1,4 @@
+use json
+
+let doc = json.parse("{\"b\":2,\"a\":1}")?
+print(json.stringify(doc))

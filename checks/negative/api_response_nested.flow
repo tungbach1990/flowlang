@@ -1,0 +1,12 @@
+// expect: E6004
+// Trước 0.7.0 `check` cho qua rồi route luôn trả 501.
+record Trang { muc: list<string> }
+
+service app {
+    address "127.0.0.1:18080"
+}
+
+@app.get("/trang")
+fn trang() -> result<Trang, error> {
+    return ok(Trang { muc: ["a"] })
+}
