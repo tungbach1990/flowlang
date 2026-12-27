@@ -301,7 +301,7 @@ Gồm việc của `learngo.md` và đợt sửa theo [neon-review.md](neon-revi
   `type-matrix`; bảng ở [platform-matrix.md](platform-matrix.md). `cargo test --workspace`: 338 đạt, 1 hỏng (`obs_flush`, mục dưới).
 - **Test chập chờn đã biết**: `crates/flow-core/tests/obs_flush.rs:23` đòi hàng đợi exporter còn span lúc đọc; exporter ghi kịp
   trước thì test đỏ. Chạy riêng 40 lần: hỏng 11 trên Linux, 2 trên Windows. Lần hỏng nào xem được vị trí cũng dừng ở điều kiện
-  đầu này, chưa thấy lần nào mất span. Chưa sửa: cần cách giữ exporter lại một cách tất định, không nới điều kiện.
+  đầu này, chưa thấy lần nào mất span. Đã sửa ở 0.8.0.
 - **Giới hạn**: property test là thử nhiều ca, không phải chứng minh; `flow verify` (SMT) chưa làm (`formal.md` §8). Khoá lạ trong
   khối `service` (gõ sai tên) vẫn bị bỏ qua im lặng. Mã nguồn và gói Windows ở
   <https://github.com/tungbach1990/flowlang>; chưa có gói cho Linux.
@@ -323,6 +323,8 @@ Gồm việc của `learngo.md` và đợt sửa theo [neon-review.md](neon-revi
   `determinism`, `proto-check`, `checker-parity` 380/380, `check-build-parity` 208 chương trình + 308 ca âm, `check-packages`,
   `suite` 112 ca, `selfhost-cli`, `bootstrap-check`, `e2e`, `ws-check` (mới), `wasm-check`, `game-check`, `gfx-check`, `perf-check`,
   `benchmark` 50/50, `tools/type-matrix.py`, `cargo test --workspace --all-features` 432, `clippy`, `fmt`.
+- **Hết test chập chờn `obs_flush`**: test cầm khoá stderr để giữ exporter ở bước ghi rồi mới tạo 200 span, nên hàng đợi chắc chắn
+  còn đủ 200. Lỗi nằm ở test, runtime không đổi. Chạy riêng 840 lần trên Windows (640 lần dưới tải 16 tiến trình): không hỏng.
 - **Chạy song song gate**: `wasm-check`, `e2e`, `suite selfbuild` và `check-build-parity` ghi chung thư mục build; chạy cùng lúc thì
   hỏng oan. Chạy lần lượt.
 - **Giới hạn**: chưa có WebSocket client trên Windows/Linux, TLS ngay trong Flow, nén permessage-deflate; phòng và `shared` chỉ

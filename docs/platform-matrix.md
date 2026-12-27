@@ -68,7 +68,7 @@ Cùng container và cách làm như trên, giới hạn 14 CPU.
 | `checker-parity` | 357/357 |
 | `check-build-parity` | 202/202 chương trình build được, 289 ca âm bị chặn |
 | `suite` | 110/110 |
-| `cargo test --workspace --no-fail-fast` | 338 đạt, 1 hỏng: `obs_flush` (chập chờn, xem `release.md` bản 0.7.0) |
+| `cargo test --workspace --no-fail-fast` | 338 đạt, 1 hỏng: `obs_flush` (test chập chờn, đã sửa ở 0.8.0, xem `release.md`) |
 
 Lỗi chỉ lộ trên Linux, đã sửa: `path.join(["/root", …])` làm mất `/` ở đầu, nên mọi cache của Flow nằm trong thư mục project.
 `check-packages` (thêm từ 0.6.0, lần đầu chạy trên Linux) bắt được. Test canh: `tests/suite/function/path-join-root`.
