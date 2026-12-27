@@ -399,7 +399,7 @@ pub fn exists(pid: i64) -> bool {
     }
     #[cfg(target_os = "linux")]
     {
-        return std::path::Path::new(&format!("/proc/{pid}")).exists();
+        std::path::Path::new(&format!("/proc/{pid}")).exists()
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -505,11 +505,10 @@ fn command(program: &str, args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod stream_tests {
     use super::*;
 
-    #[cfg(windows)]
     #[test]
     fn stream_mode_inherits_console_and_returns_empty_output() {
         // `stream: true` đưa stdout/stderr cho tiến trình con; kết quả trả về rỗng nhưng
@@ -551,11 +550,10 @@ mod stream_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod capture_tests {
     use super::*;
 
-    #[cfg(windows)]
     #[test]
     fn captures_small_output_within_cap() {
         crate::init_test_grants();

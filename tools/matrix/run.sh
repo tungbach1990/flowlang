@@ -37,6 +37,8 @@ step() {
 
 cd "$ROOT" || exit 1
 
+# CLI và test của nó gọi `flowc` do Flow tự build; máy sạch chưa có.
+step selfhost cargo run -q -p flow-tools -- selfhost-cli --quick
 if [ "${SKIP_CARGO_TEST:-0}" != "1" ]; then
     step cargo-test cargo test -q --workspace
 fi

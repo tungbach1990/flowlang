@@ -109,7 +109,9 @@ Nghĩa là gói phát hành **tự chạy được**, không phụ thuộc check
 2. Nghiệm thu tay M3 (click/gõ phím + throughput capture) và ghi kết quả.
 3. Nếu mở rộng E2004: chốt ngữ nghĩa borrow/move cho `string`/`enum`/opaque và
    `for`, cập nhật `specs/types.md` trước khi sửa checker.
-4. Tag phiên bản, cập nhật mục "Trạng thái" trong README nếu có thay đổi hành vi.
+   Repo public nhận ảnh chụp từng đợt trên nhánh `public`, không kèm lịch sử phát triển. Đồng bộ sau khi commit `master`:
+   `git update-ref refs/heads/public $(git commit-tree 'master^{tree}' -p public -m "<nội dung>")` rồi `git push origin`.
+4. Tag phiên bản (trên `public`), cập nhật mục "Trạng thái" trong README nếu có thay đổi hành vi.
 5. Trước khi gắn nhãn **1.0**: đi hết "Tiêu chí ra 1.0" trong [v1-readiness.md](v1-readiness.md)
    (đánh giá 2026-12-22: **chưa** đủ; đề xuất bản kế tiếp là 0.5.0).
 

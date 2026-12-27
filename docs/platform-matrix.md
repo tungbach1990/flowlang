@@ -15,10 +15,11 @@ powershell -File tools/matrix/run-all.ps1 -WithDocker
 
 Bộ kiểm mỗi môi trường (`tools/matrix/run.sh`, chạy được cả `sh` của Alpine):
 
-1. `cargo test -q --workspace`
-2. `cargo build -q -p flow-cli`
-3. `flow test` (20 chương trình conformance)
-4. `flow build examples/hello.flow` (build thật bằng cargo)
+1. `flow-tools selfhost-cli --quick` (dựng `flowc`, các bước sau cần nó)
+2. `cargo test -q --workspace`
+3. `cargo build -q -p flow-cli`
+4. `flow test` (20 chương trình conformance)
+5. `flow build examples/hello.flow` (build thật bằng cargo)
 
 Log: `target/matrix/<môi-trường>-<bước>.log`.
 
@@ -72,7 +73,10 @@ Cùng container và cách làm như trên, giới hạn 14 CPU.
 Lỗi chỉ lộ trên Linux, đã sửa: `path.join(["/root", …])` làm mất `/` ở đầu, nên mọi cache của Flow nằm trong thư mục project.
 `check-packages` (thêm từ 0.6.0, lần đầu chạy trên Linux) bắt được. Test canh: `tests/suite/function/path-join-root`.
 
-Chưa chạy trên Linux ở lần này: `clippy`, `cargo test --all-features`, `wasm-check`, `game-check`, Alpine, gói phát hành.
+Chạy thêm sau khi CI GitHub lần đầu chỉ ra lỗi (sau bản 0.7.0): `clippy` trên Linux (có và không `--all-features`) sạch;
+Alpine (musl) đạt 5/5 bước của `tools/matrix/run.sh`.
+
+Chưa chạy trên Linux ở lần này: `cargo test --all-features`, `wasm-check`, `game-check`, gói phát hành.
 
 ## Phát hiện từ lần đo đầu
 

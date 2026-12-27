@@ -101,7 +101,13 @@ fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("flow-cli-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("tạo thư mục tạm");
-    dir
+    // `TEMP` của máy CI Windows là tên ngắn 8.3 (`RUNNER~1`); Flow coi `~` là đường dẫn bộ công cụ C không
+    // đọc được nên dời cache. Test cần đường dẫn thật, bỏ tiền tố `\\?\` mà `canonicalize` thêm vào.
+    let real = dir.canonicalize().expect("đường dẫn thật");
+    match real.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
+        Some(plain) => PathBuf::from(plain),
+        None => real,
+    }
 }
 
 fn path_str(path: &Path) -> String {
