@@ -23,8 +23,11 @@ fn delete_limits_are_e3003() {
     assert_eq!(err.code, "E3003");
     assert!(err.message.contains("dry_run_required"), "{}", err.message);
 
-    // Trong giới hạn + dry_run → qua policy; file không tồn tại nên count = 0.
-    let report = fs::delete(&["/a".to_string()], 10, true).unwrap();
+    // Trong giới hạn + dry_run → qua policy; file không tồn tại nên count = 0. Không dùng `/a`: máy GitHub
+    // Windows có sẵn `D:\a`.
+    let missing = std::env::temp_dir().join(format!("flow-limits-khong-co-{}", std::process::id()));
+    assert!(!missing.exists());
+    let report = fs::delete(&[missing.display().to_string()], 10, true).unwrap();
     assert_eq!(report.count, 0);
     assert!(report.dry_run);
 }

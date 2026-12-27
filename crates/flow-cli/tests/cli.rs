@@ -1950,7 +1950,14 @@ fn offline_build_without_toolchain_is_e5001() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success());
     assert!(stderr.contains("E5001"), "stderr = {stderr}");
-    assert!(stderr.contains("offline"), "stderr = {stderr}");
+    // Nền chưa có bộ dịch ghim sẵn (macOS, arm64) thì báo ngay điều đó, chưa tới bước xét mạng.
+    let has_toolchain = cfg!(windows) || cfg!(all(target_os = "linux", target_arch = "x86_64"));
+    let expected = if has_toolchain {
+        "offline"
+    } else {
+        "chưa có bộ dịch mã máy cho nền"
+    };
+    assert!(stderr.contains(expected), "stderr = {stderr}");
     assert!(
         !cache.join("flow").join("toolchain").exists(),
         "offline không được đụng tới cache toolchain"

@@ -14,6 +14,10 @@ Người viết **không** chọn nền, không đánh dấu, không truyền fl
 
 Toạ độ `desktop.*` tính theo **window rect** ở cả hai nền, nên cùng một script cho cùng kết quả.
 
+`os.platform()` trả `windows-x64`, `linux-x64`, `linux-arm64`, `macos-arm64` hoặc `macos-x64`. macOS chưa được hỗ trợ chính
+thức: `desktop`, `vision`, `gui` trả `E2015`, và Flow chưa tự tải bộ dịch cho macOS/arm64 (`E5001`: cài Rust đúng phiên bản rồi
+đặt `FLOW_TOOLCHAIN`).
+
 ## 2. Khi máy thiếu công cụ
 
 `E2015`, kèm tên gói cần cài:

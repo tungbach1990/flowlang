@@ -1792,7 +1792,7 @@ fn all() -> list<ApiInfo> {
             id: "os.platform",
             module: "os",
             signature: "os.platform() -> string",
-            description: "Nền tảng đang chạy: windows-x64 hoặc linux-x64",
+            description: "Nền tảng đang chạy: `windows-x64`, `linux-x64`, `linux-arm64`, `macos-arm64` hoặc `macos-x64`",
             capabilities: [],
             errors: [],
             destructive: false,

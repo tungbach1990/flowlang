@@ -33,7 +33,7 @@ errors = ["E4001"]
 [[api]]
 id = "os.platform"
 rust = "flow_std::os::platform"
-description = "Nền tảng đang chạy: windows-x64 hoặc linux-x64"
+description = "Nền tảng đang chạy: `windows-x64`, `linux-x64`, `linux-arm64`, `macos-arm64` hoặc `macos-x64`"
 capabilities = []
 params = []
 returns = "string"

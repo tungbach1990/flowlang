@@ -967,7 +967,7 @@ Thư mục làm việc hiện tại — CLI cần để tạo project, tìm test
 
 ### `os.platform() -> string`
 
-Nền tảng đang chạy: windows-x64 hoặc linux-x64
+Nền tảng đang chạy: `windows-x64`, `linux-x64`, `linux-arm64`, `macos-arm64` hoặc `macos-x64`
 
 - capability: không cần
 

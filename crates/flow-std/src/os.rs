@@ -22,13 +22,15 @@ pub fn args() -> Vec<String> {
 }
 
 pub fn platform() -> String {
-    if cfg!(windows) {
-        "windows-x64".to_string()
-    } else if cfg!(target_arch = "aarch64") {
-        "linux-arm64".to_string()
-    } else {
-        "linux-x64".to_string()
-    }
+    let arm = cfg!(target_arch = "aarch64");
+    let name = match (cfg!(windows), cfg!(target_os = "macos"), arm) {
+        (true, _, _) => "windows-x64",
+        (_, true, true) => "macos-arm64",
+        (_, true, false) => "macos-x64",
+        (_, _, true) => "linux-arm64",
+        _ => "linux-x64",
+    };
+    name.to_string()
 }
 
 pub fn hostname() -> FlowResult<String> {

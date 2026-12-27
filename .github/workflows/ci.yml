@@ -51,7 +51,7 @@ jobs:
         if: matrix.os != 'ubuntu-latest'
         run: cargo run -q -p flow-tools -- selfhost-cli --quick
       - name: test (unit + golden + determinism + CLI end-to-end)
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
 
       # `cron` là feature riêng của flow-core (job ... cron); bật tường minh để
       # test cron_delay chạy trong CI.

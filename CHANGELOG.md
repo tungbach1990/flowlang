@@ -46,6 +46,11 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 - 2026-12-25 — §5: `result` ở `for`/`if let`/`parallel`/`match`, gốc của `x[i]` và đối số generic bắt viết `?` (`E2003`) → nay tự unwrap như mọi chỗ khác.
 - 2026-12-25 — §5: `process.run("x").stdout` (field trên lời gọi trả `result`) qua `check` sạch rồi build hỏng (`E5003`) → nay tự unwrap, chạy được.
 
+## Chưa phát hành (sau 0.7.0)
+
+- Sửa: `os.platform()` trên macOS trả `linux-arm64`/`linux-x64`; nay `macos-arm64`/`macos-x64`. Trước đó `flow build` trên
+  Mac Intel tải nhầm bộ dịch của Linux.
+
 ## 0.7.0 — 2026-12-27
 
 ### Đổi hành vi (code 0.6.0 có thể phải sửa)
