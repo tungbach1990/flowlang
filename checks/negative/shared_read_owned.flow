@@ -1,0 +1,16 @@
+// expect: E2003
+// flowc: E2003
+//
+// shared.read cho mượn giá trị: tham số đầu phải là borrow.
+
+use shared
+
+fn names() -> list<string> {
+    return ["a"]
+}
+
+fn count(xs: list<string>) -> int {
+    return len(xs)
+}
+
+print(str(shared.read(names, count)))

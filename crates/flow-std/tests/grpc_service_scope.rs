@@ -30,7 +30,8 @@ fn start() {
         service: "admin".to_string(),
         path: "/demo.Admin/Wipe".to_string(),
         handler: Arc::new(|_payload: &[u8]| Ok(b"wiped".to_vec())),
-    }]);
+    }])
+    .expect("set_routes");
     std::thread::spawn(move || {
         let _ = serve_all(
             vec![
@@ -40,6 +41,8 @@ fn start() {
                     docs: false,
                     threads: 1,
                     max_body: "8MiB".to_string(),
+                    ws_origins: Vec::new(),
+                    max_ws_connections: 1024,
                 },
                 ServiceConfig {
                     name: "admin".to_string(),
@@ -47,6 +50,8 @@ fn start() {
                     docs: false,
                     threads: 1,
                     max_body: "8MiB".to_string(),
+                    ws_origins: Vec::new(),
+                    max_ws_connections: 1024,
                 },
             ],
             vec![Route {
@@ -57,6 +62,7 @@ fn start() {
             vec![BoundRoute {
                 route_index: 0,
                 handler: plain,
+                binary: false,
             }],
         );
     });

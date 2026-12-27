@@ -37,6 +37,41 @@ returns = "result<HttpResponse, error>"
 errors = ["E4001", "E4002", "E4003"]
 
 [[api]]
+id = "http.post_bytes"
+rust = "flow_std::http::post_bytes"
+description = "POST body nhị phân; đọc phản hồi nhị phân bằng http.body_bytes"
+capabilities = ["network.http"]
+destructive = true
+params = [
+  { name = "url", type = "string" },
+  { name = "body", type = "bytes" },
+  { name = "content_type", type = "string", default = "application/octet-stream" },
+  { name = "timeout", type = "duration", default = "5s" },
+  { name = "retries", type = "int", default = 0, min = 0, max = 5 },
+  { name = "headers", type = "map<string, string>", required = false },
+]
+returns = "result<HttpResponse, error>"
+errors = ["E4001", "E4002", "E4003"]
+
+[[api]]
+id = "http.body_bytes"
+rust = "flow_std::http::body_bytes"
+description = "Body của response dạng byte, nguyên vẹn cả khi không phải UTF-8"
+capabilities = []
+params = [{ name = "response", type = "HttpResponse", pass = "ref" }]
+returns = "bytes"
+dispatch = "registry"
+
+[[api]]
+id = "http.request_bytes"
+rust = "flow_std::http::request_bytes"
+description = "Body của request dạng byte (http.serve cần binary = true để nhận body không phải UTF-8)"
+capabilities = []
+params = [{ name = "request", type = "HttpRequest", pass = "ref" }]
+returns = "bytes"
+dispatch = "registry"
+
+[[api]]
 id = "http.download"
 rust = "flow_std::http::download"
 description = "Tải URL về file; từ chối nếu đích tồn tại và overwrite = false"
@@ -54,13 +89,14 @@ errors = ["E4001", "E4002", "E4003", "E4004"]
 [[api]]
 id = "http.serve"
 rust = "flow_std::http::serve"
-description = "Mở cổng HTTP, nhận request sau ready() và gọi handler"
+description = "Mở cổng HTTP, nhận request sau ready() và gọi handler; binary = true thì nhận cả body không phải UTF-8 (đọc bằng http.request_bytes)"
 capabilities = ["net.listen"]
 params = [
   { name = "address", type = "string" },
   { name = "handler", type = "fn(HttpRequest) -> result<HttpResponse, error>" },
   { name = "threads", type = "int", default = 1, min = 1, max = 64 },
   { name = "name", type = "string", default = "default" },
+  { name = "binary", type = "bool", default = false },
 ]
 returns = "result<unit, error>"
 errors = ["E3002", "E4009", "E4011"]
@@ -73,6 +109,19 @@ capabilities = []
 params = [
   { name = "status", type = "int", default = 200 },
   { name = "body", type = "string", default = "" },
+  { name = "headers", type = "map<string, string>", required = false },
+]
+returns = "result<HttpResponse, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "http.response_bytes"
+rust = "flow_std::http::response_bytes"
+description = "Tạo response có body nhị phân; không có header content-type thì đặt application/octet-stream"
+capabilities = []
+params = [
+  { name = "status", type = "int" },
+  { name = "body", type = "bytes" },
   { name = "headers", type = "map<string, string>", required = false },
 ]
 returns = "result<HttpResponse, error>"

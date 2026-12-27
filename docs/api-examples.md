@@ -1833,3 +1833,263 @@ if let raw = redis.get_bytes("blob:1")? {
 ```flow
 redis.set_bytes("blob:1", bytes.from_string("dữ liệu"), ttl: 5m)?
 ```
+
+## http.body_bytes
+
+```flow
+let res = http.get("https://example.com/logo.png", timeout: 5s)
+print(str(bytes.len(http.body_bytes(res))))
+```
+
+## http.post_bytes
+
+```flow
+let res = http.post_bytes("https://example.com/upload", bytes.from_string("abc"), content_type: "image/png")
+print(str(res.status))
+```
+
+## http.request_bytes
+
+```flow
+fn handler(req: HttpRequest) -> result<HttpResponse, error> {
+    return http.response(status: 200, body: str(bytes.len(http.request_bytes(req))))
+}
+
+// binary: true để nhận cả body không phải UTF-8.
+fn start() -> result<unit, error> {
+    return http.serve("127.0.0.1:8090", handler, binary: true)
+}
+
+print("gọi start() để mở cổng")
+```
+
+## http.response_bytes
+
+```flow
+let res = http.response_bytes(200, bytes.from_string("PNG"), headers: {"content-type": "image/png"})
+print(str(bytes.len(http.body_bytes(res))))
+```
+
+## fs.write_bytes
+
+```flow
+fs.mkdir("target/api-examples", parents: true)
+fs.write_bytes("target/api-examples/a.bin", bytes.from_string("abc"), overwrite: true)
+```
+
+## fs.read_bytes
+
+```flow
+fs.mkdir("target/api-examples", parents: true)
+fs.write_bytes("target/api-examples/b.bin", bytes.from_string("abc"), overwrite: true)
+print(str(bytes.len(fs.read_bytes("target/api-examples/b.bin"))))
+```
+
+## shared.get
+
+```flow
+fn hits() -> int {
+    return 0
+}
+
+print(str(shared.get(hits)))
+```
+
+## shared.set
+
+```flow
+fn hits() -> int {
+    return 0
+}
+
+shared.set(hits, 5)
+print(str(shared.get(hits)))
+```
+
+## shared.update
+
+```flow
+fn hits() -> int {
+    return 0
+}
+
+fn add(inout n: int, by: int) -> int {
+    n += by
+    return n
+}
+
+print(str(shared.update(hits, add, 2)))
+```
+
+## shared.read
+
+```flow
+fn names() -> list<string> {
+    return ["an", "bình"]
+}
+
+fn count(borrow xs: list<string>) -> int {
+    return len(xs)
+}
+
+print(str(shared.read(names, count)))
+```
+
+## ws.next
+
+```flow
+fn handler(conn: WsConn) -> result<unit, error> {
+    if let message = conn.next()? {
+        conn.send(message)?
+    }
+    return ok(())
+}
+
+print("handler gắn vào route bằng @app.ws")
+```
+
+## ws.next_bytes
+
+```flow
+fn handler(conn: WsConn) -> result<unit, error> {
+    if let data = conn.next_bytes()? {
+        conn.send_bytes(data)?
+    }
+    return ok(())
+}
+
+print("handler gắn vào route bằng @app.ws")
+```
+
+## ws.send_bytes
+
+```flow
+fn handler(conn: WsConn) -> result<unit, error> {
+    conn.send_bytes(bytes.from_string("abc"))?
+    return ok(())
+}
+
+print("handler gắn vào route bằng @app.ws")
+```
+
+## ws.join
+
+```flow
+fn handler(conn: WsConn) -> result<unit, error> {
+    conn.join("sanh")
+    let _message = conn.next()?
+    return ok(())
+}
+
+print("handler gắn vào route bằng @app.ws")
+```
+
+## ws.leave
+
+```flow
+fn handler(conn: WsConn) -> result<unit, error> {
+    conn.join("sanh")
+    conn.leave("sanh")
+    return ok(())
+}
+
+print("handler gắn vào route bằng @app.ws")
+```
+
+## ws.id
+
+```flow
+fn handler(conn: WsConn) -> result<unit, error> {
+    conn.send("bạn là số " + str(conn.id()))?
+    return ok(())
+}
+
+print("handler gắn vào route bằng @app.ws")
+```
+
+## ws.request
+
+```flow
+fn handler(conn: WsConn) -> result<unit, error> {
+    let request = conn.request()
+    conn.send(request.path)?
+    return ok(())
+}
+
+print("handler gắn vào route bằng @app.ws")
+```
+
+## ws.broadcast
+
+```flow
+let sent = ws.broadcast("sanh", "xin chào")
+print("gửi tới " + str(sent))
+```
+
+## ws.broadcast_bytes
+
+```flow
+let sent = ws.broadcast_bytes("sanh", bytes.from_string("abc"))
+print("gửi tới " + str(sent))
+```
+
+## ws.count
+
+```flow
+print("đang có " + str(ws.count("sanh")))
+```
+
+## web.ws_open
+
+```flow
+let socket = web.ws_open("wss://example.com/room")
+print(web.ws_state(socket))
+```
+
+## web.ws_state
+
+```flow
+let socket = web.ws_open("wss://example.com/room")
+if web.ws_state(socket) == "closed" {
+    print("mất kết nối")
+}
+```
+
+## web.ws_send
+
+```flow
+let socket = web.ws_open("wss://example.com/room")
+web.ws_send(socket, "xin chào")
+```
+
+## web.ws_send_bytes
+
+```flow
+let socket = web.ws_open("wss://example.com/room")
+web.ws_send_bytes(socket, bytes.from_string("abc"))
+```
+
+## web.ws_next
+
+```flow
+let socket = web.ws_open("wss://example.com/room")
+if let message = web.ws_next(socket) {
+    print(message)
+}
+```
+
+## web.ws_next_bytes
+
+```flow
+let socket = web.ws_open("wss://example.com/room")
+if let data = web.ws_next_bytes(socket) {
+    print(str(bytes.len(data)))
+}
+```
+
+## web.ws_close
+
+```flow
+let socket = web.ws_open("wss://example.com/room")
+web.ws_close(socket)
+```

@@ -347,6 +347,11 @@ bằng **một** `bufferData` + **một** `drawArrays`. Vì cùng một texture,
 như code viết — không phải sắp xếp theo material. Ảnh lớn hơn atlas tự có texture riêng (mất
 thêm một draw call).
 
+### 10.3b Mạng: WebSocket
+
+`web.ws_open`/`ws_state`/`ws_send`/`ws_send_bytes`/`ws_next`/`ws_next_bytes`/`ws_close`: `specs/websocket.md` §4. Hỏi theo frame,
+không có callback. Gate: `flow-tools ws-check`.
+
 ### 10.4 Số đo P3 (2026-12-06)
 
 Kịch bản đúng như plan: 200 nhân vật (sprite + bóng + tên) + 2000 hạt, vẽ mỗi frame.
@@ -420,7 +425,7 @@ kích thước **logic**, nên toạ độ vẽ/chuột không đổi. Đo: `dev
 ⇒ `canvas.width=1568`.
 ## 11. `math` — vector 3 và ma trận 4×4 (P5.1, 2026-12-11)
 
-Module mới `math` (20 module dựng sẵn) — nền số học cho game 3D, **không** cần GPU:
+Module mới `math` (21 module dựng sẵn) — nền số học cho game 3D, **không** cần GPU:
 
 | Nhóm | API |
 |---|---|
@@ -445,7 +450,7 @@ Còn lại của P5: `gfx` (mesh/material/camera/draw + instancing trên WebGL2)
 bench `bench/wasm-3d/`, demo `game-3d` qua `game-check`.
 ## 12. `gfx` — renderer 3D (P5B, 2026-12-11)
 
-Module `gfx` (20 module dựng sẵn), capability **`web.gpu`**. Phần vẽ nằm ở JS
+Module `gfx` (21 module dựng sẵn), capability **`web.gpu`**. Phần vẽ nằm ở JS
 (`compiler-v3/cli/web/thread-glue.js`, WebGL2), Rust chỉ là mặt tiền gọi `__flowGfx*` — cùng
 kiến trúc với renderer 2D, nhờ vậy wasm không kéo `web-sys` WebGL bindings.
 

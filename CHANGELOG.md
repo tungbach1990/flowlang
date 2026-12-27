@@ -46,10 +46,38 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 - 2026-12-25 — §5: `result` ở `for`/`if let`/`parallel`/`match`, gốc của `x[i]` và đối số generic bắt viết `?` (`E2003`) → nay tự unwrap như mọi chỗ khác.
 - 2026-12-25 — §5: `process.run("x").stdout` (field trên lời gọi trả `result`) qua `check` sạch rồi build hỏng (`E5003`) → nay tự unwrap, chạy được.
 
-## Chưa phát hành (sau 0.7.0)
+## 0.8.0 — 2026-12-27
 
-- Sửa: `os.platform()` trên macOS trả `linux-arm64`/`linux-x64`; nay `macos-arm64`/`macos-x64`. Trước đó `flow build` trên
-  Mac Intel tải nhầm bộ dịch của Linux.
+### Đổi hành vi (code 0.7.0 có thể phải sửa)
+
+- WebSocket từ trang web **khác gốc** bị từ chối 403; khai gốc được phép trong `ws_origins` của `service`. Trước đây mọi trang
+  web đều mở được kết nối bằng cookie của người dùng.
+- `http.serve` và route của `service` trả 400 cho body không phải UTF-8 nếu không bật `binary: true` / khai tham số `bytes`.
+- Handler của route có hai tham số body (`record`, `bytes`) → `E6003` (trước qua `check` mà không gọi được đúng).
+- `threads` của `service` không còn tác dụng lúc chạy. Số kết nối WebSocket theo `max_ws_connections` (mặc định 1024).
+- Runtime contract 3 → 4: build lại chương trình bằng bản `flow` mới, không trộn file của hai bản.
+
+### Mới
+
+- **Trạng thái dùng chung**: module `shared` (`get`, `set`, `update`, `read`), callback phải thuần (`E2025`).
+  `specs/language.md` §6.1.
+- **WebSocket async**: kết nối rảnh không giữ thread. `conn.next`, `next_bytes`, `send_bytes`, `join`, `leave`, `id`, `request`;
+  `ws.broadcast`, `ws.broadcast_bytes`, `ws.count`; khoá `ws_origins`, `max_ws_connections` (`E6013`). `specs/websocket.md`.
+- **WebSocket client trên wasm**: `web.ws_open`, `ws_state`, `ws_send`, `ws_send_bytes`, `ws_next`, `ws_next_bytes`, `ws_close`.
+- **HTTP và file nhị phân**: `http.body_bytes`, `request_bytes`, `response_bytes`, `post_bytes`, `http.serve(binary: true)`,
+  `fs.read_bytes`, `fs.write_bytes`; route nhận và trả `bytes`, trả được `HttpResponse` (tự đặt status và header).
+- Gate `flow-tools ws-check`: server Flow `--release` và client Flow wasm trong Chrome.
+
+### Sửa
+
+- `flow build --release` với `service`: chương trình thoát ngay, mã 101 (0.7.0).
+- WebSocket: kết nối im lặng bị đóng sau 0,5 giây; message chia mảnh không được ghép; đủ `threads` kết nối là client sau không
+  được phục vụ.
+- Service không khởi động được (trùng cổng, thiếu `net.listen`) thoát mà không in gì; nay in mã lỗi và lý do.
+- Tham số `borrow` kiểu `list`/`map` đưa vào API như `str.join`, `json.stringify`: `check` sạch mà build hỏng (`E5003`).
+- Trong một module, truyền hàm cùng module làm giá trị (`app(dbl, 4)`) báo `E2001`; nay dùng được như ở file entry.
+- `os.platform()` trên macOS trả `linux-arm64`/`linux-x64`; nay `macos-arm64`/`macos-x64`. Trước đó `flow build` trên Mac Intel
+  tải nhầm bộ dịch của Linux.
 
 ## 0.7.0 — 2026-12-27
 

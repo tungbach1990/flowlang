@@ -987,3 +987,19 @@ gần giữa (ms):
 
 Rust sinh ra ở V7 giống từng byte bản trước trên 497 file. Nguyên nhân cũ: `api_specs`, `opaque_rust`, `enum_names` được dựng
 lại ở mỗi biểu thức. V13 đổi thêm ~0,1 s lấy việc suy luận chạy ở mọi kích thước.
+
+## WebSocket: kết nối rảnh và phát cho cả phòng (2026-12-27, bản 0.8.0)
+
+Máy: 28 nhân logic, Windows x64. Server là `demos/ws-chat-server` build `--release`; client là 2.000 `WebSocket` của Node trên cùng máy
+(loopback), mọi client vào một phòng.
+
+| Trạng thái | RAM (working set) | Thread | CPU cộng dồn |
+|---|---:|---:|---:|
+| 0 kết nối | 5,5 MB | 15 | 0,00 s |
+| 2.000 kết nối, sau 3 s | 101,2 MB | 27 | 1,81 s |
+| 2.000 kết nối, rảnh thêm 10 s | 101,0 MB | 25 | 1,81 s |
+
+- Khoảng 48 KB mỗi kết nối. Bản 0.7.0 giữ một thread cho mỗi kết nối, trần 64 (`threads`).
+- `ws.broadcast` một tin tới 2.000 client, tính từ lúc một client gửi tới lúc client cuối nhận, 20 lần: p50 17,8 ms, lớn nhất
+  28,7 ms (gồm thời gian Node xử lý 2.000 sự kiện).
+- Lặp lại: `node tools/ws/idle.mjs <exe của ws-chat-server> 2000`. Mạng thật và số kết nối lớn hơn: **chưa đo**.

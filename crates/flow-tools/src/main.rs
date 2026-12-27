@@ -44,6 +44,7 @@ mod runtime_lock;
 mod selfhost_cli;
 mod suite;
 mod wasm_check;
+mod ws_check;
 
 #[derive(Parser)]
 #[command(
@@ -120,6 +121,8 @@ enum Cmd {
     WasmCheck,
     /// Gate: chơi thử game-web trong Chrome headless (CDP): menu → play → over → restart
     GameCheck,
+    /// Gate: server WebSocket Flow (--release) + client Flow wasm trong Chrome headless
+    WsCheck,
     /// Gate: flowc phải báo đúng mã lỗi kỳ vọng trên mọi chương trình trong `checks/negative/`
     CheckerParity,
     /// Gate: compiler tuyen tinh theo so ham + tran thoi gian check
@@ -239,6 +242,7 @@ fn main() -> ExitCode {
         Cmd::SelfhostCli { quick } => selfhost_cli::run(&root, quick),
         Cmd::WasmCheck => wasm_check::run(&root),
         Cmd::GameCheck => game_check::run(&root),
+        Cmd::WsCheck => ws_check::run(&root),
         Cmd::CheckerParity => checker_parity::run(&root),
         Cmd::PerfCheck => perf_check::run(&root),
         Cmd::ProtoCheck => proto_check::run(&root),

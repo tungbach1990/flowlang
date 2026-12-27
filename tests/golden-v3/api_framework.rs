@@ -45,7 +45,7 @@ fn create_user(user: &User) -> flow_core::FlowResult<flow_core::FlowString> {
     return flow_core::ok(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", user.name, flow_core::FlowString::from(":"))), flow_core::FlowString::from(format!("{}", user.id)))));
 }
 
-fn chat(mut conn: flow_std::ws::WsConn) -> flow_core::FlowResult<()> {
+fn chat(conn: flow_std::ws::WsConn) -> flow_core::FlowResult<()> {
     flow_core::runtime::checkpoint();
     __FLOW_LINE.with(|c| c.set(38));
     return flow_core::ok(());
@@ -54,7 +54,7 @@ fn chat(mut conn: flow_std::ws::WsConn) -> flow_core::FlowResult<()> {
 
 fn __flow_api_services() -> Vec<flow_std::api::ServiceConfig> {
     vec![
-        flow_std::api::ServiceConfig { name: "app1".to_string(), address: "127.0.0.1:8080".to_string(), docs: true, threads: 2i64, max_body: "8MiB".to_string() },
+        flow_std::api::ServiceConfig { name: "app1".to_string(), address: "127.0.0.1:8080".to_string(), docs: true, threads: 2i64, max_body: "8MiB".to_string(), ws_origins: vec![], max_ws_connections: 1024i64 },
     ]
 }
 
@@ -116,34 +116,32 @@ fn __flow_route_3(request: flow_std::http::HttpRequest) -> flow_std::api::Handle
     })
 }
 
-fn __flow_ws_0(stream: &mut std::net::TcpStream, _path: &str) {
-    if let Ok(conn) = flow_std::ws::WsConn::from_ref(stream) {
-        let _ = chat(conn);
-    }
+fn __flow_ws_0(mut conn: flow_std::ws::WsConn) -> flow_std::ws::WsFuture {
+    Box::pin(async move { chat(conn) })
 }
 
-fn __flow_api_ws_routes() -> Vec<(String, flow_std::http::WsCallback)> {
+fn __flow_api_ws_routes() -> Vec<flow_std::api::WsRoute> {
     vec![
-        ("/chat".to_string(), __flow_ws_0 as flow_std::http::WsCallback),
+        flow_std::api::WsRoute { service: "app1".to_string(), path: "/chat".to_string(), handler: __flow_ws_0 },
     ]
 }
 
 fn __flow_api_bindings() -> Vec<flow_std::api::BoundRoute> {
     vec![
-        flow_std::api::BoundRoute { route_index: 0, handler: __flow_route_0 },
-        flow_std::api::BoundRoute { route_index: 1, handler: __flow_route_1 },
-        flow_std::api::BoundRoute { route_index: 2, handler: __flow_route_2 },
-        flow_std::api::BoundRoute { route_index: 3, handler: __flow_route_3 },
+        flow_std::api::BoundRoute { route_index: 0, handler: __flow_route_0, binary: false },
+        flow_std::api::BoundRoute { route_index: 1, handler: __flow_route_1, binary: false },
+        flow_std::api::BoundRoute { route_index: 2, handler: __flow_route_2, binary: false },
+        flow_std::api::BoundRoute { route_index: 3, handler: __flow_route_3, binary: false },
     ]
 }
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 3);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 4);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
     flow_core::runtime::begin_app();
     if let Err(__flow_err) = flow_std::api::serve_all_with_ws(__flow_api_services(), __flow_api_routes(), __flow_api_bindings(), __flow_api_ws_routes()) {
-        flow_core::fail::<()>(&format!("api: {}" , __flow_err.message));
+        flow_core::runtime::finish(flow_core::runtime::finalize(Err(__flow_err)));
     }
     let __flow_result: FlowResult<()> = flow_core::runtime::run_large_stack(move || match std::panic::catch_unwind(
         std::panic::AssertUnwindSafe(|| -> FlowResult<()> {

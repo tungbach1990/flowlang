@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::{FlowError, FlowResult};
 
-pub const RUNTIME_CONTRACT_VERSION: u32 = 3;
+pub const RUNTIME_CONTRACT_VERSION: u32 = 4;
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_FAILURE: i32 = 1;
 pub const EXIT_FORCED: i32 = 2;

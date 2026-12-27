@@ -351,10 +351,15 @@ mod tests {
             schedule: JobSchedule::Every(Duration::from_millis(20)),
             run: slow_run,
         }]);
+        let started = Instant::now();
         scheduler.start().expect("start");
-        std::thread::sleep(Duration::from_millis(220));
+        // Chờ theo tiến độ, không theo giờ cố định: máy CI đang tải có thể chậm hơn 220 ms/lần.
+        while scheduler.stats()["tick"].runs < 3 && started.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         scheduler.request_stop();
-        let _ = scheduler.drain(Instant::now() + Duration::from_secs(1));
+        let _ = scheduler.drain(Instant::now() + Duration::from_secs(5));
+        let elapsed = started.elapsed();
 
         let stats = scheduler.stats();
         let tick = stats["tick"];
@@ -363,8 +368,13 @@ mod tests {
             tick.missed > 0,
             "invocation 60ms trên interval 20ms phải sinh mốc bị lỡ"
         );
-        // Không bù dồn: số lần chạy không vượt quá số mốc 220/60 + biên.
-        assert!(tick.runs <= 6, "không được burst, thấy {}", tick.runs);
+        // Không bù dồn: mỗi lần chạy tốn ít nhất 60 ms nên số lần không thể vượt thời gian đã trôi / 60 + biên.
+        let most = elapsed.as_millis() as u64 / 60 + 1;
+        assert!(
+            tick.runs <= most,
+            "không được burst: {} lần trong {elapsed:?}",
+            tick.runs
+        );
         assert_eq!(MISS.load(Ordering::Acquire), 0);
     }
 

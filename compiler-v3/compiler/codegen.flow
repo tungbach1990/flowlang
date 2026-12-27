@@ -39,6 +39,8 @@ record G {
     api_specs: map<string, ApiSpec>,
     /// Bảng kiểu opaque -> đường dẫn Rust (dựng một lần trong `emit_project`).
     opaque_rust: map<string, string>,
+    /// Hàm đang phát có tham số `WsConn`.
+    has_ws: bool,
 }
 
 record EE {
@@ -55,12 +57,28 @@ record Arena {
     exprs: list<Expr>,
     stmt_nodes: list<Stmt>,
     known: list<string>,
+    /// Đang xét hàm có `WsConn`: `conn.next()/recv()/next_bytes()` là lời gọi async.
+    ws: bool,
 }
 
 fn async_api(name: string) -> bool {
     // `fs.*` **không** nằm ở đây: nó đồng bộ trong `flow-std`, và handler của `http.serve` bắt buộc
     // là `fn` đồng bộ — nếu fs là async thì không viết được web app có lưu trữ (xem demos/pm-web).
-    return name == "sleep" || name == "http.get" || name == "http.post" || name == "process.run"
+    return name == "sleep" || name == "http.get" || name == "http.post" || name == "http.post_bytes" || name == "process.run"
+}
+
+/// Method của `WsConn` phải chờ client.
+fn ws_waits(method: string) -> bool {
+    return method == "next" || method == "recv" || method == "next_bytes"
+}
+
+fn has_ws_param(borrow params: list<Param>) -> bool {
+    for param in params {
+        if param.ty == "WsConn" {
+            return true
+        }
+    }
+    return false
 }
 
 fn list_has(borrow items: list<string>, value: string) -> bool {
@@ -157,7 +175,7 @@ fn walk_match(a: Arena, scrutinee: int, arms: list<Arm>) -> Walk {
 
 fn walk_args(a: Arena, callee: list<string>, args: list<Arg>) -> Walk {
     var current = a
-    if call_is_async(current.known, clone(callee)) {
+    if call_is_async(current.known, clone(callee)) || (current.ws && len(callee) == 2 && ws_waits(clone(callee[1]))) {
         return Walk { found: true, a: current }
     }
     for arg in args {
@@ -249,6 +267,7 @@ fn body_is_async(borrow g: G, ids: list<int>) -> bool {
         exprs: clone(g.exprs),
         stmt_nodes: clone(g.stmt_nodes),
         known: clone(g.async_fns),
+        ws: g.has_ws,
     }
     return walk_stmts(arena, ids).found
 }
@@ -269,9 +288,11 @@ fn collect_async(entry: Program, units: list<Unit>) -> list<string> {
             exprs: clone(entry.exprs),
             stmt_nodes: clone(entry.stmt_nodes),
             known: clone(known),
+            ws: false,
         }
         for decl in entry.fns {
             if !list_has(known, decl.name) {
+                entry_arena.ws = has_ws_param(decl.params)
                 let walked = walk_stmts(entry_arena, clone(decl.body))
                 entry_arena = walked.a
                 if walked.found {
@@ -285,9 +306,11 @@ fn collect_async(entry: Program, units: list<Unit>) -> list<string> {
                 exprs: clone(unit.program.exprs),
                 stmt_nodes: clone(unit.program.stmt_nodes),
                 known: clone(known),
+                ws: false,
             }
             for decl in unit.program.fns {
                 if !list_has(known, decl.name) {
+                    arena.ws = has_ws_param(decl.params)
                     let walked = walk_stmts(arena, clone(decl.body))
                     arena = walked.a
                     if walked.found {
@@ -1568,6 +1591,8 @@ fn module_ret(name: string) -> string {
         "log.error" => "unit",
         "http.get" => "result<HttpResponse,error>",
         "http.post" => "result<HttpResponse,error>",
+        "http.post_bytes" => "result<HttpResponse,error>",
+        "http.response_bytes" => "result<HttpResponse,error>",
         "http.download" => "result<unit,error>",
         "http.serve" => "result<unit,error>",
         "http.response" => "result<HttpResponse,error>",
@@ -1946,16 +1971,22 @@ fn emit_module_call(g: G, name: string, args: list<Arg>) -> result<EE, error> {
         text = "flow_std::http::get_async(&" + pick(texts, names, "url", 0) + ", " + or_default(pick(texts, names, "timeout", 1), "std::time::Duration::from_millis(5000u64)") + ", " + or_default(pick(texts, names, "retries", 2), "0i64") + ", &(" + or_default(pick(texts, names, "headers", 3), empty_headers()) + ").to_rust())"
     } else if name == "http.post_async" {
         text = "flow_std::http::post_async(&" + pick(texts, names, "url", 0) + ", &" + or_default(pick(texts, names, "body", 1), "String::new()") + ", &" + or_default(pick(texts, names, "content_type", 2), "String::from(\"application/json\")") + ", " + or_default(pick(texts, names, "timeout", 3), "std::time::Duration::from_millis(5000u64)") + ", " + or_default(pick(texts, names, "retries", 4), "0i64") + ", &(" + or_default(pick(texts, names, "headers", 5), empty_headers()) + ").to_rust())"
+    } else if name == "http.post_bytes_async" {
+        text = "flow_std::http::post_bytes_async(&" + pick(texts, names, "url", 0) + ", &" + pick(texts, names, "body", 1) + ", &" + or_default(pick(texts, names, "content_type", 2), "String::from(\"application/octet-stream\")") + ", " + or_default(pick(texts, names, "timeout", 3), "std::time::Duration::from_millis(5000u64)") + ", " + or_default(pick(texts, names, "retries", 4), "0i64") + ", &(" + or_default(pick(texts, names, "headers", 5), empty_headers()) + ").to_rust())"
     } else if name == "http.get" {
         text = "flow_std::http::get(&" + pick(texts, names, "url", 0) + ", " + or_default(pick(texts, names, "timeout", 1), "std::time::Duration::from_millis(5000u64)") + ", " + or_default(pick(texts, names, "retries", 2), "0i64") + ", &(" + or_default(pick(texts, names, "headers", 3), empty_headers()) + ").to_rust())"
     } else if name == "http.post" {
         text = "flow_std::http::post(&" + pick(texts, names, "url", 0) + ", &" + or_default(pick(texts, names, "body", 1), "String::new()") + ", &" + or_default(pick(texts, names, "content_type", 2), "String::from(\"application/json\")") + ", " + or_default(pick(texts, names, "timeout", 3), "std::time::Duration::from_millis(5000u64)") + ", " + or_default(pick(texts, names, "retries", 4), "0i64") + ", &(" + or_default(pick(texts, names, "headers", 5), empty_headers()) + ").to_rust())"
+    } else if name == "http.post_bytes" {
+        text = "flow_std::http::post_bytes(&" + pick(texts, names, "url", 0) + ", &" + pick(texts, names, "body", 1) + ", &" + or_default(pick(texts, names, "content_type", 2), "String::from(\"application/octet-stream\")") + ", " + or_default(pick(texts, names, "timeout", 3), "std::time::Duration::from_millis(5000u64)") + ", " + or_default(pick(texts, names, "retries", 4), "0i64") + ", &(" + or_default(pick(texts, names, "headers", 5), empty_headers()) + ").to_rust())"
     } else if name == "http.download" {
         text = "flow_std::http::download(&" + pick(texts, names, "url", 0) + ", &" + pick(texts, names, "dest", 1) + ", " + or_default(pick(texts, names, "timeout", 2), "std::time::Duration::from_millis(30000u64)") + ", " + or_default(pick(texts, names, "overwrite", 3), "false") + ")"
     } else if name == "http.serve" {
-        text = "flow_std::http::serve(&" + pick(texts, names, "address", 0) + ", " + pick(texts, names, "handler", 1) + ", " + or_default(pick(texts, names, "threads", 2), "1i64") + ", &" + or_default(pick(texts, names, "name", 3), "String::from(\"default\")") + ")"
+        text = "flow_std::http::serve(&" + pick(texts, names, "address", 0) + ", " + pick(texts, names, "handler", 1) + ", " + or_default(pick(texts, names, "threads", 2), "1i64") + ", &" + or_default(pick(texts, names, "name", 3), "String::from(\"default\")") + ", " + or_default(pick(texts, names, "binary", 4), "false") + ")"
     } else if name == "http.response" {
         text = "flow_std::http::response(" + or_default(pick(texts, names, "status", 0), "200i64") + ", &" + or_default(pick(texts, names, "body", 1), "String::new()") + ", &(" + or_default(pick(texts, names, "headers", 2), empty_headers()) + ").to_rust())"
+    } else if name == "http.response_bytes" {
+        text = "flow_std::http::response_bytes(" + pick(texts, names, "status", 0) + ", &" + pick(texts, names, "body", 1) + ", &(" + or_default(pick(texts, names, "headers", 2), empty_headers()) + ").to_rust())"
     } else if name == "lifecycle.ready" {
         text = "flow_core::runtime::ready()"
     } else {
@@ -1967,6 +1998,9 @@ fn emit_module_call(g: G, name: string, args: list<Arg>) -> result<EE, error> {
     }
     if name == "http.post_async" {
         ret_name = "http.post"
+    }
+    if name == "http.post_bytes_async" {
+        ret_name = "http.post_bytes"
     }
     if name == "process.run_async" {
         ret_name = "process.run"
@@ -1995,6 +2029,9 @@ fn obs_wrap(name: string, code: string) -> string {
     }
     if name == "http.post_async" {
         return "flow_core::obs::call_result_async(\"http.post\", async { flow_core::runtime::cancellable(async { " + code + ".await }).await }).await"
+    }
+    if name == "http.post_bytes_async" {
+        return "flow_core::obs::call_result_async(\"http.post_bytes\", async { flow_core::runtime::cancellable(async { " + code + ".await }).await }).await"
     }
     if name == "process.run_async" {
         return "flow_core::obs::call_result_async(\"process.run\", async { flow_core::runtime::cancellable(async { " + code + ".await }).await }).await"
@@ -2099,6 +2136,132 @@ fn contract_panic(callee: list<string>) -> string {
     return "panic!(\"{}{}\", \"" + text + "\", match __FLOW_LINE.with(|c| c.get()) { 0 => String::new(), __flow_line => format!(\" — gọi từ dòng {}\", __flow_line) })"
 }
 
+/// Method trên `WsConn` (`registry/ws.toml`, API có tham số `conn`). Mọi method nhận `&self` nên tham số
+/// theo giá trị, `borrow` hay `inout` phát cùng một dạng.
+fn emit_ws_method(g: G, conn: string, method: string, args: list<Arg>) -> result<EE, error> {
+    let in_async = g.in_async
+    let rendered = render_args(g, args)?
+    if ws_waits(clone(method)) {
+        var ty = "result<option<string>,error>"
+        if method == "recv" {
+            ty = "result<string,error>"
+        } else if method == "next_bytes" {
+            ty = "result<option<bytes>,error>"
+        }
+        var text = conn + "." + method + "().await"
+        if !in_async {
+            text = "flow_std::ws::" + method + "_blocking(&" + conn + ")"
+        }
+        if method != "next_bytes" {
+            text = text + ".to_flow()"
+        }
+        return ok(EE { text: text, ty: ty, g: rendered.g })
+    }
+    if method == "id" {
+        return ok(EE { text: conn + ".id()", ty: "int", g: rendered.g })
+    }
+    if method == "request" {
+        return ok(EE { text: conn + ".request()", ty: "HttpRequest", g: rendered.g })
+    }
+    if method == "close" {
+        let code = or_default(pick(rendered.texts, rendered.names, "code", 0), "1000i64")
+        return ok(EE { text: conn + ".close(" + code + ")", ty: "result<unit,error>", g: rendered.g })
+    }
+    var param = "message"
+    var ty = "result<unit,error>"
+    if method == "send_bytes" {
+        param = "data"
+    } else if method == "join" || method == "leave" {
+        param = "room"
+        ty = "unit"
+    }
+    let value = pick(rendered.texts, rendered.names, param, 0)
+    return ok(EE { text: conn + "." + method + "(&" + value + ")", ty: ty, g: rendered.g })
+}
+
+/// `static` giữ ô nhớ của hàm `cell`.
+fn shared_static(cell: string) -> string {
+    return "__flow_shared_" + cell
+}
+
+/// Khai báo `static` cho mọi ô dùng trong project, theo thứ tự tên (codegen tất định).
+fn shared_statics(borrow opaque_rust: map<string, string>, borrow entry: Program, borrow units: list<Unit>, borrow fns: map<string, string>) -> result<string, error> {
+    var cells = contract.shared_cells(entry)
+    for unit in units {
+        for cell in contract.shared_cells(unit.program) {
+            if !list_has(cells, clone(cell)) {
+                list.push(cells, cell)
+            }
+        }
+    }
+    var out = ""
+    for cell in list.sort(cells) {
+        if let sig = map.get(fns, clone(cell)) {
+            let ty = rust_ty_with(opaque_rust, sig_ret(sig))?
+            out = out + "#[allow(non_upper_case_globals)]\nstatic " + shared_static(cell) + ": flow_core::shared::Cell<" + ty + "> = flow_core::shared::Cell::new();\n"
+        }
+    }
+    if out != "" {
+        out = out + "\n"
+    }
+    return ok(out)
+}
+
+/// `shared.*`: checker đã bắt `cell`/callback là tên hàm top-level đúng chữ ký và thuần.
+fn emit_shared_call(g: G, name: string, args: list<Arg>) -> result<EE, error> {
+    let fns = clone(g.fns)
+    let rendered = render_args(g, args)?
+    let texts = rendered.texts
+    let names = rendered.names
+    let cell = pick(texts, names, "cell", 0)
+    let place = "&" + shared_static(clone(cell))
+    var cell_ty = "unknown"
+    if let sig = map.get(fns, clone(cell)) {
+        cell_ty = sig_ret(sig)
+    }
+    if name == "shared.get" {
+        return ok(EE { text: "flow_core::obs::call_value(\"shared.get\", || flow_core::shared::get(" + place + ", " + cell + "))", ty: cell_ty, g: rendered.g })
+    }
+    if name == "shared.set" {
+        // Đối số tính trước khi vào closure: nó có thể chứa `?` hoặc `.await`.
+        return ok(EE { text: "{ let __flow_value = " + pick(texts, names, "value", 1) + "; flow_core::obs::call_unit(\"shared.set\", || flow_core::shared::set(" + place + ", __flow_value)) }", ty: "unit", g: rendered.g })
+    }
+    var callback = pick(texts, names, "change", 1)
+    var op = "update"
+    if name == "shared.read" {
+        callback = pick(texts, names, "view", 1)
+        op = "read"
+    }
+    var ret = "unit"
+    var arg_ref = ""
+    var cell_value = "__flow_cell"
+    if let sig = map.get(fns, clone(callback)) {
+        ret = sig_ret(clone(sig))
+        let params = sig_params(sig)
+        if op == "read" && len(params) > 0 && !starts(clone(params[0]), "&") {
+            // Kiểu số/bool nhận theo giá trị.
+            cell_value = "*__flow_cell"
+        }
+        if len(params) > 1 && starts(clone(params[1]), "&") {
+            arg_ref = "&"
+        }
+    }
+    let arg = pick(texts, names, "arg", 2)
+    var head = ""
+    var tail = ""
+    if arg != "" {
+        head = "let __flow_arg = " + arg + "; "
+        tail = ", " + arg_ref + "__flow_arg"
+    }
+    var wrapper = "call_value"
+    if starts(clone(ret), "result<") {
+        wrapper = "call_result"
+    } else if ret == "unit" {
+        wrapper = "call_unit"
+    }
+    return ok(EE { text: "{ " + head + "flow_core::obs::" + wrapper + "(\"" + name + "\", || flow_core::shared::" + op + "(" + place + ", " + cell + ", |__flow_cell| " + callback + "(" + cell_value + tail + "))) }", ty: ret, g: rendered.g })
+}
+
 fn emit_call(g: G, callee: list<string>, args: list<Arg>) -> result<EE, error> {
     var cur = g
     let callee_len = len(callee)
@@ -2126,44 +2289,10 @@ fn emit_call(g: G, callee: list<string>, args: list<Arg>) -> result<EE, error> {
             }
         }
     }
-    // Method trên `WsConn`: `conn.recv()/send()/close()` — cùng dạng seed sinh ra.
     if callee_len == 2 {
-        let base = map.get(cur.env, callee[0])
-        if let base_ty = base {
-            if base_ty == "WsConn" && (callee[1] == "recv" || callee[1] == "send" || callee[1] == "close") {
-                // Tham số `inout` đã là `&mut WsConn`: mượn lại, không lấy `&mut` của tham chiếu.
-                var handle = "&mut " + callee[0]
-                if map.get(cur.inouts, callee[0]) != none() {
-                    handle = "&mut *" + callee[0]
-                }
-                let rendered_ws = render_args(cur, args)?
-                var first = ""
-                if len(rendered_ws.texts) > 0 {
-                    first = rendered_ws.texts[0]
-                }
-                if callee[1] == "recv" {
-                    return ok(EE {
-                            text: "flow_std::ws::recv_text(" + handle + ").to_flow()",
-                            ty: "result<string,error>",
-                            g: rendered_ws.g,
-                        })
-                } else if callee[1] == "send" {
-                    return ok(EE {
-                            text: "flow_std::ws::send_text(" + handle + ", &" + first + ")",
-                            ty: "result<unit,error>",
-                            g: rendered_ws.g,
-                        })
-                } else {
-                    var code = "1000i64"
-                    if first != "" {
-                        code = first
-                    }
-                    return ok(EE {
-                            text: "flow_std::ws::close_conn(" + handle + ", " + code + ")",
-                            ty: "result<unit,error>",
-                            g: rendered_ws.g,
-                        })
-                }
+        if let base_ty = map.get(cur.env, callee[0]) {
+            if base_ty == "WsConn" {
+                return emit_ws_method(cur, clone(callee[0]), clone(callee[1]), args)
             }
         }
     }
@@ -2327,8 +2456,12 @@ fn emit_call(g: G, callee: list<string>, args: list<Arg>) -> result<EE, error> {
         return emit_list_hof(cur, name, args)
     }
 
-    if in_async && (name == "http.get" || name == "http.post" || name == "process.run" || name == "fs.read_text" || name == "fs.write_text" || name == "fs.append_text") {
+    if in_async && (name == "http.get" || name == "http.post" || name == "http.post_bytes" || name == "process.run" || name == "fs.read_text" || name == "fs.write_text" || name == "fs.append_text") {
         return emit_module_call(cur, name + "_async", args)
+    }
+
+    if callee_len == 2 && callee_first == "shared" {
+        return emit_shared_call(cur, name, args)
     }
 
     let prefix = module_prefix(name)
@@ -3345,9 +3478,6 @@ fn emit_fn(g: G, decl: FnDecl) -> result<G, error> {
     for param in decl.params {
         let param_rust = rust_ty_with(g.opaque_rust, clone(param.ty))?
         var item = param.name + ": " + param_rust
-        if param.ty == "WsConn" {
-            item = "mut " + param.name + ": " + param_rust
-        }
         if param.ref_mut {
             // `inout` phát `&mut T`: sửa tại chỗ, không move, không clone (specs/language.md §4.1).
             item = param.name + ": &mut " + param_rust
@@ -3377,6 +3507,7 @@ fn emit_fn(g: G, decl: FnDecl) -> result<G, error> {
     }
     var current = append(g, keyword + decl.name + "(" + params + ")" + ret_part + " {\n")
     current.in_async = fn_async
+    current.has_ws = has_ws_param(decl.params)
     current.ret = decl.ret
     // Checkpoint vào hàm: cancel giữa thân hàm cũng dừng được.
     current = append(current, "    flow_core::runtime::checkpoint();\n")
@@ -3395,6 +3526,7 @@ fn emit_fn(g: G, decl: FnDecl) -> result<G, error> {
     current = emit_stmts(current, decl.body, 1)?
     current = append(current, "}\n\n")
     current.in_async = previous_async
+    current.has_ws = false
     current.inouts = previous_inouts
     current.borrows = previous_borrows
     return ok(current)
@@ -3487,7 +3619,19 @@ fn emit_api_config(g: G, program: Program) -> result<G, error> {
         if max_body_value != "" {
             max_body = max_body_value
         }
-        out = out + "        flow_std::api::ServiceConfig { name: \"" + escape_str(svc.name) + "\".to_string(), address: \"" + escape_str(address) + "\".to_string(), docs: " + str(docs) + ", threads: " + str(threads) + "i64, max_body: \"" + escape_str(max_body) + "\".to_string() },\n"
+        let origins_value = setting_value(clone(svc.settings), "ws_origins")
+        var origins: list<string> = []
+        for origin in str.split(origins_value, ",") {
+            let trimmed = str.trim(origin)
+            if trimmed != "" {
+                list.push(origins, "\"" + escape_str(trimmed) + "\".to_string()")
+            }
+        }
+        var max_ws = setting_value(clone(svc.settings), "max_ws_connections")
+        if max_ws == "" {
+            max_ws = "1024"
+        }
+        out = out + "        flow_std::api::ServiceConfig { name: \"" + escape_str(svc.name) + "\".to_string(), address: \"" + escape_str(address) + "\".to_string(), docs: " + str(docs) + ", threads: " + str(threads) + "i64, max_body: \"" + escape_str(max_body) + "\".to_string(), ws_origins: vec![" + str.join(origins, ", ") + "], max_ws_connections: " + max_ws + "i64 },\n"
     }
     out = out + "    ]\n}\n"
     out = out + "\nfn __flow_api_routes() -> Vec<flow_std::api::Route> {\n    vec![\n"
@@ -3587,15 +3731,25 @@ fn emit_api_bindings(g: G, program: Program) -> result<G, error> {
     for decl in program.fns {
         for annotation in decl.annotations {
             if annotation.method == "ws" {
-                // `borrow conn` → handler nhận `&WsConn` (specs/language.md §4.4).
+                // `borrow conn` → handler nhận `&WsConn` (specs/language.md §4.4), `inout conn` → `&mut WsConn`.
                 var amp = ""
                 if len(decl.params) > 0 {
                     if decl.params[0].borrow {
                         amp = "&"
+                    } else if decl.params[0].ref_mut {
+                        amp = "&mut "
                     }
                 }
-                ws_wrappers = ws_wrappers + "\nfn __flow_ws_" + str(ws_index) + "(stream: &mut std::net::TcpStream, _path: &str) {\n    if let Ok(conn) = flow_std::ws::WsConn::from_ref(stream) {\n        let _ = " + decl.name + "(" + amp + "conn);\n    }\n}\n"
-                ws_entries = ws_entries + "        (\"" + escape_str(annotation.path) + "\".to_string(), __flow_ws_" + str(ws_index) + " as flow_std::http::WsCallback),\n"
+                var call = decl.name + "(" + amp + "conn)"
+                if list_has(g.async_fns, decl.name) {
+                    call = call + ".await"
+                }
+                var target = annotation.target
+                if target == "" && len(program.services) == 1 {
+                    target = program.services[0].name
+                }
+                ws_wrappers = ws_wrappers + "\nfn __flow_ws_" + str(ws_index) + "(mut conn: flow_std::ws::WsConn) -> flow_std::ws::WsFuture {\n    Box::pin(async move { " + call + " })\n}\n"
+                ws_entries = ws_entries + "        flow_std::api::WsRoute { service: \"" + escape_str(target) + "\".to_string(), path: \"" + escape_str(annotation.path) + "\".to_string(), handler: __flow_ws_" + str(ws_index) + " },\n"
                 ws_index = ws_index + 1
                 continue
             }
@@ -3603,11 +3757,15 @@ fn emit_api_bindings(g: G, program: Program) -> result<G, error> {
             wrappers = wrappers + "    let __flow_segments: Vec<&str> = request.path.trim_matches('/').split('/').collect();\n"
             var args = ""
             var supported = true
+            var binary = false
             for param in decl.params {
                 let index = path_index(annotation.path, param.name)?
                 if index < 0 {
                     if record_fields(clone(program), param.ty) != none() {
                         wrappers = wrappers + "    let " + param.name + ": " + rust_ty_with(g.opaque_rust, param.ty)? + " = " + body_record_code(clone(program), clone(param)) + ";\n"
+                    } else if param.ty == "bytes" {
+                        binary = true
+                        wrappers = wrappers + "    let " + param.name + ": Vec<u8> = flow_std::http::request_bytes(&request);\n"
                     } else if param.ty == "int" {
                         wrappers = wrappers + "    let " + param.name + ": i64 = match flow_std::api::query_i64(&request.query, \"" + param.name + "\") { Some(value) => value, None => return Ok(flow_std::api::bad_request(\"" + param.name + "\")), };\n"
                     } else if param.ty == "string" {
@@ -3658,6 +3816,12 @@ fn emit_api_bindings(g: G, program: Program) -> result<G, error> {
                 if inner == "string" {
                     response = "Ok(flow_std::api::ok_text(value.to_rust()))"
                 }
+                if inner == "bytes" {
+                    response = "Ok(flow_std::api::ok_bytes(value))"
+                }
+                if inner == "HttpResponse" {
+                    response = "Ok(value)"
+                }
                 if inner == "unit" {
                     response = "Ok(flow_std::api::ok_text(String::new()))"
                 }
@@ -3673,13 +3837,13 @@ fn emit_api_bindings(g: G, program: Program) -> result<G, error> {
                 }
                 wrappers = wrappers + "    match " + call + " {\n        Ok(value) => " + response + ",\n        Err(err) => Ok(flow_std::api::error_response(err)),\n    }\n    })\n}\n"
             }
-            bindings = bindings + "        flow_std::api::BoundRoute { route_index: " + str(route_index) + ", handler: __flow_route_" + str(route_index) + " },\n"
+            bindings = bindings + "        flow_std::api::BoundRoute { route_index: " + str(route_index) + ", handler: __flow_route_" + str(route_index) + ", binary: " + str(binary) + " },\n"
             route_index = route_index + 1
         }
     }
     var out = wrappers
     out = out + ws_wrappers
-    out = out + "\nfn __flow_api_ws_routes() -> Vec<(String, flow_std::http::WsCallback)> {\n    vec![\n" + ws_entries + "    ]\n}\n"
+    out = out + "\nfn __flow_api_ws_routes() -> Vec<flow_std::api::WsRoute> {\n    vec![\n" + ws_entries + "    ]\n}\n"
     out = out + "\nfn __flow_api_bindings() -> Vec<flow_std::api::BoundRoute> {\n    vec![\n" + bindings + "    ]\n}\n"
     return ok(append(g, out))
 }
@@ -3722,6 +3886,7 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
     for decl in all_records {
         out = out + record_decl_text(opaque_rust, decl)?
     }
+    out = out + shared_statics(opaque_rust, entry, units, fns_map)?
     if len(project.property_fns) > 0 {
         out = out + contract.property_impls(entry, units, project.property_fns)
     }
@@ -3740,6 +3905,7 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
         out: out,
         async_fns: clone(async_fns),
         in_async: false,
+        has_ws: false,
         wasm: wasm,
         inouts: {},
         borrows: {},
@@ -3773,6 +3939,7 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
             out: g.out,
             async_fns: clone(async_fns),
             in_async: false,
+            has_ws: false,
             wasm: wasm,
             inouts: {},
             borrows: {},
@@ -3814,6 +3981,7 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
             exprs: clone(entry.exprs),
             stmt_nodes: clone(entry.stmt_nodes),
             known: clone(async_fns),
+            ws: false,
         }
         top_async = walk_stmts(top_arena, clone(entry.stmts)).found
     }
@@ -3824,7 +3992,7 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
         g = emit_grpc_routes(g, clone(entry))?
     }
     g = append(g, "fn main() {\n")
-    g = append(g, "    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 3);\n")
+    g = append(g, "    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 4);\n")
     g = append(g, "    flow_core::runtime::init(env!(\"CARGO_PKG_NAME\"));\n")
     // Luôn nhúng grants, kể cả rỗng: rỗng = **deny-all** lúc chạy. Phát literal đã parse
     // (capability + scope), không để runtime parse lại TOML của manifest.
@@ -3884,9 +4052,9 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
         }
         // Route gRPC đăng ký **trước** khi serve (transport chốt bảng một lần).
         if has_grpc {
-            g = append(g, "    flow_std::grpc::set_routes(__flow_grpc_routes());\n")
+            g = append(g, "    if let Err(__flow_err) = flow_std::grpc::set_routes(__flow_grpc_routes()) {\n        flow_core::runtime::finish(flow_core::runtime::finalize(Err(__flow_err)));\n    }\n")
         }
-        g = append(g, "    if let Err(__flow_err) = " + call + " {\n        flow_core::fail::<()>(&format!(\"api: {}\" , __flow_err.message));\n    }\n")
+        g = append(g, "    if let Err(__flow_err) = " + call + " {\n        flow_core::runtime::finish(flow_core::runtime::finalize(Err(__flow_err)));\n    }\n")
     }
     var async_body = ""
     if top_async {

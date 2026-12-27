@@ -1,0 +1,47 @@
+use fs
+use shared
+use store.score
+
+// `shared.*`: cộng dồn từ `parallel` không mất lần nào, ô nhớ trong module, đối số có `?`, và phần
+// đã sửa vẫn giữ khi callback trả lỗi.
+
+fn hits() -> int {
+    return 0
+}
+
+fn label() -> string {
+    return "chưa đặt"
+}
+
+fn add(inout n: int, by: int) -> int {
+    n += by
+    return n
+}
+
+fn add_then_fail(inout n: int) -> result<unit, error> {
+    n += 1
+    return err("E4001: hỏng sau khi sửa")
+}
+
+parallel i in list.range(0, 200) limit 8 {
+    shared.update(hits, add, i)
+    score.add("an", 1)
+}
+print("tổng = " + str(shared.get(hits)))
+print("an = " + str(score.total("an")) + ", binh = " + str(score.total("binh")))
+
+fn read_label() -> result<unit, error> {
+    fs.mkdir("target", parents: true)?
+    fs.write_text("target/shared-label.txt", "từ file", overwrite: true)?
+    shared.set(label, fs.read_text("target/shared-label.txt")?)
+    return ok(())
+}
+
+read_label()?
+print(shared.get(label))
+shared.set(hits, 0)
+try {
+    shared.update(hits, add_then_fail)?
+} catch e {
+    print(e.message + " · còn " + str(shared.get(hits)))
+}

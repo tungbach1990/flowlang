@@ -35,6 +35,8 @@ fn start_services() {
                         docs: false,
                         threads: 2,
                         max_body: "8MiB".to_string(),
+                        ws_origins: Vec::new(),
+                        max_ws_connections: 1024,
                     },
                     ServiceConfig {
                         name: "b".to_string(),
@@ -42,6 +44,8 @@ fn start_services() {
                         docs: true,
                         threads: 2,
                         max_body: "8MiB".to_string(),
+                        ws_origins: Vec::new(),
+                        max_ws_connections: 1024,
                     },
                 ],
                 vec![
@@ -65,14 +69,17 @@ fn start_services() {
                     BoundRoute {
                         route_index: 0,
                         handler: handler_a,
+                        binary: false,
                     },
                     BoundRoute {
                         route_index: 1,
                         handler: handler_b,
+                        binary: false,
                     },
                     BoundRoute {
                         route_index: 2,
                         handler: handler_b,
+                        binary: false,
                     },
                 ],
             );

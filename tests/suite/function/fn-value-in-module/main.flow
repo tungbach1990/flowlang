@@ -1,0 +1,6 @@
+use lib.calc
+
+// Trước 0.8.0 `app(dbl, 4)` viết trong module báo E2001.
+print(str(calc.go()))
+print(str(calc.app(calc.dbl, 5)))
+print(str(calc.shadows([1], Shape.Round(7))))

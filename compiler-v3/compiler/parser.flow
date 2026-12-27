@@ -1195,6 +1195,10 @@ fn tokens_have_async(tokens: list<Token>) -> bool {
         if tok.kind == TokenKind.Ident && tok.text == "sleep" && tokens[i + 1].kind == TokenKind.LParen {
             return true
         }
+        // Handler WebSocket: `conn.next()`/`conn.recv()` chờ message mà không giữ thread.
+        if tok.kind == TokenKind.Ident && tok.text == "WsConn" {
+            return true
+        }
         if tok.kind == TokenKind.Ident && (tok.text == "fs" || tok.text == "process") && i + 3 < len(tokens) {
             let fn_name = tokens[i + 2].text
             if tokens[i + 1].kind == TokenKind.Dot && tokens[i + 3].kind == TokenKind.LParen {
@@ -1206,7 +1210,7 @@ fn tokens_have_async(tokens: list<Token>) -> bool {
         if tok.kind == TokenKind.Ident && tok.text == "http" && i + 3 < len(tokens) {
             let second = tokens[i + 2]
             let third = tokens[i + 3]
-            if tokens[i + 1].kind == TokenKind.Dot && (tokens[i + 2].text == "get" || tokens[i + 2].text == "post") && tokens[i + 3].kind == TokenKind.LParen {
+            if tokens[i + 1].kind == TokenKind.Dot && (tokens[i + 2].text == "get" || tokens[i + 2].text == "post" || tokens[i + 2].text == "post_bytes") && tokens[i + 3].kind == TokenKind.LParen {
                 return true
             }
         }

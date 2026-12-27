@@ -558,7 +558,9 @@ fn finalize(resolved: Resolved, entry_pkg: string, entry_links: list<UseLink>) -
     entry_program = rewrite_fn_paths(entry_program, entry_names, all_fn_names, hidden, clone(entry_pkg), "")?
     var rewritten_units: list<Unit> = []
     for unit in out_units {
-        let unit_names = link_map(unit.links)
+        var unit_names = link_map(unit.links)
+        // Khoá rỗng: chính module này, cho tên hàm trần dùng như giá trị (`shared.get(board)`).
+        map.insert(unit_names, "", clone(unit.module_name))
         let fixed_prog = rewrite_fn_paths(unit.program, unit_names, all_fn_names, hidden, clone(unit.package), clone(unit.file))?
         list.push(rewritten_units, Unit { module_name: unit.module_name, program: fixed_prog, package: unit.package, file: unit.file, links: unit.links })
     }
@@ -1309,6 +1311,23 @@ fn stmt_locals(borrow program: Program, id: int, out: list<string>) -> list<stri
     }
 }
 
+/// Tên mà một nhánh `match` gắn, thêm vào `locals`.
+fn pattern_locals(borrow pattern: Pattern, locals: list<string>) -> list<string> {
+    return match pattern {
+        Pattern.Bind(name) => add_local(locals, name),
+        Pattern.Variant(enum_name, variant, bindings) => add_locals(locals, bindings),
+        _ => locals,
+    }
+}
+
+fn add_locals(locals: list<string>, names: list<string>) -> list<string> {
+    var out = locals
+    for name in names {
+        out = add_local(out, name)
+    }
+    return out
+}
+
 record FnValCtx {
     module_name: string,
     alias_targets: map<string, string>,
@@ -1462,7 +1481,8 @@ fn path_dotted(kind: ExprKind) -> string {
 }
 
 /// Đổi `ExprKind.Path([alias, fn_name])` (khi dùng hàm module như giá trị `fn(...)`)
-/// thành `ExprKind.Path([target__fn_name])`, bỏ qua nếu `alias` là biến cục bộ.
+/// thành `ExprKind.Path([target__fn_name])`, bỏ qua nếu `alias` là biến cục bộ. Tên trần trong module
+/// (`alias_targets[""]`) là hàm của chính module đó.
 fn rewrite_fn_paths(program: Program, borrow alias_targets: map<string, string>, borrow all_fn_names: map<string, bool>, borrow hidden: map<string, string>, package: string, file: string) -> result<Program, error> {
     var rewrites: map<string, string> = {}
     for decl in program.fns {
@@ -1556,7 +1576,7 @@ fn expr_fn_path_rewrites(borrow program: Program, id: int, borrow locals: list<s
         ExprKind.RecordLit(name, fields) => init_fn_path_rewrites(program, fields, locals, alias_targets, all_fn_names, rewrites),
         ExprKind.Field(base, field) => expr_fn_path_rewrites(program, base, locals, alias_targets, all_fn_names, rewrites),
         ExprKind.Index(base, index) => pair_fn_path_rewrites(program, base, index, locals, alias_targets, all_fn_names, rewrites),
-        ExprKind.Lambda(param, body) => expr_fn_path_rewrites(program, body, locals, alias_targets, all_fn_names, rewrites),
+        ExprKind.Lambda(param, body) => expr_fn_path_rewrites(program, body, add_local(clone(locals), param), alias_targets, all_fn_names, rewrites),
         ExprKind.TryExpr(inner) => expr_fn_path_rewrites(program, inner, locals, alias_targets, all_fn_names, rewrites),
         ExprKind.Match(scrutinee, arms) => arm_fn_path_rewrites(program, scrutinee, arms, locals, alias_targets, all_fn_names, rewrites),
         _ => rewrites,
@@ -1564,11 +1584,16 @@ fn expr_fn_path_rewrites(borrow program: Program, id: int, borrow locals: list<s
 }
 
 fn record_fn_path_rewrite(id: int, parts: list<string>, borrow locals: list<string>, borrow alias_targets: map<string, string>, borrow all_fn_names: map<string, bool>, rewrites: map<string, string>) -> map<string, string> {
-    if len(parts) != 2 || contains(locals, clone(parts[0])) {
+    let count = len(parts)
+    if count < 1 || count > 2 || contains(locals, clone(parts[0])) {
         return rewrites
     }
-    if let target = map.get(alias_targets, clone(parts[0])) {
-        let mangled = target + "__" + clone(parts[1])
+    var alias = ""
+    if count == 2 {
+        alias = clone(parts[0])
+    }
+    if let target = map.get(alias_targets, alias) {
+        let mangled = target + "__" + clone(parts[count - 1])
         if map.get(all_fn_names, clone(mangled)) != none() {
             var out = rewrites
             map.insert(out, str(id), mangled)
@@ -1610,7 +1635,7 @@ fn init_fn_path_rewrites(borrow program: Program, fields: list<Init>, borrow loc
 fn arm_fn_path_rewrites(borrow program: Program, scrutinee: int, arms: list<Arm>, borrow locals: list<string>, borrow alias_targets: map<string, string>, borrow all_fn_names: map<string, bool>, rewrites: map<string, string>) -> map<string, string> {
     var out = expr_fn_path_rewrites(program, scrutinee, locals, alias_targets, all_fn_names, rewrites)
     for arm in arms {
-        out = expr_fn_path_rewrites(program, arm.body, locals, alias_targets, all_fn_names, out)
+        out = expr_fn_path_rewrites(program, arm.body, pattern_locals(arm.pattern, clone(locals)), alias_targets, all_fn_names, out)
     }
     return out
 }

@@ -33,7 +33,7 @@ record OldUse {
     param: string,
 }
 
-/// Bảng tra "thuần hay không" cho cả project; `active = false` khi project không có contract.
+/// Bảng tra "thuần hay không" cho cả project; `active = false` khi project không có contract và không dùng `shared.*`.
 record Purity {
     active: bool,
     /// API id bỏ tiền tố `core.` → thuần.
@@ -639,9 +639,34 @@ fn loop_reason(borrow stmts: list<Stmt>, body: list<int>) -> string {
     return ""
 }
 
+/// Tên một câu lệnh khai báo ("" nếu không có).
+fn declared_name(kind: StmtKind) -> string {
+    return match kind {
+        StmtKind.Let(mutable, name, ty, value) => name,
+        StmtKind.For(var_name, iter, body) => var_name,
+        StmtKind.IfLet(name, scrutinee, then, otherwise) => name,
+        StmtKind.Try(body, catch_name, catch_body) => catch_name,
+        StmtKind.Parallel(var_name, iter, limit, body) => var_name,
+        _ => "",
+    }
+}
+
+/// Tham số và biến của hàm: tên trần trùng chúng là biến, không phải hàm dùng như giá trị.
+fn local_names(borrow program: Program, borrow decl: FnDecl) -> list<string> {
+    var out: list<string> = []
+    for param in decl.params {
+        list.push(out, clone(param.name))
+    }
+    for id in stmt_closure(program.stmt_nodes, clone(decl.body)) {
+        list.push(out, declared_name(clone(program.stmt_nodes[id].kind)))
+    }
+    return out
+}
+
 fn fn_facts(borrow program: Program, borrow purity: Purity, borrow decl: FnDecl) -> FnFacts {
     var reason = loop_reason(program.stmt_nodes, clone(decl.body))
     var calls: list<string> = []
+    let locals = local_names(program, decl)
     for id in body_exprs(program.exprs, program.stmt_nodes, clone(decl.body)) {
         let kind = clone(program.exprs[id].kind)
         var name = call_name(clone(kind))
@@ -651,6 +676,9 @@ fn fn_facts(borrow program: Program, borrow purity: Purity, borrow decl: FnDecl)
         if name == "" {
             // Hàm dùng như giá trị (`list.map(xs, f)`) cũng coi như được gọi.
             name = path_single(kind)
+            if has_text(locals, clone(name)) {
+                continue
+            }
         }
         if map.has(purity.fns, clone(name)) && !has_text(calls, clone(name)) {
             list.push(calls, name)
@@ -675,9 +703,51 @@ fn add_names(purity: Purity, borrow program: Program) -> Purity {
     return out
 }
 
-/// Dựng bảng thuần của project. Không có contract thì trả bảng rỗng, không quét gì.
+/// Hàm làm ô nhớ của `shared.*` trong một file (đối số `cell`), theo thứ tự gặp.
+fn shared_cells(borrow program: Program) -> list<string> {
+    var out: list<string> = []
+    for expr in program.exprs {
+        if str.starts_with(call_name(clone(expr.kind)), "shared.") {
+            var cell = -1
+            for arg in call_args(clone(expr.kind)) {
+                if arg.name == "cell" || (arg.name == "" && cell < 0) {
+                    cell = arg.value
+                }
+            }
+            if cell >= 0 && cell < len(program.exprs) {
+                let name = path_single(clone(program.exprs[cell].kind))
+                if name != "" && !has_text(out, clone(name)) {
+                    list.push(out, name)
+                }
+            }
+        }
+    }
+    return out
+}
+
+/// Vì sao hàm người dùng `name` không thuần ("" = thuần).
+fn impure_reason(borrow purity: Purity, name: string) -> string {
+    if let why = map.get(purity.impure, name) {
+        return why
+    }
+    return ""
+}
+
+fn project_uses_shared(borrow entry: Program, borrow units: list<Unit>) -> bool {
+    if len(shared_cells(entry)) > 0 {
+        return true
+    }
+    for unit in units {
+        if len(shared_cells(unit.program)) > 0 {
+            return true
+        }
+    }
+    return false
+}
+
+/// Dựng bảng thuần của project. Không có contract lẫn `shared.*` thì trả bảng rỗng.
 fn build_purity(borrow entry: Program, borrow units: list<Unit>) -> Purity {
-    if !project_has_contracts(entry, units) {
+    if !project_has_contracts(entry, units) && !project_uses_shared(entry, units) {
         return empty_purity()
     }
     var out = empty_purity()

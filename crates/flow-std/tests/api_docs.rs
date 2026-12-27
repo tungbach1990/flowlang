@@ -29,6 +29,8 @@ fn docs_enabled_serves_openapi_and_html() {
                 docs: true,
                 threads: 2,
                 max_body: "8MiB".to_string(),
+                ws_origins: Vec::new(),
+                max_ws_connections: 1024,
             }],
             vec![Route {
                 service: "app1".to_string(),

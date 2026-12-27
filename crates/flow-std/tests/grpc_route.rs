@@ -30,7 +30,8 @@ fn start(port: u16) {
             out.extend_from_slice(payload);
             Ok(out)
         }),
-    }]);
+    }])
+    .expect("set_routes");
     std::thread::spawn(move || {
         let _ = serve_all(
             vec![ServiceConfig {
@@ -39,6 +40,8 @@ fn start(port: u16) {
                 docs: false,
                 threads: 1,
                 max_body: "8MiB".to_string(),
+                ws_origins: Vec::new(),
+                max_ws_connections: 1024,
             }],
             vec![Route {
                 service: "app1".to_string(),
@@ -48,6 +51,7 @@ fn start(port: u16) {
             vec![BoundRoute {
                 route_index: 0,
                 handler: plain,
+                binary: false,
             }],
         );
     });

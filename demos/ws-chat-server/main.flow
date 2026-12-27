@@ -1,45 +1,108 @@
 use http
 use lifecycle
 use log
+use shared
+use ws
 
-// ws-chat-server — phòng chat WebSocket khai báo bằng `service` + `@route`.
+// ws-chat-server — phòng chat WebSocket thật: mọi người trong phòng nhận tin của nhau.
 //
 //   flow run demos/ws-chat-server/main.flow
-//   # rồi nối bằng client WebSocket bất kỳ tới ws://127.0.0.1:8091/room
+//   # rồi nối bằng client WebSocket bất kỳ tới ws://127.0.0.1:8091/room?name=an
+//   # (demos/web-chat-client là client viết bằng Flow, chạy trên trình duyệt)
 //
-// Handler chạy trên worker của service; mỗi kết nối một `WsConn`. Không có state chia sẻ
-// giữa các kết nối — muốn "phòng" thật thì state phải ra ngoài (file/db/service khác).
+// Handler là một task async: `conn.next()` chờ mà không giữ thread, nên hàng nghìn kết nối
+// rảnh không chiếm `threads`. Lịch sử nằm trong bộ nhớ (`shared`), mất khi tắt server.
 
 service chat {
     address "127.0.0.1:8091"
     docs false
-    threads 2
+    // Trang web khác gốc bị từ chối 403 nếu không có trong danh sách này.
+    ws_origins "http://127.0.0.1:8080, http://localhost:8080"
+    max_ws_connections 2000
 }
 
-@chat.get("/health")
-fn health() -> result<string, error> {
-    return ok("ok")
+/// Ô nhớ dùng chung: 50 tin gần nhất.
+fn history() -> list<string> {
+    return []
+}
+
+fn remember(inout lines: list<string>, line: string) -> result<unit, error> {
+    list.push(lines, line)
+    if len(lines) > 50 {
+        lines = list.slice(lines, len(lines) - 50, len(lines))?
+    }
+    return ok(())
+}
+
+fn join_lines(borrow lines: list<string>) -> string {
+    return str.join(lines, "\n")
+}
+
+/// Tên người dùng lấy từ `?name=` lúc bắt tay.
+fn name_of(borrow request: HttpRequest, id: int) -> string {
+    for pair in str.split(request.query, "&") {
+        if str.starts_with(pair, "name=") && len(pair) > 5 {
+            return str.replace(pair, "name=", "")
+        }
+    }
+    return "khach-" + str(id)
+}
+
+@chat.get("/online")
+fn online() -> result<int, error> {
+    return ok(ws.count("room"))
 }
 
 @chat.ws("/room")
 fn room(conn: WsConn) -> result<unit, error> {
-    conn.send("chào phòng chat; gõ /quit để thoát")?
+    let name = name_of(conn.request(), conn.id())
+    let old = shared.read(history, join_lines)
+    if len(old) > 0 {
+        conn.send(old)?
+    }
+    conn.join("room")
+    conn.send("chào " + name + "; gõ /quit để thoát")?
+    ws.broadcast("room", name + " vào phòng", except: conn.id())?
+    // `none` = client đã đi; handler kết thúc thì kết nối tự đóng và tự rời phòng.
     var open = true
     while open {
-        let message = conn.recv()?
-        if len(message) == 0 {
-            // Kết nối đã đóng: `recv` trả chuỗi rỗng.
-            open = false
-        } else if message == "/quit" {
-            conn.close(1000)?
-            open = false
+        if let message = conn.next()? {
+            if message == "/quit" {
+                conn.leave("room")
+                conn.close(1000)?
+                open = false
+            } else {
+                let line = name + ": " + message
+                shared.update(history, remember, clone(line))?
+                ws.broadcast("room", line)?
+            }
         } else {
-            conn.send("echo: " + message)?
+            open = false
         }
     }
+    ws.broadcast("room", name + " rời phòng", except: conn.id())?
     log.info("đóng kết nối", fields: {"route": "/room"})
     return ok(())
 }
 
-log.info("ws-chat-server", fields: {"ws": "ws://127.0.0.1:8091/room", "health": "/health"})
+/// Chuyển tiếp nhị phân (ảnh, âm thanh, trạng thái game đã đóng gói).
+@chat.ws("/relay")
+fn relay(conn: WsConn) -> result<unit, error> {
+    conn.join("relay")
+    var open = true
+    while open {
+        if let data = conn.next_bytes()? {
+            let others = ws.broadcast_bytes("relay", data, except: conn.id())?
+            if others == 0 {
+                // Đang ở một mình: gửi lại cho chính người gửi.
+                conn.send_bytes(data)?
+            }
+        } else {
+            open = false
+        }
+    }
+    return ok(())
+}
+
+log.info("ws-chat-server", fields: {"ws": "ws://127.0.0.1:8091/room", "online": "/online"})
 lifecycle.ready()

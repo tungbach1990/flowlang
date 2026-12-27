@@ -1,88 +1,118 @@
-# WebSocket V1
+# WebSocket
 
-Trạng thái: **đã chạy** (`demos/ws-chat-server`), bề mặt còn `experimental`. Khoá `max_ws_connections` trong thiết kế dưới
-đây **chưa có tác dụng**: số kết nối đồng thời bị chặn bởi `threads`. `WsConn` chưa có `info()`.
+Trạng thái: **đã chạy** (server từ 0.3, viết lại async ở 0.8.0; client wasm từ 0.8.0). Bề mặt còn `experimental`.
+Demo: `demos/ws-chat-server` (server), `demos/web-chat-client` (client trên trình duyệt), `demos/game-server`.
 
-## 1. Cú pháp
+## 1. Server
 
 ```flow
+use ws
+
 service app1 {
     address "127.0.0.1:8080"
-    max_ws_connections 256
+    ws_origins "https://app.example.com"
+    max_ws_connections 2000
 }
 
 @app1.ws("/chat")
 fn chat(conn: WsConn) -> result<unit, error> {
-    while true {
-        let msg = conn.recv()?
-        if msg == "quit" {
-            conn.close(1000)?
-            return ok(())
+    conn.join("chat")
+    var open = true
+    while open {
+        if let msg = conn.next()? {
+            ws.broadcast("chat", msg, except: conn.id())?
+        } else {
+            open = false
         }
-        conn.send("echo: " + msg)?
     }
+    return ok(())
 }
 ```
 
-- `@<service>.ws("path")`: một route WS trên service; cùng path không được trùng với route HTTP khác method.
-- Handler nhận đúng **một** tham số kiểu `WsConn`, trả `result<unit, error>`; sai ⇒ **E6011**.
-- `WsConn` là kiểu builtin của registry (`ws.recv`, `ws.send`, `ws.close`), không phải record người dùng.
+- `@<service>.ws("path")`: một route WS trên service. Handler nhận đúng **một** tham số `WsConn` (theo giá trị,
+  `inout` hoặc `borrow`), trả `result<unit, error>`; sai ⇒ **E6011**.
+- Handler kết thúc thì kết nối đóng: `ok` → mã 1000, `err` hay panic → mã 1011, lý do nằm ở log phía server, không
+  gửi cho client.
+- `max_ws_connections` (1..65536, mặc định 1024): kết nối thứ N+1 nhận **503** (`E6023`).
+- `threads` không còn liên quan tới WebSocket.
 
-## 2. Giao thức (RFC 6455, tối thiểu)
+### 1.1 Method của `WsConn` (`registry/ws.toml`)
 
-- Handshake: kiểm `Upgrade: websocket`, `Connection: Upgrade`, `Sec-WebSocket-Version: 13`,
-  `Sec-WebSocket-Key` (16 byte base64); trả `101` + `Sec-WebSocket-Accept` = base64(SHA1(key + GUID)).
-- Frame: hỗ trợ **text** (opcode 1), **close** (8), **ping** (9), **pong** (10). Binary (2) trả
-  close 1003. Fragmentation (FIN=0) trả close 1003 ở V1.
-- Client frame **bắt buộc mask**; server frame không mask. Frame chưa mask ⇒ close 1002.
-- Payload tối đa `max_body` (mặc định 8 MiB) ⇒ vượt thì close 1009.
-- Close handshake: nhận close → trả close cùng code → đóng TCP; timeout 1 s.
+| Method | Kết quả |
+|---|---|
+| `conn.next()` | `result<option<string>, error>`: message kế tiếp; `none` = kết nối đã đóng. Gặp message nhị phân thì đóng 1003 |
+| `conn.next_bytes()` | `result<option<bytes>, error>`: nhận cả nhị phân lẫn text |
+| `conn.recv()` | `result<string, error>`: như `next` nhưng trả `""` khi đóng, nên không phân biệt được với tin rỗng |
+| `conn.send(text)`, `conn.send_bytes(data)` | `result<unit, error>`; đã đóng → `E4001`, quá 8 MiB → `E6021` |
+| `conn.close(code)` | đóng; mặc định 1000. Gọi lại là no-op |
+| `conn.join(room)`, `conn.leave(room)` | vào/rời phòng; kết nối đóng thì tự rời |
+| `conn.id()` | `int` ≥ 1, không dùng lại trong tiến trình |
+| `conn.request()` | `HttpRequest` lúc bắt tay: header, cookie, query để xác thực |
+
+`next`, `next_bytes`, `recv` là lời gọi async: chờ mà không giữ thread. Hàm phụ nhận `WsConn` cũng được suy ra async.
+Trên tham số `borrow` chỉ gọi được `id` và `request`; method khác là `E2016`.
+
+### 1.2 Phòng
+
+`ws.broadcast(room, message, except: id)`, `ws.broadcast_bytes(...)` và `ws.count(room)` là hàm module: gọi được từ route
+HTTP, `job` hay handler khác. Trả về số kết nối đã nhận vào hàng đợi. Phòng dùng chung cho cả tiến trình (mọi service);
+không lan sang tiến trình khác.
+
+## 2. Giao thức (RFC 6455)
+
+- Bắt tay: kiểm `Upgrade`, `Connection`, `Sec-WebSocket-Version: 13` (khác → **426**), `Sec-WebSocket-Key` (sai → **400**).
+- **Origin**: trình duyệt gửi `Origin` khác host của request → **403**, trừ khi nằm trong `ws_origins` (danh sách cách nhau
+  dấu phẩy, `*` = mọi gốc). Client không gửi `Origin` (không phải trình duyệt) được nhận. Không có kiểm này thì trang
+  web bất kỳ mở được WebSocket bằng cookie của người dùng.
+- Text, binary, ping/pong, close, và message chia mảnh. Text không phải UTF-8 → 1007. Frame không mask, opcode lạ, bit dự
+  phòng → 1002.
+- Một message (gộp mọi mảnh) tối đa **8 MiB** ở cả hai chiều → 1009. `max_body` của service chỉ áp cho HTTP.
 
 ## 3. Runtime
 
-- Mỗi kết nối chiếm một worker của `http::serve` (V1, blocking) ⇒ `max_ws_connections` phải ≤ `threads`;
-  mặc định 256, nhưng bị chặn bởi `threads` (ghi rõ trong `/docs`).
-- `conn.recv()` chờ frame; có deadline theo `[runtime] timeout` (không đặt thì chờ tới khi đóng).
-- Cancellation: runtime huỷ ⇒ gửi close 1001 và đóng.
+- Mỗi kết nối là task tokio trên runtime dùng chung; rảnh thì không giữ thread.
+- `send` xếp vào hàng đợi 4 MiB của kết nối. Đầy thì `conn.send` chờ tối đa 10 s rồi ngắt client; `ws.broadcast` **không**
+  chờ, ngắt ngay client đọc chậm.
+- Server ping mỗi 30 s; không nhận được gì trong 90 s khi đang chờ đọc thì coi là mất kết nối.
+- Tắt server: đóng mọi kết nối bằng 1001, `next` đang chờ trả `none`.
+- Phần tính toán của handler chạy như code đồng bộ (`block_in_place`): vòng lặp nặng chậm chính kết nối đó và chiếm một
+  worker, không dừng các kết nối khác.
 
-## 3.1 Tích hợp vào `http::serve` (quyết định kỹ thuật)
+## 4. Client trên trình duyệt (wasm)
 
-`http::serve` hiện trả `HttpResponse` rồi đóng/linger. Để nâng cấp connection mà không nhân đôi
-server, thêm **một nhánh upgrade tường minh**:
+| API | Ý nghĩa |
+|---|---|
+| `web.ws_open(url)` | trả handle ngay; `ws://`, `wss://`, hoặc `/path` (cùng gốc với trang) |
+| `web.ws_state(socket)` | `connecting`, `open`, `closed` |
+| `web.ws_send(socket, text)`, `web.ws_send_bytes(socket, data)` | đang nối thì xếp hàng, đã đóng → `E4001` |
+| `web.ws_next(socket)`, `web.ws_next_bytes(socket)` | `option`; `none` = chưa có. Gọi tới khi `none` trong mỗi frame |
+| `web.ws_close(socket)` | đóng và bỏ message chưa đọc |
 
-1. `HttpResponse` thêm field `upgrade: Option<WsUpgrade>` (mặc định `None`). `WsUpgrade` mang
-   `accept: String` (đã tính bằng `ws::ws_accept`) — **không** mang socket.
-2. `api::dispatch_all` khi gặp route `ws` hợp lệ: trả `HttpResponse { status: 101, upgrade: Some(...) }`
-   thay vì body.
-3. `http::serve::handle_connection` sau khi ghi 101 (kèm `Upgrade`/`Connection`/`Accept`): thay vì
-   `linger_close`, gọi `ws_loop(stream, handler)` — đọc frame (dùng `flow_std::ws::decode`), gọi
-   handler WS, ghi frame (`encode`), cho tới close/timeout.
-4. Handler WS chạy **cùng thread** với loop (đơn giản, không kênh): `WsConn` bọc `&mut TcpStream`
-   + `recv/send/close` gọi codec trực tiếp. Vì vậy mỗi kết nối WS vẫn chiếm 1 worker (đã ghi §3).
-5. `threads` phải ≥ `max_ws_connections`; nếu không, `/docs` ghi cảnh báo và kết nối thứ N+1 nhận 503.
+- Capability `network.http`, xét trên URL trình duyệt đã chuẩn hoá: `"host:port/path"` (cổng mặc định 80/443), hoặc
+  `"self/path"` cho URL bắt đầu bằng `/`. Ngoài scope → `E3002`. URL sai → `E4005`; trình duyệt từ chối (trang https mở
+  `ws://`) → `E4003`.
+- Message chưa đọc dồn quá 8 MiB thì client tự đóng (4008).
+- Không tự nối lại: thấy `closed` thì gọi `ws_open` lại, nên giãn dần khoảng chờ.
+- Trình duyệt không cho đặt header khi bắt tay: xác thực bằng cookie cùng gốc, hoặc message đầu tiên. Token trong query sẽ
+  lọt vào log của proxy.
+- Build cho Windows/Linux: mọi `web.*` là `E2015`.
 
-Lý do không dùng axum: vendor offline thiếu axum (PLAN §19.4d). Lý do không kênh/thread riêng:
-V1 ưu tiên đơn giản; tách sau nếu cần handler chạy song song với loop.
-
-## 4. Mã lỗi
+## 5. Mã lỗi
 
 | Mã | Nghĩa |
 |---|---|
-| E6011 | Handler WS sai chữ ký (đã có) |
-| E6020 | Handshake WebSocket không hợp lệ |
-| E6021 | Frame vượt `max_body` |
-| E6022 | Opcode/bit dự phòng không hỗ trợ |
-| E6023 | Vượt `max_ws_connections` |
+| E6011 | Handler WS sai chữ ký |
+| E6013 | `ws_origins` hoặc `max_ws_connections` sai giá trị |
+| E6020 | Bắt tay không hợp lệ (400/426) hoặc `Origin` không được phép (403) |
+| E6021 | Message gửi đi vượt 8 MiB |
+| E6023 | Vượt `max_ws_connections` (503) |
 
-## 5. Nghiệm thu
+## 6. Kiểm
 
-1. Bắt tay bằng client chuẩn (ví dụ `websocat` hoặc test Rust tối giản) → 101, `Sec-WebSocket-Accept` đúng vector RFC.
-2. Echo text: gửi "hi" → nhận "echo: hi"; gửi "quit" → close 1000.
-3. Ping → pong; frame > `max_body` → close 1009; frame không mask → close 1002.
-4. 2 client đồng thời nhận/ gửi độc lập; client thứ 257 (khi trần 256) bị từ chối 503.
-5. `Ctrl-C` khi đang mở WS → close 1001 trong deadline.
+- `cargo test -p flow-std --test ws --test ws_frame`: codec, mảnh, ping, đóng, phòng, client chậm, shutdown, trần kết nối.
+- `flow-tools ws-check`: server Flow build `--release` + client Flow wasm trong Chrome headless (`tests/ws/`).
 
-## 6. Không làm trong V1
+## 7. Không làm
 
-Binary frame, fragmentation, permessage-deflate, subprotocol negotiation, TLS (`wss`), backpressure
-theo byte (chỉ theo frame), nhiều handler WS trên cùng path.
+permessage-deflate, subprotocol, TLS ngay trong Flow (đặt sau reverse proxy), WebSocket **client** trên Windows/Linux, phòng
+xuyên nhiều tiến trình.

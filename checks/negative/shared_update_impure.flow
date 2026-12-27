@@ -1,0 +1,19 @@
+// expect: E2025
+// flowc: E2025
+//
+// Hàm sửa ô nhớ chạy trong lúc giữ khoá nên phải thuần: không ghi log, không gọi mạng.
+
+use log
+use shared
+
+fn hits() -> int {
+    return 0
+}
+
+fn bump(inout n: int) -> int {
+    n += 1
+    log.info("bump")
+    return n
+}
+
+print(str(shared.update(hits, bump)))

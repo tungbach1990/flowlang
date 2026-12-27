@@ -1,0 +1,14 @@
+// expect: E6013
+// flowc: E6013
+//
+// ws_origins chỉ nhận gốc http(s) hoặc *.
+
+service app {
+    address "127.0.0.1:18099"
+    ws_origins "example.com"
+}
+
+@app.get("/a")
+fn a() -> result<string, error> {
+    return ok("a")
+}

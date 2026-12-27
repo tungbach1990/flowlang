@@ -241,6 +241,26 @@ impl<T: ToRust> ToRust for Vec<T> {
     }
 }
 
+/// Tham số `borrow` là `&Vec`/`&BTreeMap` trong Rust sinh ra: chép phần tử thay vì move khỏi tham chiếu.
+impl<T: ToRust + Clone> ToRust for &Vec<T> {
+    type Out = Vec<T::Out>;
+    fn to_rust(self) -> Vec<T::Out> {
+        self.iter().cloned().map(ToRust::to_rust).collect()
+    }
+}
+
+impl<K: ToRust + Clone, V: ToRust + Clone> ToRust for &BTreeMap<K, V>
+where
+    K::Out: Ord,
+{
+    type Out = BTreeMap<K::Out, V::Out>;
+    fn to_rust(self) -> BTreeMap<K::Out, V::Out> {
+        self.iter()
+            .map(|(key, value)| (key.clone().to_rust(), value.clone().to_rust()))
+            .collect()
+    }
+}
+
 impl<T: ToRust> ToRust for Option<T> {
     type Out = Option<T::Out>;
     fn to_rust(self) -> Option<T::Out> {

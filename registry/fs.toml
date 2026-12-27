@@ -30,6 +30,31 @@ returns = "result<unit, error>"
 errors = ["E4001", "E4004"]
 
 [[api]]
+id = "fs.read_bytes"
+rust = "flow_std::fs::read_bytes"
+description = "Đọc cả file dạng byte (ảnh, file nén…), không đòi UTF-8"
+capabilities = ["fs.read"]
+params = [{ name = "path", type = "string", pass = "ref" }]
+returns = "result<bytes, error>"
+errors = ["E4001", "E4004", "E4007"]
+dispatch = "registry"
+
+[[api]]
+id = "fs.write_bytes"
+rust = "flow_std::fs::write_bytes"
+description = "Ghi byte ra file; từ chối nếu đã tồn tại và overwrite = false"
+capabilities = ["fs.write"]
+destructive = true
+params = [
+  { name = "path", type = "string", pass = "ref" },
+  { name = "data", type = "bytes", pass = "ref" },
+  { name = "overwrite", type = "bool", default = false },
+]
+returns = "result<unit, error>"
+errors = ["E4001", "E4004"]
+dispatch = "registry"
+
+[[api]]
 id = "fs.append_text"
 rust = "flow_std::fs::append_text"
 description = "Append string vào file, tạo file nếu chưa có"

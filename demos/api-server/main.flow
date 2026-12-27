@@ -2,14 +2,20 @@ use http
 use json
 use lifecycle
 use log
+use shared
 
-// api-server — HTTP service nhỏ: /health, /time, /echo; mọi thứ khác là 404.
+// api-server — HTTP service nhỏ: /health, /time, /echo, /blob; mọi thứ khác là 404.
 //
 //   flow run demos/api-server/main.flow
 //   curl http://127.0.0.1:8090/health
 //
 // Chạy tới khi Ctrl-C: `http.serve` bind ngay, handler chỉ nhận request từ pha RUNNING
 // (sau `lifecycle.ready()`).
+
+/// Tệp nhị phân gần nhất đã nhận, giữ trong bộ nhớ.
+fn blob() -> bytes {
+    return bytes.new()
+}
 
 fn route(req: HttpRequest) -> result<HttpResponse, error> {
     if req.path == "/health" {
@@ -40,10 +46,21 @@ fn route(req: HttpRequest) -> result<HttpResponse, error> {
         return http.response(status: 405, body: "{\"error\":\"cần POST\"}")
     }
 
+    // Nhận và trả lại tệp nhị phân nguyên vẹn (ảnh, file nén…).
+    if req.path == "/blob" && req.method == "POST" {
+        let data = http.request_bytes(req)
+        let size = bytes.len(data)
+        shared.set(blob, data)
+        return http.response(status: 200, body: "{\"bytes\":" + str(size) + "}")
+    }
+    if req.path == "/blob" {
+        return http.response_bytes(200, shared.get(blob), headers: {"cache-control": "no-store"})
+    }
+
     log.warn("404", fields: {"path": req.path})
     return http.response(status: 404, body: "{\"error\":\"không có route\"}")
 }
 
-http.serve(address: "127.0.0.1:8090", handler: route, threads: 2, name: "demo")?
+http.serve(address: "127.0.0.1:8090", handler: route, threads: 2, name: "demo", binary: true)?
 log.info("api-server nghe", fields: {"địa chỉ": "127.0.0.1:8090"})
 lifecycle.ready()

@@ -2,14 +2,14 @@ use log
 use thread
 use web
 
-// web-chat-client — sổ chat cục bộ trên wasm: lưu lịch sử vào localStorage, phát tiếng báo khi
-// gửi, và chấm điểm từng tin bằng worker (thread.submit).
+// web-chat-client — client chat trên wasm: nối WebSocket tới demos/ws-chat-server, lưu lịch sử
+// vào localStorage, phát tiếng báo khi gửi, và chấm điểm từng tin bằng worker (thread.submit).
 //
+//   flow run demos/ws-chat-server/main.flow                                  # cửa sổ 1
 //   flow build demos/web-chat-client/main.flow --target web --out target/web-chat
-//   # mở target/web-chat/index.html qua HTTP
+//   npx serve -l 8080 target/web-chat                                        # cửa sổ 2
 //
-// Chưa có WebSocket client trên wasm (P6), nên đây là client **cục bộ**: gõ tin, Enter để gửi,
-// lịch sử còn nguyên sau khi reload trang (localStorage của trang).
+// Không nối được server thì vẫn dùng được như sổ chat cục bộ.
 
 record Chat {
     lines: list<string>,
@@ -18,6 +18,36 @@ record Chat {
     frame: int,
     sound: int,
     job: int,
+    room: int,
+    relay: int,
+    status: string,
+}
+
+/// Nhận hết message đã tới kể từ frame trước; không chờ.
+fn receive(chat: Chat) -> result<Chat, error> {
+    var c = chat
+    var more = true
+    while more {
+        if let message = web.ws_next(c.room) {
+            c.lines = append(message, clone(c.lines))?
+        } else {
+            more = false
+        }
+    }
+    let state = web.ws_state(c.room)
+    if state != c.status {
+        c.status = state
+        c.note = "server: " + c.status
+        if c.status == "open" {
+            // Kênh nhị phân: gửi một gói nhỏ, server trả lại nếu đang ở một mình.
+            web.ws_send_bytes(c.relay, bytes.from_string("ping"))?
+        }
+    }
+    if let data = web.ws_next_bytes(c.relay) {
+        c.note = "gói nhị phân " + str(bytes.len(data)) + " byte"
+        web.ws_close(c.relay)
+    }
+    return ok(c)
 }
 
 /// Chấm "độ dài chuẩn hoá" của một tin — chạy trong Web Worker.
@@ -42,6 +72,8 @@ fn append(line: string, lines: list<string>) -> result<list<string>, error> {
 fn step(chat: Chat, dt: float) -> result<Chat, error> {
     var c = chat
     c.frame += 1
+
+    c = receive(c)?
 
     // Nạp lịch sử đã lưu ở frame đầu.
     if c.frame == 1 && len(c.lines) == 0 {
@@ -72,7 +104,12 @@ fn step(chat: Chat, dt: float) -> result<Chat, error> {
 
     if web.pressed("Enter") && len(c.draft) > 0 {
         let text = c.draft
-        c.lines = append("tôi: " + text, clone(c.lines))?
+        if c.status == "open" {
+            // Server phát lại cho cả phòng, kể cả mình.
+            web.ws_send(c.room, clone(text))?
+        } else {
+            c.lines = append("tôi: " + text, clone(c.lines))?
+        }
         c.draft = ""
         // Gửi cho worker chấm điểm; kết quả về ở frame sau (không chặn frame này).
         c.note = "đang chấm…"
@@ -142,6 +179,8 @@ fn lower_of(code: int) -> string {
 }
 
 let ping = web.sound("assets/ping.wav")?
-let chat = Chat { lines: [], draft: "", note: "sẵn sàng", frame: 0, sound: ping, job: 0 }
+let room = web.ws_open("ws://127.0.0.1:8091/room?name=web")?
+let relay = web.ws_open("ws://127.0.0.1:8091/relay")?
+let chat = Chat { lines: [], draft: "", note: "sẵn sàng", frame: 0, sound: ping, job: 0, room: room, relay: relay, status: "" }
 web.loop(chat, step)?
 print("web-chat-client sẵn sàng")

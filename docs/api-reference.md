@@ -4,7 +4,7 @@
 > Sinh lại: `cargo run -q -p flow-tools -- api-doc`
 > Kiểm lệch: `check-m0`.
 
-Tổng: **226 API** trong **20 module**.
+Tổng: **253 API** trong **21 module**.
 
 ## Lưu ý khi viết code (đọc trước)
 
@@ -527,7 +527,7 @@ Gõ text Unicode vào cửa sổ (không dùng clipboard)
 
 - capability: `input.keyboard` · lỗi: `E4001`, `E4005` · **phá huỷ** (kiểm tra kỹ trước khi chạy) · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-## `fs` (9 API)
+## `fs` (11 API)
 
 ### `fs.read_text(path: string) -> result<string, error>`
 
@@ -538,6 +538,18 @@ Gõ text Unicode vào cửa sổ (không dùng clipboard)
 ### `fs.write_text(path: string, content: string, overwrite: bool = false) -> result<unit, error>`
 
 Ghi đè file; từ chối nếu đã tồn tại và overwrite = false
+
+- capability: `fs.write` · lỗi: `E4001`, `E4004` · **phá huỷ** (kiểm tra kỹ trước khi chạy) · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `fs.read_bytes(path: string) -> result<bytes, error>`
+
+Đọc cả file dạng byte (ảnh, file nén…), không đòi UTF-8
+
+- capability: `fs.read` · lỗi: `E4001`, `E4004`, `E4007` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `fs.write_bytes(path: string, data: bytes, overwrite: bool = false) -> result<unit, error>`
+
+Ghi byte ra file; từ chối nếu đã tồn tại và overwrite = false
 
 - capability: `fs.write` · lỗi: `E4001`, `E4004` · **phá huỷ** (kiểm tra kỹ trước khi chạy) · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
@@ -731,7 +743,7 @@ Chờ sự kiện kế tiếp; timeout_ms âm nghĩa là chờ không giới h�
 
 - capability: `ui.show` · lỗi: `E4008` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-## `http` (5 API)
+## `http` (9 API)
 
 ### `http.get(url: string, timeout: duration = "5s", retries: int = 0, headers: map<string, string>) -> result<HttpResponse, error>`
 
@@ -745,21 +757,45 @@ POST body, đọc hết body phản hồi vào string
 
 - capability: `network.http` · lỗi: `E4001`, `E4002`, `E4003` · **phá huỷ** (kiểm tra kỹ trước khi chạy) · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
+### `http.post_bytes(url: string, body: bytes, content_type: string = "application/octet-stream", timeout: duration = "5s", retries: int = 0, headers: map<string, string>) -> result<HttpResponse, error>`
+
+POST body nhị phân; đọc phản hồi nhị phân bằng http.body_bytes
+
+- capability: `network.http` · lỗi: `E4001`, `E4002`, `E4003` · **phá huỷ** (kiểm tra kỹ trước khi chạy) · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `http.body_bytes(response: HttpResponse) -> bytes`
+
+Body của response dạng byte, nguyên vẹn cả khi không phải UTF-8
+
+- capability: không cần
+
+### `http.request_bytes(request: HttpRequest) -> bytes`
+
+Body của request dạng byte (http.serve cần binary = true để nhận body không phải UTF-8)
+
+- capability: không cần
+
 ### `http.download(url: string, dest: string, timeout: duration = "30s", overwrite: bool = false) -> result<unit, error>`
 
 Tải URL về file; từ chối nếu đích tồn tại và overwrite = false
 
 - capability: `network.http`, `fs.write` · lỗi: `E4001`, `E4002`, `E4003`, `E4004` · **phá huỷ** (kiểm tra kỹ trước khi chạy) · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-### `http.serve(address: string, handler: fn(HttpRequest) -> result<HttpResponse, error>, threads: int = 1, name: string = "default") -> result<unit, error>`
+### `http.serve(address: string, handler: fn(HttpRequest) -> result<HttpResponse, error>, threads: int = 1, name: string = "default", binary: bool = false) -> result<unit, error>`
 
-Mở cổng HTTP, nhận request sau ready() và gọi handler
+Mở cổng HTTP, nhận request sau ready() và gọi handler; binary = true thì nhận cả body không phải UTF-8 (đọc bằng http.request_bytes)
 
 - capability: `net.listen` · lỗi: `E3002`, `E4009`, `E4011` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
 ### `http.response(status: int = 200, body: string = "", headers: map<string, string>) -> result<HttpResponse, error>`
 
 Tạo response cho http.serve, kiểm status và header
+
+- capability: không cần · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `http.response_bytes(status: int, body: bytes, headers: map<string, string>) -> result<HttpResponse, error>`
+
+Tạo response có body nhị phân; không có header content-type thì đặt application/octet-stream
 
 - capability: không cần · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
@@ -1115,6 +1151,32 @@ Ghi payload nhị phân với ttl bắt buộc (≥ 1s)
 
 - capability: `db.redis` · lỗi: `E4002`, `E4003`, `E4005`, `E4006`, `E4007`, `E4016` · **phá huỷ** (kiểm tra kỹ trước khi chạy) · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
+## `shared` (4 API)
+
+### `shared.get(cell: any) -> T`
+
+Bản sao giá trị của ô nhớ; cell là tên hàm top-level fn() -> T trả giá trị đầu
+
+- capability: không cần
+
+### `shared.set(cell: any, value: T) -> unit`
+
+Thay cả giá trị của ô
+
+- capability: không cần
+
+### `shared.update(cell: any, change: any, arg: any) -> U`
+
+Sửa tại chỗ, nguyên tử: change là tên hàm thuần fn(inout T) -> U hoặc fn(inout T, A) -> U; trả kết quả của nó
+
+- capability: không cần
+
+### `shared.read(cell: any, view: any, arg: any) -> U`
+
+Đọc không chép: view là tên hàm thuần fn(borrow T) -> U hoặc fn(borrow T, A) -> U; trả kết quả của nó
+
+- capability: không cần
+
 ## `sql` (15 API)
 
 ### `sql.int(value: int) -> SqlValue`
@@ -1277,7 +1339,7 @@ Ghi Frame ra file PNG
 
 - capability: `fs.write` · lỗi: `E4001`, `E4004` · **phá huỷ** (kiểm tra kỹ trước khi chạy) · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-## `web` (19 API)
+## `web` (26 API)
 
 ### `web.loop(state: any, update: string) -> result<unit, error>`
 
@@ -1393,7 +1455,49 @@ Lưu một cặp khoá/giá trị vào localStorage của trang
 
 - capability: `web.canvas`
 
-## `ws` (3 API)
+### `web.ws_open(url: string) -> result<int, error>`
+
+Mở WebSocket (`wss://host/path`, hoặc `/path` = cùng gốc với trang) và trả handle ngay; theo dõi bằng web.ws_state
+
+- capability: `network.http` · lỗi: `E3002`, `E4003`, `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `web.ws_state(socket: int) -> string`
+
+Trạng thái kết nối: connecting, open hoặc closed
+
+- capability: không cần
+
+### `web.ws_send(socket: int, message: string) -> result<unit, error>`
+
+Gửi text; đang nối thì xếp hàng gửi sau, đã đóng thì E4001
+
+- capability: không cần · lỗi: `E4001` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `web.ws_send_bytes(socket: int, data: bytes) -> result<unit, error>`
+
+Gửi message nhị phân; đang nối thì xếp hàng gửi sau, đã đóng thì E4001
+
+- capability: không cần · lỗi: `E4001` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `web.ws_next(socket: int) -> option<string>`
+
+Message kế tiếp dạng text; none = chưa có (gọi mỗi frame tới khi none)
+
+- capability: không cần
+
+### `web.ws_next_bytes(socket: int) -> option<bytes>`
+
+Message kế tiếp dạng byte; none = chưa có
+
+- capability: không cần
+
+### `web.ws_close(socket: int) -> unit`
+
+Đóng kết nối và bỏ message chưa đọc
+
+- capability: không cần
+
+## `ws` (13 API)
 
 ### `ws.recv(conn: WsConn) -> result<string, error>`
 
@@ -1412,4 +1516,64 @@ METHOD trên WsConn (`conn.send(text)`), không gọi dạng `ws.send(conn, ...)
 METHOD trên WsConn (`conn.close(code)`), không gọi dạng `ws.close(conn, ...)`. Đóng connection với mã (1000 = normal)
 
 - capability: không cần · lỗi: `E4001` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `ws.next(conn: WsConn) -> result<option<string>, error>`
+
+METHOD (`conn.next()`). Đọc message text kế tiếp; none = kết nối đã đóng
+
+- capability: không cần · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `ws.next_bytes(conn: WsConn) -> result<option<bytes>, error>`
+
+METHOD (`conn.next_bytes()`). Đọc message kế tiếp dạng byte (nhận cả binary lẫn text); none = kết nối đã đóng
+
+- capability: không cần · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `ws.send_bytes(conn: WsConn, data: bytes) -> result<unit, error>`
+
+METHOD (`conn.send_bytes(data)`). Gửi một message nhị phân
+
+- capability: không cần · lỗi: `E4001`, `E4002`, `E6021` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `ws.join(conn: WsConn, room: string) -> unit`
+
+METHOD (`conn.join(room)`). Vào phòng để nhận ws.broadcast; kết nối đóng thì tự rời
+
+- capability: không cần
+
+### `ws.leave(conn: WsConn, room: string) -> unit`
+
+METHOD (`conn.leave(room)`). Rời phòng
+
+- capability: không cần
+
+### `ws.id(conn: WsConn) -> int`
+
+METHOD (`conn.id()`). Số định danh kết nối (>= 1, không dùng lại trong tiến trình)
+
+- capability: không cần
+
+### `ws.request(conn: WsConn) -> HttpRequest`
+
+METHOD (`conn.request()`). Request bắt tay: đọc header/cookie/query để xác thực
+
+- capability: không cần
+
+### `ws.broadcast(room: string, message: string, except: int = 0) -> result<int, error>`
+
+Gửi text tới mọi kết nối trong phòng, trừ kết nối `except`; trả số kết nối nhận. Client đọc quá chậm bị ngắt, không làm chậm phòng
+
+- capability: không cần · lỗi: `E6021` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `ws.broadcast_bytes(room: string, data: bytes, except: int = 0) -> result<int, error>`
+
+Như ws.broadcast với message nhị phân
+
+- capability: không cần · lỗi: `E6021` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `ws.count(room: string) -> int`
+
+Số kết nối đang ở trong phòng
+
+- capability: không cần
 

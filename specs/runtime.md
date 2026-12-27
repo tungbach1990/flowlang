@@ -212,8 +212,8 @@ thời gian còn lại.
 
 ## 9. `runtime_contract_version`
 
-- `RUNTIME_CONTRACT_VERSION: u32 = 3` (V3: chữ ký generated↔runtime dùng `FlowString` — B7.1;
-  trước đó V2: handler API trả future — transport async), độc lập với version ngôn ngữ và version
+- `RUNTIME_CONTRACT_VERSION: u32 = 4` (V4, 0.8.0: `ServiceConfig`/`BoundRoute`/`WsRoute`/`http::serve` đổi hình dạng, handler
+  WebSocket trả future; V3: chữ ký generated↔runtime dùng `FlowString` — B7.1; V2: handler API trả future — transport async), độc lập với version ngôn ngữ và version
   registry API.
 - V1 yêu cầu **exact match**; không tự đoán tương thích.
 - Rust seed compiler và compiler self-host đều emit expected version vào code sinh ra.

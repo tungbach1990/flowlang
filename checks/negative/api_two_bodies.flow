@@ -1,0 +1,17 @@
+// expect: E6003
+// flowc: E6003
+//
+// Chỉ một tham số body: bytes và record cùng lúc là hai.
+
+service app {
+    address "127.0.0.1:18099"
+}
+
+record Info {
+    name: string,
+}
+
+@app.post("/a")
+fn a(data: bytes, info: Info) -> result<string, error> {
+    return ok(info.name)
+}

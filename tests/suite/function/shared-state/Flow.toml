@@ -1,0 +1,8 @@
+[project]
+name = "shared-state"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"fs.read" = ["target/**"]
+"fs.write" = ["target/**"]

@@ -16,6 +16,7 @@ fn decodes_masked_client_frame() {
     assert_eq!(
         decoded,
         Frame {
+            fin: true,
             opcode: OP_TEXT,
             payload: b"hi".to_vec()
         }

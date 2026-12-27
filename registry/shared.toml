@@ -1,0 +1,48 @@
+# Module shared — trạng thái dùng chung trong một tiến trình (specs/language.md §6.1).
+# Ô nhớ là một hàm top-level không tham số trả giá trị đầu; kiểu lấy từ chữ ký hàm đó.
+# Tham số hàm ghi `any` vì kiểu registry chưa biểu đạt được `fn(inout T, A) -> U`; hình dạng thật ở `description`.
+# Checker và codegen xử lý riêng (không `dispatch = "registry"`): callback phải là hàm thuần (E2025).
+
+module = "shared"
+crate = "flow_core"
+version = "1.0.0"
+
+[[api]]
+id = "shared.get"
+rust = "flow_core::shared::get"
+description = "Bản sao giá trị của ô nhớ; cell là tên hàm top-level fn() -> T trả giá trị đầu"
+capabilities = []
+params = [{ name = "cell", type = "any" }]
+returns = "T"
+
+[[api]]
+id = "shared.set"
+rust = "flow_core::shared::set"
+description = "Thay cả giá trị của ô"
+capabilities = []
+params = [{ name = "cell", type = "any" }, { name = "value", type = "T" }]
+returns = "unit"
+
+[[api]]
+id = "shared.update"
+rust = "flow_core::shared::update"
+description = "Sửa tại chỗ, nguyên tử: change là tên hàm thuần fn(inout T) -> U hoặc fn(inout T, A) -> U; trả kết quả của nó"
+capabilities = []
+params = [
+  { name = "cell", type = "any" },
+  { name = "change", type = "any" },
+  { name = "arg", type = "any", required = false },
+]
+returns = "U"
+
+[[api]]
+id = "shared.read"
+rust = "flow_core::shared::read"
+description = "Đọc không chép: view là tên hàm thuần fn(borrow T) -> U hoặc fn(borrow T, A) -> U; trả kết quả của nó"
+capabilities = []
+params = [
+  { name = "cell", type = "any" },
+  { name = "view", type = "any" },
+  { name = "arg", type = "any", required = false },
+]
+returns = "U"

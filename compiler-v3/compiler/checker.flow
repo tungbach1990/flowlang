@@ -10,6 +10,7 @@
 use compiler.ast
 use compiler.contract
 use compiler.codegen
+use compiler.load
 use compiler.registry_data
 use compiler.manifest
 
@@ -2800,6 +2801,21 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>) -> result<ExprResul
         return ok(ExprResult { ty: "unit", st: st })
     }
     let name = join(callee, ".")
+    if callee_len == 2 {
+        if let base_ty = map.get(st.env, clone(callee_first)) {
+            if base_ty == "WsConn" {
+                return check_ws_method(st, callee_first, callee_last, args)
+            }
+        } else if callee_first == "shared" {
+            return check_shared_call(st, name, args)
+        } else if callee_first == "ws" {
+            if let params = map.get(st.globals.api_params, clone(name)) {
+                if len(params) > 0 && params[0].ty == "WsConn" {
+                    return err("E2003: '" + name + "' là method — gọi trên biến kết nối: `conn." + callee_last + "(…)`")
+                }
+            }
+        }
+    }
     var arg_types: list<string> = []
     var current = st
     var arg_index = 0
@@ -3243,32 +3259,13 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>) -> result<ExprResul
         }
     }
     // Method trên giá trị (`xs.len()`): Flow không có method resolution, nên `check` phải báo thay
-    // vì để codegen chết (`B3: place không hỗ trợ`). WsConn là ngoại lệ duy nhất
-    // (`conn.send/recv/close`, `specs/language.md` §3).
+    // vì để codegen chết (`B3: place không hỗ trợ`). WsConn là ngoại lệ duy nhất, đã rẽ sang
+    // `check_ws_method` ở đầu hàm.
     if ty == "unknown" && callee_len > 1 {
         // Không clone `current.env`: `St` mang cả bảng env, clone mỗi lời gọi là bậc hai
         // (cùng lý do đã ghi ở `fn_sig_cached`).
         if let base_ty = map.get(current.env, clone(callee_first)) {
-            let method = clone(callee_last)
-            let is_handle_method = base_ty == "WsConn" && (method == "send" || method == "recv" || method == "close")
-            if !is_handle_method {
-                return err("E2003: không có method '" + name + "' trên " + base_ty + " — Flow không có method resolution; dùng hàm phẳng")
-            }
-        }
-    }
-    // Tên có dấu chấm cũng phải tồn tại: API registry (tên ngắn), hàm người dùng theo module,
-    // constructor enum, hoặc method trên handle `WsConn` (`conn.send`).
-    var handle_method = false
-    if callee_len > 1 {
-        if let base_ty = map.get(current.env, clone(callee_first)) {
-            let method = clone(callee_last)
-            if base_ty == "WsConn" && (method == "send" || method == "recv" || method == "close") {
-                handle_method = true
-                // `send/recv/close` sửa trạng thái handle: tham số chỉ đọc không gọi được.
-                if contains(current.borrowed, clone(callee_first)) {
-                    return err("E2016: " + callee_first + " đang được mượn (tham số `borrow` hoặc vòng `for`) — `" + name + "` sửa kết nối; bỏ `borrow` hoặc khai `inout`")
-                }
-            }
+            return err("E2003: không có method '" + name + "' trên " + base_ty + " — Flow không có method resolution; dùng hàm phẳng")
         }
     }
     // Gọi **biến** có kiểu hàm: `let f: fn(int)->int = x => x + 1; f(2)`.
@@ -3281,7 +3278,7 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>) -> result<ExprResul
             }
         }
     }
-    if ty == "unknown" && !handle_method && !is_builtin_name(clone(name)) && map.get(current.apis, clone(name)) == none() && !enum_has(current.enums, clone(name)) {
+    if ty == "unknown" && !is_builtin_name(clone(name)) && map.get(current.apis, clone(name)) == none() && !enum_has(current.enums, clone(name)) {
         return err("E2001: hàm không tồn tại: " + name + suggest_name(current, clone(name)))
     }
     // Gõ kiểu trả về cho API từ chữ ký registry (`… -> option<JsonValue>`), trừ chữ ký generic
@@ -3314,6 +3311,172 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>) -> result<ExprResul
         }
     }
     return ok(ExprResult { ty: ty, st: current })
+}
+
+/// Kiểu trả về trong chữ ký registry (`ws.next(conn: WsConn) -> result<option<string>, error>`).
+fn signature_ret(signature: string) -> string {
+    let parts = str.split(signature, "-> ")
+    return str.trim(clone(parts[len(parts) - 1]))
+}
+
+/// Method trên `WsConn`: tham số và kiểu trả về lấy từ `registry/ws.toml`, bỏ tham số đầu `conn`.
+fn check_ws_method(st: St, conn: string, method: string, args: list<Arg>) -> result<ExprResult, error> {
+    let api = "ws." + method
+    let shown = conn + "." + method
+    var params: list<ApiParamInfo> = []
+    var is_method = false
+    if let all = map.get(st.globals.api_params, clone(api)) {
+        var index = 0
+        for param in all {
+            if index == 0 {
+                is_method = param.ty == "WsConn"
+            } else {
+                list.push(params, clone(param))
+            }
+            index += 1
+        }
+    }
+    if !is_method {
+        return err("E2003: không có method '" + shown + "' trên WsConn — có next/recv/next_bytes, send/send_bytes, close, join/leave, id, request")
+    }
+    // `id`/`request` chỉ đọc; các method khác đổi trạng thái kết nối nên tham số `borrow` không gọi được.
+    if method != "id" && method != "request" && contains(st.borrowed, clone(conn)) {
+        return err("E2016: " + conn + " đang được mượn (tham số `borrow` hoặc vòng `for`) — `" + shown + "` sửa kết nối; bỏ `borrow` hoặc khai `inout`")
+    }
+    var current = st
+    var arg_types: list<string> = []
+    for arg in args {
+        if arg.ref_mut {
+            return err("E2017: '" + shown + "' là API dựng sẵn, không có tham số inout")
+        }
+        let value = auto_unwrap(check_expr(current, arg.value)?, arg.value, "đối số của '" + shown + "'")?
+        current = value.st
+        list.push(arg_types, value.ty)
+    }
+    check_registry_args(shown, params, args, arg_types)?
+    var ty = "unknown"
+    if let signature = map.get(current.apis, api) {
+        ty = signature_ret(signature)
+    }
+    return ok(ExprResult { ty: ty, st: current })
+}
+
+/// Tên hàm top-level ở đối số `param` của `shared.*`.
+fn shared_fn_name(borrow st: St, api: string, borrow args: list<Arg>, param: string, index: int) -> result<string, error> {
+    let at = sdf_arg_index(args, clone(param), index)
+    var name = ""
+    if at >= 0 {
+        name = match st.exprs[args[at].value].kind {
+            ExprKind.Path(parts) => join(parts, "."),
+            _ => "",
+        }
+    }
+    if name == "" || map.get(st.env, clone(name)) != none() {
+        return err("E2003: '" + api + "' cần tên hàm top-level ở tham số '" + param + "'")
+    }
+    if fn_sig(st.fns, clone(name)) == none() {
+        return err("E2001: không tìm thấy hàm '" + name + "' cho '" + api + "'" + suggest_name(st, clone(name)))
+    }
+    let why = contract.impure_reason(st.globals.purity, clone(name))
+    if why != "" {
+        return err("E2025: '" + api + "' cần hàm thuần vì nó chạy trong lúc giữ khoá: '" + name + "' " + why + " — làm việc đó bên ngoài rồi truyền kết quả qua `arg`")
+    }
+    return ok(name)
+}
+
+/// `shared.*`: kiểu `T` lấy từ chữ ký hàm làm ô nhớ, không qua generic của registry (specs/language.md §6.1).
+fn check_shared_call(st: St, name: string, args: list<Arg>) -> result<ExprResult, error> {
+    var no_types: list<string> = []
+    if let params = map.get(st.globals.api_params, clone(name)) {
+        check_registry_args(clone(name), params, args, no_types)?
+    } else {
+        return err("E2001: hàm không tồn tại: " + name + suggest_name(st, clone(name)))
+    }
+    for arg in args {
+        if arg.ref_mut {
+            return err("E2017: '" + name + "' là API dựng sẵn, không có tham số inout")
+        }
+    }
+    let cell = shared_fn_name(st, clone(name), args, "cell", 0)?
+    var state_ty = "unknown"
+    if let sig = fn_sig(st.fns, clone(cell)) {
+        if len(sig.params) != 0 {
+            return err("E2003: ô nhớ '" + cell + "' của '" + name + "' phải là hàm không tham số trả giá trị đầu")
+        }
+        state_ty = clone(sig.ret)
+    }
+    if state_ty == "unit" || starts(clone(state_ty), "result<") || starts(clone(state_ty), "fn(") {
+        return err("E2003: ô nhớ '" + cell + "' phải trả một giá trị, thấy " + state_ty)
+    }
+    if !clone_ty_basic(clone(state_ty), st.globals.clone_types, st.globals.opaque) {
+        return err("E2003: ô nhớ '" + cell + "' cần kiểu Clone, thấy " + state_ty)
+    }
+    if name == "shared.get" {
+        return ok(ExprResult { ty: state_ty, st: st })
+    }
+    if name == "shared.set" {
+        let checked = check_shared_value(st, clone(name), args, "value", 1, clone(state_ty), true)?
+        return ok(ExprResult { ty: "unit", st: checked })
+    }
+    var callback_param = "change"
+    var marker = "*"
+    var want = "inout"
+    if name == "shared.read" {
+        callback_param = "view"
+        marker = "&"
+        want = "borrow"
+    }
+    let callback = shared_fn_name(st, clone(name), args, callback_param, 1)?
+    let has_arg = sdf_arg_index(args, "arg", 2) >= 0
+    var count = 1
+    var shape = "fn(" + want + " " + state_ty + ")"
+    if has_arg {
+        count = 2
+        shape = "fn(" + want + " " + state_ty + ", A)"
+    }
+    var ret = "unknown"
+    var arg_ty = ""
+    if let sig = fn_sig(st.fns, clone(callback)) {
+        var good = len(sig.params) == count
+        if good {
+            // `borrow` trên số/bool bị bỏ lúc nạp (specs/language.md §4.2): chữ ký còn kiểu trần.
+            let by_copy = marker == "&" && sig.params[0] == state_ty && load.is_scalar_ty(clone(state_ty))
+            good = (by_copy || str.contains(clone(sig.params[0]), clone(marker))) && same_ty(str.replace(clone(sig.params[0]), marker, ""), clone(state_ty))
+        }
+        if good && has_arg {
+            arg_ty = clone(sig.params[1])
+            good = !str.contains(clone(arg_ty), "*")
+        }
+        if !good {
+            return err("E2003: hàm '" + callback + "' cho '" + name + "' phải có chữ ký " + shape + " -> R")
+        }
+        ret = clone(sig.ret)
+    }
+    if !has_arg {
+        return ok(ExprResult { ty: ret, st: st })
+    }
+    let by_value = !starts(clone(arg_ty), "&")
+    let checked = check_shared_value(st, clone(name), args, "arg", 2, str.replace(arg_ty, "&", ""), by_value)?
+    return ok(ExprResult { ty: ret, st: checked })
+}
+
+/// Đối số giá trị của `shared.set`/`update`/`read`: đúng kiểu, và bị move khi truyền theo giá trị.
+fn check_shared_value(st: St, name: string, args: list<Arg>, param: string, index: int, want: string, by_value: bool) -> result<St, error> {
+    let at = sdf_arg_index(args, clone(param), index)
+    if at < 0 {
+        return err("E2023: '" + name + "' thiếu tham số bắt buộc '" + param + "'")
+    }
+    let id = args[at].value
+    let raw = check_expr(st, id)?
+    let was_result = starts(clone(raw.ty), "result<")
+    let value = auto_unwrap(raw, id, "đối số '" + param + "' của '" + name + "'")?
+    if !elem_compat(clone(want), clone(value.ty)) {
+        return err("E2003: tham số '" + param + "' của '" + name + "' cần " + want + ", thấy " + value.ty)
+    }
+    if by_value && !was_result {
+        return apply_move(value.st, id, clone(value.ty))
+    }
+    return ok(value.st)
 }
 
 /// Kiểu có chứa `PgTx` nhưng không phải chính `PgTx` (list<PgTx>, record chứa PgTx, ...).
@@ -4751,6 +4914,29 @@ fn check_api_surface(project: Project) -> result<unit, error> {
     if total_threads > 64 {
         return err("E6009: tổng threads " + str(total_threads) + " vượt trần 64")
     }
+    for svc in entry.services {
+        for setting in svc.settings {
+            if setting.key == "max_ws_connections" {
+                var limit = 0
+                try {
+                    limit = int(setting.value)?
+                } catch e {
+                    limit = 0
+                }
+                if limit < 1 || limit > 65536 {
+                    return err("E6013: max_ws_connections của service '" + svc.name + "' phải trong 1..65536, thấy " + setting.value)
+                }
+            }
+            if setting.key == "ws_origins" {
+                for origin in str.split(setting.value, ",") {
+                    let item = str.trim(origin)
+                    if item != "*" && !starts(clone(item), "http://") && !starts(clone(item), "https://") {
+                        return err("E6013: ws_origins của service '" + svc.name + "' là danh sách cách nhau dấu phẩy gồm `https://host[:cổng]` hoặc `*`, thấy '" + item + "'")
+                    }
+                }
+            }
+        }
+    }
     var routes: map<string, string> = {}
     for decl in entry.fns {
         for annotation in decl.annotations {
@@ -4813,7 +4999,7 @@ fn check_api_surface(project: Project) -> result<unit, error> {
             if annotation.method != "ws" && annotation.method != "grpc" {
                 for param in decl.params {
                     if api_path_index(annotation.path, param.name)? < 0 {
-                        if !api_supported_ty(clone(entry), param.ty) {
+                        if param.ty != "bytes" && !api_supported_ty(clone(entry), param.ty) {
                             return err("E6004: tham số '" + param.name + "' của handler '" + decl.name + "' dùng kiểu chưa hỗ trợ")
                         }
                         let nested = api_nested_field(entry, param.ty)
@@ -4822,11 +5008,20 @@ fn check_api_surface(project: Project) -> result<unit, error> {
                         }
                     }
                 }
+                var bodies = 0
+                for param in decl.params {
+                    if param.ty == "bytes" || api_record_exists(clone(entry), param.ty) {
+                        bodies += 1
+                    }
+                }
+                if bodies > 1 {
+                    return err("E6003: handler '" + decl.name + "' có " + str(bodies) + " tham số body (`bytes`/record); một request chỉ có một body")
+                }
                 let inner = api_inner_result(decl.ret)?
                 if inner == "" {
                     return err("E6004: handler '" + decl.name + "' phải trả result<T, error>")
                 }
-                if !api_supported_ty(clone(entry), clone(inner)) {
+                if inner != "bytes" && inner != "HttpResponse" && !api_supported_ty(clone(entry), clone(inner)) {
                     return err("E6004: handler '" + decl.name + "' trả kiểu response chưa hỗ trợ: " + inner)
                 }
                 let nested_out = api_nested_field(entry, inner)

@@ -171,7 +171,7 @@ fn respond(state: &Monitor, stream: &mut std::net::TcpStream) -> FlowResult<()> 
         Ok(pre) => pre,
         Err(_) => return write_response(stream, &plain(408, "timeout")),
     };
-    let request = match read_request(stream, pre) {
+    let request = match read_request(stream, pre, false) {
         Ok(request) => request,
         Err(error) => {
             let _ = write_response(stream, &plain(400, "bad request"));
@@ -235,6 +235,7 @@ fn plain(status: i64, text: &str) -> crate::http::HttpResponse {
         status,
         body: String::new(),
         headers: Headers::new(),
+        raw: None,
     })
 }
 

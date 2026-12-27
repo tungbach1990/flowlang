@@ -1,0 +1,33 @@
+// Tên hàm trần cùng module dùng như giá trị; biến cục bộ, tham số lambda và tên gắn trong `match` trùng tên hàm
+// thì vẫn là biến.
+
+enum Shape {
+    Round(size: int),
+    Flat,
+}
+
+fn dbl(x: int) -> int {
+    return x * 2
+}
+
+fn size() -> int {
+    return 1000
+}
+
+fn app(f: fn(int) -> int, x: int) -> int {
+    return f(x)
+}
+
+fn go() -> int {
+    return app(dbl, 4)
+}
+
+fn shadows(xs: list<int>, shape: Shape) -> int {
+    let dbl = 5
+    let twice = list.map(xs, size => size + dbl)
+    let from_match = match shape {
+        Shape.Round(size) => size,
+        _ => 0,
+    }
+    return twice[0] + from_match
+}

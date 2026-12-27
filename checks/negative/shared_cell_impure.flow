@@ -1,0 +1,12 @@
+// expect: E2025
+// flowc: E2025
+//
+// Hàm khởi tạo ô nhớ cũng phải thuần.
+
+use shared
+
+fn started() -> string {
+    return str(now())
+}
+
+print(shared.get(started))

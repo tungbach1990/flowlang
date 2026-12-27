@@ -102,6 +102,7 @@ từ biến, đường dẫn từ `env.get`) được kiểm lúc chạy. Đây 
   - Scoped: `fs.read`, `fs.write`, `fs.delete`, `network.http`, `net.listen`, `db.postgres`, `db.redis`.
   - Boolean (native): `process.spawn` (`process.run`, `process.kill`), `env.read`, `window.manage`, `input.mouse`, `input.keyboard`, `screen.capture`, `ui.show` (kiểm tại nơi mở cửa sổ/hộp thoại: `gui.window`, `gui.msgbox`, `gui.inputbox`, `gui.open_file`, `gui.save_file`, `gui.pick_folder`), `clipboard.read`, `clipboard.write`.
   - Gate `flow-tools check-m0` tự động đối chiếu từng API có capability trong `registry/*.toml` với lời kiểm quyền trong `crates/flow-std/src/<module>.rs`.
+- `web.ws_open` dùng `network.http` với khoá `host:port/path`, hoặc `self/path` cho URL cùng gốc (`specs/websocket.md` §4).
 - **Chỉ kiểm lúc check (`flow check` → `E3001`, không kiểm ở runtime `flow-std`):**
   - `web.canvas`, `web.gpu`: chỉ chạy trên wasm trong sandbox của trình duyệt.
   - `thread.spawn`: chỉ kiểm lúc check (`thread.submit` chạy worker wasm).
@@ -119,15 +120,15 @@ Không được viết trong docs/tài liệu bán hàng rằng Flow "sandbox" c
 `desktop.*`, `gui.*`, `vision.*` chỉ tồn tại trên **Windows x64**. Build cho nền khác
 (`flow build --target linux`) trả `E2015` tại từng lời gọi, không sinh lời gọi tới module
 không tồn tại. Phần còn lại (`core`, `fs`, `os`, `process`, `json`, `log`, `http`, `ws`,
-`jobs`, `lifecycle`) chạy được trên Linux server — đó là đường deploy: viết/demo trên Windows,
+`jobs`, `lifecycle`, `shared`) chạy được trên Linux server — đó là đường deploy: viết/demo trên Windows,
 build và chạy định kỳ trên Linux.
 
 ## 5. Ánh xạ API → capability
 
 | API | Capability |
 |---|---|
-| `fs.read_text`, `fs.exists`, `fs.list`, `fs.find` | `fs.read` |
-| `fs.write_text`, `fs.append_text`, `fs.mkdir` | `fs.write` |
+| `fs.read_text`, `fs.read_bytes`, `fs.exists`, `fs.list`, `fs.find` | `fs.read` |
+| `fs.write_text`, `fs.write_bytes`, `fs.append_text`, `fs.mkdir` | `fs.write` |
 | `fs.copy` | `fs.read` + `fs.write` |
 | `fs.delete` | `fs.delete` |
 | `process.run`, `process.kill` | `process.spawn` |

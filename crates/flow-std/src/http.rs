@@ -29,6 +29,58 @@ pub struct HttpResponse {
     pub status: i64,
     pub body: String,
     pub headers: Headers,
+    /// Byte gốc của body; `None` khi body là UTF-8 (đã nằm nguyên trong `body`).
+    /// Khi có `raw` thì `body` chỉ là bản đọc lossy, và `raw` mới là thứ ghi ra socket.
+    pub raw: Option<Vec<u8>>,
+}
+
+/// Tách byte thành `(body, raw)`: UTF-8 hợp lệ thì chỉ giữ `body` (không nhân đôi bộ nhớ).
+pub(crate) fn split_body(bytes: Vec<u8>) -> (String, Option<Vec<u8>>) {
+    match String::from_utf8(bytes) {
+        Ok(text) => (text, None),
+        Err(error) => {
+            let raw = error.into_bytes();
+            (String::from_utf8_lossy(&raw).into_owned(), Some(raw))
+        }
+    }
+}
+
+impl HttpResponse {
+    /// Byte thật của body.
+    pub fn bytes(&self) -> &[u8] {
+        self.raw.as_deref().unwrap_or(self.body.as_bytes())
+    }
+}
+
+/// `http.body_bytes` — body của response dạng byte, không mất dữ liệu khi không phải UTF-8.
+pub fn body_bytes(response: &HttpResponse) -> Vec<u8> {
+    response.bytes().to_vec()
+}
+
+/// `http.request_bytes` — body của request dạng byte.
+pub fn request_bytes(request: &HttpRequest) -> Vec<u8> {
+    request.bytes().to_vec()
+}
+
+/// `http.response_bytes` — như [`response`] nhưng body là byte tuỳ ý (ảnh, file nén…).
+///
+/// Không có `content-type` trong `headers` thì đặt `application/octet-stream`.
+pub fn response_bytes(status: i64, body: &[u8], headers: &Headers) -> FlowResult<HttpResponse> {
+    let mut out = response(status, "", headers)?;
+    if !out
+        .headers
+        .keys()
+        .any(|name| name.eq_ignore_ascii_case("content-type"))
+    {
+        out.headers.insert(
+            "content-type".to_string(),
+            "application/octet-stream".to_string(),
+        );
+    }
+    let (text, raw) = split_body(body.to_vec());
+    out.body = text;
+    out.raw = raw;
+    Ok(out)
 }
 
 pub fn get(
@@ -60,11 +112,52 @@ pub fn post(
         "http.post",
         Method::POST,
         url,
+        Some((body.as_bytes(), content_type)),
+        timeout,
+        retries,
+        headers,
+    )
+}
+
+/// `http.post_bytes` — POST body nhị phân.
+pub fn post_bytes(
+    url: &str,
+    body: &[u8],
+    content_type: &str,
+    timeout: Duration,
+    retries: i64,
+    headers: &Headers,
+) -> FlowResult<HttpResponse> {
+    send(
+        "http.post_bytes",
+        Method::POST,
+        url,
         Some((body, content_type)),
         timeout,
         retries,
         headers,
     )
+}
+
+/// Bản async của `http.post_bytes`.
+pub async fn post_bytes_async(
+    url: &str,
+    body: &[u8],
+    content_type: &str,
+    timeout: Duration,
+    retries: i64,
+    headers: &Headers,
+) -> FlowResult<HttpResponse> {
+    send_async(
+        "http.post_bytes",
+        Method::POST,
+        url,
+        Some((body, content_type)),
+        timeout,
+        retries,
+        headers,
+    )
+    .await
 }
 
 pub fn download(url: &str, dest: &str, timeout: Duration, overwrite: bool) -> FlowResult<()> {
@@ -163,7 +256,7 @@ fn send(
     operation: &str,
     method: Method,
     url: &str,
-    body: Option<(&str, &str)>,
+    body: Option<(&[u8], &str)>,
     timeout: Duration,
     retries: i64,
     headers: &Headers,
@@ -205,7 +298,7 @@ pub async fn post_async(
         "http.post",
         Method::POST,
         url,
-        Some((body, content_type)),
+        Some((body.as_bytes(), content_type)),
         timeout,
         retries,
         headers,
@@ -253,18 +346,12 @@ async fn read_body_bytes_capped(
     Ok(bytes)
 }
 
-/// Đọc body response có trần kích thước; lỗi mạng giữ nguyên cách map của `network_error`.
-async fn read_body_capped(response: reqwest::Response, operation: &str) -> FlowResult<String> {
-    let bytes = read_body_bytes_capped(response, operation).await?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
-}
-
 /// Dùng chung cho get/post async: retry thủ công để tránh closure async (không cần crate).
 async fn send_async(
     operation: &str,
     method: Method,
     url: &str,
-    body: Option<(&str, &str)>,
+    body: Option<(&[u8], &str)>,
     timeout: Duration,
     retries: i64,
     headers: &Headers,
@@ -303,7 +390,7 @@ async fn send_async(
         if let Some((body, content_type)) = body {
             request = request
                 .header(reqwest::header::CONTENT_TYPE, content_type)
-                .body(body.to_string());
+                .body(body.to_vec());
         }
         match request.send().await {
             Ok(response) => {
@@ -315,8 +402,8 @@ async fn send_async(
                         String::from_utf8_lossy(value.as_bytes()).to_string(),
                     );
                 }
-                let body = match read_body_capped(response, operation).await {
-                    Ok(body) => body,
+                let (body, raw) = match read_body_bytes_capped(response, operation).await {
+                    Ok(bytes) => split_body(bytes),
                     Err(err) => {
                         // `too_large` không retry (retryable = false); lỗi mạng giữ tính retry của `network_error`.
                         if !err.retryable {
@@ -330,6 +417,7 @@ async fn send_async(
                     status,
                     body,
                     headers: map,
+                    raw,
                 });
             }
             Err(e) => {
@@ -465,6 +553,15 @@ pub struct HttpRequest {
     pub query: String,
     pub body: String,
     pub headers: Headers,
+    /// Byte gốc khi body không phải UTF-8 (xem [`HttpResponse::raw`]).
+    pub raw: Option<Vec<u8>>,
+}
+
+impl HttpRequest {
+    /// Byte thật của body.
+    pub fn bytes(&self) -> &[u8] {
+        self.raw.as_deref().unwrap_or(self.body.as_bytes())
+    }
 }
 
 pub(crate) const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -523,11 +620,9 @@ pub fn response(status: i64, body: &str, headers: &Headers) -> FlowResult<HttpRe
         status,
         body: body.to_string(),
         headers: headers.clone(),
+        raw: None,
     })
 }
-
-/// Callback WebSocket: nhận stream ĐÃ handshake (http.rs đã trả 101) + path.
-pub type WsCallback = fn(&mut std::net::TcpStream, &str);
 
 struct ServerState {
     listener: std::net::TcpListener,
@@ -539,7 +634,8 @@ struct ServerState {
     errors: std::sync::atomic::AtomicU64,
     died: std::sync::atomic::AtomicBool,
     handler: fn(HttpRequest) -> FlowResult<HttpResponse>,
-    ws: Option<WsCallback>,
+    /// `true`: body không phải UTF-8 vẫn tới handler; `false`: trả 400.
+    binary: bool,
     threads: usize,
     label: String,
 }
@@ -632,20 +728,7 @@ pub fn serve(
     handler: fn(HttpRequest) -> FlowResult<HttpResponse>,
     threads: i64,
     name: &str,
-) -> FlowResult<()> {
-    serve_with_ws(address, handler, None, threads, name)
-}
-
-/// Như [`serve`] nhưng nhận thêm callback WebSocket (M5c-4d-e).
-///
-/// Khi request có `Upgrade: websocket` và `ws` được set, server trả 101 +
-/// `Sec-WebSocket-Accept` rồi chuyển connection cho callback (cùng worker thread).
-pub fn serve_with_ws(
-    address: &str,
-    handler: fn(HttpRequest) -> FlowResult<HttpResponse>,
-    ws: Option<WsCallback>,
-    threads: i64,
-    name: &str,
+    binary: bool,
 ) -> FlowResult<()> {
     if !flow_core::grants::allows("net.listen", address) {
         return Err(FlowError::new(
@@ -679,7 +762,7 @@ pub fn serve_with_ws(
         errors: std::sync::atomic::AtomicU64::new(0),
         died: std::sync::atomic::AtomicBool::new(false),
         handler,
-        ws,
+        binary,
         threads,
         label: name.to_string(),
     });
@@ -852,7 +935,7 @@ fn respond_inner(
     // Chặng nội bộ của transport, để waterfall trả lời được "thời gian đi đâu".
     // Tên nằm trong allowlist `specs/observability.md §2.2` (không phải API).
     let read_span = flow_core::obs::phase("phase.read_request");
-    let read_result = read_request(stream, pre);
+    let read_result = read_request(stream, pre, state.binary);
     flow_core::obs::end(read_span);
     let mut request = match read_result {
         Ok(request) => request,
@@ -871,29 +954,8 @@ fn respond_inner(
     };
     stamp_listener(&mut request.headers, stream.local_addr().ok());
     // Input đã redact: method + độ dài body, không ghi path/query/body.
-    if let Some(ws) = state.ws {
-        let upgrade = request
-            .headers
-            .get("upgrade")
-            .map(|value| value.to_ascii_lowercase().contains("websocket"))
-            .unwrap_or(false);
-        if upgrade {
-            if let Some(key) = request.headers.get("sec-websocket-key") {
-                let accept = crate::ws::ws_accept(key);
-                let response = format!(
-                    "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
-                );
-                use std::io::Write;
-                stream
-                    .write_all(response.as_bytes())
-                    .map_err(|error| FlowError::new("E4001", format!("ws handshake: {error}")))?;
-                ws(stream, &request.path);
-                return Ok(());
-            }
-        }
-    }
     flow_core::obs::note_current("method", &request.method);
-    flow_core::obs::note_current("req_bytes", request.body.len().to_string());
+    flow_core::obs::note_current("req_bytes", request.bytes().len().to_string());
     let handler_span = flow_core::obs::phase("phase.handler");
     let handler_result = (state.handler)(request);
     flow_core::obs::end(handler_span);
@@ -908,7 +970,7 @@ fn respond_inner(
         }
     };
     flow_core::obs::note_current("status", response.status.to_string());
-    flow_core::obs::note_current("res_bytes", response.body.len().to_string());
+    flow_core::obs::note_current("res_bytes", response.bytes().len().to_string());
     let write_span = flow_core::obs::phase("phase.write_response");
     let written = write_response(stream, &response);
     flow_core::obs::end(write_span);
@@ -934,13 +996,14 @@ pub(crate) fn write_response(
 /// Đóng gói response thành byte HTTP/1.1. Dùng chung cho
 /// transport blocking và async để framing không lệch nhau.
 pub(crate) fn render_response(response: &HttpResponse, keep_alive: bool) -> FlowResult<Vec<u8>> {
-    if response.body.len() > MAX_BODY_BYTES {
+    let body = response.bytes();
+    if body.len() > MAX_BODY_BYTES {
         return Err(FlowError::new(
             "E4005",
             format!("http.serve: response vượt {} byte", MAX_BODY_BYTES),
         ));
     }
-    let mut out = Vec::with_capacity(128 + response.body.len());
+    let mut out = Vec::with_capacity(128 + body.len());
     out.extend_from_slice(
         format!(
             "HTTP/1.1 {} {}\r\n",
@@ -952,27 +1015,32 @@ pub(crate) fn render_response(response: &HttpResponse, keep_alive: bool) -> Flow
     for (name, value) in &response.headers {
         out.extend_from_slice(format!("{name}: {value}\r\n").as_bytes());
     }
-    out.extend_from_slice(format!("Content-Length: {}\r\n", response.body.len()).as_bytes());
+    out.extend_from_slice(format!("Content-Length: {}\r\n", body.len()).as_bytes());
     out.extend_from_slice(if keep_alive {
         b"Connection: keep-alive\r\n\r\n".as_slice()
     } else {
         b"Connection: close\r\n\r\n".as_slice()
     });
-    out.extend_from_slice(response.body.as_bytes());
+    out.extend_from_slice(body);
     Ok(out)
 }
 
 fn status_text(status: i64) -> &'static str {
     match status {
+        101 => "Switching Protocols",
         200 => "OK",
         201 => "Created",
         204 => "No Content",
         400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         408 => "Request Timeout",
         413 => "Payload Too Large",
+        415 => "Unsupported Media Type",
         422 => "Unprocessable Entity",
+        426 => "Upgrade Required",
         500 => "Internal Server Error",
         503 => "Service Unavailable",
         _ => "Status",
@@ -993,6 +1061,7 @@ pub(crate) fn read_first(stream: &mut std::net::TcpStream) -> FlowResult<Vec<u8>
 pub(crate) fn read_request(
     stream: &mut std::net::TcpStream,
     mut buffer: Vec<u8>,
+    binary: bool,
 ) -> FlowResult<HttpRequest> {
     let header_deadline = std::time::Instant::now() + HEADER_DEADLINE;
     let header_end = loop {
@@ -1017,8 +1086,10 @@ pub(crate) fn read_request(
         }
     }
     body.truncate(declared);
-    let body = String::from_utf8(body)
-        .map_err(|_| FlowError::new("E4005", "body không phải UTF-8 hợp lệ"))?;
+    let (body, raw) = split_body(body);
+    if raw.is_some() && !binary {
+        return Err(FlowError::new("E4005", "body không phải UTF-8 hợp lệ"));
+    }
 
     // Gắn vào span `phase.read_request`: chờ byte đầu (think time của client) khác với
     // đọc phần còn lại — hai thứ này hay bị nhầm là "server chậm".
@@ -1029,6 +1100,7 @@ pub(crate) fn read_request(
         query: head.query,
         body,
         headers: head.headers,
+        raw,
     })
 }
 
@@ -1201,7 +1273,7 @@ mod accept_tests {
         listener.set_nonblocking(false).expect("blocking");
         let addr = listener.local_addr().expect("addr");
         let state = std::sync::Arc::new(ServerState {
-            ws: None,
+            binary: false,
             listener,
             addr,
             stop: std::sync::atomic::AtomicBool::new(false),
@@ -1239,7 +1311,7 @@ mod accept_tests {
         listener.set_nonblocking(false).expect("blocking");
         let addr = listener.local_addr().expect("addr");
         let state = std::sync::Arc::new(ServerState {
-            ws: None,
+            binary: false,
             listener,
             addr,
             stop: std::sync::atomic::AtomicBool::new(false),

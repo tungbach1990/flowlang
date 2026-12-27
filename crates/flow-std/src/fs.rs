@@ -76,6 +76,25 @@ pub fn write_text(path: &str, content: &str, overwrite: bool) -> FlowResult<()> 
     std_fs::write(p, content).map_err(|e| io_err("fs.write_text", p, e))
 }
 
+/// `fs.read_bytes` — đọc cả file dạng byte (ảnh, file nén…), không đòi UTF-8.
+pub fn read_bytes(path: &str) -> FlowResult<Vec<u8>> {
+    require("fs.read", path)?;
+    std_fs::read(path).map_err(|e| io_err("fs.read_bytes", Path::new(path), e))
+}
+
+/// `fs.write_bytes` — ghi byte ra file; từ chối nếu đã tồn tại và `overwrite = false`.
+pub fn write_bytes(path: &str, data: &[u8], overwrite: bool) -> FlowResult<()> {
+    require("fs.write", path)?;
+    let p = Path::new(path);
+    if !overwrite && p.exists() {
+        return Err(FlowError::new(
+            "E4001",
+            format!("fs.write_bytes {path}: file đã tồn tại và overwrite = false"),
+        ));
+    }
+    std_fs::write(p, data).map_err(|e| io_err("fs.write_bytes", p, e))
+}
+
 pub fn append_text(path: &str, content: &str) -> FlowResult<()> {
     require("fs.write", path)?;
     use std::io::Write;

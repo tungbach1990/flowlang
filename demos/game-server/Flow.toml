@@ -6,8 +6,6 @@ src = "."
 
 [permissions]
 "net.listen" = ["127.0.0.1:8092"]
-"fs.read" = ["target/demo-game/**"]
-"fs.write" = ["target/demo-game/**"]
 
 [limits]
 max_delete_entries = 10

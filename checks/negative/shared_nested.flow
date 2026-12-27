@@ -1,0 +1,16 @@
+// expect: E2025
+// flowc: E2025
+//
+// Gọi shared.* trong hàm đang giữ khoá sẽ tự khoá chính nó.
+
+use shared
+
+fn hits() -> int {
+    return 0
+}
+
+fn twice(inout n: int) {
+    n += shared.get(hits)
+}
+
+shared.update(hits, twice)

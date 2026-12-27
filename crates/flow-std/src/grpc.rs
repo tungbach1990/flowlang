@@ -141,11 +141,10 @@ pub struct GrpcRoute {
 static ROUTES: OnceLock<Vec<GrpcRoute>> = OnceLock::new();
 
 /// Đăng ký route gRPC. Chỉ gọi được một lần (transport chốt bảng trước khi phục vụ).
-pub fn set_routes(routes: Vec<GrpcRoute>) {
-    debug_assert!(
-        ROUTES.set(routes).is_ok(),
-        "set_routes chỉ được gọi một lần"
-    );
+pub fn set_routes(routes: Vec<GrpcRoute>) -> FlowResult<()> {
+    ROUTES
+        .set(routes)
+        .map_err(|_| FlowError::new("E4010", "grpc: bảng route đã được đăng ký"))
 }
 
 /// Route của `service` khớp `path` (không phân biệt có `/` đầu hay không).

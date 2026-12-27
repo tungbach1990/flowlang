@@ -13,7 +13,7 @@ flow test                 # so output và property test từ requires/ensures
 
 Trên Linux chưa có gói sẵn: clone repo rồi dùng `cargo` như mục "Dùng thử".
 
-**Trạng thái:** v0.7.0 chạy được trên **Windows x64, Linux x64 và wasm32 (trình duyệt)** — `check`
+**Trạng thái:** v0.8.0 chạy được trên **Windows x64, Linux x64 và wasm32 (trình duyệt)** — `check`
 (JSON diagnostics), `emit --rust|--ir`, `build` (`--target host|web`, debug/release/min-size),
 `run` (kể cả `--job`), `inspect`, `diff`, `test`, `init`, `add`, `remove`, `doc`, `vendor`, `api`, `ai context`, `--version`.
 28 example; e2e: 15 ví dụ build+chạy đúng, 1 ví dụ kiểm stderr, 6 ví dụ chỉ build, 3 ví dụ GUI
@@ -120,9 +120,9 @@ fn create_user(user: User) -> result<User, error> {
 
 @app1.ws("/chat")
 fn chat(conn: WsConn) -> result<unit, error> {
-    let msg = conn.recv()?
-    conn.send("echo: " + msg)?
-    conn.close(1000)
+    if let msg = conn.next()? {
+        conn.send("echo: " + msg)?
+    }
     return ok(())
 }
 ```
@@ -141,7 +141,10 @@ bậc feature — build file thứ hai nhanh hơn nhiều so với lần đầu.
 
 - Path param, query param, body JSON (record) và response JSON đều tự sinh; sai kiểu → **422**.
 - Route lạ **404**, sai method **405**, handler lỗi **500**, kiểu chưa hỗ trợ **501**.
-- WebSocket: handshake RFC 6455, text/close/ping, `ctrl-C` đóng bằng 1001.
+- WebSocket async: text và nhị phân, phòng (`ws.broadcast`), kiểm `Origin`, `ctrl-C` đóng bằng 1001. Client viết bằng Flow
+  chạy trong trình duyệt: `web.ws_*` (`demos/web-chat-client`). Chi tiết: [specs/websocket.md](specs/websocket.md).
+- Trạng thái dùng chung giữa request và kết nối: module `shared` (`demos/game-server`).
+- Body và response nhị phân: tham số/kết quả `bytes`, hoặc `HttpResponse` để tự đặt status và header.
 - Nhiều service (mỗi cái một cổng) trong cùng chương trình; route không lẫn nhau.
 
 ## Kiểm tra
@@ -149,8 +152,8 @@ bậc feature — build file thứ hai nhanh hơn nhiều so với lần đầu.
 ```bash
 cargo run -p flow-tools -- check-m0       # spec + registry + manifest + hình dạng .flow
 cargo run -p flow-tools -- check-docs     # mọi khối ```flow trong docs/ai-guide.md phải check sạch
-cargo run -p flow-tools -- check-examples # 226 API đều có ví dụ chạy được (--build: biên dịch thật)
-cargo run -p flow-tools -- check-demos    # 31 demo phủ đủ 226 API
+cargo run -p flow-tools -- check-examples # 253 API đều có ví dụ chạy được (--build: biên dịch thật)
+cargo run -p flow-tools -- check-demos    # 31 demo phủ đủ 253 API
 cargo run -p flow-tools -- e2e            # build CLI -> build ví dụ -> chạy -> so output
 cargo run -p flow-tools -- selfhost       # compiler tự build chính nó tới điểm bất động
 cargo run -p flow-tools -- selfhost-cli   # Flow tự build: seed → flowc1 → flowc2 → flowc3, rồi build sạch 48 chương trình
@@ -218,7 +221,7 @@ compiler-v3/            compiler self-host viết bằng Flow: parse, check, cod
 bootstrap/flowc/        snapshot Rust của compiler, chỉ dùng để bootstrap
 crates/flow-cli/        binary `flow`: check | emit | build | run | inspect | diff |
                         fmt | ai | api | init | test | vendor | --version (kèm commit)
-registry/*.toml         226 API, source of truth; `flow api`/`flow ai context` đọc
+registry/*.toml         253 API, source of truth; `flow api`/`flow ai context` đọc
                         trực tiếp, compiler hard-code chữ ký (`flow-tools check-m0` giữ đồng bộ)
 examples/               28 chương trình mẫu
 bench/wasm/             benchmark worker pool + đường nóng kiểu game (Chrome headless)
@@ -324,8 +327,8 @@ bằng stderr; `http`/`parallel`/`job` chỉ build trong e2e (chạy cần mạn
 
 - [docs/ai-guide.md](docs/ai-guide.md) — viết code Flow (AI đọc trước)
 - [docs/README.md](docs/README.md) — chỉ mục docs: tài liệu sống và ảnh chụp review
-- [docs/api-reference.md](docs/api-reference.md) — toàn bộ **226 API**, tự sinh từ registry
-- [docs/api-examples.md](docs/api-examples.md) — **ví dụ cho từng API** (226 mục, mỗi mục một khối ```flow biên dịch được)
+- [docs/api-reference.md](docs/api-reference.md) — toàn bộ **253 API**, tự sinh từ registry
+- [docs/api-examples.md](docs/api-examples.md) — **ví dụ cho từng API** (253 mục, mỗi mục một khối ```flow biên dịch được)
 - [specs/language.md](specs/language.md) — ngữ nghĩa ngôn ngữ
 - [specs/types.md](specs/types.md) — kiểu, move/clone, in được
 - [specs/errors.md](specs/errors.md) — mã lỗi ổn định
@@ -339,7 +342,7 @@ bằng stderr; `http`/`parallel`/`job` chỉ build trong e2e (chạy cần mạn
 - [docs/platform-matrix.md](docs/platform-matrix.md) — ma trận môi trường
 - [docs/perf.md](docs/perf.md) — số đo hiệu năng (gồm worker pool wasm)
 - [specs/bootstrap-gaps.md](specs/bootstrap-gaps.md) — chỗ compiler self-host còn thiếu
-- [demos/](demos/) — **31 sản phẩm mẫu** ở thư mục riêng, phủ đủ 226 API (`flow-tools check-demos`)
+- [demos/](demos/) — **31 sản phẩm mẫu** ở thư mục riêng, phủ đủ 253 API (`flow-tools check-demos`)
 
 ## Giấy phép
 

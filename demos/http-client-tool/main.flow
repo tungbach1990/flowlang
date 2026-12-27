@@ -61,7 +61,15 @@ fn main_flow() -> result<unit, error> {
     let saved = fs.read_text(dest)
     print("tải về: " + str(len(saved)) + " byte")
 
-    // 4) Báo cáo tổng hợp.
+    // 4) Nhị phân: gửi byte thô, và lưu phản hồi không qua UTF-8.
+    let raw = bytes.from_string("FLOW")
+    let sent = http.post_bytes(base + "/", raw, content_type: "application/octet-stream", timeout: 10s, retries: 1)
+    print("POST nhị phân / → " + status_line(clone(sent)))
+    let copy = "target/demo-http/index.bin"
+    fs.write_bytes(copy, http.body_bytes(health), overwrite: true)
+    print("lưu nhị phân: " + str(bytes.len(fs.read_bytes(copy))) + " byte")
+
+    // 5) Báo cáo tổng hợp.
     var row: map<string, string> = {}
     map.insert(row, "base", base)
     map.insert(row, "get_status", str(health.status))

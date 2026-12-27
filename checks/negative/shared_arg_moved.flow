@@ -1,0 +1,18 @@
+// expect: E2004
+// flowc: E2004
+//
+// arg truyền theo giá trị là bị move.
+
+use shared
+
+fn lines() -> list<string> {
+    return []
+}
+
+fn replace(inout all: list<string>, next: list<string>) {
+    all = next
+}
+
+let next = ["a"]
+shared.update(lines, replace, next)
+print(str(len(next)))

@@ -39,6 +39,8 @@ fn async_handlers_run_concurrently() {
                 // `threads` không còn giới hạn handler async.
                 threads: 1,
                 max_body: "8MiB".to_string(),
+                ws_origins: Vec::new(),
+                max_ws_connections: 1024,
             }],
             vec![Route {
                 service: "app1".to_string(),
@@ -48,6 +50,7 @@ fn async_handlers_run_concurrently() {
             vec![BoundRoute {
                 route_index: 0,
                 handler: slow,
+                binary: false,
             }],
         );
     });

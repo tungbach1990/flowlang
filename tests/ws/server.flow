@@ -1,0 +1,85 @@
+use http
+use lifecycle
+use shared
+use ws
+
+// Server của gate `ws-check`. Trang client phục vụ ở cổng 18780 (tools/wasm/ws.mjs).
+
+service app {
+    address "127.0.0.1:18791"
+    docs false
+    ws_origins "http://127.0.0.1:18780"
+}
+
+fn hits() -> int {
+    return 0
+}
+
+fn bump(inout n: int) -> int {
+    n += 1
+    return n
+}
+
+@app.post("/size")
+fn size(body: bytes) -> result<int, error> {
+    return ok(bytes.len(body))
+}
+
+@app.post("/mirror")
+fn mirror(body: bytes) -> result<bytes, error> {
+    return ok(body)
+}
+
+@app.get("/page")
+fn page() -> result<HttpResponse, error> {
+    return http.response(status: 404, body: "<b>không có</b>", headers: {"content-type": "text/html; charset=utf-8"})
+}
+
+@app.get("/hits")
+fn count_hits() -> result<int, error> {
+    return ok(shared.update(hits, bump))
+}
+
+/// Trả lại text; "bye" thì server đóng bằng mã 1000.
+@app.ws("/echo")
+fn echo(conn: WsConn) -> result<unit, error> {
+    var open = true
+    while open {
+        if let message = conn.next()? {
+            if message == "bye" {
+                conn.close(1000)?
+                open = false
+            } else {
+                conn.send(message)?
+            }
+        } else {
+            open = false
+        }
+    }
+    return ok(())
+}
+
+@app.ws("/bytes")
+fn echo_bytes(conn: WsConn) -> result<unit, error> {
+    var open = true
+    while open {
+        if let data = conn.next_bytes()? {
+            conn.send_bytes(data)?
+        } else {
+            open = false
+        }
+    }
+    return ok(())
+}
+
+/// Đẩy 500 tin liền nhau: client phải nhận đủ, đúng thứ tự.
+@app.ws("/burst")
+fn burst(conn: WsConn) -> result<unit, error> {
+    for i in list.range(0, 500) {
+        conn.send(str(i))?
+    }
+    let _wait = conn.next()?
+    return ok(())
+}
+
+lifecycle.ready()

@@ -1,0 +1,12 @@
+// expect: E2003
+// flowc: E2003
+//
+// conn.next trả option<string>: phải mở bằng if let.
+
+fn talk(conn: WsConn) -> result<unit, error> {
+    let message: string = conn.next()?
+    conn.send(message)?
+    return ok(())
+}
+
+print("ok")

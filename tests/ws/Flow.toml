@@ -1,0 +1,10 @@
+# Cặp server/client của gate `flow-tools ws-check` (specs/websocket.md §7).
+[project]
+name = "ws-check"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"net.listen" = ["127.0.0.1:18791"]
+"network.http" = ["127.0.0.1:18791/**"]
+"web.canvas" = true

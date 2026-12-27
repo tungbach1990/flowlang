@@ -1,0 +1,14 @@
+// expect: E6013
+// flowc: E6013
+//
+// max_ws_connections trong 1..65536.
+
+service app {
+    address "127.0.0.1:18099"
+    max_ws_connections 0
+}
+
+@app.get("/a")
+fn a() -> result<string, error> {
+    return ok("a")
+}

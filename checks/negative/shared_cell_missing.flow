@@ -1,0 +1,8 @@
+// expect: E2001
+// flowc: E2001
+//
+// Hàm làm ô nhớ phải tồn tại.
+
+use shared
+
+print(str(shared.get(hits)))

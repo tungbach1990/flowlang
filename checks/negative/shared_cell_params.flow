@@ -1,0 +1,12 @@
+// expect: E2003
+// flowc: E2003
+//
+// Ô nhớ là hàm không tham số.
+
+use shared
+
+fn cell(start: int) -> int {
+    return start
+}
+
+print(str(shared.get(cell)))

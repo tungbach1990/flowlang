@@ -30,16 +30,16 @@ script `.flow` → binary native. Một chức năng chỉ có một cách chu�
 - `core` là prelude: hàm cấp 1 (`print`, `str`, `int`, `float`, `len`, `clone`,
   `now`, `sleep`, `min`, `max`, `abs`, `round`, `fail`) và namespace `list.*`,
   `map.*` gọi trực tiếp, không cần `use core`.
-- `use fs` — module dựng sẵn, phải có trong registry (**20 module**: `core`, `fs`, `os`,
+- `use fs` — module dựng sẵn, phải có trong registry (**21 module**: `core`, `fs`, `os`,
   `process`, `json`, `http`, `log`, `clipboard`, `thread`, `desktop`, `vision`, `gui`, `ws`,
-  `lifecycle`, `web`, `math`, `gfx`, `sql`, `pg`, `redis` — `core` không cần `use`, `web` và `gfx` chỉ có trên wasm, `pg` cần feature `db-postgres`, `redis` cần feature `db-redis`).
+  `shared`, `lifecycle`, `web`, `math`, `gfx`, `sql`, `pg`, `redis` — `core` không cần `use`, `web` và `gfx` chỉ có trên wasm, `pg` cần feature `db-postgres`, `redis` cần feature `db-redis`).
 - `use compiler.lexer` — file `src/compiler/lexer.flow`; module người dùng phải
   có ít nhất 2 segment, không được trùng tên module dựng sẵn.
 - Alias để gọi là segment cuối: `use helpers.text` → gọi `text.shout(...)`.
   `use helpers.text as t` → gọi `t.shout(...)`. Hai module cùng tên gọi trong một file → E2006; tên gọi chỉ có tác
   dụng trong file đó.
 - File được `use` là một module đóng: item cấp cao nhất của nó dùng được từ
-  nơi khác, không có biến global chia sẻ giữa các module.
+  nơi khác, không có biến global chia sẻ giữa các module (trạng thái dùng chung: `shared.*`, §6.1).
 - File module chứa `fn` + `use` + `enum`/`record` (từ Phase 2 B0): enum/record của
   module dùng tên trần trong **cả app** (hoặc cả package), trùng tên với kiểu của file khác cùng app/package →
   E2006; statement và `job` ở top-level của module vẫn báo E2015.
@@ -188,7 +188,7 @@ script `.flow` → binary native. Một chức năng chỉ có một cách chu�
 |---|---|---|
 | `record Node2 { next: Node2 }` — hoặc chu trình record/enum (chéo, enum↔record, `option<Self>`) | `E2015` | Kích thước vô hạn. Riêng **enum** tự trỏ **trực tiếp** được phép (codegen bọc `Box`, `specs/language.md` §4.1c); dùng `list<Self>`/`map<string, Self>` khi cần gián tiếp |
 | `map<int, string>` (khoá ≠ `string`) | `E2003` | `map` chỉ nhận khoá `string` (`specs/types.md` §1) |
-| `xs.len()` (method trên giá trị) | `E2003` | Không có method resolution; API là hàm phẳng `len(xs)`. Ngoại lệ: `WsConn.send/recv/close` |
+| `xs.len()` (method trên giá trị) | `E2003` | Không có method resolution; API là hàm phẳng `len(xs)`. Ngoại lệ duy nhất: method của `WsConn` (`specs/websocket.md` §1.1) |
 
 Luật áp cho khai báo `record`/`enum`, `let`, tham số và kiểu trả về của `fn`. Khai báo trùng tên
 record/enum (cùng file hoặc giữa các file) → `E2006` (kiểu dùng tên trần trong cả app hoặc cả package). Record/enum
@@ -457,7 +457,7 @@ print(str(total(boxed)))   // OK — không move
 - `borrow` trên `int`/`float`/`bool`/`duration`/`datetime`/`unit` hợp lệ nhưng không có tác dụng: giá trị được truyền thẳng.
 - Test thường trực: `tests/suite/function/borrow-params`.
 
-`WsConn`: `conn.send/recv/close` sửa trạng thái kết nối, nên gọi chúng trên tham số `borrow` là `E2016`. Nhận theo
+`WsConn`: method sửa trạng thái kết nối (mọi method trừ `id`/`request`) gọi trên tham số `borrow` là `E2016`. Nhận theo
 giá trị hoặc `inout`. Test: `checks/negative/ws_borrow_send.flow`, `ok_ws_handle_params.flow`.
 
 ### 4.3 Kiểm move của tham số `borrow`
@@ -602,6 +602,45 @@ Luật đầy đủ, property test và giới hạn: [`docs/formal.md`](../docs/
 > **Trạng thái implementation**: `parallel`, `every`, `job every/cron` đều đã
 > chạy thật; không còn khác biệt spec/implementation ở mục này.
 
+### 6.1 Trạng thái dùng chung: `shared.*`
+
+Flow không có biến global. Dữ liệu mà nhiều request, kết nối, job hay nhánh `parallel` cùng đọc và ghi nằm trong một **ô nhớ**:
+hàm top-level không tham số trả giá trị đầu. `shared.*` nhận **tên** hàm đó.
+
+```flow
+use shared
+
+fn hits() -> int {
+    return 0
+}
+
+fn add(inout n: int, by: int) -> int {
+    n += by
+    return n
+}
+
+let total = shared.update(hits, add, 2)
+```
+
+| Lời gọi | Nghĩa |
+|---|---|
+| `shared.get(cell) -> T` | bản sao giá trị |
+| `shared.set(cell, value)` | thay cả giá trị |
+| `shared.update(cell, change[, arg]) -> R` | gọi `change(inout T[, A]) -> R` khi giữ khoá ghi; trả `R` |
+| `shared.read(cell, view[, arg]) -> R` | gọi `view(borrow T[, A]) -> R` khi giữ khoá đọc, không chép `T`; trả `R` |
+
+- Hàm ô nhớ chạy đúng một lần, ở lần dùng đầu tiên. Mỗi hàm là một ô; hai hàm cùng kiểu là hai ô.
+- `update` nguyên tử: hai lời gọi trên một ô không xen kẽ. `get` rồi `set` thì **không** nguyên tử, mất cập nhật.
+- `T` phải là giá trị Clone, không phải `unit`, `result` hay kiểu hàm → `E2003`. `cell`, `change`, `view` là tên hàm
+  top-level, không nhận lambda → `E2003`; không tồn tại → `E2001`.
+- Hàm ô nhớ và callback phải **thuần** (định nghĩa như §4.6): không I/O, không `now()`, không `shared.*`, không chờ →
+  `E2025`. Chúng chạy lúc giữ khoá; việc ngoài làm trước rồi truyền qua `arg`.
+- `view` phải khai `borrow` ở tham số đầu; riêng `T` là số/bool thì có hay không cũng được (§4.2).
+- `arg` truyền theo giá trị là bị move; tham số khai `borrow` thì chỉ mượn. Cần nhiều giá trị thì gói vào `record`.
+- Callback trả `err` hay panic giữa chừng thì phần đã sửa **vẫn giữ**, không hoàn tác: kiểm điều kiện trước khi sửa.
+- Chỉ trong một tiến trình, mất khi tắt. Trên wasm, `thread.submit` chạy ở worker có bộ nhớ riêng nên thấy ô riêng của nó.
+- Test: `checks/negative/shared_*.flow`, `ok_shared.flow`; `flow-tools ws-check`.
+
 ## 7. Quyền và tác động
 
 - Mọi API khai báo capability trong registry. Manifest cấp quyền theo scope.
@@ -635,9 +674,11 @@ Luật đầy đủ, property test và giới hạn: [`docs/formal.md`](../docs/
 - `lifecycle.ready()` chốt pha init và cho service bắt đầu nhận việc. Idempotent;
   compiler **luôn** emit một lời gọi ở cuối top-level nên script không cần gọi.
   Gọi lại sau ready là no-op; đăng ký service mới sau ready → E4010.
-- `http.serve(address, handler, threads, name)` **bind ngay** tại chỗ gọi (lỗi
+- `http.serve(address, handler, threads, name, binary)` **bind ngay** tại chỗ gọi (lỗi
   bind là `err` bắt được bằng `?`/propagate) nhưng chỉ nhận request sau khi
   runtime ở pha `RUNNING`. Không blocking `main`.
+  - Body không phải UTF-8 → 400. `binary: true` thì nhận mọi byte: đọc bằng `http.request_bytes(req)`; `req.body` lúc đó
+    thay byte không hợp lệ bằng U+FFFD.
   - Worker dùng `accept` **blocking** (0 % CPU khi rỗng). Khi shutdown, runtime tự kết nối
     loopback cùng cổng để đánh thức worker; bind `0.0.0.0`/`::` được map sang
     `127.0.0.1`/`::1`. Nếu wake thất bại, một cảnh báo được ghi ra stderr.
@@ -685,7 +726,8 @@ Hệ quả codegen:
 Người viết Flow không có `async`/`await`. Compiler suy ra: hàm là `async fn` nếu thân gọi API async
 hoặc gọi hàm async khác (lan theo call graph). API async **duy nhất** hiện tại:
 
-`sleep`, `http.get`, `http.post`, `process.run` — cộng các hàm `*_async` khi có.
+`sleep`, `http.get`, `http.post`, `http.post_bytes`, `process.run`, và `next`/`next_bytes`/`recv` của `WsConn` — cộng các hàm
+`*_async` khi có.
 
 `fs.read_text`, `fs.write_text`, `fs.append_text`, `fs.exists`, `fs.mkdir`, `fs.list`, `fs.delete`,
 `fs.copy` là **đồng bộ**. Lý do: handler của `http.serve` bắt buộc là `fn` đồng bộ, nên nếu fs là

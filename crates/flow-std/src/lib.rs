@@ -8,7 +8,7 @@
 // Chỗ nào buộc phải panic thì ghi `#[allow(clippy::expect_used)]` + giải thích ngay đó.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod api;
-#[cfg(all(feature = "http", feature = "async"))]
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 pub mod api_async;
 // `desktop`: Windows = Win32, Linux = X11 qua công cụ hệ thống, nền khác = stub trả E2015.
 #[cfg(not(target_arch = "wasm32"))]

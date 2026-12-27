@@ -1,6 +1,6 @@
 # Viết Flow cho AI
 
-> Danh sách **đầy đủ 226 API** (chữ ký, capability, mã lỗi, lưu ý): [`api-reference.md`](api-reference.md)
+> Danh sách **đầy đủ 253 API** (chữ ký, capability, mã lỗi, lưu ý): [`api-reference.md`](api-reference.md)
 > — file đó **tự sinh** từ `registry/*.toml`, đừng sửa tay.
 
 Đọc hết file này **trước khi** sinh code Flow. Mục tiêu: code chạy được ngay lần
@@ -20,9 +20,9 @@ flow api list                                        # toàn bộ API
 flow api show fs.find                                # chữ ký + default + mã lỗi
 ```
 
-Mọi thứ gọi được đều nằm trong **20 module**: `core` (prelude, không cần `use`), `fs`, `os`,
+Mọi thứ gọi được đều nằm trong **21 module**: `core` (prelude, không cần `use`), `fs`, `os`,
 `process`, `json`, `http`, `log`, `clipboard`, `thread`, `desktop`, `vision`, `gui`, `ws`,
-`lifecycle`, `web` (chỉ wasm), `math` (vector 3 + ma trận 4×4), `gfx` (vẽ 3D WebGL2, chỉ wasm), `sql` (giá trị tham số/hàng, dùng chung), `pg` (PostgreSQL, feature `db-postgres`), `redis` (Redis, feature `db-redis`). Ngoài ra chỉ có `fn` do bạn tự viết.
+`shared` (trạng thái dùng chung), `lifecycle`, `web` (chỉ wasm), `math` (vector 3 + ma trận 4×4), `gfx` (vẽ 3D WebGL2, chỉ wasm), `sql` (giá trị tham số/hàng, dùng chung), `pg` (PostgreSQL, feature `db-postgres`), `redis` (Redis, feature `db-redis`). Ngoài ra chỉ có `fn` do bạn tự viết.
 
 ## 1. Quy trình 7 bước
 
@@ -108,7 +108,7 @@ tên `record`/`enum` bạn khai (enum được đệ quy trực tiếp — xem �
 9. **Capability phải khai trong `Flow.toml`**: `[permissions]` với tên có dấu
    chấm phải quote. Thiếu → `E3001` lúc check.
 10. **Mỗi file phải tự `use` từng module *người dùng* mà nó gọi**, đặt ở đầu file, trước mọi statement.
-    20 module dựng sẵn (`fs`, `json`, `http`, `os`, `process`, `log`… — danh sách ở §0)
+    21 module dựng sẵn (`fs`, `json`, `http`, `os`, `process`, `log`… — danh sách ở §0)
     gọi được **không cần** `use`.
 11. **`list.push`/`map.insert` chỉ nhận place đơn giản** (một biến). Viết `list.push(xs[i], v)`,
     `list.push(r.items, v)` hay `list.push(f[i].p, v)` sẽ ra `B3: place không hỗ trợ ở đây`.
@@ -161,7 +161,7 @@ tên `record`/`enum` bạn khai (enum được đệ quy trực tiếp — xem �
 | `try/catch` | `try { ... } catch e { print(e.message) }` |
 | `null` / `undefined` | `option<T>` + `if let`, hoặc `result` |
 | class + method | `record` + `fn` nhận record đó |
-| global state | biến `var` top-level, hoặc `record` + `var` |
+| global state | trong một script: biến `var` top-level. Nhiều request/kết nối/job cùng dùng: `shared.*` (§5.17b) |
 | async/await | không có; I/O đồng bộ, `parallel` cho nhiều việc |
 | phép bit (`&`, `\|`, `^`, `<<`, `>>`) | viết trực tiếp trên `int`: `1 << 3`, `a & 255` (chưa có literal hex `0x`); ưu tiên như Rust (`1 << 2 + 1` = 8); float/string → `E2003` |
 | hàm như giá trị | `let f: fn(int) -> int = x => x + 1`; truyền tên hàm `twice(inc, 1)`; gọi `f(2)`. **Một tham số**, lambda phải có ngữ cảnh kiểu |
@@ -652,50 +652,144 @@ Cần `"net.listen" = ["127.0.0.1:8080"]`. Method: `get`, `post`, `put`, `patch`
 | trùng tên `{id}` trong path | path; chỉ `int`, `string`, `float`, `bool` (`E6003`) |
 | kiểu đơn còn lại | query `?q=…&gioi_han=…`; **bắt buộc có**, thiếu → 422 |
 | một `record` | body JSON |
+| một `bytes` | body thô, mọi byte (không có tham số này thì body không phải UTF-8 → 400) |
 
 | Client nhận | Khi |
 |---|---|
-| 200 | `ok(string)` → text; `ok(record)` → JSON; `ok(())` → body rỗng |
+| 200 | `ok(string)` → text; `ok(record)` → JSON; `ok(bytes)` → octet-stream; `ok(())` → body rỗng |
+| tuỳ bạn | `ok(HttpResponse)`: `http.response(status: 201, body: …, headers: …)` hoặc `http.response_bytes(…)` |
 | 422 | path, query hoặc body sai kiểu, thiếu field |
 | 404 / 405 | route lạ / sai method |
 | 500 | handler trả `err(...)`, tràn số, contract sai… Body chỉ có mã; lý do ở log của server |
 
 - `record` của body và response chỉ có field `int`, `string`, `float`, `bool`; field `list`, `map`, `option`, `record` →
   `E6004`. Khai `record` đó ngay trong file entry.
-- Route **không** tự đặt được status hay header, và không trả được `HttpResponse`, `list<...>` (`E6004`). Cần 201, 400,
-  404 tuỳ ý, hay JSON lồng nhau: dùng `http.serve` với `http.response(status: …, body: json.stringify(...))` (§5.9).
+- Cần status, header tuỳ ý hay JSON lồng nhau: khai `-> result<HttpResponse, error>` rồi trả
+  `http.response(status: …, body: json.stringify(...), headers: …)`. `list<...>` không trả thẳng được (`E6004`).
 - `GET /health` có sẵn. `docs true` thêm `/docs` và `/openapi.json`, chỉ trên loopback.
-- Khoá trong khối `service` chỉ có `address`, `docs`, `threads`, `max_body`. **Gõ sai tên khoá thì bị bỏ qua im lặng.**
+- Khoá trong khối `service`: `address`, `docs`, `max_body`, `ws_origins`, `max_ws_connections` (và `threads`, không còn tác dụng). **Gõ sai tên khoá thì bị bỏ qua im lặng.**
 - `service` và `@app.*` còn `experimental`: có thể đổi ở bản phụ. Luật đầy đủ: `specs/api-server.md`.
 
 ### 5.17 WebSocket và gRPC
 
 ```flow
+use ws
+
 service chat {
     address "127.0.0.1:8091"
-    threads 4
+    ws_origins "https://app.example.com"
+    max_ws_connections 2000
 }
 
 @chat.ws("/room")
 fn room(conn: WsConn) -> result<unit, error> {
+    conn.join("sanh")
     var mo = true
     while mo {
-        let tin = conn.recv()
-        if len(tin) == 0 {
-            mo = false                 // client đã đóng
+        if let tin = conn.next()? {
+            ws.broadcast("sanh", tin)?         // cả phòng, kể cả người gửi
         } else {
-            conn.send("echo: " + tin)
+            mo = false                         // client đã đi; hết hàm là tự đóng, tự rời phòng
         }
     }
-    conn.close(1000)
     return ok(())
 }
 ```
 
-- `conn.recv()`, `conn.send(...)`, `conn.close(mã)` là ba method duy nhất của Flow. Mỗi kết nối chiếm một `threads`.
-  Chỉ có message text; chưa có TLS (`wss`): đặt sau reverse proxy.
+- Method của `WsConn`: `next`, `next_bytes`, `recv`, `send`, `send_bytes`, `close(mã)`, `join`, `leave`, `id`, `request`. Flow
+  không có method ở kiểu nào khác. Đọc phải viết `if let` (`next` trả `option`).
+- `ws.broadcast(phòng, tin, except: conn.id())`, `ws.broadcast_bytes`, `ws.count` gọi được từ route HTTP và `job`.
+- Kết nối rảnh không giữ thread. Client đọc quá chậm bị ngắt, không làm chậm phòng.
+- Trang web khác gốc bị từ chối 403 nếu không khai `ws_origins`. Xác thực bằng `conn.request()` (cookie, header, query).
+- Chưa có TLS (`wss`): đặt sau reverse proxy. Chưa có WebSocket client trên Windows/Linux. Đầy đủ: `specs/websocket.md`.
+- Client trong trình duyệt (wasm), hỏi mỗi frame, cần `"network.http" = ["app.example.com:443/**"]`:
+
+```flow
+use web
+
+record App { socket: int, tin: string }
+
+fn frame(app: App, dt: float) -> result<App, error> {
+    var a = app
+    var con = true
+    while con {
+        if let tin = web.ws_next(a.socket) {
+            a.tin = tin
+        } else {
+            con = false
+        }
+    }
+    if web.pressed("Enter") && web.ws_state(a.socket) == "open" {
+        web.ws_send(a.socket, "chào")?
+    }
+    web.clear("#101018")
+    web.text(a.tin, 10.0, 10.0)
+    return ok(a)
+}
+
+web.loop(App { socket: web.ws_open("wss://app.example.com/room")?, tin: "" }, frame)
+```
 - gRPC: `@rpc.grpc("/pkg.Service/Method")` trên hàm nhận đúng một `record`, trả `result<record, error>` (`E6012`). Sinh
   `record` từ `.proto`: `flow proto x.proto --flow`. Chỉ unary, cần proxy cho HTTP/2: `specs/grpc.md`, `demos/grpc-echo`.
+
+### 5.17b Trạng thái dùng chung: `shared`
+
+Nhiều request, kết nối, job cùng đọc và ghi một dữ liệu trong bộ nhớ:
+
+```flow
+use shared
+
+record Phong {
+    ten: string,
+    nguoi: int,
+}
+
+// Ô nhớ = hàm không tham số trả giá trị đầu. Truyền TÊN hàm, không gọi nó.
+fn cac_phong() -> map<string, Phong> {
+    return {}
+}
+
+fn vao(inout phong: map<string, Phong>, ten: string) -> int {
+    var p = Phong { ten: clone(ten), nguoi: 0 }
+    if let co_san = map.get(phong, clone(ten)) {
+        p = co_san
+    }
+    p.nguoi += 1
+    let nguoi = p.nguoi
+    map.insert(phong, ten, p)
+    return nguoi
+}
+
+fn dem(borrow phong: map<string, Phong>) -> int {
+    return len(phong)
+}
+
+print(str(shared.update(cac_phong, vao, "sanh")))     // sửa nguyên tử, trả kết quả của `vao`
+print(str(shared.read(cac_phong, dem)))               // đọc không chép
+```
+
+- `shared.get(o)` chép cả giá trị; `shared.set(o, v)` thay cả giá trị. Sửa dựa trên giá trị cũ thì **phải** dùng `update`:
+  `get` rồi `set` mất cập nhật khi hai request chạy cùng lúc.
+- Callback là hàm top-level **thuần** (`E2025`): không log, không `now()`, không gọi mạng/file/`shared`. Tính trước rồi truyền
+  qua tham số thứ ba; nhiều giá trị thì gói vào `record`.
+- Mất khi tắt tiến trình, không chia giữa nhiều tiến trình: cần bền thì ghi DB/file. Luật đầy đủ: `specs/language.md` §6.1.
+
+### 5.17c Dữ liệu nhị phân qua HTTP và file
+
+```flow
+use fs
+use http
+
+let anh = http.get("https://example.com/logo.png", timeout: 10s)
+fs.write_bytes("target/logo.png", http.body_bytes(anh), overwrite: true)
+let gui = http.post_bytes("https://example.com/upload", fs.read_bytes("target/logo.png"), content_type: "image/png")
+print(str(gui.status))
+```
+
+- `res.body`/`req.body` là text: byte không hợp lệ thành U+FFFD. Nhị phân thì luôn `http.body_bytes(res)`,
+  `http.request_bytes(req)`.
+- Trả nhị phân: `http.response_bytes(200, data, headers: {"content-type": "image/png"})`. `http.serve` cần `binary: true` mới
+  nhận body nhị phân; route của `service` thì khai tham số `bytes`.
 
 ### 5.18 Chạy song song: `parallel`
 
@@ -756,7 +850,7 @@ log.info("đã xem trạng thái", fields: {"luc": luc, "dong": str(len(str.line
 | `opt?` | `E2003` | `if let x = opt { }` |
 | thiếu nhánh `_` trong `match` scalar | `E2005` | thêm `_ => ...` |
 | thiếu variant trong `match` enum | `E2005` | liệt kê đủ, hoặc `_` |
-| `use` tên không tồn tại | `E2007` | 20 module dựng sẵn: `core fs os process json http log clipboard thread desktop vision gui ws lifecycle web math gfx sql pg redis` |
+| `use` tên không tồn tại | `E2007` | 21 module dựng sẵn: `core fs os process json http log clipboard thread desktop vision gui ws shared lifecycle web math gfx sql pg redis` |
 | statement/job top-level trong file module | `E2015` | module chỉ chứa `fn`/`use`/`enum`/`record`; chuyển logic vào hàm được gọi từ entry |
 | tên hàm trùng sau mangle (`fn b__f` ở entry với module `b.f`, hoặc `job__<tên>`) | `E2006` | đổi tên hàm/job; module dùng tiền tố `<alias>__` |
 | gọi `fs.read_text` nhưng manifest không cấp | `E3001` | thêm `"fs.read" = [...]` |
@@ -832,7 +926,7 @@ log.info("đã xem trạng thái", fields: {"luc": luc, "dong": str(len(str.line
 | gọi API không có trong registry | `E2015` | đọc `registry/*.toml`; không đoán tên |
 | record tự chứa, hoặc chu trình kiểu (enum chéo, record chéo, enum↔record, `option<Self>`) | `E2015` | enum tự trỏ **trực tiếp** được phép (Box) — `enum Tree { Leaf, Node(left: Tree) }`; gián tiếp dùng `list<Self>`/`map<string, Self>`; record dùng `list<Self>` + arena |
 | `map<int, string>` (khoá ≠ string) | `E2003` | `map` chỉ nhận khoá `string`; cần khoá khác thì dùng `list<record { key, value }>` |
-| `xs.len()` / `s.trim()` (gọi method) | `E2003` | Flow không có method: `len(xs)`, `str.trim(s)`… ngoại lệ duy nhất là `WsConn.send/recv/close` |
+| `xs.len()` / `s.trim()` (gọi method) | `E2003` | Flow không có method: `len(xs)`, `str.trim(s)`… ngoại lệ duy nhất là method của `WsConn` (§5.17) |
 | dùng biến `list`/`map`/`record` sau khi đã chuyển cho hàm/`return`/field khác | `E2004` | `clone(x)` nếu thật cần hai bản; tên field (`r.f`) cũng là place |
 | move `r.f` rồi dùng cả `r` | `E2004` | dùng `r.g` thì được, dùng cả `r` thì không — như Rust |
 | cần tạo thư mục trước khi ghi file | `fs.mkdir(path, parents: true)?` | idempotent: đã có thì bỏ qua, không lỗi |
@@ -842,6 +936,7 @@ log.info("đã xem trạng thái", fields: {"luc": luc, "dong": str(len(str.line
 | ghép đường dẫn | `path.join(["out", ngày, "x.json"])` | dùng separator của nền đang chạy; đừng cộng `"/"` |
 | nối list string / sắp xếp / cắt list | `str.join(xs, sep)`, `list.sort(xs)`, `list.slice(xs, start, end)` | slice: `end` không gồm, ngoài biên là `E4003` |
 | điều kiện contract gọi `print`, `fs.*`, `now()`, hàm có `inout`, hoặc dùng `result`/`old` sai chỗ | `E2024` | điều kiện chỉ gọi hàm thuần; cần dữ liệu ngoài thì truyền vào bằng tham số |
+| callback của `shared.*` gọi `log`, `now()`, mạng, file hay `shared.*` khác | `E2025` | tính bên ngoài rồi truyền qua tham số thứ ba; ghi log sau khi `shared.update` trả về |
 | chương trình dừng với "vi phạm requires/ensures" | `E4020` | `requires`: sửa **nơi gọi** (dòng ghi ở cuối thông báo); `ensures`: sửa thân hàm. Không xoá contract, không bọc `try` |
 | `xs[10]` ngoài biên / tràn số / chia 0 lúc chạy | `E4001` / `E4005` kèm `(dòng N)` | `N` là dòng Flow của câu lệnh đơn đang chạy trên thread chính; trong thread khác (parallel, handler) và trong điều kiện if/while thì là câu lệnh đơn trước đó hoặc không có |
 | kiểm map có key, xoá key | `map.has(m, k)`, `map.remove(m, k)` | remove trả `option<T>`, xoá tại chỗ nên `m` phải là `var` |
@@ -938,7 +1033,8 @@ Bảng ở trên theo triệu chứng; bảng này để tra ngược từ mã. 
 | `E6005`, `E6006`, `E6007` | decorator sai chỗ / service không tồn tại / method lạ | `@<tên service>.<get\|post\|put\|patch\|delete\|ws\|grpc>("/…")` ngay trên `fn` |
 | `E6008`, `E6009`, `E6010` | trùng `address` / tổng `threads` quá 64 / trùng tên service | sửa khối `service` |
 | `E6011`, `E6012` | handler WebSocket / gRPC sai chữ ký | §5.17 |
-| `E6020`, `E6021`, `E6022`, `E6023` | client WebSocket sai giao thức, message quá lớn, quá số kết nối | phía client; hoặc tăng `max_body`, `threads` |
+| `E6013` | `ws_origins`/`max_ws_connections` sai giá trị | gốc dạng `https://host[:cổng]` hoặc `*`; số trong 1..65536 |
+| `E6020`, `E6021`, `E6022`, `E6023` | bắt tay WebSocket sai hoặc Origin lạ (403), message gửi quá 8 MiB, (không còn phát), quá số kết nối | thêm gốc vào `ws_origins`; chia nhỏ message; tăng `max_ws_connections` |
 
 ## 7. Kiểm chứng — bắt buộc
 
@@ -1060,7 +1156,7 @@ giờ, đường dẫn tuyệt đối, hay thứ tự phụ thuộc `parallel`.
 
 ## 10. Sử dụng Flow từ CLI đến build
 
-Trạng thái tài liệu hiện tại (v0.7.0): **20 module, 226 API, 19 capability, 73 mã lỗi**, 31 demo, 28 example.
+Trạng thái tài liệu hiện tại (v0.8.0): **21 module, 253 API, 19 capability, 75 mã lỗi**, 31 demo, 28 example.
 Phiên bản và bốn số đầu do `flow-tools check-m0` kiểm.
 
 ### 10.1 Bản đồ tài liệu
@@ -1070,7 +1166,7 @@ Phiên bản và bốn số đầu do `flow-tools check-m0` kiểm.
 | Cú pháp, mẫu viết code, lỗi hay mắc | file này (`docs/ai-guide.md`) |
 | **Kiểm chứng**: contract, property test, mẫu theo loại hàm | §7, `docs/formal.md` |
 | Chữ ký API, capability, lỗi | `docs/api-reference.md` (tự sinh từ `registry/*.toml`) |
-| Ví dụ cho **từng API** | `docs/api-examples.md` (226 mục) |
+| Ví dụ cho **từng API** | `docs/api-examples.md` (253 mục) |
 | Dùng, viết và phát hành package | `docs/packages.md` (luật đầy đủ: `specs/packages.md`) |
 | Ngôn ngữ, kiểu, move, ngữ pháp | `specs/language.md`, `specs/types.md`, `specs/grammar.pest` |
 | Mã lỗi, quyền | `specs/errors.md`, `specs/capabilities.md` |

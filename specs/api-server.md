@@ -40,7 +40,9 @@ Quy tắc:
 - Tối đa **8 service**/chương trình; tên service duy nhất trong một namespace top-level.
 - Decorator: `@<service>.<method>("path")`, method ∈ {get, post, put, patch, delete, ws}.
 - Chương trình chỉ có **một** service được phép viết `@get(...)` (thiếu tên service).
-- `address`, `docs`, `threads`, `max_body` là literal; `threads` ∈ 1..64 và `sum(threads) ≤ 64`.
+- `address`, `docs`, `threads`, `max_body`, `ws_origins`, `max_ws_connections` là literal; `threads` ∈ 1..64 và
+  `sum(threads) ≤ 64`. Từ 0.8.0 `threads` không còn tác dụng lúc chạy (mọi thứ async), giữ lại để code cũ không hỏng.
+- `ws_origins`, `max_ws_connections`: `specs/websocket.md` §1–§2; sai giá trị → `E6013`.
 - Trùng `address` giữa hai service là lỗi compile.
 - `http.serve` được phép song song với service (khác address).
 
@@ -49,18 +51,19 @@ Quy tắc:
 - `{name}` là path parameter; kiểu lấy từ tham số hàm trùng tên (`int`, `string`, `float`, `bool`).
   Giá trị path segment được **percent-decode** (`%XX` UTF-8) trước khi parse/truyền cho handler;
   `+` trong path giữ nguyên (chỉ query dùng `+` = space).
-- Tham số không có trong path là **query** (kiểu đơn) hoặc **body** (record/json) — tối đa một body.
+- Tham số không có trong path là **query** (kiểu đơn) hoặc **body** (`record` từ JSON, hoặc `bytes` thô) — tối đa một body, hai trở lên → `E6003`.
   Query key và value đều percent-decode (`%XX` UTF-8) sau khi đổi `+` → space; `%` thiếu/sai hex giữ
   nguyên; byte không phải UTF-8 thay bằng U+FFFD (`percent_decode` trong `api.rs`).
 - Handler trả `result<T, error>` (kiểu khác → `E6004`). `T` là `string`/`int`/`float`/`bool` → text/plain; `unit` → body
-  rỗng; `record` khai trong file entry → JSON.
+  rỗng; `record` khai trong file entry → JSON; `bytes` → `application/octet-stream`; `HttpResponse` → trả nguyên trạng
+  (tự đặt status, header, body bằng `http.response`/`http.response_bytes`).
+- Body không phải UTF-8 gửi tới route không có tham số `bytes` → **400** (`E4005`).
 - `record` của body và response chỉ được có field `int`/`string`/`float`/`bool`. Field `list`, `map`, `option`, `enum` hay
   `record` khác → `E6004` (trước 0.7.0: body thì build hỏng, response thì chạy ra 501).
 - Handler trả `err(...)` → 500 `{"detail":"lỗi nội bộ","code":"<mã>"}`, không trả `error.message` cho client để tránh lộ
   đường dẫn/payload; lỗi thật nằm ở log JSON phía server. Mọi chuỗi trong body lỗi (422/500/501) được escape JSON hợp lệ.
 - Handler panic (tràn số, contract sai…) → 500 `{"error":{"code":"<mã>"}}` và một dòng log `error` (`specs/runtime.md` §5).
-- **Chưa có**: tự đặt status hay header, đọc header của request, trả `HttpResponse` hay `list<...>`. Cần những thứ đó thì
-  dùng `http.serve`.
+- **Chưa có**: đọc header của request, trả `list<...>`. Cần những thứ đó thì dùng `http.serve`.
 - `GET /health` có sẵn ở mọi service. Khoá lạ trong khối `service` hiện bị bỏ qua, không báo lỗi.
 
 ## 3. Ánh xạ runtime
@@ -75,17 +78,15 @@ Quy tắc:
 - Giới hạn đồng thời của service async lấy từ `[runtime] max_concurrency` (mặc định 256).
   Permit tính theo **request** và chỉ lấy khi byte đầu của request tới (không phải khi mở kết
   nối), nên kết nối rảnh/preconnect không chiếm suất của request thật; chờ permit quá 250 ms →
-  **503**. `threads` chỉ còn nghĩa cho transport blocking (WebSocket).
+  **503**. Kết nối WebSocket không giữ permit; trần của nó là `max_ws_connections`.
 - Mỗi service nhận tối đa `2 × max_concurrency` kết nối cùng lúc; chạm trần thì **ngừng accept**
   (client chờ ở backlog của hệ điều hành) thay vì mở task không giới hạn.
 - Đọc header 5 s, đọc body 15 s, **ghi response 5 s** (giống `http.serve`); quá hạn thì đóng kết
   nối và trả permit, để client không đọc không giữ được suất của request khác.
 - Accept loop dừng ngoài ý muốn (kể cả panic) → `health` của service là **Failed**, không báo
   Healthy.
-- WebSocket V1 vẫn chạy transport blocking cũ (`threads` worker); port sang async là hạng mục sau.
-  Đăng ký listener (`http::serve`/`serve_with_ws`) chỉ bind socket và đăng ký service (không block),
-  nên lỗi thiếu quyền `net.listen` (`E3002`) hay lỗi bind cổng (`E4009`) được trả ngay lên runtime,
-  không bị nuốt trong thread con.
+- Đăng ký listener chỉ bind socket và đăng ký service (không block): thiếu quyền `net.listen` (`E3002`) hay lỗi bind cổng
+  (`E4009`) được in ra stderr và tiến trình thoát mã 1 trước khi chạy script (trước 0.8.0: thoát 101, không in gì).
 
 ### 3.1 Keep-alive (HTTP/1.1)
 
@@ -102,7 +103,7 @@ Quy tắc:
   đóng kết nối, không cố đoán ranh giới request kế tiếp.
 - **Shutdown**: ngừng accept, kết nối rảnh được đánh thức để đóng, request đang chạy nhận
   `Connection: close`; drain chờ chúng xong trong `shutdown_timeout`.
-- `http.serve` (transport blocking, dùng cho WebSocket) **không** đổi: vẫn `Connection: close` và
+- `http.serve` (transport blocking) **không** đổi: vẫn `Connection: close` và
   half-close sau mỗi response.
 - Cancellation: Ctrl-C → drain trong `shutdown_timeout`, đóng listener trước, huỷ request đang chờ.
 
@@ -112,11 +113,9 @@ Quy tắc:
 - OpenAPI 3.1 sinh từ route + kiểu tham số; schema record lấy từ `record` của chương trình.
 - `docs false` (mặc định khi bind non-loopback) → 404.
 
-## 5. WebSocket (V1)
+## 5. WebSocket
 
-- `@app1.ws("/chat")` trên `fn chat(conn: WsConn) -> result<unit, error>`.
-- `WsConn` có `recv()`, `send(text)`, `close(code)`.
-- Mỗi kết nối chiếm một `threads`; message ≤ `max_body`; không nén, không subprotocol. Chi tiết: `specs/websocket.md`.
+`@app1.ws("/chat")` trên `fn chat(conn: WsConn) -> result<unit, error>`: `specs/websocket.md`.
 
 ## 6. Mã lỗi compile (E6xxx)
 
@@ -133,6 +132,7 @@ Quy tắc:
 | E6009 | Tổng `threads` vượt trần 64 |
 | E6010 | Tên service trùng |
 | E6011 | WebSocket signature sai |
+| E6013 | `ws_origins` hoặc `max_ws_connections` sai giá trị |
 
 ## 7. Nghiệm thu
 

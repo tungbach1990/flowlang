@@ -539,6 +539,105 @@ globalThis.__flowWebStartLoop = () => {
   lastFrame = 0;
   requestAnimationFrame(stepFrame);
 };
+
+// ---------------------------------------------------------------- WebSocket (web.ws_*)
+//
+// Vòng lặp Flow hỏi message theo frame, nên ở đây chỉ gom hàng đợi. Tab ẩn thì rAF dừng mà server vẫn
+// gửi: quá trần thì đóng (mã 4008) để chương trình thấy "closed" và nối lại, thay vì phình bộ nhớ.
+const sockets = new Map();
+let nextSocket = 1;
+const MAX_SOCKET_QUEUE = 8 * 1024 * 1024;
+
+globalThis.__flowWebWsResolve = (url) => {
+  let target;
+  try {
+    target = new URL(url, location.href);
+  } catch (error) {
+    return [];
+  }
+  const relative = /^\/(?![\/\\])/.test(url);
+  if (relative) target.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  if (target.protocol !== 'ws:' && target.protocol !== 'wss:') return [];
+  if (target.hash || target.username || target.password) return [];
+  const port = target.port || (target.protocol === 'wss:' ? '443' : '80');
+  const scope = relative ? 'self' : target.hostname + ':' + port;
+  return [scope + target.pathname, target.href];
+};
+
+globalThis.__flowWebWsOpen = (url) => {
+  let handle;
+  try {
+    handle = new WebSocket(url);
+  } catch (error) {
+    return 0;
+  }
+  handle.binaryType = 'arraybuffer';
+  const id = nextSocket;
+  nextSocket += 1;
+  const record = { handle, inbox: [], bytes: 0, outbox: [] };
+  sockets.set(id, record);
+  handle.onopen = () => {
+    for (const data of record.outbox.splice(0)) handle.send(data);
+  };
+  handle.onmessage = (event) => {
+    record.inbox.push(event.data);
+    record.bytes += event.data.length ?? event.data.byteLength;
+    if (record.bytes > MAX_SOCKET_QUEUE) handle.close(4008, 'client khong doc kip');
+  };
+  return id;
+};
+
+globalThis.__flowWebWsState = (id) => {
+  const record = sockets.get(id);
+  if (!record || record.handle.readyState > WebSocket.OPEN) return 'closed';
+  return record.handle.readyState === WebSocket.OPEN ? 'open' : 'connecting';
+};
+
+// Đang nối thì giữ lại gửi sau; đã đóng thì báo lỗi.
+function socketSend(id, data) {
+  const record = sockets.get(id);
+  if (!record || record.handle.readyState > WebSocket.OPEN) return false;
+  if (record.handle.readyState === WebSocket.OPEN) record.handle.send(data);
+  else record.outbox.push(data);
+  return true;
+}
+
+globalThis.__flowWebWsSend = (id, message) => socketSend(id, message);
+// `data` là view vào bộ nhớ wasm: chép ra vì có thể phải giữ tới khi nối xong.
+globalThis.__flowWebWsSendBytes = (id, data) => socketSend(id, data.slice());
+
+function socketNext(id) {
+  const record = sockets.get(id);
+  if (!record) return undefined;
+  if (record.inbox.length === 0) {
+    // Đóng rồi và đã đọc hết: không giữ gì nữa.
+    if (record.handle.readyState === WebSocket.CLOSED) sockets.delete(id);
+    return undefined;
+  }
+  const data = record.inbox.shift();
+  record.bytes -= data.length ?? data.byteLength;
+  return data;
+}
+
+globalThis.__flowWebWsNext = (id) => {
+  const data = socketNext(id);
+  return data instanceof ArrayBuffer ? new TextDecoder().decode(data) : data;
+};
+
+globalThis.__flowWebWsNextBytes = (id) => {
+  const data = socketNext(id);
+  if (data === undefined) return undefined;
+  return typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data);
+};
+
+globalThis.__flowWebWsClose = (id) => {
+  const record = sockets.get(id);
+  if (!record) return;
+  record.handle.onmessage = null;
+  record.handle.close(1000);
+  sockets.delete(id);
+};
+
 let currentModule = null;
 
 // `item` là view vào bộ nhớ wasm, chỉ hợp lệ trong lời gọi ⇒ copy một lần ra buffer riêng.

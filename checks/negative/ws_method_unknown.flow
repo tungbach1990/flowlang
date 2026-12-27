@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// Method không có trong registry/ws.toml.
+
+fn talk(conn: WsConn) -> result<unit, error> {
+    conn.shout("hi")?
+    return ok(())
+}
+
+print("ok")

@@ -1,0 +1,29 @@
+// expect: ok
+// flowc: ok
+//
+// Tham số và biến trùng tên một hàm không thuần vẫn là biến, không kéo hàm đó vào phép kiểm thuần.
+
+use log
+use shared
+
+fn x() {
+    log.info("x")
+}
+
+fn hits() -> int {
+    return 0
+}
+
+fn up(inout x: int) -> int {
+    x += 1
+    return x
+}
+
+fn twice(borrow n: int) -> int {
+    let x = n * 2
+    return x
+}
+
+x()
+shared.update(hits, up)
+print(str(shared.read(hits, twice)))

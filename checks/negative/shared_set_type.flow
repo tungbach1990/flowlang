@@ -1,0 +1,12 @@
+// expect: E2003
+// flowc: E2003
+//
+// Giá trị ghi vào phải đúng kiểu của ô nhớ.
+
+use shared
+
+fn hits() -> int {
+    return 0
+}
+
+shared.set(hits, "một")

@@ -1,6 +1,6 @@
 //! Bề mặt API server (M5c): cấu hình service + route table do codegen sinh ra;
-//! `serve_all`/`serve_all_with_ws` chạy server thật trên transport HTTP của module `http`
-//! (async tokio cho service thường, blocking cho WebSocket). Xem `specs/api-server.md`.
+//! `serve_all`/`serve_all_with_ws` chạy server thật trên transport async (`api_async`), HTTP lẫn
+//! WebSocket. Xem `specs/api-server.md`, `specs/websocket.md`.
 
 #[derive(Debug, Clone)]
 pub struct ServiceConfig {
@@ -9,6 +9,19 @@ pub struct ServiceConfig {
     pub docs: bool,
     pub threads: i64,
     pub max_body: String,
+    /// Origin được mở WebSocket ngoài same-origin (`https://app.vn`); `*` = mọi nơi.
+    pub ws_origins: Vec<String>,
+    /// Trần kết nối WebSocket đồng thời của service.
+    pub max_ws_connections: i64,
+}
+
+/// Route WebSocket đã bind handler.
+#[cfg(feature = "http")]
+#[derive(Clone)]
+pub struct WsRoute {
+    pub service: String,
+    pub path: String,
+    pub handler: crate::ws::WsHandler,
 }
 
 #[derive(Debug, Clone)]
@@ -56,34 +69,14 @@ pub type HandlerFuture =
 #[cfg(feature = "http")]
 pub type Handler = fn(HttpRequest) -> HandlerFuture;
 
-/// Chạy handler trên transport blocking (chỉ còn dùng cho service có WebSocket).
-#[cfg(all(feature = "http", feature = "async"))]
-fn block_on_handler(future: HandlerFuture) -> FlowResult<HttpResponse> {
-    flow_core::runtime::block_on(future)
-}
-
-/// Không có feature `async`: handler sync hoàn tất ngay lần poll đầu.
-#[cfg(all(feature = "http", not(feature = "async")))]
-fn block_on_handler(future: HandlerFuture) -> FlowResult<HttpResponse> {
-    use std::task::{Context, Poll};
-    let waker = std::task::Waker::noop();
-    let mut cx = Context::from_waker(waker);
-    let mut future = future;
-    match future.as_mut().poll(&mut cx) {
-        Poll::Ready(value) => value,
-        Poll::Pending => Err(FlowError::new(
-            "E4012",
-            "handler async cần feature `async` của flow-std",
-        )),
-    }
-}
-
 /// Route đã bind handler.
 #[cfg(feature = "http")]
 #[derive(Clone, Copy)]
 pub struct BoundRoute {
     pub route_index: usize,
     pub handler: Handler,
+    /// Handler nhận body `bytes`; route khác từ chối body không phải UTF-8 (400).
+    pub binary: bool,
 }
 
 #[cfg(feature = "http")]
@@ -104,8 +97,9 @@ fn select_service<'a>(services: &'a [ServiceConfig], listener: &str) -> Option<&
 /// chưa `serve_all` hoặc không service nào khớp port. Dùng cho gRPC (docs/pony.md S5 #14).
 #[cfg(feature = "http")]
 pub(crate) fn service_for_listener(local: &str) -> Option<String> {
-    let (services, _, _) = ALL.get()?;
-    select_service(services, &local.to_ascii_lowercase()).map(|service| service.name.clone())
+    let registry = ALL.get()?;
+    select_service(&registry.services, &local.to_ascii_lowercase())
+        .map(|service| service.name.clone())
 }
 
 #[cfg(feature = "http")]
@@ -148,6 +142,7 @@ fn docs_html(service: &ServiceConfig, routes: &[Route]) -> HttpResponse {
         status: 200,
         body,
         headers: BTreeMap::new(),
+        raw: None,
     }
 }
 
@@ -157,6 +152,7 @@ fn health() -> HttpResponse {
         status: 200,
         body: "{\"status\":\"ok\"}".to_string(),
         headers: BTreeMap::new(),
+        raw: None,
     }
 }
 
@@ -166,6 +162,7 @@ fn method_not_allowed() -> HttpResponse {
         status: 405,
         body: "{\"detail\":\"method not allowed\"}".to_string(),
         headers: BTreeMap::new(),
+        raw: None,
     }
 }
 
@@ -175,6 +172,7 @@ fn not_found() -> HttpResponse {
         status: 404,
         body: "{\"detail\":\"not found\"}".to_string(),
         headers: BTreeMap::new(),
+        raw: None,
     }
 }
 
@@ -185,6 +183,7 @@ pub fn ok_text(body: String) -> HttpResponse {
         status: 200,
         body,
         headers: BTreeMap::new(),
+        raw: None,
     }
 }
 
@@ -202,6 +201,7 @@ pub fn bad_request(field: &str) -> HttpResponse {
         status: 422,
         body: format!("{{\"detail\":{}}}", json_str(&detail)),
         headers: BTreeMap::new(),
+        raw: None,
     }
 }
 
@@ -224,6 +224,7 @@ pub fn error_response(error: flow_core::FlowError) -> HttpResponse {
             json_str(&error.code)
         ),
         headers: BTreeMap::new(),
+        raw: None,
     }
 }
 
@@ -234,12 +235,20 @@ pub fn unsupported(what: &str) -> HttpResponse {
         status: 501,
         body: format!("{{\"detail\":{}}}", json_str(what)),
         headers: BTreeMap::new(),
+        raw: None,
     }
 }
 
 #[cfg(feature = "http")]
-static ALL: std::sync::OnceLock<(Vec<ServiceConfig>, Vec<Route>, Vec<BoundRoute>)> =
-    std::sync::OnceLock::new();
+struct Registry {
+    services: Vec<ServiceConfig>,
+    routes: Vec<Route>,
+    bound: Vec<BoundRoute>,
+    ws: Vec<WsRoute>,
+}
+
+#[cfg(feature = "http")]
+static ALL: std::sync::OnceLock<Registry> = std::sync::OnceLock::new();
 
 /// Chạy **nhiều** service (M5c-3): mỗi service một listener, cùng một dispatcher.
 ///
@@ -259,71 +268,139 @@ pub fn serve_all(
     serve_all_with_ws(services, routes, bound, Vec::new())
 }
 
-/// Như [`serve_all`] nhưng có route WebSocket (M5c-4d-e): mỗi entry là (path, callback).
+/// Như [`serve_all`] nhưng có route WebSocket.
 #[cfg(feature = "http")]
 pub fn serve_all_with_ws(
     services: Vec<ServiceConfig>,
     routes: Vec<Route>,
     bound: Vec<BoundRoute>,
-    ws_routes: Vec<(String, crate::http::WsCallback)>,
+    ws: Vec<WsRoute>,
 ) -> FlowResult<()> {
     if services.is_empty() {
         return Ok(());
     }
-    debug_assert!(
-        WS_HANDLERS.set(ws_routes).is_ok(),
-        "serve_all_with_ws chỉ được gọi một lần"
-    );
-    debug_assert!(
-        ALL.set((services.clone(), routes, bound)).is_ok(),
-        "serve_all_with_ws chỉ được gọi một lần"
-    );
-    // Không có WebSocket: transport async (handler được await, không giữ worker).
-    #[cfg(feature = "async")]
-    if WS_HANDLERS
-        .get()
-        .map(|handlers| handlers.is_empty())
-        .unwrap_or(true)
+    let listeners = services
+        .iter()
+        .map(|service| crate::api_async::Listener {
+            name: service.name.clone(),
+            address: service.address.clone(),
+            max_ws_connections: usize::try_from(service.max_ws_connections).unwrap_or(0),
+        })
+        .collect();
+    let registry = Registry {
+        services,
+        routes,
+        bound,
+        ws,
+    };
+    // Không đặt lời gọi có tác dụng phụ trong `debug_assert!`: bản release bỏ cả biểu thức,
+    // bảng route rỗng và service không bao giờ chạy (lỗi của 0.7.0).
+    if ALL.set(registry).is_err() {
+        return Err(FlowError::new(
+            "E4010",
+            "api: bảng service đã được đăng ký, chỉ gọi được một lần",
+        ));
+    }
+    crate::api_async::serve_all_async(listeners, dispatch_all_boxed)
+}
+
+/// Kết quả xét một request xin nâng cấp WebSocket.
+#[cfg(feature = "http")]
+pub(crate) enum WsDecision {
+    Accept(crate::ws::WsHandler),
+    Reject(HttpResponse),
+    /// Path không phải route `ws` của service: xử lý như HTTP thường.
+    NotWs,
+}
+
+#[cfg(feature = "http")]
+fn ws_reject(status: i64, code: &str, detail: &str) -> WsDecision {
+    let mut headers = BTreeMap::new();
+    if status == 426 {
+        headers.insert("upgrade".to_string(), "websocket".to_string());
+        headers.insert("sec-websocket-version".to_string(), "13".to_string());
+    }
+    WsDecision::Reject(HttpResponse {
+        status,
+        body: format!(
+            "{{\"detail\":{},\"code\":{}}}",
+            json_str(detail),
+            json_str(code)
+        ),
+        headers,
+        raw: None,
+    })
+}
+
+/// Bắt tay WebSocket: đúng route của service, đúng giao thức, đúng nguồn gốc trang.
+#[cfg(feature = "http")]
+pub(crate) fn decide_ws(request: &HttpRequest) -> WsDecision {
+    let Some(registry) = ALL.get() else {
+        return WsDecision::NotWs;
+    };
+    let header = |name: &str| request.headers.get(name).map(String::as_str);
+    let listener = header(crate::http::LISTENER_HEADER)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let Some(service) = select_service(&registry.services, &listener) else {
+        return WsDecision::NotWs;
+    };
+    let Some(route) = registry.ws.iter().find(|route| {
+        route.service == service.name && route_path_matches(&route.path, &request.path)
+    }) else {
+        return WsDecision::NotWs;
+    };
+    let wants_upgrade = header("upgrade").is_some_and(|value| {
+        value
+            .split(',')
+            .any(|part| part.trim().eq_ignore_ascii_case("websocket"))
+    });
+    if !wants_upgrade || header("sec-websocket-version") != Some("13") {
+        return ws_reject(426, "E6020", "cần WebSocket phiên bản 13");
+    }
+    // 16 byte base64 luôn là 24 ký tự kết thúc bằng `==`.
+    let valid_key = header("sec-websocket-key")
+        .is_some_and(|key| key.len() == 24 && key.ends_with("==") && key.is_ascii());
+    if request.method != "GET" || !valid_key {
+        return ws_reject(400, "E6020", "bắt tay WebSocket không hợp lệ");
+    }
+    if !origin_allowed(header("origin"), header("host"), &service.ws_origins) {
+        return ws_reject(403, "E6020", "Origin không được phép mở WebSocket");
+    }
+    WsDecision::Accept(route.handler)
+}
+
+/// Trình duyệt **không** áp same-origin cho WebSocket và vẫn gửi kèm cookie, nên server phải tự
+/// xét `Origin`; thiếu bước này thì trang bất kỳ dùng được phiên đăng nhập của người xem.
+/// Client không phải trình duyệt không gửi `Origin` và được cho qua.
+#[cfg(feature = "http")]
+fn origin_allowed(origin: Option<&str>, host: Option<&str>, extra: &[String]) -> bool {
+    let Some(origin) = origin else {
+        return true;
+    };
+    let origin = origin.trim().trim_end_matches('/').to_ascii_lowercase();
+    if extra
+        .iter()
+        .any(|item| item == "*" || item.trim_end_matches('/').eq_ignore_ascii_case(&origin))
     {
-        // Không `expect`: nếu registry chưa set (không nên xảy ra) thì báo lỗi thật.
-        let Some((services, _, _)) = ALL.get() else {
-            return Err(FlowError::new(
-                "E4001",
-                "flow: chưa đăng ký service để phục vụ",
-            ));
-        };
-        let listeners = services
-            .iter()
-            .map(|service| (service.name.clone(), service.address.clone()))
-            .collect();
-        return crate::api_async::serve_all_async(listeners, dispatch_all_boxed);
+        return true;
     }
-    // `http::serve`/`serve_with_ws` chỉ kiểm quyền, bind socket và đăng ký service (không block),
-    // nên gọi tuần tự với `?` để trả ngay lỗi `E3002`/`E4009` thay vì nuốt trong thread con.
-    let has_ws = WS_HANDLERS
-        .get()
-        .map(|handlers| !handlers.is_empty())
-        .unwrap_or(false);
-    for service in services {
-        let threads = if service.threads < 1 {
-            1
-        } else {
-            service.threads
-        };
-        let name = format!("api:{}", service.name);
-        if has_ws {
-            crate::http::serve_with_ws(
-                &service.address,
-                dispatch_all,
-                Some(dispatch_ws),
-                threads,
-                &name,
-            )?;
-        } else {
-            crate::http::serve(&service.address, dispatch_all, threads, &name)?;
-        }
-    }
-    Ok(())
+    let Some((scheme, authority)) = origin.split_once("://") else {
+        return false;
+    };
+    let default_port = match scheme {
+        "http" => ":80",
+        "https" => ":443",
+        _ => return false,
+    };
+    let host = host.unwrap_or_default().trim().to_ascii_lowercase();
+    let strip = |value: &str| {
+        value
+            .strip_suffix(default_port)
+            .unwrap_or(value)
+            .to_string()
+    };
+    !host.is_empty() && strip(authority) == strip(&host)
 }
 
 /// Kết quả phân giải request: gọi handler nào, hay trả response ngay.
@@ -340,7 +417,13 @@ fn decide_all(request: &HttpRequest) -> Decision {
     if request.path == "/health" {
         return Decision::Reply(health());
     }
-    let Some((services, routes, bound)) = ALL.get() else {
+    let Some(Registry {
+        services,
+        routes,
+        bound,
+        ..
+    }) = ALL.get()
+    else {
         return Decision::Reply(not_found());
     };
     if request.path == "/docs" || request.path == "/openapi.json" {
@@ -382,6 +465,9 @@ fn decide_all(request: &HttpRequest) -> Decision {
                 && route.method == method
                 && route_path_matches(&route.path, &request.path)
             {
+                if request.raw.is_some() && !entry.binary {
+                    return Decision::Reply(not_utf8());
+                }
                 return Decision::Handle(index);
             }
         }
@@ -402,6 +488,7 @@ fn decide_all(request: &HttpRequest) -> Decision {
             status: 501,
             body: "{\"detail\":\"handler chưa nối\"}".to_string(),
             headers: BTreeMap::new(),
+            raw: None,
         });
     }
     Decision::Reply(not_found())
@@ -410,24 +497,24 @@ fn decide_all(request: &HttpRequest) -> Decision {
 #[cfg(feature = "http")]
 fn handler_at(index: usize) -> Option<Handler> {
     ALL.get()
-        .and_then(|(_, _, bound)| bound.get(index))
+        .and_then(|registry| registry.bound.get(index))
         .map(|entry| entry.handler)
 }
 
+/// Body không phải UTF-8 tới một route chỉ nhận chuỗi/record.
 #[cfg(feature = "http")]
-fn dispatch_all(request: HttpRequest) -> FlowResult<HttpResponse> {
-    match decide_all(&request) {
-        Decision::Reply(response) => Ok(response),
-        Decision::Handle(index) => match handler_at(index) {
-            Some(handler) => block_on_handler(handler(request)),
-            None => Ok(not_found()),
-        },
+fn not_utf8() -> HttpResponse {
+    HttpResponse {
+        status: 400,
+        body: "{\"error\":{\"code\":\"E4005\"}}".to_string(),
+        headers: BTreeMap::new(),
+        raw: None,
     }
 }
 
-/// Như [`dispatch_all`] nhưng chạy handler trên blocking pool để handler gọi API đồng bộ
+/// Phân giải rồi chạy handler trên blocking pool để handler gọi API đồng bộ
 /// (`pg.*`, `redis.*`, `fs.*` bản sync…) không chặn worker tokio của transport async.
-#[cfg(all(feature = "http", feature = "async"))]
+#[cfg(feature = "http")]
 async fn dispatch_all_async(request: HttpRequest) -> FlowResult<HttpResponse> {
     match decide_all(&request) {
         Decision::Reply(response) => Ok(response),
@@ -453,7 +540,7 @@ async fn dispatch_all_async(request: HttpRequest) -> FlowResult<HttpResponse> {
 }
 
 /// `dispatch_all_async` đóng hộp, để truyền xuống transport async dạng `fn` pointer.
-#[cfg(all(feature = "http", feature = "async"))]
+#[cfg(feature = "http")]
 fn dispatch_all_boxed(request: HttpRequest) -> HandlerFuture {
     Box::pin(dispatch_all_async(request))
 }
@@ -528,22 +615,24 @@ pub fn json_ok(body: String) -> HttpResponse {
         status: 200,
         body,
         headers,
+        raw: None,
     }
 }
 
+/// Response 200 nhị phân (handler trả `bytes`).
 #[cfg(feature = "http")]
-static WS_HANDLERS: std::sync::OnceLock<Vec<(String, crate::http::WsCallback)>> =
-    std::sync::OnceLock::new();
-
-#[cfg(feature = "http")]
-fn dispatch_ws(stream: &mut std::net::TcpStream, path: &str) {
-    if let Some(handlers) = WS_HANDLERS.get() {
-        for (route_path, handler) in handlers {
-            if route_path_matches(route_path, path) {
-                handler(stream, path);
-                return;
-            }
-        }
+pub fn ok_bytes(body: Vec<u8>) -> HttpResponse {
+    let mut headers = BTreeMap::new();
+    headers.insert(
+        "content-type".to_string(),
+        "application/octet-stream".to_string(),
+    );
+    let (body, raw) = crate::http::split_body(body);
+    HttpResponse {
+        status: 200,
+        body,
+        headers,
+        raw,
     }
 }
 
@@ -600,7 +689,9 @@ mod tests {
     #[cfg(feature = "http")]
     #[test]
     fn serve_all_with_ws_propagates_grant_error() {
-        fn dummy_ws(_stream: &mut std::net::TcpStream, _path: &str) {}
+        fn dummy_ws(_conn: crate::ws::WsConn) -> crate::ws::WsFuture {
+            Box::pin(async { Ok(()) })
+        }
         crate::init_test_grants();
         let err = serve_all_with_ws(
             vec![ServiceConfig {
@@ -609,6 +700,8 @@ mod tests {
                 docs: false,
                 threads: 1,
                 max_body: "8MiB".to_string(),
+                ws_origins: Vec::new(),
+                max_ws_connections: 1024,
             }],
             vec![Route {
                 service: "ws-denied".to_string(),
@@ -616,9 +709,41 @@ mod tests {
                 path: "/ws".to_string(),
             }],
             Vec::new(),
-            vec![("/ws".to_string(), dummy_ws as crate::http::WsCallback)],
+            vec![WsRoute {
+                service: "ws-denied".to_string(),
+                path: "/ws".to_string(),
+                handler: dummy_ws,
+            }],
         )
         .unwrap_err();
         assert_eq!(err.code, "E3002", "phải trả lỗi E3002: {err}");
+    }
+
+    #[cfg(feature = "http")]
+    #[test]
+    fn ws_origin_policy() {
+        let host = Some("app.vn:8080");
+        assert!(
+            origin_allowed(None, host, &[]),
+            "client không phải trình duyệt"
+        );
+        assert!(origin_allowed(Some("http://app.vn:8080"), host, &[]));
+        assert!(origin_allowed(Some("https://App.vn"), Some("app.vn"), &[]));
+        assert!(origin_allowed(
+            Some("https://app.vn"),
+            Some("app.vn:443"),
+            &[]
+        ));
+        assert!(!origin_allowed(Some("http://evil.example"), host, &[]));
+        assert!(
+            !origin_allowed(Some("http://app.vn"), host, &[]),
+            "khác cổng"
+        );
+        assert!(!origin_allowed(Some("null"), host, &[]));
+        assert!(!origin_allowed(Some("http://app.vn"), None, &[]));
+        let extra = vec!["https://web.vn".to_string()];
+        assert!(origin_allowed(Some("https://web.vn"), host, &extra));
+        assert!(!origin_allowed(Some("http://web.vn"), host, &extra));
+        assert!(origin_allowed(Some("null"), host, &["*".to_string()]));
     }
 }

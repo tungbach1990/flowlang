@@ -1,5 +1,6 @@
-# Module ws — WebSocket phía handler (M5c-4d-e).
-# Gọi dạng method trên biến kiểu WsConn: `conn.recv()`, `conn.send("x")`, `conn.close(1000)`.
+# Module ws — WebSocket phía server (specs/websocket.md).
+# API có tham số `conn` là METHOD trên biến kiểu WsConn: `conn.next()`, `conn.send("x")`.
+# `ws.broadcast`/`ws.broadcast_bytes`/`ws.count` là hàm module, gọi được từ mọi nơi (cần `use ws`).
 
 module = "ws"
 crate = "flow_std"
@@ -36,3 +37,113 @@ params = [
 ]
 returns = "result<unit, error>"
 errors = ["E4001"]
+
+[[api]]
+id = "ws.next"
+rust = "flow_std::ws::WsConn::next"
+description = "METHOD (`conn.next()`). Đọc message text kế tiếp; none = kết nối đã đóng"
+params = [
+  { name = "conn", type = "WsConn" },
+]
+returns = "result<option<string>, error>"
+errors = []
+
+[[api]]
+id = "ws.next_bytes"
+rust = "flow_std::ws::WsConn::next_bytes"
+description = "METHOD (`conn.next_bytes()`). Đọc message kế tiếp dạng byte (nhận cả binary lẫn text); none = kết nối đã đóng"
+params = [
+  { name = "conn", type = "WsConn" },
+]
+returns = "result<option<bytes>, error>"
+errors = []
+
+[[api]]
+id = "ws.send_bytes"
+rust = "flow_std::ws::WsConn::send_bytes"
+description = "METHOD (`conn.send_bytes(data)`). Gửi một message nhị phân"
+params = [
+  { name = "conn", type = "WsConn" },
+  { name = "data", type = "bytes" },
+]
+returns = "result<unit, error>"
+errors = ["E4001", "E4002", "E6021"]
+
+[[api]]
+id = "ws.join"
+rust = "flow_std::ws::WsConn::join"
+description = "METHOD (`conn.join(room)`). Vào phòng để nhận ws.broadcast; kết nối đóng thì tự rời"
+params = [
+  { name = "conn", type = "WsConn" },
+  { name = "room", type = "string" },
+]
+returns = "unit"
+errors = []
+
+[[api]]
+id = "ws.leave"
+rust = "flow_std::ws::WsConn::leave"
+description = "METHOD (`conn.leave(room)`). Rời phòng"
+params = [
+  { name = "conn", type = "WsConn" },
+  { name = "room", type = "string" },
+]
+returns = "unit"
+errors = []
+
+[[api]]
+id = "ws.id"
+rust = "flow_std::ws::WsConn::id"
+description = "METHOD (`conn.id()`). Số định danh kết nối (>= 1, không dùng lại trong tiến trình)"
+params = [
+  { name = "conn", type = "WsConn" },
+]
+returns = "int"
+errors = []
+
+[[api]]
+id = "ws.request"
+rust = "flow_std::ws::WsConn::request"
+description = "METHOD (`conn.request()`). Request bắt tay: đọc header/cookie/query để xác thực"
+params = [
+  { name = "conn", type = "WsConn" },
+]
+returns = "HttpRequest"
+errors = []
+
+[[api]]
+id = "ws.broadcast"
+rust = "flow_std::ws::broadcast"
+description = "Gửi text tới mọi kết nối trong phòng, trừ kết nối `except`; trả số kết nối nhận. Client đọc quá chậm bị ngắt, không làm chậm phòng"
+capabilities = []
+params = [
+  { name = "room", type = "string", pass = "ref" },
+  { name = "message", type = "string", pass = "ref" },
+  { name = "except", type = "int", default = 0 },
+]
+returns = "result<int, error>"
+errors = ["E6021"]
+dispatch = "registry"
+
+[[api]]
+id = "ws.broadcast_bytes"
+rust = "flow_std::ws::broadcast_bytes"
+description = "Như ws.broadcast với message nhị phân"
+capabilities = []
+params = [
+  { name = "room", type = "string", pass = "ref" },
+  { name = "data", type = "bytes", pass = "ref" },
+  { name = "except", type = "int", default = 0 },
+]
+returns = "result<int, error>"
+errors = ["E6021"]
+dispatch = "registry"
+
+[[api]]
+id = "ws.count"
+rust = "flow_std::ws::count"
+description = "Số kết nối đang ở trong phòng"
+capabilities = []
+params = [{ name = "room", type = "string", pass = "ref" }]
+returns = "int"
+dispatch = "registry"

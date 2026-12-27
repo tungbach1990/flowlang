@@ -62,6 +62,15 @@ Build `demos/game-web` web min-size rồi chơi bằng CDP (`tools/wasm/play.mjs
 chờ hết máu, bấm chơi lại — bắt buộc thấy `scene=menu → play → hit → over → restart`.
 Cần node + Chrome (đặt `CHROME` nếu Chrome không ở đường dẫn mặc định).
 
+## 2c2. Gate WebSocket (hai đầu, Chrome thật)
+
+```bash
+cargo run -p flow-tools -- ws-check
+```
+
+Build `tests/ws/server.flow` bản `--release` và `tests/ws/client.flow` bản web, chạy cả hai (`tools/wasm/ws.mjs`). Cần node + Chrome,
+cổng 18780 và 18791.
+
 ## 2d. Dev loop (sửa file → thấy ngay)
 
 ```bash
@@ -72,7 +81,7 @@ Build web + serve + theo dõi file + `Page.reload` qua CDP (đo: build 0,86–1,
 
 ## 3. Phiên bản & artifact
 
-- `flow --version` = **0.7.0** (version workspace trong `Cargo.toml`).
+- `flow --version` = **0.8.0** (version workspace trong `Cargo.toml`).
 - Toolchain: xem `rust-toolchain.toml` (pin, không dùng latest).
 - Artifact: `release/flow` trong target dir của cargo (mặc định `target/release/flow`,
   đổi được bằng `build.target-dir` trong `.cargo/config.toml`).
@@ -296,3 +305,25 @@ Gồm việc của `learngo.md` và đợt sửa theo [neon-review.md](neon-revi
 - **Giới hạn**: property test là thử nhiều ca, không phải chứng minh; `flow verify` (SMT) chưa làm (`formal.md` §8). Khoá lạ trong
   khối `service` (gõ sai tên) vẫn bị bỏ qua im lặng. Mã nguồn và gói Windows ở
   <https://github.com/tungbach1990/flowlang>; chưa có gói cho Linux.
+
+## Flow v0.8.0 — trạng thái dùng chung, WebSocket async, WebSocket trên web, HTTP nhị phân
+
+Đổi hành vi chi tiết ở [CHANGELOG.md](../CHANGELOG.md).
+
+- **`shared`**: dữ liệu trong bộ nhớ dùng chung giữa request, kết nối, job và `parallel`; sửa nguyên tử, callback phải thuần
+  (`E2025`). `specs/language.md` §6.1, `demos/game-server`.
+- **WebSocket async phía server**: kết nối rảnh không giữ thread (2.000 kết nối: 101 MB, 25 thread, `docs/perf.md`), message nhị
+  phân, phòng và `ws.broadcast`, kiểm `Origin`. `specs/websocket.md`, `demos/ws-chat-server`.
+- **WebSocket client trên wasm**: `web.ws_*`, hỏi theo frame. `demos/web-chat-client`.
+- **Dữ liệu nhị phân**: `http.*_bytes`, `fs.read_bytes`/`write_bytes`, route nhận/trả `bytes`, và route trả `HttpResponse` để tự
+  đặt status, header.
+- **Sửa lỗi nặng của 0.7.0**: `service` build `--release` thoát ngay mã 101; WebSocket im lặng bị đóng sau 0,5 giây; trang web
+  lạ mở được WebSocket bằng cookie của người dùng.
+- **Gate (Windows x64, 2026-12-27)**: xanh `check-m0`, `check-docs` 32 khối, `check-examples`, `check-demos` 253/253 API, `golden`,
+  `determinism`, `proto-check`, `checker-parity` 380/380, `check-build-parity` 208 chương trình + 308 ca âm, `check-packages`,
+  `suite` 112 ca, `selfhost-cli`, `bootstrap-check`, `e2e`, `ws-check` (mới), `wasm-check`, `game-check`, `gfx-check`, `perf-check`,
+  `benchmark` 50/50, `tools/type-matrix.py`, `cargo test --workspace --all-features` 432, `clippy`, `fmt`.
+- **Chạy song song gate**: `wasm-check`, `e2e`, `suite selfbuild` và `check-build-parity` ghi chung thư mục build; chạy cùng lúc thì
+  hỏng oan. Chạy lần lượt.
+- **Giới hạn**: chưa có WebSocket client trên Windows/Linux, TLS ngay trong Flow, nén permessage-deflate; phòng và `shared` chỉ
+  trong một tiến trình. Khoá lạ trong khối `service` vẫn bị bỏ qua im lặng. Chưa có gói cho Linux.

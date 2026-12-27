@@ -1,0 +1,13 @@
+// expect: E2003
+// flowc: E2003
+//
+// ws.next là method của kết nối, không phải hàm module.
+
+use ws
+
+fn talk(conn: WsConn) -> result<unit, error> {
+    let _m = ws.next(conn)?
+    return ok(())
+}
+
+print("ok")

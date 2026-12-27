@@ -146,6 +146,31 @@ mod host {
     pub fn load(_key: &str) -> Option<String> {
         None
     }
+    pub fn ws_open(_url: &str) -> FlowResult<i64> {
+        Err(off_platform())
+    }
+
+    pub fn ws_state(_socket: i64) -> String {
+        "closed".to_string()
+    }
+
+    pub fn ws_send(_socket: i64, _message: &str) -> FlowResult<()> {
+        Err(off_platform())
+    }
+
+    pub fn ws_send_bytes(_socket: i64, _data: &[u8]) -> FlowResult<()> {
+        Err(off_platform())
+    }
+
+    pub fn ws_next(_socket: i64) -> Option<String> {
+        None
+    }
+
+    pub fn ws_next_bytes(_socket: i64) -> Option<Vec<u8>> {
+        None
+    }
+
+    pub fn ws_close(_socket: i64) {}
     /// Khung hình không tồn tại trên host.
     pub fn frame(_dt: f64) -> FlowResult<()> {
         Err(off_platform())
@@ -248,6 +273,95 @@ mod wasm {
         });
         js_start_loop();
         Ok(())
+    }
+
+    // ------------------------------------------------------------ WebSocket
+
+    // Trình duyệt giữ socket và hàng đợi message; Rust hỏi theo từng frame. Handle đi qua ranh giới
+    // dạng `f64` như các handle khác (`i64` sẽ thành BigInt).
+    #[wasm_bindgen::prelude::wasm_bindgen]
+    extern "C" {
+        /// `[khoá quyền, URL chuẩn hoá]`; rỗng khi URL không dùng được cho WebSocket.
+        #[wasm_bindgen(js_name = __flowWebWsResolve)]
+        fn js_ws_resolve(url: &str) -> Vec<String>;
+        /// Trả id (>= 1); 0 = trình duyệt từ chối.
+        #[wasm_bindgen(js_name = __flowWebWsOpen)]
+        fn js_ws_open(url: &str) -> f64;
+        #[wasm_bindgen(js_name = __flowWebWsState)]
+        fn js_ws_state(id: f64) -> String;
+        #[wasm_bindgen(js_name = __flowWebWsSend)]
+        fn js_ws_send(id: f64, message: &str) -> bool;
+        #[wasm_bindgen(js_name = __flowWebWsSendBytes)]
+        fn js_ws_send_bytes(id: f64, data: &[u8]) -> bool;
+        #[wasm_bindgen(js_name = __flowWebWsNext)]
+        fn js_ws_next(id: f64) -> Option<String>;
+        #[wasm_bindgen(js_name = __flowWebWsNextBytes)]
+        fn js_ws_next_bytes(id: f64) -> Option<Vec<u8>>;
+        #[wasm_bindgen(js_name = __flowWebWsClose)]
+        fn js_ws_close(id: f64);
+    }
+
+    /// Mở kết nối rồi trả về ngay; `ws_state` cho biết lúc nào dùng được.
+    ///
+    /// Quyền xét trên URL **đã chuẩn hoá bởi trình duyệt** (`..`, `%2e`, `\` đã xử lý), nên thứ được
+    /// xét đúng là thứ được mở.
+    pub fn ws_open(url: &str) -> FlowResult<i64> {
+        let resolved = js_ws_resolve(url);
+        let [key, target] = resolved.as_slice() else {
+            return Err(FlowError::new(
+                "E4005",
+                format!("web.ws_open: '{url}' không phải URL WebSocket (ws://, wss:// hoặc /path)"),
+            ));
+        };
+        if !flow_core::grants::allows("network.http", key) {
+            return Err(FlowError::new(
+                "E3002",
+                format!("network.http: '{key}' ngoài scope được cấp trong Flow.toml"),
+            ));
+        }
+        let id = js_ws_open(target);
+        if id < 1.0 {
+            // Trang https mở `ws://` là ca hay gặp nhất.
+            return Err(FlowError::new(
+                "E4003",
+                format!("web.ws_open: trình duyệt từ chối mở '{target}'"),
+            ));
+        }
+        Ok(id as i64)
+    }
+
+    pub fn ws_state(socket: i64) -> String {
+        js_ws_state(socket as f64)
+    }
+
+    fn sent(accepted: bool, operation: &str) -> FlowResult<()> {
+        if accepted {
+            return Ok(());
+        }
+        Err(FlowError::new(
+            "E4001",
+            format!("{operation}: kết nối đã đóng"),
+        ))
+    }
+
+    pub fn ws_send(socket: i64, message: &str) -> FlowResult<()> {
+        sent(js_ws_send(socket as f64, message), "web.ws_send")
+    }
+
+    pub fn ws_send_bytes(socket: i64, data: &[u8]) -> FlowResult<()> {
+        sent(js_ws_send_bytes(socket as f64, data), "web.ws_send_bytes")
+    }
+
+    pub fn ws_next(socket: i64) -> Option<String> {
+        js_ws_next(socket as f64)
+    }
+
+    pub fn ws_next_bytes(socket: i64) -> Option<Vec<u8>> {
+        js_ws_next_bytes(socket as f64)
+    }
+
+    pub fn ws_close(socket: i64) {
+        js_ws_close(socket as f64);
     }
 
     // ------------------------------------------------------------ vẽ (batch)

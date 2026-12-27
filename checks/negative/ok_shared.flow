@@ -1,0 +1,66 @@
+// expect: ok
+// flowc: ok
+//
+// Mọi dạng gọi shared.*: callback trả giá trị, unit, result; arg theo giá trị và borrow.
+
+use shared
+
+record Player {
+    name: string,
+    hp: int,
+}
+
+fn players() -> map<string, Player> {
+    return {}
+}
+
+fn hits() -> int {
+    return 0
+}
+
+fn add_player(inout all: map<string, Player>, player: Player) {
+    let name = clone(player.name)
+    map.insert(all, name, player)
+}
+
+fn damage(inout all: map<string, Player>, borrow name: string) -> result<int, error> {
+    if let found = map.get(all, clone(name)) {
+        var next = found
+        next.hp -= 10
+        let left = next.hp
+        map.insert(all, clone(name), next)
+        return ok(left)
+    }
+    return err("E4001: không có " + name)
+}
+
+fn count(borrow all: map<string, Player>) -> int {
+    return len(all)
+}
+
+fn has(borrow all: map<string, Player>, borrow name: string) -> bool {
+    return map.get(all, clone(name)) != none()
+}
+
+fn bump(inout n: int) -> int {
+    n += 1
+    return n
+}
+
+fn play() -> result<unit, error> {
+    shared.update(players, add_player, Player { name: "an", hp: 100 })
+    let who = "an"
+    let left = shared.update(players, damage, who)?
+    print(who + " " + str(left))
+    print(str(shared.read(players, count)) + " " + str(shared.read(players, has, "binh")))
+    try {
+        let _left = shared.update(players, damage, "binh")?
+    } catch e {
+        print(e.message)
+    }
+    shared.set(hits, 41)
+    print(str(shared.update(cell: hits, change: bump)) + " " + str(shared.get(hits)))
+    return ok(())
+}
+
+play()?

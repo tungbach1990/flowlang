@@ -326,7 +326,8 @@ fn is_runtime_error_code(code: &str) -> bool {
     if digits.len() != 4 || !digits.chars().all(|c| c.is_ascii_digit()) {
         return false;
     }
-    code.starts_with("E4") || code == "E3002" || code == "E3003"
+    // E6021: message WebSocket quá trần, phát lúc chạy.
+    code.starts_with("E4") || matches!(code, "E3002" | "E3003" | "E6021")
 }
 
 // ---------------------------------------------------------------- checker
@@ -807,7 +808,7 @@ impl Checker {
                 for code in codes {
                     if !is_runtime_error_code(&code) {
                         self.fail(format!(
-                            "{tag}: errors chỉ nhận E4xxx/E3002/E3003, thấy {code:?}"
+                            "{tag}: errors chỉ nhận E4xxx/E3002/E3003/E6021, thấy {code:?}"
                         ));
                     }
                     if !known.contains(&code) {
@@ -1224,9 +1225,11 @@ impl Checker {
                 let plain = format!("pub fn {function}(");
                 let generic = format!("pub fn {function}<");
                 let raw_plain = format!("pub fn r#{function}(");
+                let future = format!("pub async fn {function}(");
                 if !source_text.contains(&plain)
                     && !source_text.contains(&generic)
                     && !source_text.contains(&raw_plain)
+                    && !source_text.contains(&future)
                 {
                     self.fail(format!(
                         "{shown}: {} ghi rust={rust:?} nhưng {} không có {plain:?}",

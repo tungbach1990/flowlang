@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// conn.join cần string.
+
+fn talk(conn: WsConn) -> result<unit, error> {
+    conn.join(5)
+    return ok(())
+}
+
+print("ok")

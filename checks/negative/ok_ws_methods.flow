@@ -1,0 +1,39 @@
+// expect: ok
+// flowc: ok
+//
+// Mọi method của WsConn, gọi được từ hàm phụ; id/request gọi được trên borrow.
+
+use ws
+
+service app {
+    address "127.0.0.1:18099"
+}
+
+fn who(borrow conn: WsConn) -> string {
+    let request = conn.request()
+    return str(conn.id()) + request.path
+}
+
+fn first(inout conn: WsConn) -> result<option<string>, error> {
+    return conn.next()
+}
+
+@app.ws("/a")
+fn a(conn: WsConn) -> result<unit, error> {
+    var c = conn
+    c.join("phòng")
+    let _first = first(inout c)?
+    c.send(who(c))?
+    c.send_bytes(bytes.from_string("x"))?
+    let sent = ws.broadcast("phòng", "chào", except: c.id())?
+    let more = ws.broadcast_bytes("phòng", bytes.new())?
+    c.send(str(sent + more + ws.count("phòng")))?
+    if let data = c.next_bytes()? {
+        c.send(str(bytes.len(data)))?
+    }
+    c.leave("phòng")
+    c.close()?
+    return ok(())
+}
+
+print("ok")

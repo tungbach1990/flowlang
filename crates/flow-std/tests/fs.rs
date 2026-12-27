@@ -84,3 +84,24 @@ fn delete_over_limit_is_e3003() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn bytes_round_trip_without_utf8() {
+    let dir = temp_dir("bytes");
+    let path = dir.join("anh.bin");
+    let path = path.to_str().expect("path");
+    let data = [0u8, 0xFF, 0x89, 10, 13];
+    flow_std::fs::write_bytes(path, &data, false).expect("ghi mới");
+    assert_eq!(flow_std::fs::read_bytes(path).expect("đọc"), data);
+    let refused = flow_std::fs::write_bytes(path, b"x", false).unwrap_err();
+    assert_eq!(refused.code, "E4001");
+    flow_std::fs::write_bytes(path, b"x", true).expect("ghi đè");
+    assert_eq!(flow_std::fs::read_bytes(path).expect("đọc lại"), b"x");
+    assert!(flow_std::fs::read_text(&format!("{path}.none")).is_err());
+    assert_eq!(
+        flow_std::fs::read_bytes(&format!("{path}.none"))
+            .unwrap_err()
+            .code,
+        "E4007"
+    );
+}

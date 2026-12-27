@@ -41,6 +41,7 @@ pub mod runtime;
 pub mod runtime;
 #[cfg(feature = "cron")]
 pub mod schedule;
+pub mod shared;
 #[cfg(feature = "time")]
 pub mod time;
 

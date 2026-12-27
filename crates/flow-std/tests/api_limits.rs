@@ -38,6 +38,8 @@ fn start(port: u16) {
                 docs: false,
                 threads: 1,
                 max_body: "8MiB".to_string(),
+                ws_origins: Vec::new(),
+                max_ws_connections: 1024,
             }],
             vec![
                 Route {
@@ -55,10 +57,12 @@ fn start(port: u16) {
                 BoundRoute {
                     route_index: 0,
                     handler: ok,
+                    binary: false,
                 },
                 BoundRoute {
                     route_index: 1,
                     handler: big,
+                    binary: false,
                 },
             ],
         );

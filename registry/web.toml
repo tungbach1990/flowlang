@@ -248,3 +248,96 @@ params = [
 ]
 returns = "option<string>"
 dispatch = "registry"
+
+[[api]]
+id = "web.ws_open"
+rust = "flow_std::web::ws_open"
+description = "Mở WebSocket (`wss://host/path`, hoặc `/path` = cùng gốc với trang) và trả handle ngay; theo dõi bằng web.ws_state"
+capabilities = ["network.http"]
+destructive = false
+params = [
+  { name = "url", type = "string", pass = "ref" },
+]
+returns = "result<int, error>"
+errors = ["E3002", "E4003", "E4005"]
+dispatch = "registry"
+
+[[api]]
+id = "web.ws_state"
+rust = "flow_std::web::ws_state"
+description = "Trạng thái kết nối: connecting, open hoặc closed"
+capabilities = []
+destructive = false
+params = [
+  { name = "socket", type = "int" },
+]
+returns = "string"
+errors = []
+dispatch = "registry"
+
+[[api]]
+id = "web.ws_send"
+rust = "flow_std::web::ws_send"
+description = "Gửi text; đang nối thì xếp hàng gửi sau, đã đóng thì E4001"
+capabilities = []
+destructive = false
+params = [
+  { name = "socket", type = "int" },
+  { name = "message", type = "string", pass = "ref" },
+]
+returns = "result<unit, error>"
+errors = ["E4001"]
+dispatch = "registry"
+
+[[api]]
+id = "web.ws_send_bytes"
+rust = "flow_std::web::ws_send_bytes"
+description = "Gửi message nhị phân; đang nối thì xếp hàng gửi sau, đã đóng thì E4001"
+capabilities = []
+destructive = false
+params = [
+  { name = "socket", type = "int" },
+  { name = "data", type = "bytes", pass = "ref" },
+]
+returns = "result<unit, error>"
+errors = ["E4001"]
+dispatch = "registry"
+
+[[api]]
+id = "web.ws_next"
+rust = "flow_std::web::ws_next"
+description = "Message kế tiếp dạng text; none = chưa có (gọi mỗi frame tới khi none)"
+capabilities = []
+destructive = false
+params = [
+  { name = "socket", type = "int" },
+]
+returns = "option<string>"
+errors = []
+dispatch = "registry"
+
+[[api]]
+id = "web.ws_next_bytes"
+rust = "flow_std::web::ws_next_bytes"
+description = "Message kế tiếp dạng byte; none = chưa có"
+capabilities = []
+destructive = false
+params = [
+  { name = "socket", type = "int" },
+]
+returns = "option<bytes>"
+errors = []
+dispatch = "registry"
+
+[[api]]
+id = "web.ws_close"
+rust = "flow_std::web::ws_close"
+description = "Đóng kết nối và bỏ message chưa đọc"
+capabilities = []
+destructive = false
+params = [
+  { name = "socket", type = "int" },
+]
+returns = "unit"
+errors = []
+dispatch = "registry"

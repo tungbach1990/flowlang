@@ -1,0 +1,93 @@
+use log
+use web
+
+// Client của gate `ws-check`: mỗi dòng log "KQ" là một kết quả, script Node đọc console.
+
+record Test {
+    echo: int,
+    bin: int,
+    burst: int,
+    next: int,
+    in_order: bool,
+    done_echo: bool,
+    done_bin: bool,
+    done_burst: bool,
+    done_close: bool,
+}
+
+/// Hai byte 0 và 255: không phải UTF-8 hợp lệ.
+fn packet() -> result<bytes, error> {
+    var out = bytes.new()
+    bytes.push(out, 0)?
+    bytes.push(out, 255)?
+    return ok(out)
+}
+
+fn report(name: string, value: string) {
+    log.info("KQ", fields: {"tên": name, "giá trị": value})
+}
+
+fn step(test: Test, dt: float) -> result<Test, error> {
+    var t = test
+    if !t.done_echo {
+        if let message = web.ws_next(t.echo) {
+            report("echo", message)
+            t.done_echo = true
+            web.ws_send(t.echo, "bye")?
+        }
+    } else if !t.done_close && web.ws_state(t.echo) == "closed" {
+        var why = "gửi được sau khi đóng"
+        try {
+            web.ws_send(t.echo, "muộn")?
+        } catch e {
+            why = e.code
+        }
+        report("gửi sau khi đóng", why)
+        t.done_close = true
+    }
+    if !t.done_bin {
+        if let data = web.ws_next_bytes(t.bin) {
+            report("nhị phân", str(bytes.equal(data, packet()?)))
+            t.done_bin = true
+            web.ws_close(t.bin)
+            report("sau ws_close", web.ws_state(t.bin))
+        }
+    }
+    var more = !t.done_burst
+    while more {
+        if let message = web.ws_next(t.burst) {
+            if message != str(t.next) {
+                t.in_order = false
+            }
+            t.next += 1
+        } else {
+            more = false
+        }
+    }
+    if t.next == 500 && !t.done_burst {
+        report("500 tin", str(t.in_order))
+        t.done_burst = true
+    }
+    return ok(t)
+}
+
+fn code_of(url: string) -> string {
+    try {
+        let _socket = web.ws_open(url)?
+    } catch e {
+        return e.code
+    }
+    return "mở được"
+}
+
+report("ngoài quyền", code_of("ws://127.0.0.1:9/x"))
+report("sai kiểu URL", code_of("http://127.0.0.1:18791/echo"))
+let echo = web.ws_open("ws://127.0.0.1:18791/echo")?
+report("vừa mở", web.ws_state(echo))
+// Gửi lúc đang nối: được giữ lại và gửi khi mở xong.
+web.ws_send(echo, "xin chào 🎉")?
+let bin = web.ws_open("ws://127.0.0.1:18791/bytes")?
+web.ws_send_bytes(bin, packet()?)?
+let burst = web.ws_open("ws://127.0.0.1:18791/burst")?
+let test = Test { echo: echo, bin: bin, burst: burst, next: 0, in_order: true, done_echo: false, done_bin: false, done_burst: false, done_close: false }
+web.loop(test, step)?

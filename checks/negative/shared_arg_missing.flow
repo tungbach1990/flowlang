@@ -1,0 +1,16 @@
+// expect: E2003
+// flowc: E2003
+//
+// Callback có tham số thứ hai thì phải truyền arg.
+
+use shared
+
+fn hits() -> int {
+    return 0
+}
+
+fn add(inout n: int, by: int) {
+    n += by
+}
+
+shared.update(hits, add)

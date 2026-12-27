@@ -1,0 +1,34 @@
+use shared
+
+// Ô nhớ nằm trong module: mọi file gọi qua hàm của module.
+record Entry {
+    name: string,
+    points: int,
+}
+
+fn board() -> list<Entry> {
+    return []
+}
+
+fn put(inout all: list<Entry>, entry: Entry) -> int {
+    list.push(all, entry)
+    return len(all)
+}
+
+fn total_of(borrow all: list<Entry>, borrow name: string) -> int {
+    var sum = 0
+    for entry in all {
+        if entry.name == name {
+            sum += entry.points
+        }
+    }
+    return sum
+}
+
+fn add(name: string, points: int) -> int {
+    return shared.update(board, put, Entry { name: name, points: points })
+}
+
+fn total(name: string) -> int {
+    return shared.read(board, total_of, name)
+}

@@ -42,6 +42,13 @@ pub fn stringify<T: ToJson + ?Sized>(value: &T) -> String {
     value.to_json()
 }
 
+/// Tham số `borrow` trong Flow là tham chiếu ở Rust sinh ra.
+impl<T: ToJson + ?Sized> ToJson for &T {
+    fn to_json(&self) -> String {
+        (**self).to_json()
+    }
+}
+
 impl ToJson for JsonValue {
     fn to_json(&self) -> String {
         self.to_string()

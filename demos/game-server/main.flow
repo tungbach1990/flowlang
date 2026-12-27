@@ -1,107 +1,89 @@
-use fs
 use http
 use json
 use lifecycle
 use log
+use shared
+use ws
 
 // game-server — server trạng thái game: HTTP để đọc/ghi, WebSocket để đẩy cập nhật.
 //
 //   flow run demos/game-server/main.flow
 //   curl http://127.0.0.1:8092/state
 //   curl http://127.0.0.1:8092/bump
-//   # ws://127.0.0.1:8092/feed
+//   curl -X POST http://127.0.0.1:8092/reset
+//   # ws://127.0.0.1:8092/feed nhận trạng thái mới mỗi lần /bump
 //
-// Không có biến global ⇒ state nằm ở file `target/demo-game/state.json`. Đây cũng là cách
-// đúng khi chạy nhiều worker: mọi worker đọc/ghi cùng một nguồn.
+// Trạng thái nằm trong bộ nhớ, dùng chung cho mọi request và kết nối (`shared`). Tắt server
+// là mất: game thật ghi thêm ra file/database theo chu kỳ.
 
 service game {
     address "127.0.0.1:8092"
     docs false
-    threads 2
 }
 
-fn state_path() -> string {
-    return "target/demo-game/state.json"
+record World {
+    bumps: int,
+    updated: string,
 }
 
-fn load_state() -> result<map<string, string>, error> {
-    var state: map<string, string> = {}
-    map.insert(state, "bump", "0")
-    map.insert(state, "updated", "0")
-    if !fs.exists(state_path())? {
-        return ok(state)
-    }
-    let text = fs.read_text(state_path())?
-    if len(str.trim(text)) == 0 {
-        return ok(state)
-    }
-    let doc = json.parse(text)?
-    if let bump = json.get_at(doc, "bump") {
-        map.insert(state, "bump", str(bump))
-    }
-    if let updated = json.get_at(doc, "updated") {
-        map.insert(state, "updated", str(updated))
-    }
-    return ok(state)
+/// Ô nhớ dùng chung: hàm trả giá trị đầu, chạy một lần ở lần dùng đầu tiên.
+fn world() -> World {
+    return World { bumps: 0, updated: "" }
 }
 
-fn save_state(state: map<string, string>) -> result<unit, error> {
-    fs.mkdir("target/demo-game", parents: true)?
-    fs.write_text(state_path(), json.stringify(state), overwrite: true)?
-    return ok(())
+/// Sửa nguyên tử: hai request cùng lúc không mất lần đếm nào.
+fn add_bump(inout w: World, at: string) -> World {
+    w.bumps += 1
+    w.updated = at
+    return clone(w)
+}
+
+fn bump_count(borrow w: World) -> int {
+    return w.bumps
+}
+
+/// `json.stringify` nhận map/list/số/chuỗi, không nhận record.
+fn world_json(borrow w: World) -> string {
+    return json.stringify({"bumps": str(w.bumps), "updated": w.updated})
 }
 
 @game.get("/state")
-fn get_state() -> result<string, error> {
-    let state = load_state()?
-    // `map<string, string>` serialize trực tiếp: một cách duy nhất, không tự ghép chuỗi.
-    return ok(json.stringify(state))
+fn get_state() -> result<World, error> {
+    return ok(shared.get(world))
 }
 
 @game.get("/bump")
-fn bump() -> result<string, error> {
-    var state = load_state()?
-    var current = 0
-    // `option` không match được: lấy giá trị bằng `if let` rồi mới parse.
-    var raw = "0"
-    if let value = map.get(clone(state), "bump") {
-        raw = value
-    }
-    try {
-        current = int(clone(raw))?
-    } catch e {
-        current = 0
-    }
-    let next = current + 1
-    map.insert(state, "bump", str(next))
-    map.insert(state, "updated", time_now())
-    save_state(clone(state))?
-    log.info("bump", fields: {"đếm": str(next)})
-    return ok(json.stringify(state))
+fn bump() -> result<World, error> {
+    // Đọc đồng hồ ở ngoài rồi truyền vào: hàm sửa ô nhớ phải thuần.
+    let state = shared.update(world, add_bump, str(now()))
+    ws.broadcast("feed", world_json(state))?
+    log.info("bump", fields: {"đếm": str(state.bumps)})
+    return ok(state)
+}
+
+@game.post("/reset")
+fn reset() -> result<int, error> {
+    let old = shared.read(world, bump_count)
+    shared.set(world, world())
+    return ok(old)
 }
 
 @game.ws("/feed")
 fn feed(conn: WsConn) -> result<unit, error> {
-    let state = load_state()?
-    conn.send("feed: " + json.stringify(clone(state)))?
+    conn.join("feed")
+    conn.send(shared.read(world, world_json))?
     var open = true
     while open {
+        // `recv` trả chuỗi rỗng khi client đã đóng; muốn phân biệt với tin rỗng thì dùng `next`.
         let message = conn.recv()?
         if len(message) == 0 {
             open = false
         } else if message == "/quit" {
             conn.close(1000)?
             open = false
-        } else {
-            conn.send("nhận: " + message)?
         }
     }
     return ok(())
-}
-
-/// Chuỗi thời gian không cần API thời gian của hệ điều hành.
-fn time_now() -> string {
-    return str(now())
 }
 
 log.info("game-server", fields: {"http": "http://127.0.0.1:8092/state", "ws": "/feed"})

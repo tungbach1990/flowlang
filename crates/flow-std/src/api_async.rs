@@ -1,8 +1,6 @@
 //! Transport async cho API service: mỗi request là một task tokio, handler async
 //! được `.await` nên không giữ worker khi chờ I/O (specs/api-server.md §3).
-//!
-//! WebSocket vẫn dùng transport blocking (`http::serve_with_ws`) — `serve_all_with_ws`
-//! chỉ gọi module này khi service không có route ws.
+//! Request nâng cấp WebSocket được trả 101 ở đây rồi trao socket cho `ws::run_connection`.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -62,6 +60,10 @@ struct State {
     died: AtomicBool,
     permits: tokio::sync::Semaphore,
     connections: Arc<tokio::sync::Semaphore>,
+    /// Suất kết nối WebSocket, tách khỏi `connections`: kết nối sống lâu không chiếm chỗ HTTP.
+    ws_permits: Arc<tokio::sync::Semaphore>,
+    /// Định danh service trong hub WebSocket (đóng đúng nhóm khi shutdown).
+    owner: u64,
     /// Gọi handler của tầng API.
     dispatch: Dispatch,
 }
@@ -126,6 +128,7 @@ impl Service for ApiService {
 
     fn request_stop(&self) {
         self.state.stop.store(true, Ordering::Release);
+        crate::ws::close_owner(self.state.owner);
     }
 
     fn drain(&self, deadline: Instant) -> DrainOutcome {
@@ -195,27 +198,70 @@ async fn handle_connection(
     connection: tokio::sync::OwnedSemaphorePermit,
 ) {
     let _in_flight = InFlight::new(&state);
-    {
+    let upgrade = {
         // Giữ suất kết nối trong lúc phục vụ request; trả **trước** linger để kết nối
         // đang đóng không chiếm chỗ của kết nối mới (linger giữ socket tới 100 ms).
         let _connection = connection;
         // Trace/notes là task-local, nên scope bọc cả đời kết nối: mỗi request mở/đóng
         // trace riêng bên trong (specs/observability.md §1).
-        let _ = flow_core::obs::scope_request(serve_connection(&mut stream, &state)).await;
+        flow_core::obs::scope_request(serve_connection(&mut stream, &state)).await
+    };
+    match upgrade {
+        Some(upgrade) => {
+            let _permit = upgrade.permit;
+            // Scope riêng: span của API gọi trong handler không dính vào trace của request bắt tay.
+            flow_core::obs::scope_request(crate::ws::run_connection(
+                stream,
+                upgrade.request,
+                upgrade.pending,
+                upgrade.handler,
+                state.owner,
+                || state.stop.load(Ordering::Acquire),
+            ))
+            .await;
+        }
+        None => linger(&mut stream).await,
     }
-    linger(&mut stream).await;
 }
 
-async fn serve_connection(stream: &mut TcpStream, state: &State) {
+/// Request đã được trả 101: phần còn lại của kết nối thuộc về handler WebSocket.
+struct Upgrade {
+    request: HttpRequest,
+    handler: crate::ws::WsHandler,
+    /// Byte client gửi ngay sau request bắt tay.
+    pending: Vec<u8>,
+    permit: tokio::sync::OwnedSemaphorePermit,
+}
+
+/// Việc phải làm với kết nối sau một request.
+enum Next {
+    Keep,
+    Close,
+    Upgrade(Box<Upgrade>),
+}
+
+impl Next {
+    fn keep(keep_alive: bool) -> Next {
+        if keep_alive {
+            Next::Keep
+        } else {
+            Next::Close
+        }
+    }
+}
+
+async fn serve_connection(stream: &mut TcpStream, state: &State) -> Option<Upgrade> {
     // Byte thừa sau body (pipelining) được giữ lại cho request kế tiếp trên cùng kết nối.
     let mut buffer: Vec<u8> = Vec::with_capacity(1024);
     let mut served = 0usize;
     while served < MAX_REQUESTS_PER_CONNECTION {
         match serve_one(stream, state, &mut buffer, served).await {
-            Ok(true) => served += 1,
-            Ok(false) | Err(_) => break,
+            Ok(Next::Keep) => served += 1,
+            Ok(Next::Upgrade(upgrade)) => return Some(*upgrade),
+            Ok(Next::Close) | Err(_) => break,
         }
     }
+    None
 }
 
 async fn linger(stream: &mut TcpStream) {
@@ -242,18 +288,18 @@ async fn write_status(stream: &mut TcpStream, status: i64) -> std::io::Result<()
     Ok(())
 }
 
-/// Phục vụ một request trên kết nối. `Ok(true)` = giữ kết nối cho request kế tiếp.
+/// Phục vụ một request trên kết nối.
 async fn serve_one(
     stream: &mut TcpStream,
     state: &State,
     buffer: &mut Vec<u8>,
     served: usize,
-) -> FlowResult<bool> {
+) -> FlowResult<Next> {
     let started = Instant::now();
     // Trace mở ở byte đầu tiên (specs/observability.md §1): chờ byte đầu xảy ra TRƯỚC
     // trace, nên preconnect của browser (socket không gửi gì) không tạo trace rác.
     if buffer.is_empty() && !wait_first(stream, state, buffer, served).await? {
-        return Ok(false);
+        return Ok(Next::Close);
     }
     if served == 0 && !crate::http::looks_like_http(buffer) {
         // TLS ClientHello/nhị phân: đóng ngay thay vì treo hết deadline.
@@ -355,17 +401,6 @@ async fn read_head(
     Ok((parse_head(buffer, header_end)?, header_end))
 }
 
-/// Đọc body theo `Content-Length` và **giữ byte thừa** cho request kế tiếp.
-async fn read_body(
-    stream: &mut TcpStream,
-    buffer: &mut Vec<u8>,
-    header_end: usize,
-    length: usize,
-) -> FlowResult<String> {
-    let body = read_body_bytes(stream, buffer, header_end, length).await?;
-    String::from_utf8(body).map_err(|_| FlowError::new("E4005", "body không phải UTF-8 hợp lệ"))
-}
-
 /// Có giữ kết nối cho request kế tiếp không (specs/api-server.md §3).
 fn keep_alive_allowed(head: &ParsedHead, state: &State, served: usize) -> bool {
     if state.stop.load(Ordering::Acquire) {
@@ -393,7 +428,7 @@ async fn serve_request(
     buffer: &mut Vec<u8>,
     served: usize,
     waited_us: u128,
-) -> FlowResult<bool> {
+) -> FlowResult<Next> {
     let read_span = flow_core::obs::phase("phase.read_request");
     let (head, header_end) = match within_deadline(
         tokio::time::timeout(HEADER_DEADLINE, read_head(stream, buffer)).await,
@@ -475,16 +510,16 @@ async fn serve_request(
             flow_core::obs::end(span);
             flow_core::obs::end_trace(&outcome);
             written?;
-            return Ok(keep_alive);
+            return Ok(Next::keep(keep_alive));
         }
         flow_core::obs::end(span);
         flow_core::obs::end_trace(&outcome);
-        return Ok(keep_alive);
+        return Ok(Next::keep(keep_alive));
     }
     let body = match within_deadline(
         tokio::time::timeout(
             BODY_DEADLINE,
-            read_body(stream, buffer, header_end, head.content_length),
+            read_body_bytes(stream, buffer, header_end, head.content_length),
         )
         .await,
         "timeout: hết hạn đọc body",
@@ -498,14 +533,28 @@ async fn serve_request(
     flow_core::obs::note_current("client_wait_us", waited_us.to_string());
     flow_core::obs::note_current("method", &head.method);
     flow_core::obs::note_current("req_bytes", body.len().to_string());
+    let (body, raw) = crate::http::split_body(body);
     let mut request = HttpRequest {
         method: head.method,
         path: head.path,
         query: head.query,
         body,
         headers: head.headers,
+        raw,
     };
     crate::http::stamp_listener(&mut request.headers, stream.local_addr().ok());
+
+    match crate::api::decide_ws(&request) {
+        crate::api::WsDecision::NotWs => {}
+        crate::api::WsDecision::Accept(handler) => {
+            return upgrade(stream, state, buffer, request, handler).await;
+        }
+        crate::api::WsDecision::Reject(response) => {
+            flow_core::obs::note_current("status", response.status.to_string());
+            write_response(stream, &response, false).await?;
+            return Ok(Next::Close);
+        }
+    }
 
     let handler_span = flow_core::obs::phase("phase.handler");
     let handler_result =
@@ -529,11 +578,52 @@ async fn serve_request(
     };
 
     flow_core::obs::note_current("status", response.status.to_string());
-    flow_core::obs::note_current("res_bytes", response.body.len().to_string());
+    flow_core::obs::note_current("res_bytes", response.bytes().len().to_string());
     let write_span = flow_core::obs::phase("phase.write_response");
     let written = write_response(stream, &response, keep_alive).await;
     flow_core::obs::end(write_span);
-    written.map(|()| keep_alive)
+    written.map(|()| Next::keep(keep_alive))
+}
+
+/// Trả 101 và trao kết nối cho handler; hết suất thì 503.
+async fn upgrade(
+    stream: &mut TcpStream,
+    state: &State,
+    buffer: &mut Vec<u8>,
+    request: HttpRequest,
+    handler: crate::ws::WsHandler,
+) -> FlowResult<Next> {
+    let Ok(permit) = Arc::clone(&state.ws_permits).try_acquire_owned() else {
+        flow_core::obs::note_current("status", "503");
+        let body = "{\"detail\":\"quá số kết nối WebSocket\",\"code\":\"E6023\"}";
+        let response = crate::http::response(503, body, &Default::default())?;
+        write_response(stream, &response, false).await?;
+        return Ok(Next::Close);
+    };
+    let key = request
+        .headers
+        .get("sec-websocket-key")
+        .map(String::as_str)
+        .unwrap_or_default();
+    let head = format!(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+        crate::ws::ws_accept(key)
+    );
+    within_deadline(
+        tokio::time::timeout(WRITE_DEADLINE, stream.write_all(head.as_bytes()))
+            .await
+            .map(|written| {
+                written.map_err(|error| FlowError::new("E4001", format!("ws handshake: {error}")))
+            }),
+        "timeout: ghi 101 quá hạn",
+    )?;
+    flow_core::obs::note_current("status", "101");
+    Ok(Next::Upgrade(Box::new(Upgrade {
+        request,
+        handler,
+        pending: std::mem::take(buffer),
+        permit,
+    })))
 }
 
 async fn write_error(stream: &mut TcpStream, error: &FlowError) {
@@ -564,13 +654,21 @@ async fn write_response(
         Err(_) => Err(FlowError::new("E4001", "timeout: ghi response quá hạn")),
     }
 }
-/// Đăng ký service async với runtime. Mỗi listener là `(name, address)`; route/handler
-/// do `dispatch` của tầng API phân giải.
-pub(crate) fn serve_all_async(
-    listeners: Vec<(String, String)>,
-    dispatch: Dispatch,
-) -> FlowResult<()> {
-    for (name, address) in listeners {
+/// Một cổng phải mở.
+pub(crate) struct Listener {
+    pub(crate) name: String,
+    pub(crate) address: String,
+    pub(crate) max_ws_connections: usize,
+}
+
+/// Đăng ký service async với runtime; route/handler do `dispatch` của tầng API phân giải.
+pub(crate) fn serve_all_async(listeners: Vec<Listener>, dispatch: Dispatch) -> FlowResult<()> {
+    for (index, listener) in listeners.into_iter().enumerate() {
+        let Listener {
+            name,
+            address,
+            max_ws_connections,
+        } = listener;
         if !flow_core::grants::allows("net.listen", &address) {
             return Err(FlowError::new(
                 "E3002",
@@ -597,6 +695,10 @@ pub(crate) fn serve_all_async(
             died: AtomicBool::new(false),
             permits: tokio::sync::Semaphore::new(concurrency_limit()),
             connections: Arc::new(tokio::sync::Semaphore::new(connection_limit())),
+            ws_permits: Arc::new(tokio::sync::Semaphore::new(
+                max_ws_connections.min(tokio::sync::Semaphore::MAX_PERMITS),
+            )),
+            owner: index as u64,
             dispatch,
         });
         flow_core::runtime::register_service(Arc::new(ApiService {
@@ -643,7 +745,7 @@ async fn write_grpc(
     Ok(())
 }
 
-/// Như [`read_body`] nhưng giữ **byte thô** — dùng cho gRPC (payload protobuf không phải UTF-8).
+/// Đọc body theo `Content-Length` dạng **byte thô** và giữ byte thừa cho request kế tiếp.
 async fn read_body_bytes(
     stream: &mut TcpStream,
     buffer: &mut Vec<u8>,

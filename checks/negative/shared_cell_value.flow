@@ -1,0 +1,9 @@
+// expect: E2003
+// flowc: E2003
+//
+// Đối số đầu là tên hàm, không phải giá trị.
+
+use shared
+
+let hits = 0
+print(str(shared.get(hits)))

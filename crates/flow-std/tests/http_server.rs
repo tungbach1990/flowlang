@@ -19,7 +19,7 @@ fn free_port() -> u16 {
 fn start(handler: fn(HttpRequest) -> flow_core::FlowResult<HttpResponse>) -> u16 {
     flow_core::grants::init_grants("\"net.listen\" = [\"**\"]");
     let port = free_port();
-    serve(&format!("127.0.0.1:{port}"), handler, 1, "test").expect("serve");
+    serve(&format!("127.0.0.1:{port}"), handler, 1, "test", false).expect("serve");
     // Chờ worker vào accept (không có runtime ⇒ start ngay khi serve()).
     common::wait_listening(port);
     port

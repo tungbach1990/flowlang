@@ -46,6 +46,7 @@ Khoảng mã:
 | E2022 | `PgTx` thoát khỏi handler của `pg.transaction` (nằm trong kiểu trả về, field record, list/map, hoặc kiểu khai báo ngoài tham số) — `specs/db.md` §8 | Chỉ dùng `PgTx` làm tham số trực tiếp và truyền xuống hàm con |
 | E2023 | Lời gọi API dựng sẵn bỏ sót tham số bắt buộc (registry không có `default`), ví dụ `redis.set` thiếu `ttl` | Nêu tên API + tên tham số thiếu |
 | E2024 | Contract `requires`/`ensures` sai: điều kiện không thuần, dùng `result`/`old(...)` sai chỗ, hoặc tham số tên `result` ở hàm có `ensures` — `docs/formal.md` §2 | Chuyển phần không thuần ra khỏi điều kiện; `old(...)` chỉ nhận đúng một tên tham số |
+| E2025 | Hàm đưa cho `shared.*` (ô nhớ hoặc callback) không thuần — `specs/language.md` §6.1 | Làm việc đó bên ngoài rồi truyền kết quả qua `arg` |
 | E2018 | Tên module mơ hồ: vừa là dependency (`[dependencies]`) vừa là thư mục trong `src` | Chỉ tên và đường dẫn dependency |
 | E2019 | Sai ranh giới package: dùng hàm/kiểu không `pub` của package khác, `pub` khai báo để lộ kiểu nội bộ, `pub` trong app, hoặc viết `mod.Type` cho kiểu cùng app/package (`specs/packages.md` §2) | Tên item, module, package |
 
@@ -111,10 +112,11 @@ Lỗi index ngoài biên (`E4001`) và tràn số/chia 0/đệ quy quá sâu (`E
 | E6010 | Tên service trùng |
 | E6011 | WebSocket signature sai |
 | E6012 | `@grpc` sai hình dạng: handler không có đúng một tham số `record`, không trả `result<record, error>`, hoặc path không dạng `/pkg.Service/Method` |
-| E6020 | Handshake WebSocket không hợp lệ |
-| E6021 | Frame vượt `max_body` |
-| E6022 | Opcode/bit dự phòng không hỗ trợ |
-| E6023 | Vượt `max_ws_connections` |
+| E6013 | `ws_origins` hoặc `max_ws_connections` của service sai giá trị |
+| E6020 | Bắt tay WebSocket không hợp lệ (400/426), hoặc `Origin` không được phép (403) |
+| E6021 | Message WebSocket gửi đi vượt 8 MiB |
+| E6022 | Không còn phát: opcode/bit dự phòng lạ thì đóng kết nối bằng mã 1002 |
+| E6023 | Vượt `max_ws_connections` (503) |
 
 ## Định dạng chẩn đoán
 

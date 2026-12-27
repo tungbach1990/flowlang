@@ -1,0 +1,19 @@
+// expect: ok
+// flowc: ok
+//
+// Tham số `borrow` kiểu list/map đưa thẳng vào API nhận `list<string>`/`map<string, string>`
+// (0.7.0: check sạch nhưng build hỏng, E5003).
+
+use json
+
+fn joined(borrow lines: list<string>) -> string {
+    return str.join(lines, ",")
+}
+
+fn as_text(borrow fields: map<string, string>) -> string {
+    return json.stringify(fields)
+}
+
+let lines = ["a", "b"]
+print(joined(lines))
+print(as_text({"k": "v"}))

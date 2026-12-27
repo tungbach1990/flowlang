@@ -47,6 +47,8 @@ fn blocking_handler_does_not_starve_workers() {
                 docs: false,
                 threads: 1,
                 max_body: "8MiB".to_string(),
+                ws_origins: Vec::new(),
+                max_ws_connections: 1024,
             }],
             vec![Route {
                 service: "app1".to_string(),
@@ -56,6 +58,7 @@ fn blocking_handler_does_not_starve_workers() {
             vec![BoundRoute {
                 route_index: 0,
                 handler: slow_blocking,
+                binary: false,
             }],
         );
     });

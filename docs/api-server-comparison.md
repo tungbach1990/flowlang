@@ -11,8 +11,8 @@ Số dưới đây là **lượt đo sau khi đổi transport async** (2026-12-0
 
 Service không có WebSocket giờ chạy trên transport **async** (tokio, tự viết, không thêm dependency):
 mỗi request là một task, handler async được `.await` thay vì `block_on`. Giới hạn đồng thời lấy từ
-`[runtime] max_concurrency` (bench: 64), `threads` chỉ còn nghĩa cho transport blocking (WebSocket).
-WebSocket V1 vẫn dùng `http::serve_with_ws`.
+`[runtime] max_concurrency` (bench: 64); WebSocket cũng async từ 0.8.0, trần riêng `max_ws_connections`.
+
 
 ## 1. Fast path — `/hello`, 300 TPS, 16 client (p50/p95/p99 là median 3 lượt xen kẽ)
 
@@ -58,7 +58,7 @@ hơn sync ~8 % (boxed future + dispatch hai lớp); rust nhanh nhất p50 nhưng
 | Validation + 422 tự động | ✅ cơ bản (thiếu field → 422) | ✅ rất đầy đủ | ❌ |
 | JSON response từ record | ✅ | ✅ | ❌ |
 | OpenAPI + Swagger UI | ✅ `/openapi.json` + `/docs` khi `docs true` (loopback) | ✅ đầy đủ | ❌ |
-| WebSocket | ✅ (text/close/ping; transport blocking) | ✅ | ❌ |
+| WebSocket | ✅ (text, nhị phân, phòng) | ✅ | ❌ |
 | Nhiều service / nhiều cổng | ✅ | ⚠️ cần app riêng | ❌ |
 | Handler async trong service | ✅ await thật, không giữ worker | ✅ | ❌ |
 | Middleware/auth/DI | ❌ | ✅ | ❌ |
