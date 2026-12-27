@@ -58,6 +58,14 @@ const CRATES: &[&str] = &["flow-core", "flow-std"];
 const LICENSES: &[&str] = &["LICENSE", "THIRD-PARTY-NOTICES"];
 
 pub fn run(root: &Path, out: Option<&Path>, skip_build: bool) -> bool {
+    // Trước `preflight`: tầng `selfbuild` của `suite` dựng lại flowc3 tại chỗ.
+    let given = match keep_given_binary(root, skip_build) {
+        Ok(given) => given,
+        Err(e) => {
+            println!("FAIL: {e}");
+            return false;
+        }
+    };
     let Some(version) = preflight(root) else {
         return false;
     };
@@ -72,7 +80,7 @@ pub fn run(root: &Path, out: Option<&Path>, skip_build: bool) -> bool {
     copy_lock_and_licenses(&mut c, root, &dest);
     write_package_md(&mut c, root, &dest, &version);
     check_shipped_links(&mut c, &dest);
-    copy_binary(&mut c, root, &dest, skip_build);
+    copy_binary(&mut c, root, &dest, given);
     write_workspace_manifest(&mut c, root, &lib);
 
     if c.problems.is_empty() {
@@ -319,19 +327,23 @@ fn write_package_md(c: &mut Copier, root: &Path, dest: &Path, version: &str) {
     }
 }
 
+/// `--skip-build`: giữ bản sao của flowc3 đang có ở target/selfhost-cli để đóng gói đúng file đó. Gói Linux
+/// đưa vào file tĩnh dựng ở máy khác, bị thay bằng bản của máy này thì không chạy được trên glibc cũ.
+fn keep_given_binary(root: &Path, skip_build: bool) -> Result<Option<PathBuf>, String> {
+    let dir = root.join("target").join("selfhost-cli");
+    let existing = dir.join(format!("flowc3{}", common::EXE));
+    if !skip_build || !existing.is_file() {
+        return Ok(None);
+    }
+    let kept = dir.join(format!("flowc3-package{}", common::EXE));
+    fs::copy(&existing, &kept).map_err(|e| format!("giữ bản sao {}: {e}", existing.display()))?;
+    Ok(Some(kept))
+}
+
 /// Chép binary phát hành `flowc3` vào gốc gói, build nếu cần.
-fn copy_binary(c: &mut Copier, root: &Path, dest: &Path, skip_build: bool) {
+fn copy_binary(c: &mut Copier, root: &Path, dest: &Path, given: Option<PathBuf>) {
     // Binary phát hành là flowc3 do Flow tự build (snapshot → flowc1 → flowc2 → flowc3).
-    // `--skip-build` dùng flowc3 đã có ở target/selfhost-cli thay vì dựng lại chuỗi.
-    let existing = root
-        .join("target")
-        .join("selfhost-cli")
-        .join(format!("flowc3{}", common::EXE));
-    let flowc = if skip_build && existing.is_file() {
-        Some(existing)
-    } else {
-        crate::selfhost_cli::build_flowc3(root)
-    };
+    let flowc = given.or_else(|| crate::selfhost_cli::build_flowc3(root));
     match flowc {
         Some(binary) => match fs::copy(&binary, dest.join(binary_name())) {
             Ok(_) => {
