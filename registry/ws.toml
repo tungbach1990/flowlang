@@ -1,10 +1,23 @@
-# Module ws — WebSocket phía server (specs/websocket.md).
+# Module ws — WebSocket: server và client Windows/Linux (specs/websocket.md). Client trong trình duyệt: `web.ws_*`.
 # API có tham số `conn` là METHOD trên biến kiểu WsConn: `conn.next()`, `conn.send("x")`.
 # `ws.broadcast`/`ws.broadcast_bytes`/`ws.count` là hàm module, gọi được từ mọi nơi (cần `use ws`).
 
 module = "ws"
 crate = "flow_std"
 version = "1.0.0"
+
+[[api]]
+id = "ws.connect"
+rust = "flow_std::ws::connect"
+description = "Mở kết nối tới server WebSocket (ws:// hoặc wss://), trả WsConn dùng như phía server. Biến ra khỏi phạm vi thì gửi nốt rồi đóng"
+capabilities = ["network.http"]
+params = [
+  { name = "url", type = "string" },
+  { name = "timeout", type = "duration", default = "10s" },
+  { name = "headers", type = "map<string, string>", required = false },
+]
+returns = "result<WsConn, error>"
+errors = ["E3002", "E4002", "E4003", "E4005", "E6020"]
 
 [[api]]
 id = "ws.recv"

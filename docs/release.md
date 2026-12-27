@@ -68,7 +68,7 @@ Cần node + Chrome (đặt `CHROME` nếu Chrome không ở đường dẫn m�
 cargo run -p flow-tools -- ws-check
 ```
 
-Build `tests/ws/server.flow` bản `--release` và `tests/ws/client.flow` bản web, chạy cả hai (`tools/wasm/ws.mjs`). Cần node + Chrome,
+Build `tests/ws/server.flow`, `tests/ws/bot.flow` bản `--release` và `tests/ws/client.flow` bản web, chạy cả ba (`tools/wasm/ws.mjs`). Cần node + Chrome,
 cổng 18780 và 18791.
 
 ## 2d. Dev loop (sửa file → thấy ngay)
@@ -81,12 +81,13 @@ Build web + serve + theo dõi file + `Page.reload` qua CDP (đo: build 0,86–1,
 
 ## 3. Phiên bản & artifact
 
-- `flow --version` = **0.8.0** (version workspace trong `Cargo.toml`).
+- `flow --version` = **0.8.1** (version workspace trong `Cargo.toml`).
 - Toolchain: xem `rust-toolchain.toml` (pin, không dùng latest).
 - Artifact: `release/flow` trong target dir của cargo (mặc định `target/release/flow`,
   đổi được bằng `build.target-dir` trong `.cargo/config.toml`).
 - **Gói phát hành**: `flow-tools package` dựng `dist/flow-<version>/`: `flow.exe`, `README.md`, tài liệu
   người dùng, mẫu code và `licenses/`; runtime và template nằm trong `lib/`. Layout: `specs/toolchain.md` §6.
+- **Gói Linux**: `sh tools/release/linux.sh public` ra `dist/flow-<version>-linux-x64.tar.gz`, cần Docker (`specs/toolchain.md` §6.5).
 
 **Đã kiểm lại đường phát hành (2026-12-14):** `flow-tools package` chạy trọn (gồm cả `suite`
 69 ca) và ra `dist/flow-0.3.2/` — **569 tệp, 5,7 MB**, có `flow.exe` (6 015 488 B) và
@@ -120,7 +121,7 @@ Nghĩa là gói phát hành **tự chạy được**, không phụ thuộc check
    `for`, cập nhật `specs/types.md` trước khi sửa checker.
    Repo public nhận ảnh chụp từng đợt trên nhánh `public`, không kèm lịch sử phát triển. Đồng bộ sau khi commit `master`:
    `git update-ref refs/heads/public $(git commit-tree 'master^{tree}' -p public -m "<nội dung>")` rồi `git push origin`.
-4. Tag phiên bản (trên `public`), cập nhật mục "Trạng thái" trong README nếu có thay đổi hành vi.
+4. Tag phiên bản (trên `public`), dựng gói Windows và Linux từ commit đó, đưa cả hai lên GitHub Releases, cập nhật mục "Trạng thái" trong README nếu có thay đổi hành vi.
 5. Trước khi gắn nhãn **1.0**: đi hết "Tiêu chí ra 1.0" trong [v1-readiness.md](v1-readiness.md)
    (đánh giá 2026-12-22: **chưa** đủ; đề xuất bản kế tiếp là 0.5.0).
 
@@ -305,6 +306,23 @@ Gồm việc của `learngo.md` và đợt sửa theo [neon-review.md](neon-revi
 - **Giới hạn**: property test là thử nhiều ca, không phải chứng minh; `flow verify` (SMT) chưa làm (`formal.md` §8). Khoá lạ trong
   khối `service` (gõ sai tên) vẫn bị bỏ qua im lặng. Mã nguồn và gói Windows ở
   <https://github.com/tungbach1990/flowlang>; chưa có gói cho Linux.
+
+## Flow v0.8.1 — WebSocket client trên Windows/Linux, gói Linux, khoá `service` sai là lỗi
+
+Đổi hành vi chi tiết ở [CHANGELOG.md](../CHANGELOG.md).
+
+- **`ws.connect`**: `ws://` và `wss://`, trả `WsConn` như phía server, đi qua `network.http`. `specs/websocket.md` §4, `demos/ws-bot`.
+- **Khoá của `service`**: lạ hoặc trùng → `E6014`, sai giá trị hoặc thiếu `address` → `E6013`. Khi làm việc này mới thấy `max_body`
+  chưa từng có tác dụng; nay vượt trần là 413.
+- **Gói Linux x64**: `tools/release/linux.sh`, chạy thử trên bốn bản Linux ([platform-matrix.md](platform-matrix.md)).
+- **Lỗi lộ ra nhờ gói Linux**: `flow build` trên Linux chưa từng tự cài được bộ dịch, vì tệp `rustup` trùng đường dẫn với thư mục
+  `RUSTUP_HOME`. Gate cũ không thấy vì máy chạy gate luôn có sẵn Rust.
+- **Gate (Windows x64, 2026-12-27)**: xanh `check-m0`, `check-docs` 33 khối, `check-examples`, `check-demos` 254/254 API, `golden`,
+  `determinism`, `proto-check`, `checker-parity` 389/389, `check-build-parity` 211 chương trình + 316 ca âm, `check-packages`,
+  `suite` 113 ca, `selfhost-cli`, `bootstrap-check`, `e2e`, `ws-check` 23 mục, `wasm-check`, `game-check`, `gfx-check`, `perf-check`,
+  `benchmark` 50/50, `tools/type-matrix.py`, `cargo test --workspace --all-features` 440, `clippy`, `fmt`.
+- **Giới hạn**: server chưa có TLS; `wss://` chỉ nhận CA công cộng; `ws.connect` không tự nối lại; phòng và `shared` chỉ trong một
+  tiến trình; chưa có gói Linux arm64, Alpine.
 
 ## Flow v0.8.0 — trạng thái dùng chung, WebSocket async, WebSocket trên web, HTTP nhị phân
 

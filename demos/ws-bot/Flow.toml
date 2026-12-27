@@ -1,0 +1,8 @@
+# ws-bot — bot nối vào phòng chat bằng WebSocket client.
+[project]
+name = "ws-bot"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"network.http" = ["127.0.0.1:8091/**"]

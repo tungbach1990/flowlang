@@ -367,26 +367,7 @@ async fn send_async(
         let mut request = client
             .request(method.clone(), parsed.clone())
             .timeout(timeout);
-        for (name, value) in headers {
-            let header_name =
-                reqwest::header::HeaderName::from_bytes(name.as_bytes()).map_err(|e| {
-                    error(
-                        operation,
-                        "E4001",
-                        false,
-                        format!("{operation}: header '{name}' không hợp lệ: {e}"),
-                    )
-                })?;
-            let header_value = reqwest::header::HeaderValue::from_str(value).map_err(|e| {
-                error(
-                    operation,
-                    "E4001",
-                    false,
-                    format!("{operation}: giá trị header '{name}' không hợp lệ: {e}"),
-                )
-            })?;
-            request = request.header(header_name, header_value);
-        }
+        request = with_headers(operation, request, headers)?;
         if let Some((body, content_type)) = body {
             request = request
                 .header(reqwest::header::CONTENT_TYPE, content_type)
@@ -432,6 +413,35 @@ async fn send_async(
     Err(last.unwrap_or_else(|| error(operation, "E4001", true, format!("{operation}: thất bại"))))
 }
 
+/// Thêm header của người gọi, báo rõ header nào sai.
+pub(crate) fn with_headers(
+    operation: &str,
+    mut request: reqwest::RequestBuilder,
+    headers: &Headers,
+) -> FlowResult<reqwest::RequestBuilder> {
+    for (name, value) in headers {
+        let header_name =
+            reqwest::header::HeaderName::from_bytes(name.as_bytes()).map_err(|e| {
+                error(
+                    operation,
+                    "E4001",
+                    false,
+                    format!("{operation}: header '{name}' không hợp lệ: {e}"),
+                )
+            })?;
+        let header_value = reqwest::header::HeaderValue::from_str(value).map_err(|e| {
+            error(
+                operation,
+                "E4001",
+                false,
+                format!("{operation}: giá trị header '{name}' không hợp lệ: {e}"),
+            )
+        })?;
+        request = request.header(header_name, header_value);
+    }
+    Ok(request)
+}
+
 /// `reqwest::Client` (async) dùng chung — cùng lý do với `shared_client`.
 fn shared_async_client() -> FlowResult<&'static reqwest::Client> {
     static SHARED: std::sync::OnceLock<Result<reqwest::Client, String>> =
@@ -459,7 +469,7 @@ fn parse_url(operation: &str, url: &str) -> FlowResult<Url> {
     })
 }
 
-fn network_key(url: &Url) -> Option<String> {
+pub(crate) fn network_key(url: &Url) -> Option<String> {
     let host = url.host_str()?;
     let port = url.port_or_known_default().unwrap_or(0);
     Some(format!("{host}:{port}{}", url.path()))
@@ -493,13 +503,17 @@ fn require_network(operation: &str, url: &Url) -> FlowResult<()> {
     if flow_core::grants::allows("network.http", &key) {
         Ok(())
     } else {
-        Err(error(
-            operation,
-            "E3002",
-            false,
-            format!("network.http: '{key}' ngoài scope được cấp trong Flow.toml"),
-        ))
+        Err(outside_scope(operation, &key))
     }
+}
+
+pub(crate) fn outside_scope(operation: &str, key: &str) -> FlowError {
+    error(
+        operation,
+        "E3002",
+        false,
+        format!("network.http: '{key}' ngoài scope được cấp trong Flow.toml"),
+    )
 }
 
 fn require_fs_write(dest: &str) -> FlowResult<()> {
@@ -515,7 +529,7 @@ fn require_fs_write(dest: &str) -> FlowResult<()> {
     }
 }
 
-fn network_error(operation: &str, e: reqwest::Error) -> FlowError {
+pub(crate) fn network_error(operation: &str, e: reqwest::Error) -> FlowError {
     if e.is_redirect() {
         return error(
             operation,

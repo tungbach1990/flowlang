@@ -822,6 +822,14 @@ let res = http.response(status: 201, body: "đã tạo")
 print(str(res.status))
 ```
 
+## ws.connect
+
+```flow
+let conn = ws.connect("wss://example.com/room", timeout: 5s, headers: {"authorization": "Bearer abc"})
+conn.send("chào")
+print(conn.recv())
+```
+
 ## ws.recv
 
 ```flow

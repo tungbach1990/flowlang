@@ -102,7 +102,8 @@ từ biến, đường dẫn từ `env.get`) được kiểm lúc chạy. Đây 
   - Scoped: `fs.read`, `fs.write`, `fs.delete`, `network.http`, `net.listen`, `db.postgres`, `db.redis`.
   - Boolean (native): `process.spawn` (`process.run`, `process.kill`), `env.read`, `window.manage`, `input.mouse`, `input.keyboard`, `screen.capture`, `ui.show` (kiểm tại nơi mở cửa sổ/hộp thoại: `gui.window`, `gui.msgbox`, `gui.inputbox`, `gui.open_file`, `gui.save_file`, `gui.pick_folder`), `clipboard.read`, `clipboard.write`.
   - Gate `flow-tools check-m0` tự động đối chiếu từng API có capability trong `registry/*.toml` với lời kiểm quyền trong `crates/flow-std/src/<module>.rs`.
-- `web.ws_open` dùng `network.http` với khoá `host:port/path`, hoặc `self/path` cho URL cùng gốc (`specs/websocket.md` §4).
+- `ws.connect` dùng `network.http` với khoá `host:port/path`, cổng mặc định 80 (`ws://`) và 443 (`wss://`).
+- `web.ws_open` dùng `network.http` với khoá `host:port/path`, hoặc `self/path` cho URL cùng gốc (`specs/websocket.md` §5).
 - **Chỉ kiểm lúc check (`flow check` → `E3001`, không kiểm ở runtime `flow-std`):**
   - `web.canvas`, `web.gpu`: chỉ chạy trên wasm trong sandbox của trình duyệt.
   - `thread.spawn`: chỉ kiểm lúc check (`thread.submit` chạy worker wasm).

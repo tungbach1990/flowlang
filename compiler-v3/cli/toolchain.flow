@@ -278,11 +278,19 @@ fn describe(root: string, target: Host) -> Toolchain {
     return Toolchain { cargo: path.join([bin, "cargo" + target.exe]), env: env }
 }
 
+/// Linux không có đuôi `.exe`: đặt cạnh nhau thì tệp `rustup` trùng tên thư mục `RUSTUP_HOME`.
+fn rustup_program(root: string, target: Host) -> string {
+    if is_windows() {
+        return path.join([root, "rustup" + target.exe])
+    }
+    return path.join([root, "bin", "rustup"])
+}
+
 fn rustup(root: string, target: Host, args: list<string>) -> result<unit, error> {
     var env: map<string, string> = {}
     map.insert(env, "RUSTUP_HOME", path.join([clone(root), "rustup"]))
     map.insert(env, "CARGO_HOME", path.join([clone(root), "cargo"]))
-    let program = path.join([root, "rustup" + target.exe])
+    let program = rustup_program(root, target)
     let ran = process.run(program, args: args, timeout: 60m, env: env)?
     if ran.exit_code != 0 {
         return err("E5001: cài bộ dịch mã máy thất bại (rustup, mã " + str(ran.exit_code) + "): " + str.trim(ran.stderr))
@@ -337,9 +345,12 @@ fn install(root: string, target: Host) -> result<unit, error> {
         size = "khoảng 230 MB"
     } else if !on_path("cc") {
         return err("E5001: cần trình biên dịch C của hệ thống (`cc`) — ví dụ `sudo apt install build-essential`, rồi chạy lại")
+    } else if !fs.exists("/lib64/ld-linux-x86-64.so.2")? {
+        return err("E5001: bộ dịch tự tải cần glibc, máy này không có (Alpine dùng musl) — cài Rust " + rust_version() + " rồi đặt FLOW_TOOLCHAIN")
     }
     say("lần đầu build trên máy này, đang tải bộ dịch mã máy (" + size + ", chỉ một lần) vào " + root)?
-    let program = path.join([clone(root), "rustup" + target.exe])
+    let program = rustup_program(clone(root), clone(target))
+    fs.mkdir(path.dir(clone(program)), parents: true)?
     fetch(clone(target.rustup), clone(program))?
     if !is_windows() {
         process.run("chmod", args: ["755", clone(program)])?

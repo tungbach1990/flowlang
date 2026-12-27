@@ -1,20 +1,22 @@
-//! WebSocket phía server (RFC 6455, `specs/websocket.md`): codec frame, kết nối cho handler
-//! (`WsConn`) và phòng broadcast.
+//! WebSocket hai phía (RFC 6455, `specs/websocket.md`): codec frame, kết nối (`WsConn`) cho handler
+//! của server lẫn cho `ws.connect`, và phòng broadcast.
 //!
 //! Mỗi kết nối là **task tokio**, không giữ thread khi rảnh: handler chạy trong một task, việc
 //! ghi socket nằm ở task thứ hai đọc từ hàng đợi có trần (`Outbox`). Nhờ tách như vậy, gửi cho
 //! một client từ kết nối/job/handler khác chỉ là xếp vào hàng đợi, không đụng socket.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use flow_core::{FlowError, FlowResult};
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 
-use crate::http::HttpRequest;
+use crate::http::{Headers, HttpRequest};
 
 pub const OP_CONTINUE: u8 = 0x0;
 pub const OP_TEXT: u8 = 0x1;
@@ -36,8 +38,13 @@ const WRITE_STALL: Duration = Duration::from_secs(15);
 /// Nhịp server ping, và hạn im lặng trước khi ngắt một kết nối đang chờ đọc.
 const PING_EVERY: Duration = Duration::from_secs(30);
 const DEAD_AFTER: Duration = Duration::from_secs(90);
-/// Chờ client đóng nốt sau close frame (RFC 6455 §7.1.1), tránh RST làm mất frame cuối.
+/// Chờ đầu kia đóng nốt sau close frame (RFC 6455 §7.1.1), tránh RST làm mất frame cuối.
 const CLOSE_LINGER: Duration = Duration::from_secs(1);
+/// Kết nối của `ws.connect` bị bỏ thì chờ gửi nốt hàng đợi tối đa chừng này: chương trình có thể
+/// thoát ngay sau đó.
+const FLUSH_WAIT: Duration = Duration::from_secs(5);
+/// `owner` của kết nối do `ws.connect` mở: không thuộc service nào nên shutdown của service không đóng.
+const NO_OWNER: u64 = u64::MAX;
 /// Gộp các frame nhỏ thành một lần ghi tới chừng này byte.
 const WRITE_BATCH: usize = 64 * 1024;
 
@@ -61,7 +68,7 @@ pub enum DecodeError {
     Protocol,
 }
 
-/// Frame server → client (không mask).
+/// Frame không mask (chiều server → client).
 pub fn encode(opcode: u8, payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(payload.len() + 10);
     out.push(0x80 | opcode);
@@ -80,6 +87,16 @@ pub fn encode(opcode: u8, payload: &[u8]) -> Vec<u8> {
 
 /// Đọc một frame client → server (bắt buộc mask). Trả `(frame, số byte đã dùng)`.
 pub fn decode(input: &[u8], max_payload: usize) -> Result<(Frame, usize), DecodeError> {
+    decode_from(input, max_payload, true)
+}
+
+/// Như [`decode`]; `masked` = chiều đang đọc phải có mask (client → server) hay phải không có
+/// (server → client). Sai chiều là lỗi giao thức (RFC 6455 §5.1).
+fn decode_from(
+    input: &[u8],
+    max_payload: usize,
+    masked: bool,
+) -> Result<(Frame, usize), DecodeError> {
     let (first, second) = match input {
         [first, second, ..] => (*first, *second),
         _ => return Err(DecodeError::Incomplete),
@@ -87,8 +104,8 @@ pub fn decode(input: &[u8], max_payload: usize) -> Result<(Frame, usize), Decode
     let fin = first & 0x80 != 0;
     let opcode = first & 0x0F;
     let control = opcode & 0x08 != 0;
-    // Bit dự phòng chỉ hợp lệ khi đã thoả thuận extension — server này không thoả thuận gì.
-    if first & 0x70 != 0 || second & 0x80 == 0 {
+    // Bit dự phòng chỉ hợp lệ khi đã thoả thuận extension — ở đây không thoả thuận gì.
+    if first & 0x70 != 0 || (second & 0x80 != 0) != masked {
         return Err(DecodeError::Protocol);
     }
     if !matches!(
@@ -123,14 +140,18 @@ pub fn decode(input: &[u8], max_payload: usize) -> Result<(Frame, usize), Decode
         return Err(DecodeError::TooBig);
     }
     let length = length as usize;
-    let Some(mask) = input.get(offset..offset + 4) else {
+    let mut mask = [0u8; 4];
+    if masked {
+        let Some(key) = input.get(offset..offset + 4) else {
+            return Err(DecodeError::Incomplete);
+        };
+        mask.copy_from_slice(key);
+        offset += 4;
+    }
+    let Some(body) = input.get(offset..offset + length) else {
         return Err(DecodeError::Incomplete);
     };
-    offset += 4;
-    let Some(masked) = input.get(offset..offset + length) else {
-        return Err(DecodeError::Incomplete);
-    };
-    let payload = masked
+    let payload = body
         .iter()
         .enumerate()
         .map(|(index, byte)| byte ^ mask[index % 4])
@@ -143,6 +164,29 @@ pub fn decode(input: &[u8], max_payload: usize) -> Result<(Frame, usize), Decode
         },
         offset + length,
     ))
+}
+
+/// Đổi một frame của [`encode`] thành frame client → server: bật bit mask, chèn khoá, XOR payload.
+fn mask_frame(frame: &[u8], key: [u8; 4]) -> Vec<u8> {
+    let head = match frame.get(1) {
+        Some(126) => 4,
+        Some(127) => 10,
+        _ => 2,
+    };
+    let (header, payload) = frame.split_at(head.min(frame.len()));
+    let mut out = Vec::with_capacity(frame.len() + 4);
+    out.extend_from_slice(header);
+    if let Some(second) = out.get_mut(1) {
+        *second |= 0x80;
+    }
+    out.extend_from_slice(&key);
+    out.extend(
+        payload
+            .iter()
+            .enumerate()
+            .map(|(index, byte)| byte ^ key[index % 4]),
+    );
+    out
 }
 
 /// Close frame với mã lý do (big-endian 2 byte).
@@ -251,8 +295,10 @@ struct Outbox {
     queued: usize,
     /// `Some(mã)`: không nhận message mới; gửi hết hàng đợi rồi gửi close frame.
     closing: Option<u16>,
-    /// Bỏ luôn hàng đợi và đóng socket (client chậm/đứt).
+    /// Bỏ luôn hàng đợi và đóng socket (đầu kia chậm/đứt).
     dead: bool,
+    /// Đã ghi xong và đóng socket; chỉ `ws.connect` chờ cờ này.
+    finished: bool,
 }
 
 /// Phần của kết nối mà mọi thread đều chạm được (broadcast, shutdown).
@@ -260,14 +306,16 @@ pub(crate) struct Shared {
     id: u64,
     /// Service sở hữu kết nối, để shutdown đóng đúng nhóm.
     owner: u64,
+    /// Kết nối do `ws.connect` mở: frame gửi đi phải mask, frame nhận về thì không.
+    client: bool,
     out: Mutex<Outbox>,
     space: Condvar,
     wake_writer: tokio::sync::Notify,
     wake_reader: tokio::sync::Notify,
     born: Instant,
-    /// Lần cuối thấy byte từ client (ms từ `born`).
+    /// Lần cuối thấy byte từ đầu kia (ms từ `born`).
     seen_ms: AtomicU64,
-    /// Handler đang chờ trong `recv`: chỉ khi đó im lặng mới có nghĩa là client chết.
+    /// Đang chờ trong `next`/`recv`: chỉ khi đó im lặng mới có nghĩa là đầu kia chết.
     reading: AtomicBool,
 }
 
@@ -275,22 +323,38 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
-fn closed_error(operation: &str) -> FlowError {
-    let mut error = FlowError::new("E4001", format!("{operation}: kết nối đã đóng"));
+fn fail(operation: &str, code: &str, message: impl std::fmt::Display) -> FlowError {
+    let mut error = FlowError::new(code, format!("{operation}: {message}"));
     error.operation = operation.to_string();
     error
 }
 
+fn closed_error(operation: &str) -> FlowError {
+    fail(operation, "E4001", "kết nối đã đóng")
+}
+
+/// Chờ đồng bộ mà không giữ worker của tokio (worker khác nhận phần việc còn lại).
+fn waiting<T>(wait: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(wait)
+        }
+        _ => wait(),
+    }
+}
+
 impl Shared {
-    fn new(id: u64, owner: u64) -> Shared {
+    fn new(owner: u64, client: bool) -> Shared {
         Shared {
-            id,
+            id: next_id(),
             owner,
+            client,
             out: Mutex::new(Outbox {
                 queue: VecDeque::new(),
                 queued: 0,
                 closing: None,
                 dead: false,
+                finished: false,
             }),
             space: Condvar::new(),
             wake_writer: tokio::sync::Notify::new(),
@@ -343,9 +407,41 @@ impl Shared {
         self.wake_reader.notify_one();
     }
 
-    /// Xếp hàng, chờ tối đa `SEND_WAIT` khi client đọc chậm. Chỉ handler của chính kết nối gọi
-    /// (poll của nó nằm trong `block_in_place` nên chờ ở đây không giữ worker tokio).
+    /// Frame đúng chiều của kết nối: phía client mask bằng khoá ngẫu nhiên mới cho **từng** frame
+    /// (RFC 6455 §5.3), phía server dùng chung một bản cho cả phòng.
+    fn seal(&self, frame: Arc<Vec<u8>>) -> FlowResult<Arc<Vec<u8>>> {
+        if !self.client {
+            return Ok(frame);
+        }
+        let mut key = [0u8; 4];
+        for (slot, byte) in key.iter_mut().zip(flow_core::encoding::random(4)?) {
+            *slot = byte;
+        }
+        Ok(Arc::new(mask_frame(&frame, key)))
+    }
+
+    /// Chờ writer gửi nốt và đóng socket, tối đa `FLUSH_WAIT`.
+    fn wait_finished(&self) {
+        let deadline = Instant::now() + FLUSH_WAIT;
+        waiting(|| {
+            let mut out = lock(&self.out);
+            while !out.finished {
+                let now = Instant::now();
+                if now >= deadline {
+                    return;
+                }
+                out = self
+                    .space
+                    .wait_timeout(out, deadline - now)
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .0;
+            }
+        });
+    }
+
+    /// Xếp hàng, chờ tối đa `SEND_WAIT` khi đầu kia đọc chậm. Chỉ chủ của kết nối gọi.
     fn send(&self, operation: &str, frame: Arc<Vec<u8>>) -> FlowResult<()> {
+        let frame = self.seal(frame)?;
         let deadline = Instant::now() + SEND_WAIT;
         let mut out = lock(&self.out);
         loop {
@@ -360,16 +456,13 @@ impl Shared {
             if now >= deadline {
                 drop(out);
                 self.kill();
-                let mut error = FlowError::new(
+                return Err(fail(
+                    operation,
                     "E4002",
-                    format!("{operation}: client không đọc kịp, đã ngắt kết nối"),
-                );
-                error.operation = operation.to_string();
-                return Err(error);
+                    "đầu kia không đọc kịp, đã ngắt kết nối",
+                ));
             }
-            out = self
-                .space
-                .wait_timeout(out, deadline - now)
+            out = waiting(|| self.space.wait_timeout(out, deadline - now))
                 .unwrap_or_else(|poison| poison.into_inner())
                 .0;
         }
@@ -382,14 +475,14 @@ impl Shared {
 
     /// Xếp hàng không chờ (broadcast). Client quá chậm bị ngắt thay vì làm chậm cả phòng.
     fn offer(&self, frame: &Arc<Vec<u8>>) -> bool {
-        {
+        if let Ok(frame) = self.seal(Arc::clone(frame)) {
             let mut out = lock(&self.out);
             if out.dead || out.closing.is_some() {
                 return false;
             }
             if out.queued == 0 || out.queued + frame.len() <= MAX_QUEUED {
                 out.queued += frame.len();
-                out.queue.push_back(Arc::clone(frame));
+                out.queue.push_back(frame);
                 drop(out);
                 self.wake_writer.notify_one();
                 return true;
@@ -399,16 +492,20 @@ impl Shared {
         false
     }
 
-    /// Frame điều khiển do server tự gửi (pong/ping): chen lên đầu, bỏ qua nếu đang đóng.
+    /// Frame điều khiển runtime tự gửi (pong/ping): chen lên đầu, bỏ qua nếu đang đóng.
     fn control(&self, frame: Vec<u8>) {
+        let Ok(frame) = self.seal(Arc::new(frame)) else {
+            self.kill();
+            return;
+        };
         {
             let mut out = lock(&self.out);
-            // Client dồn ping mà không đọc pong: hàng đợi đầy thì bỏ pong, không để phình.
+            // Đầu kia dồn ping mà không đọc pong: hàng đợi đầy thì bỏ pong, không để phình.
             if out.dead || out.closing.is_some() || out.queued > MAX_QUEUED {
                 return;
             }
             out.queued += frame.len();
-            out.queue.push_front(Arc::new(frame));
+            out.queue.push_front(frame);
         }
         self.wake_writer.notify_one();
     }
@@ -454,34 +551,69 @@ enum Batch {
     Dead,
 }
 
-async fn write_all(half: &OwnedWriteHalf, mut bytes: &[u8]) -> std::io::Result<()> {
-    while !bytes.is_empty() {
-        // Hạn theo **tiến độ**: message lớn trên đường chậm vẫn đi hết, miễn còn nhích.
-        tokio::time::timeout(WRITE_STALL, half.writable())
-            .await
-            .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))??;
-        match half.try_write(bytes) {
-            Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
-            Ok(count) => bytes = &bytes[count..],
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(())
+/// Hai nửa của kết nối: TCP ở server; TCP hoặc TLS ở `ws.connect`.
+type ReadHalf = Box<dyn AsyncRead + Send + Unpin>;
+type WriteHalf = Box<dyn AsyncWrite + Send + Unpin>;
+
+/// Chờ một bước ghi, tối đa `WRITE_STALL`. Hạn theo **tiến độ** chứ không theo cả message: message
+/// lớn trên đường chậm vẫn đi hết, miễn còn nhích.
+async fn write_step<T>(
+    half: &mut WriteHalf,
+    mut step: impl FnMut(
+        Pin<&mut (dyn AsyncWrite + Send + Unpin)>,
+        &mut std::task::Context<'_>,
+    ) -> Poll<std::io::Result<T>>,
+) -> std::io::Result<T> {
+    let progress = std::future::poll_fn(|cx| step(Pin::new(&mut **half), cx));
+    tokio::time::timeout(WRITE_STALL, progress)
+        .await
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))?
 }
 
-async fn writer_loop(half: OwnedWriteHalf, shared: Arc<Shared>) {
+async fn write_all(half: &mut WriteHalf, mut bytes: &[u8]) -> std::io::Result<()> {
+    while !bytes.is_empty() {
+        match write_step(half, |io, cx| io.poll_write(cx, bytes)).await? {
+            0 => return Err(std::io::ErrorKind::WriteZero.into()),
+            count => bytes = &bytes[count..],
+        }
+    }
+    // TLS giữ byte đã mã hoá trong đệm tới khi flush.
+    write_step(half, |io, cx| io.poll_flush(cx)).await
+}
+
+/// Đọc một lượt vào cuối `out`; 0 = hết. Bỏ dở giữa chừng không mất byte: `out` chỉ đổi khi đọc xong.
+async fn read_some(half: &mut ReadHalf, out: &mut Vec<u8>) -> std::io::Result<usize> {
+    std::future::poll_fn(|cx| {
+        let mut chunk = [0u8; 16 * 1024];
+        let mut buffer = ReadBuf::new(&mut chunk);
+        match Pin::new(&mut **half).poll_read(cx, &mut buffer) {
+            Poll::Ready(Ok(())) => {
+                out.extend_from_slice(buffer.filled());
+                Poll::Ready(Ok(buffer.filled().len()))
+            }
+            Poll::Ready(Err(error)) => Poll::Ready(Err(error)),
+            Poll::Pending => Poll::Pending,
+        }
+    })
+    .await
+}
+
+async fn writer_loop(mut half: WriteHalf, shared: Arc<Shared>) {
     loop {
         match shared.next_batch() {
             Batch::Data(bytes) => {
-                if write_all(&half, &bytes).await.is_err() {
+                if write_all(&mut half, &bytes).await.is_err() {
                     shared.kill();
                     return;
                 }
                 shared.written(bytes.len());
             }
             Batch::Close(code) => {
-                let _ = write_all(&half, &close_frame(code)).await;
+                if let Ok(frame) = shared.seal(Arc::new(close_frame(code))) {
+                    let _ = write_all(&mut half, &frame).await;
+                }
+                // Gửi FIN (và close_notify của TLS): đầu kia biết là hết dữ liệu.
+                let _ = write_step(&mut half, |io, cx| io.poll_shutdown(cx)).await;
                 return;
             }
             Batch::Dead => return,
@@ -500,7 +632,6 @@ async fn writer_loop(half: OwnedWriteHalf, shared: Arc<Shared>) {
             }
         }
     }
-    // Rời hàm là thả nửa ghi: tokio gửi FIN.
 }
 
 // ---------------------------------------------------------------- phòng
@@ -611,7 +742,7 @@ enum Message {
 }
 
 struct Reader {
-    half: OwnedReadHalf,
+    half: ReadHalf,
     pending: Vec<u8>,
     /// Message đang gộp từ nhiều mảnh: opcode của mảnh đầu + dữ liệu đã có.
     partial: Option<(u8, Vec<u8>)>,
@@ -628,8 +759,8 @@ where
     let mut first = std::pin::pin!(first);
     let mut second = std::pin::pin!(second);
     std::future::poll_fn(|cx| {
-        if let std::task::Poll::Ready(value) = first.as_mut().poll(cx) {
-            return std::task::Poll::Ready(Some(value));
+        if let Poll::Ready(value) = first.as_mut().poll(cx) {
+            return Poll::Ready(Some(value));
         }
         second.as_mut().poll(cx).map(|_| None)
     })
@@ -639,25 +770,18 @@ where
 impl Reader {
     /// Đọc thêm byte; `false` = hết (EOF, lỗi socket hoặc kết nối đang đóng).
     async fn fill(&mut self, shared: &Shared) -> bool {
-        let mut chunk = [0u8; 16 * 1024];
         loop {
             if shared.is_closing() {
                 return false;
             }
-            match unless(self.half.readable(), shared.wake_reader.notified()).await {
-                Some(Ok(())) => {}
-                Some(Err(_)) => return false,
-                None => continue,
-            }
-            match self.half.try_read(&mut chunk) {
-                Ok(0) => return false,
-                Ok(count) => {
-                    self.pending.extend_from_slice(&chunk[..count]);
+            let read = read_some(&mut self.half, &mut self.pending);
+            match unless(read, shared.wake_reader.notified()).await {
+                Some(Ok(0)) | Some(Err(_)) => return false,
+                Some(Ok(_)) => {
                     shared.touch();
                     return true;
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(_) => return false,
+                None => {}
             }
         }
     }
@@ -669,14 +793,14 @@ impl Reader {
                 return None;
             }
             let room = MAX_MESSAGE - self.partial.as_ref().map_or(0, |(_, data)| data.len());
-            let frame = match decode(&self.pending, room) {
+            let frame = match decode_from(&self.pending, room, !shared.client) {
                 Ok((frame, used)) => {
                     self.pending.drain(..used);
                     frame
                 }
                 Err(DecodeError::Incomplete) => {
                     if !self.fill(shared).await {
-                        // Client biến mất không gửi close: không còn ai để gửi nốt hàng đợi.
+                        // Đầu kia biến mất không gửi close: không còn ai để gửi nốt hàng đợi.
                         if !shared.is_closing() {
                             shared.kill();
                         }
@@ -738,7 +862,7 @@ impl Reader {
     }
 }
 
-/// Mã dùng để đáp close của client: lặp lại mã hợp lệ, còn lại coi là sai giao thức.
+/// Mã dùng để đáp close của đầu kia: lặp lại mã hợp lệ, còn lại coi là sai giao thức.
 fn close_code(payload: &[u8]) -> u16 {
     match payload {
         [] => 1000,
@@ -757,19 +881,37 @@ fn close_code(payload: &[u8]) -> u16 {
 
 // ---------------------------------------------------------------- WsConn
 
-/// Kết nối WebSocket trao cho handler. Mọi method nhận `&self`, nên handler khai `conn: WsConn`,
-/// `borrow conn` hay `inout conn` đều dùng như nhau.
+/// Kết nối WebSocket: trao cho handler của server, hoặc do [`connect`] mở. Mọi method nhận `&self`,
+/// nên handler khai `conn: WsConn`, `borrow conn` hay `inout conn` đều dùng như nhau.
 pub struct WsConn {
     shared: Arc<Shared>,
     reader: Arc<tokio::sync::Mutex<Reader>>,
     request: HttpRequest,
+    /// `Some` khi do [`connect`] mở: không có handler nào đóng giúp khi biến ra khỏi phạm vi.
+    _closer: Option<ClientCloser>,
+}
+
+/// Đóng kết nối của [`connect`] khi `WsConn` bị bỏ, và chờ tin đã `send` đi hết.
+struct ClientCloser(Arc<Shared>);
+
+impl Drop for ClientCloser {
+    fn drop(&mut self) {
+        self.0.close(1000);
+        self.0.wait_finished();
+    }
 }
 
 impl WsConn {
     async fn message(&self) -> Option<Message> {
         self.shared.touch();
         self.shared.reading.store(true, Ordering::Release);
-        let message = self.reader.lock().await.message(&self.shared).await;
+        let next = async { self.reader.lock().await.message(&self.shared).await };
+        // Kết nối của server được đóng khi service dừng; của `ws.connect` thì phải tự nghe lệnh huỷ.
+        let message = if self.shared.client {
+            flow_core::runtime::cancellable(next).await
+        } else {
+            next.await
+        };
         self.shared.reading.store(false, Ordering::Release);
         message
     }
@@ -779,7 +921,7 @@ impl WsConn {
         match self.message().await {
             Some(Message::Text(text)) => Ok(Some(text)),
             Some(Message::Binary(_)) => {
-                // Handler chỉ hiểu text: báo client đúng lý do thay vì đoán encoding.
+                // Bên này chỉ hiểu text: báo đầu kia đúng lý do thay vì đoán encoding.
                 self.shared.close(1003);
                 Ok(None)
             }
@@ -867,7 +1009,7 @@ pub fn next_bytes_blocking(conn: &WsConn) -> FlowResult<Option<Vec<u8>>> {
 
 // ---------------------------------------------------------------- vòng đời
 
-pub type WsFuture = std::pin::Pin<Box<dyn std::future::Future<Output = FlowResult<()>> + Send>>;
+pub type WsFuture = Pin<Box<dyn std::future::Future<Output = FlowResult<()>> + Send>>;
 
 /// Handler do codegen sinh cho một route `@svc.ws(...)`.
 pub type WsHandler = fn(WsConn) -> WsFuture;
@@ -879,10 +1021,7 @@ struct BlockingPoll(WsFuture);
 impl std::future::Future for BlockingPoll {
     type Output = FlowResult<()>;
 
-    fn poll(
-        mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Self::Output> {
+    fn poll(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> Poll<Self::Output> {
         tokio::task::block_in_place(|| self.0.as_mut().poll(cx))
     }
 }
@@ -901,6 +1040,46 @@ impl Drop for Registered {
     }
 }
 
+/// Một kết nối đã bắt tay xong, ở phía nào cũng vậy: đã vào hub, writer đang chạy.
+struct Link {
+    shared: Arc<Shared>,
+    reader: Arc<tokio::sync::Mutex<Reader>>,
+    writer: tokio::task::JoinHandle<()>,
+    registered: Registered,
+}
+
+fn open(read: ReadHalf, write: WriteHalf, pending: Vec<u8>, shared: Shared) -> Link {
+    let shared = Arc::new(shared);
+    hub().conns.insert(shared.id, Arc::clone(&shared));
+    Link {
+        registered: Registered(shared.id),
+        writer: tokio::spawn(writer_loop(write, Arc::clone(&shared))),
+        reader: Arc::new(tokio::sync::Mutex::new(Reader {
+            half: read,
+            pending,
+            partial: None,
+        })),
+        shared,
+    }
+}
+
+/// Chờ writer dừng (hết hàng đợi, socket đứng quá `WRITE_STALL`, hoặc bị `kill`), rồi đọc nốt tới khi
+/// đầu kia đóng để close frame không bị RST nuốt mất.
+async fn drain(writer: tokio::task::JoinHandle<()>, reader: &tokio::sync::Mutex<Reader>) {
+    let _ = writer.await;
+    let _ = tokio::time::timeout(CLOSE_LINGER, async {
+        let mut reader = reader.lock().await;
+        let mut sink = Vec::new();
+        while let Ok(count) = read_some(&mut reader.half, &mut sink).await {
+            if count == 0 {
+                return;
+            }
+            sink.clear();
+        }
+    })
+    .await;
+}
+
 /// Phục vụ một kết nối đã trả 101, tới khi handler xong và close frame đã đi.
 ///
 /// `pending` là byte client gửi kèm ngay sau request bắt tay. `stopping` đọc lại cờ dừng của
@@ -916,24 +1095,26 @@ pub(crate) async fn run_connection(
     // Message nhỏ hai chiều: Nagle + delayed ACK cộng tới 40 ms mỗi lượt.
     let _ = stream.set_nodelay(true);
     let (read_half, write_half) = stream.into_split();
-    let id = next_id();
-    let shared = Arc::new(Shared::new(id, owner));
-    hub().conns.insert(id, Arc::clone(&shared));
-    let registered = Registered(id);
+    let Link {
+        shared,
+        reader,
+        writer,
+        registered,
+    } = open(
+        Box::new(read_half),
+        Box::new(write_half),
+        pending,
+        Shared::new(owner, false),
+    );
     if stopping() {
         shared.close(1001);
     }
-    let writer = tokio::spawn(writer_loop(write_half, Arc::clone(&shared)));
-    let reader = Arc::new(tokio::sync::Mutex::new(Reader {
-        half: read_half,
-        pending,
-        partial: None,
-    }));
     let path = request.path.clone();
     let conn = WsConn {
         shared: Arc::clone(&shared),
         reader: Arc::clone(&reader),
         request,
+        _closer: None,
     };
     let outcome =
         flow_core::runtime::catch_unwind_async(async move { BlockingPoll(handler(conn)).await })
@@ -963,25 +1144,199 @@ pub(crate) async fn run_connection(
     };
     drop(registered);
     shared.close(code);
-    // Writer tự dừng: hết hàng đợi, socket đứng quá `WRITE_STALL`, hoặc bị `kill`.
-    let _ = writer.await;
-    // Đọc nốt tới khi client đóng, để close frame không bị RST nuốt mất.
-    let _ = tokio::time::timeout(CLOSE_LINGER, async {
-        let reader = reader.lock().await;
-        let mut sink = [0u8; 4096];
-        loop {
-            if reader.half.readable().await.is_err() {
-                return;
-            }
-            match reader.half.try_read(&mut sink) {
-                Ok(0) => return,
-                Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(_) => return,
-            }
+    drain(writer, &reader).await;
+}
+
+// ---------------------------------------------------------------- client
+
+/// Header do bắt tay quản lý, không nhận từ người gọi.
+const HANDSHAKE_HEADERS: &[&str] = &[
+    "connection",
+    "upgrade",
+    "content-length",
+    "transfer-encoding",
+    "sec-websocket-key",
+    "sec-websocket-version",
+    "sec-websocket-accept",
+    "sec-websocket-extensions",
+];
+
+/// `ws.connect` — mở kết nối tới server WebSocket (`ws://` hoặc `wss://`).
+///
+/// Bắt tay bằng client HTTP của `http.*` (TLS rustls, proxy theo biến môi trường) nên không thêm
+/// dependency; sau `101` thì hai chiều chạy đúng như kết nối phía server.
+pub async fn connect(url: &str, timeout: Duration, headers: &Headers) -> FlowResult<WsConn> {
+    const OPERATION: &str = "ws.connect";
+    let target = client_url(OPERATION, url)?;
+    let scope = crate::http::network_key(&target)
+        .ok_or_else(|| fail(OPERATION, "E4005", "URL không có host"))?;
+    if !flow_core::grants::allows("network.http", &scope) {
+        return Err(crate::http::outside_scope(OPERATION, &scope));
+    }
+    for name in headers.keys() {
+        if HANDSHAKE_HEADERS
+            .iter()
+            .any(|reserved| name.eq_ignore_ascii_case(reserved))
+        {
+            return Err(fail(
+                OPERATION,
+                "E4005",
+                format!("header '{name}' do bắt tay quản lý, không đặt tay"),
+            ));
         }
+    }
+    let key = base64(&flow_core::encoding::random(16)?);
+    let mut request = client()?
+        .get(target.clone())
+        .header("connection", "Upgrade")
+        .header("upgrade", "websocket")
+        .header("sec-websocket-version", "13")
+        .header("sec-websocket-key", key.as_str());
+    request = crate::http::with_headers(OPERATION, request, headers)?;
+
+    let host = target.host_str().unwrap_or_default().to_string();
+    let handshake = async {
+        // Bỏ URL khỏi lỗi: query hay chứa token.
+        let network =
+            |error: reqwest::Error| crate::http::network_error(OPERATION, error.without_url());
+        let response = request.send().await.map_err(network)?;
+        accept_response(OPERATION, &response, &key, headers)?;
+        response.upgrade().await.map_err(network)
+    };
+    let stream = tokio::time::timeout(timeout, handshake)
+        .await
+        .unwrap_or_else(|_| {
+            let mut error = fail(OPERATION, "E4002", format!("{host} không trả lời kịp"));
+            error.retryable = true;
+            Err(error)
+        })?;
+
+    let (read_half, write_half) = tokio::io::split(stream);
+    let Link {
+        shared,
+        reader,
+        writer,
+        registered,
+    } = open(
+        Box::new(read_half),
+        Box::new(write_half),
+        Vec::new(),
+        Shared::new(NO_OWNER, true),
+    );
+    let (ending, last) = (Arc::clone(&shared), Arc::clone(&reader));
+    tokio::spawn(async move {
+        drain(writer, &last).await;
+        drop(registered);
+        lock(&ending.out).finished = true;
+        ending.space.notify_all();
+    });
+    Ok(WsConn {
+        _closer: Some(ClientCloser(Arc::clone(&shared))),
+        shared,
+        reader,
+        request: HttpRequest {
+            method: "GET".to_string(),
+            path: target.path().to_string(),
+            query: target.query().unwrap_or_default().to_string(),
+            body: String::new(),
+            headers: headers.clone(),
+            raw: None,
+        },
     })
-    .await;
+}
+
+/// Bản đồng bộ của [`connect`], cho chỗ codegen không `.await` được.
+pub fn connect_blocking(url: &str, timeout: Duration, headers: &Headers) -> FlowResult<WsConn> {
+    flow_core::runtime::block_on(connect(url, timeout, headers))
+}
+
+/// Client riêng: không theo redirect (đích mới có thể ngoài quyền, và chuẩn không bắt buộc), chỉ
+/// HTTP/1.1 vì bắt tay `Upgrade` không có ở HTTP/2.
+fn client() -> FlowResult<&'static reqwest::Client> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .http1_only()
+                .tcp_nodelay(true)
+                .build()
+                .map_err(|error| error.to_string())
+        })
+        .as_ref()
+        .map_err(|message| {
+            fail(
+                "ws.connect",
+                "E4001",
+                format!("không tạo được client: {message}"),
+            )
+        })
+}
+
+/// `ws://`/`wss://` → URL `http`/`https` tương ứng cho lời bắt tay.
+fn client_url(operation: &str, url: &str) -> FlowResult<reqwest::Url> {
+    let bad = |reason: String| fail(operation, "E4005", reason);
+    let mut parsed =
+        reqwest::Url::parse(url).map_err(|error| bad(format!("URL không hợp lệ: {error}")))?;
+    let scheme = match parsed.scheme() {
+        "ws" => "http",
+        "wss" => "https",
+        other => {
+            return Err(bad(format!(
+                "URL phải bắt đầu bằng ws:// hoặc wss://, thấy '{other}'"
+            )))
+        }
+    };
+    parsed
+        .set_scheme(scheme)
+        .map_err(|()| bad("URL không hợp lệ".to_string()))?;
+    Ok(parsed)
+}
+
+/// Kiểm lời đáp bắt tay (RFC 6455 §4.1); sai bất kỳ điểm nào thì không coi là WebSocket.
+fn accept_response(
+    operation: &str,
+    response: &reqwest::Response,
+    key: &str,
+    sent: &Headers,
+) -> FlowResult<()> {
+    let refuse = |reason: String| Err(fail(operation, "E6020", reason));
+    let header = |name: &str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+            .unwrap_or_default()
+    };
+    let status = response.status().as_u16();
+    if status != 101 {
+        let hint = match header("location") {
+            "" => String::new(),
+            location => format!(", chuyển tới {location}"),
+        };
+        return refuse(format!("server từ chối bắt tay: HTTP {status}{hint}"));
+    }
+    if !header("upgrade").eq_ignore_ascii_case("websocket")
+        || header("sec-websocket-accept") != ws_accept(key)
+    {
+        return refuse("lời đáp 101 không phải của server WebSocket".to_string());
+    }
+    if !header("sec-websocket-extensions").is_empty() {
+        return refuse("server bật extension mà client không xin".to_string());
+    }
+    let chosen = header("sec-websocket-protocol");
+    let offered = sent
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("sec-websocket-protocol"))
+        .flat_map(|(_, value)| value.split(','))
+        .any(|protocol| protocol.trim() == chosen);
+    if !chosen.is_empty() && !offered {
+        return refuse(format!(
+            "server chọn subprotocol '{chosen}' mà client không xin"
+        ));
+    }
+    Ok(())
 }
 
 fn log_handler_error(path: &str, error: &FlowError) {
@@ -1056,6 +1411,40 @@ mod tests {
     }
 
     #[test]
+    fn client_frames_are_masked_and_server_frames_are_not() {
+        for length in [0, 5, 125, 126, 65_535, 65_536] {
+            let payload: Vec<u8> = (0..length).map(|index| (index % 251) as u8).collect();
+            let plain = encode(OP_BINARY, &payload);
+            let sealed = mask_frame(&plain, [7, 0, 255, 9]);
+            assert_eq!(sealed.len(), plain.len() + 4);
+            let (frame, used) = decode(&sealed, MAX_MESSAGE).expect("server đọc frame client");
+            assert_eq!((used, frame.payload), (sealed.len(), payload.clone()));
+            let (frame, _) = decode_from(&plain, MAX_MESSAGE, false).expect("client đọc");
+            assert_eq!(frame.payload, payload);
+            assert_eq!(
+                decode_from(&sealed, MAX_MESSAGE, false),
+                Err(DecodeError::Protocol),
+                "server không được mask"
+            );
+        }
+        let shared = Shared::new(1, true);
+        let frame = Arc::new(encode(OP_TEXT, b"xin chao"));
+        let first = shared.seal(Arc::clone(&frame)).expect("seal");
+        let second = shared.seal(frame).expect("seal");
+        assert_ne!(first, second, "khoá mask phải mới cho từng frame");
+    }
+
+    #[test]
+    fn client_url_accepts_only_websocket_schemes() {
+        let url = |text| client_url("ws.connect", text).map(|url| url.to_string());
+        assert_eq!(url("ws://a.vn/x?y=1").unwrap(), "http://a.vn/x?y=1");
+        assert_eq!(url("WSS://a.vn:8443").unwrap(), "https://a.vn:8443/");
+        for wrong in ["http://a.vn", "https://a.vn", "/chat", "", "ws://"] {
+            assert_eq!(url(wrong).unwrap_err().code, "E4005", "{wrong}");
+        }
+    }
+
+    #[test]
     fn close_code_echoes_only_valid_codes() {
         assert_eq!(close_code(&[]), 1000);
         assert_eq!(close_code(&4000u16.to_be_bytes()), 4000);
@@ -1065,7 +1454,7 @@ mod tests {
 
     #[test]
     fn slow_client_is_dropped_by_broadcast() {
-        let shared = Shared::new(1, 1);
+        let shared = Shared::new(1, false);
         let frame = Arc::new(vec![0u8; MAX_QUEUED / 2]);
         assert!(shared.offer(&frame));
         assert!(shared.offer(&frame));

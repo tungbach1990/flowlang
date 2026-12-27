@@ -268,6 +268,33 @@ pub fn serve_all(
     serve_all_with_ws(services, routes, bound, Vec::new())
 }
 
+/// `max_body` của service: `"512KiB"`, `"2MiB"` hoặc số byte; tối đa trần của transport.
+/// Checker đã chặn giá trị sai (`E6013`); kiểm lại vì sai mà bỏ qua là mất một lớp bảo vệ.
+#[cfg(feature = "http")]
+fn body_limit(service: &ServiceConfig) -> FlowResult<usize> {
+    let text = service.max_body.trim();
+    let (digits, unit) = match (text.strip_suffix("KiB"), text.strip_suffix("MiB")) {
+        (Some(digits), _) => (digits, 1024),
+        (_, Some(digits)) => (digits, 1024 * 1024),
+        _ => (text, 1),
+    };
+    digits
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .and_then(|count| count.checked_mul(unit))
+        .filter(|bytes| (1..=crate::http::MAX_BODY_BYTES).contains(bytes))
+        .ok_or_else(|| {
+            FlowError::new(
+                "E6013",
+                format!(
+                    "max_body của service '{}' phải trong 1..8MiB, thấy '{text}'",
+                    service.name
+                ),
+            )
+        })
+}
+
 /// Như [`serve_all`] nhưng có route WebSocket.
 #[cfg(feature = "http")]
 pub fn serve_all_with_ws(
@@ -281,12 +308,15 @@ pub fn serve_all_with_ws(
     }
     let listeners = services
         .iter()
-        .map(|service| crate::api_async::Listener {
-            name: service.name.clone(),
-            address: service.address.clone(),
-            max_ws_connections: usize::try_from(service.max_ws_connections).unwrap_or(0),
+        .map(|service| {
+            Ok(crate::api_async::Listener {
+                name: service.name.clone(),
+                address: service.address.clone(),
+                max_body: body_limit(service)?,
+                max_ws_connections: usize::try_from(service.max_ws_connections).unwrap_or(0),
+            })
         })
-        .collect();
+        .collect::<FlowResult<Vec<_>>>()?;
     let registry = Registry {
         services,
         routes,

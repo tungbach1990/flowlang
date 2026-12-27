@@ -167,6 +167,20 @@ jobs:
       - name: benchmark 50 task
         run: cargo run -q -p flow-tools -- benchmark
 
+  # Gói Linux: dựng `flow` tĩnh, đóng gói (gồm suite), rồi dùng thử như người mới trên Ubuntu cũ và bản họ RHEL.
+  linux-package:
+    strategy:
+      fail-fast: false
+      matrix:
+        smoke: ["ubuntu:20.04", "almalinux:8"]
+    runs-on: ubuntu-latest
+    env:
+      SMOKE_IMAGE: ${{ matrix.smoke }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Dựng và chạy thử gói Linux
+        run: sh tools/release/linux.sh
+
   # Alpine = musl: chứng minh workspace + chương trình Flow sinh ra build và chạy được
   # trên libc khác glibc. Dùng đúng script mà dev chạy trong tools/matrix.
   alpine:

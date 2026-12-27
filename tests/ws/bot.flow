@@ -1,0 +1,51 @@
+use ws
+
+// Client chạy thẳng trên Windows/Linux của gate `ws-check`: nối tới tests/ws/server.flow, in từng kết quả rồi thoát.
+
+fn check(name: string, value: string) {
+    print("KQ " + name + "=" + value)
+}
+
+fn open(path: string) -> result<WsConn, error> {
+    return ws.connect("ws://127.0.0.1:18791" + path, timeout: 5s)
+}
+
+fn burst() -> result<string, error> {
+    let conn = open("/burst")?
+    var next = 0
+    while next < 500 {
+        if let message = conn.next()? {
+            if message != str(next) {
+                return ok("sai thứ tự ở " + str(next) + ": " + message)
+            }
+        } else {
+            return ok("đóng sớm ở " + str(next))
+        }
+        next += 1
+    }
+    return ok("đủ")
+}
+
+fn code_of(path: string) -> string {
+    var code = "không lỗi"
+    try {
+        let conn = open(path)?
+        conn.send("x")?
+    } catch e {
+        code = e.code
+    }
+    return code
+}
+
+let conn = open("/echo")
+conn.send("xin chào 🎉")
+check("echo", conn.recv())
+conn.send("bye")
+check("server đóng", str(conn.next() == none()))
+let raw = open("/bytes")
+raw.send_bytes(bytes.from_string("a🎉"))
+if let data = raw.next_bytes() {
+    check("nhị phân", str(bytes.len(data)))
+}
+check("500 tin", burst())
+check("route lạ", code_of("/khong-co"))

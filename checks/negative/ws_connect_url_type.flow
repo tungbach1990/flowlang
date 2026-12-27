@@ -1,0 +1,9 @@
+// expect: E2003
+// flowc: E2003
+//
+// url của ws.connect là string.
+
+use ws
+
+let conn = ws.connect(1)
+conn.close()

@@ -1,0 +1,43 @@
+use net.link
+use ws
+
+// `ws.connect` khi không có server: mã lỗi đúng, và mọi chỗ gọi (hàm phụ, module, `try`, gán lại, `list.map`,
+// `parallel`) đều build được. Trao đổi message thật nằm ở gate `flow-tools ws-check`.
+
+fn code_of(url: string) -> string {
+    var code = "không lỗi"
+    try {
+        let conn = ws.connect(url, timeout: 5s, headers: {"x-bot": "1"})?
+        conn.send("x")?
+    } catch e {
+        code = e.code
+    }
+    return code
+}
+
+fn first_reply(borrow name: string) -> result<string, error> {
+    var conn = link.open("/a")?
+    conn = link.open("/b")?
+    conn.send(name)?
+    if let reply = conn.next()? {
+        return ok(reply)
+    }
+    return ok("đóng")
+}
+
+fn reason(name: string) -> string {
+    var code = ""
+    try {
+        code = first_reply(name)?
+    } catch e {
+        code = e.code
+    }
+    return code
+}
+
+print("ngoài quyền: " + code_of("ws://example.com/x"))
+print("sai kiểu URL: " + code_of("http://127.0.0.1:1/x"))
+print("không ai nghe: " + code_of("ws://127.0.0.1:1/x"))
+parallel name in ["an"] limit 2 {
+    print("qua module: " + reason(name))
+}

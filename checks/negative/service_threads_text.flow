@@ -1,0 +1,14 @@
+// expect: E6009
+// flowc: E6009
+//
+// threads không phải số.
+
+service app {
+    address "127.0.0.1:18099"
+    threads "nhiều"
+}
+
+@app.get("/a")
+fn a() -> result<string, error> {
+    return ok("a")
+}

@@ -112,8 +112,9 @@ Lỗi index ngoài biên (`E4001`) và tràn số/chia 0/đệ quy quá sâu (`E
 | E6010 | Tên service trùng |
 | E6011 | WebSocket signature sai |
 | E6012 | `@grpc` sai hình dạng: handler không có đúng một tham số `record`, không trả `result<record, error>`, hoặc path không dạng `/pkg.Service/Method` |
-| E6013 | `ws_origins` hoặc `max_ws_connections` của service sai giá trị |
-| E6020 | Bắt tay WebSocket không hợp lệ (400/426), hoặc `Origin` không được phép (403) |
+| E6013 | `ws_origins`, `max_ws_connections`, `max_body`, `docs` của service sai giá trị, hoặc thiếu `address` |
+| E6014 | Khoá lạ hoặc viết hai lần trong khối `service` |
+| E6020 | Bắt tay WebSocket không hợp lệ (400/426), hoặc `Origin` không được phép (403); `ws.connect`: server không nhận bắt tay (thông báo có mã HTTP) |
 | E6021 | Message WebSocket gửi đi vượt 8 MiB |
 | E6022 | Không còn phát: opcode/bit dự phòng lạ thì đóng kết nối bằng mã 1002 |
 | E6023 | Vượt `max_ws_connections` (503) |

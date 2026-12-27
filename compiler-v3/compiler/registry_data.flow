@@ -2746,6 +2746,17 @@ fn all() -> list<ApiInfo> {
             params: [ApiParamInfo { name: "conn", ty: "WsConn", required: true }, ApiParamInfo { name: "code", ty: "int", required: false }],
         },
         ApiInfo {
+            id: "ws.connect",
+            module: "ws",
+            signature: "ws.connect(url: string, timeout: duration = \"10s\", headers: map<string, string>) -> result<WsConn, error>",
+            description: "Mở kết nối tới server WebSocket (ws:// hoặc wss://), trả WsConn dùng như phía server. Biến ra khỏi phạm vi thì gửi nốt rồi đóng",
+            capabilities: ["network.http"],
+            errors: ["E3002", "E4002", "E4003", "E4005", "E6020"],
+            destructive: false,
+            pure: false,
+            params: [ApiParamInfo { name: "url", ty: "string", required: true }, ApiParamInfo { name: "timeout", ty: "duration", required: false }, ApiParamInfo { name: "headers", ty: "map<string, string>", required: false }],
+        },
+        ApiInfo {
             id: "ws.count",
             module: "ws",
             signature: "ws.count(room: string) -> int",

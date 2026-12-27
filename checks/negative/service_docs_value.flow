@@ -1,0 +1,14 @@
+// expect: E6013
+// flowc: E6013
+//
+// docs phải là true hoặc false.
+
+service app {
+    address "127.0.0.1:18099"
+    docs "yes"
+}
+
+@app.get("/a")
+fn a() -> result<string, error> {
+    return ok("a")
+}

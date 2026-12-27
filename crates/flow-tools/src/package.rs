@@ -568,23 +568,65 @@ struct PackageStats {
     examples: usize,
 }
 
+/// Phần README khác nhau giữa hai nền.
+struct Platform {
+    start: &'static str,
+    app: &'static str,
+    needs: &'static str,
+    first_run: &'static str,
+    app_note: &'static str,
+    missing: &'static str,
+}
+
+impl Platform {
+    fn current() -> Platform {
+        if cfg!(windows) {
+            Platform {
+                start: "Giải nén cả thư mục vào chỗ bạn muốn rồi chạy `flow.exe`. Muốn gõ `flow` ở mọi nơi thì thêm thư mục này\nvào `PATH`.",
+                app: "xin-chao.exe",
+                needs: "Không cần cài gì.",
+                first_run: "khoảng 230 MB, chừng một phút, chiếm 1,5 GB đĩa",
+                app_note: "",
+                missing: "",
+            }
+        } else {
+            Platform {
+                start: "Dành cho Linux x64. Giải nén cả thư mục vào chỗ bạn muốn (ví dụ `~/.local/share`), rồi thêm thư mục đó vào\n`PATH`, hoặc tạo lối tắt: `ln -s \"$PWD/flow\" ~/.local/bin/flow`.",
+                app: "xin-chao",
+                needs: "`curl` và trình biên dịch C của hệ thống: `sudo apt install curl build-essential` (Debian, Ubuntu) hoặc\n`sudo dnf install curl gcc` (Fedora, RHEL). Alpine và các bản dùng musl chưa chạy được `flow build`.",
+                first_run: "khoảng 145 MB",
+                app_note: " Máy đó cần glibc\nbằng hoặc mới hơn máy build.",
+                missing: "| `E5001` cần `cc` hoặc `curl` | cài hai gói ở mục \"Cần cài thêm gì\" |\n",
+            }
+        }
+    }
+}
+
 fn package_readme(version: &str, stats: &PackageStats) -> String {
     let apis = stats.apis;
     let api_examples = stats.api_examples;
     let demos = stats.demos;
     let examples = stats.examples;
+    let exe = binary_name();
+    let Platform {
+        start,
+        app,
+        needs,
+        first_run,
+        app_note,
+        missing,
+    } = Platform::current();
     format!(
         r#"# Flow {version}
 
-Giải nén cả thư mục vào chỗ bạn muốn rồi chạy `flow.exe`. Muốn gõ `flow` ở mọi nơi thì thêm thư mục này
-vào `PATH`.
+{start}
 
 ```bash
 flow init --name xin-chao          # tạo project mới
 flow check src/main.flow           # kiểm lỗi, chạy được ngay
 flow run src/main.flow             # dịch rồi chạy
 flow test                          # chạy tests/, rồi tự sinh ca thử cho hàm có requires/ensures
-flow build src/main.flow --release --out xin-chao.exe
+flow build src/main.flow --release --out {app}
 flow add <nguồn>                   # thêm package từ git hoặc thư mục
 flow doc <tên>                     # xem phần pub của package
 flow init --package                # tạo khung package mới
@@ -597,17 +639,17 @@ phải ghi `requires`/`ensures` cho hàm tính toán và chạy `flow test` tớ
 
 ## Cần cài thêm gì
 
-Không cần cài gì. Lần `flow run`/`flow build` đầu tiên, Flow tự tải bộ dịch mã máy đúng phiên bản của nó (khoảng
-230 MB, cần mạng, chừng một phút) vào thư mục riêng, chiếm khoảng 1,5 GB; không đụng tới công cụ có sẵn trên máy. Các
-lần sau không tải lại. `flow check`, `flow fmt`, `flow api` chạy được ngay cả khi chưa tải.
+{needs} Lần `flow run`/`flow build` đầu tiên, Flow tự tải bộ dịch mã máy đúng phiên bản của nó ({first_run},
+cần mạng) vào thư mục riêng; không đụng tới công cụ có sẵn trên máy. Các lần sau không tải lại. `flow check`,
+`flow fmt`, `flow api` chạy được ngay cả khi chưa tải.
 
-File chạy tạo ra bởi `flow build` gửi cho người khác dùng được, máy họ không cần Flow.
+File chạy tạo ra bởi `flow build` gửi cho người khác dùng được, máy họ không cần Flow.{app_note}
 
 ## Trong gói có gì
 
 | Đường dẫn | Nội dung |
 |---|---|
-| `flow.exe` | chương trình Flow |
+| `{exe}` | chương trình Flow |
 | `docs/ai-guide.md` | hướng dẫn viết code Flow: cú pháp, bảng "muốn X viết Y", lỗi hay mắc |
 | `docs/formal.md` | kiểm chứng code: `requires`/`ensures`, test tự sinh của `flow test`, mẫu theo loại hàm |
 | `docs/api-reference.md` | {apis} API: chữ ký, tham số mặc định, quyền cần cấp, mã lỗi |
@@ -624,7 +666,7 @@ File chạy tạo ra bởi `flow build` gửi cho người khác dùng được,
 | Triệu chứng | Cách xử lý |
 |---|---|
 | `E5001` không tải được | kiểm tra mạng; sau proxy thì đặt biến `HTTPS_PROXY`, rồi chạy lại |
-| `E5001` bộ cài thiếu `lib` | `flow.exe` bị chép riêng khỏi gói: giải nén lại cả thư mục |
+{missing}| `E5001` bộ cài thiếu `lib` | `{exe}` bị chép riêng khỏi gói: giải nén lại cả thư mục |
 | `E2007` không tìm thấy module | sai tên sau `use`; danh sách module ở `docs/ai-guide.md` |
 | `E3001` thiếu quyền | thêm quyền vào `[permissions]` trong `Flow.toml` (`specs/capabilities.md`) |
 | `E2015` | API chỉ có trên nền khác (`specs/platform.md`) |

@@ -1,0 +1,7 @@
+[project]
+name = "ws-connect"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"network.http" = ["127.0.0.1:1/**"]

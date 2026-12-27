@@ -39,8 +39,6 @@ record G {
     api_specs: map<string, ApiSpec>,
     /// Bảng kiểu opaque -> đường dẫn Rust (dựng một lần trong `emit_project`).
     opaque_rust: map<string, string>,
-    /// Hàm đang phát có tham số `WsConn`.
-    has_ws: bool,
 }
 
 record EE {
@@ -57,17 +55,17 @@ record Arena {
     exprs: list<Expr>,
     stmt_nodes: list<Stmt>,
     known: list<string>,
-    /// Đang xét hàm có `WsConn`: `conn.next()/recv()/next_bytes()` là lời gọi async.
+    /// Đang xét thân có biến `WsConn`: `conn.next()/recv()/next_bytes()` là lời gọi async.
     ws: bool,
 }
 
 fn async_api(name: string) -> bool {
     // `fs.*` **không** nằm ở đây: nó đồng bộ trong `flow-std`, và handler của `http.serve` bắt buộc
     // là `fn` đồng bộ — nếu fs là async thì không viết được web app có lưu trữ (xem demos/pm-web).
-    return name == "sleep" || name == "http.get" || name == "http.post" || name == "http.post_bytes" || name == "process.run"
+    return name == "sleep" || name == "http.get" || name == "http.post" || name == "http.post_bytes" || name == "ws.connect" || name == "process.run"
 }
 
-/// Method của `WsConn` phải chờ client.
+/// Method của `WsConn` phải chờ đầu kia.
 fn ws_waits(method: string) -> bool {
     return method == "next" || method == "recv" || method == "next_bytes"
 }
@@ -260,6 +258,18 @@ fn walk_try(a: Arena, body: list<int>, catch_body: list<int>) -> Walk {
     return walk_stmts(first.a, catch_body)
 }
 
+/// Có biến kiểu `WsConn` trong scope (tham số của handler, hoặc kết quả `ws.connect`).
+fn has_ws_var(borrow env: map<string, string>) -> bool {
+    for name in env {
+        if let ty = map.get(env, name) {
+            if ty == "WsConn" {
+                return true
+            }
+        }
+    }
+    return false
+}
+
 /// `g` được mượn (chỉ clone ba list một lần cho mỗi lần gọi) — bản cũ clone cả `G`
 /// (gồm cả `out` và mọi bảng map).
 fn body_is_async(borrow g: G, ids: list<int>) -> bool {
@@ -267,7 +277,7 @@ fn body_is_async(borrow g: G, ids: list<int>) -> bool {
         exprs: clone(g.exprs),
         stmt_nodes: clone(g.stmt_nodes),
         known: clone(g.async_fns),
-        ws: g.has_ws,
+        ws: has_ws_var(g.env),
     }
     return walk_stmts(arena, ids).found
 }
@@ -2136,6 +2146,22 @@ fn contract_panic(callee: list<string>) -> string {
     return "panic!(\"{}{}\", \"" + text + "\", match __FLOW_LINE.with(|c| c.get()) { 0 => String::new(), __flow_line => format!(\" — gọi từ dòng {}\", __flow_line) })"
 }
 
+/// `ws.connect(url, timeout, headers)` → `WsConn` (specs/websocket.md §5).
+fn emit_ws_connect(g: G, args: list<Arg>) -> result<EE, error> {
+    let in_async = g.in_async
+    let rendered = render_args(g, args)?
+    let texts = rendered.texts
+    let names = rendered.names
+    let timeout = or_default(pick(texts, names, "timeout", 1), "std::time::Duration::from_millis(10000u64)")
+    let headers = or_default(pick(texts, names, "headers", 2), empty_headers())
+    let call_args = "(&" + pick(texts, names, "url", 0) + ", " + timeout + ", &(" + headers + ").to_rust())"
+    var text = "flow_core::obs::call_result(\"ws.connect\", || flow_std::ws::connect_blocking" + call_args + ")"
+    if in_async {
+        text = "flow_core::obs::call_result_async(\"ws.connect\", async { flow_core::runtime::cancellable(async { flow_std::ws::connect" + call_args + ".await }).await }).await"
+    }
+    return ok(EE { text: text, ty: "result<WsConn,error>", g: rendered.g })
+}
+
 /// Method trên `WsConn` (`registry/ws.toml`, API có tham số `conn`). Mọi method nhận `&self` nên tham số
 /// theo giá trị, `borrow` hay `inout` phát cùng một dạng.
 fn emit_ws_method(g: G, conn: string, method: string, args: list<Arg>) -> result<EE, error> {
@@ -2462,6 +2488,10 @@ fn emit_call(g: G, callee: list<string>, args: list<Arg>) -> result<EE, error> {
 
     if callee_len == 2 && callee_first == "shared" {
         return emit_shared_call(cur, name, args)
+    }
+
+    if name == "ws.connect" {
+        return emit_ws_connect(cur, args)
     }
 
     let prefix = module_prefix(name)
@@ -3507,7 +3537,6 @@ fn emit_fn(g: G, decl: FnDecl) -> result<G, error> {
     }
     var current = append(g, keyword + decl.name + "(" + params + ")" + ret_part + " {\n")
     current.in_async = fn_async
-    current.has_ws = has_ws_param(decl.params)
     current.ret = decl.ret
     // Checkpoint vào hàm: cancel giữa thân hàm cũng dừng được.
     current = append(current, "    flow_core::runtime::checkpoint();\n")
@@ -3526,7 +3555,6 @@ fn emit_fn(g: G, decl: FnDecl) -> result<G, error> {
     current = emit_stmts(current, decl.body, 1)?
     current = append(current, "}\n\n")
     current.in_async = previous_async
-    current.has_ws = false
     current.inouts = previous_inouts
     current.borrows = previous_borrows
     return ok(current)
@@ -3905,7 +3933,6 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
         out: out,
         async_fns: clone(async_fns),
         in_async: false,
-        has_ws: false,
         wasm: wasm,
         inouts: {},
         borrows: {},
@@ -3939,7 +3966,6 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
             out: g.out,
             async_fns: clone(async_fns),
             in_async: false,
-            has_ws: false,
             wasm: wasm,
             inouts: {},
             borrows: {},
@@ -4125,6 +4151,9 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
     // Database cần socket TCP: không có trong trình duyệt (specs/wasm.md §2).
     if wasm && str.contains(clone(g.out), "flow_std::redis::") {
         return err("E2015: redis.* không có trên wasm (--target web): trình duyệt không mở được socket TCP tới Redis")
+    }
+    if wasm && str.contains(clone(g.out), "flow_std::ws::connect") {
+        return err("E2015: ws.connect không có trên wasm (--target web): trong trình duyệt dùng web.ws_open")
     }
     if wasm && str.contains(clone(g.out), "flow_std::pg::") {
         return err("E2015: pg.* không có trên wasm (--target web): trình duyệt không mở được socket TCP tới database")

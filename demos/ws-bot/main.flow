@@ -1,0 +1,66 @@
+use http
+use lifecycle
+use log
+use ws
+
+// ws-bot — chương trình Windows/Linux tự nối tới server WebSocket (`demos/ws-chat-server`).
+//
+//   flow run demos/ws-chat-server/main.flow     # cửa sổ 1
+//   flow run demos/ws-bot/main.flow             # cửa sổ 2
+//
+// Trong phòng gõ `!ping` hoặc `!online`. Tắt server rồi bật lại: bot tự nối lại.
+
+/// Câu trả lời cho một dòng chat `tên: nội dung`; rỗng = không trả lời.
+fn answer(line: string) -> result<string, error> {
+    if str.ends_with(line, ": !ping") {
+        return ok("pong")
+    }
+    if str.ends_with(line, ": !online") {
+        return ok("đang có " + http.get("http://127.0.0.1:8091/online").body + " người")
+    }
+    return ok("")
+}
+
+/// Một phiên: đọc tới khi server đóng. Hàm kết thúc thì `conn` tự gửi nốt và đóng.
+fn session() -> result<unit, error> {
+    let conn = ws.connect("ws://127.0.0.1:8091/room?name=bot", timeout: 5s)?
+    log.info("đã vào phòng")
+    // Vào "phòng" trong chính tiến trình này để `job` bên dưới gửi được qua kết nối.
+    conn.join("bot")
+    var open = true
+    while open {
+        if let line = conn.next()? {
+            let reply = answer(line)?
+            if reply != "" {
+                conn.send(reply)?
+            }
+        } else {
+            open = false
+        }
+    }
+    return ok(())
+}
+
+/// Việc định kỳ chạy song song với vòng đọc; chưa nối thì không gửi cho ai.
+job remind every 10m {
+    ws.broadcast("bot", "gõ !ping hoặc !online để hỏi bot")
+}
+
+// `job` chỉ chạy sau lời gọi này.
+lifecycle.ready()
+
+// Nối lại, chờ lâu dần để không dội server vừa khởi động lại: 1, 2, 4… tối đa 30 giây.
+var wait = 1
+while true {
+    try {
+        session()?
+        wait = 1
+        log.info("server đã đóng kết nối")
+    } catch e {
+        log.warn("mất kết nối", fields: {"code": e.code, "message": e.message})
+    }
+    for _second in list.range(0, wait) {
+        sleep(1s)
+    }
+    wait = min(wait * 2, 30)
+}

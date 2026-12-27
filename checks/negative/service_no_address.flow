@@ -1,0 +1,13 @@
+// expect: E6013
+// flowc: E6013
+//
+// Service thiếu address thì không mở được cổng nào.
+
+service app {
+    docs false
+}
+
+@app.get("/a")
+fn a() -> result<string, error> {
+    return ok("a")
+}

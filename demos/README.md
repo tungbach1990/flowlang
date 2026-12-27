@@ -33,6 +33,7 @@ cargo run -p flow-cli -- run demos/<tên>/main.flow
 | 4 | `http-client-tool` | gọi API, gửi và lưu dữ liệu nhị phân | `http.get/post/post_bytes/download`, `fs.read_bytes/write_bytes` |
 | 5 | `api-server` | HTTP service có route, nhận và trả tệp nhị phân | `http.serve/response/response_bytes`, `shared.*` |
 | 6 | `ws-chat-server` | phòng chat WebSocket nhiều người, lịch sử trong bộ nhớ | `ws.next/join/broadcast`, `shared.*` |
+| 6b | `ws-bot` | bot chat Windows/Linux, tự nối lại | `ws.connect`, `ws.broadcast`, `job` |
 | 7 | `process-monitor` | bảng tiến trình + kill có xác nhận | `process.*`, `os.platform` |
 | 8 | `backup-rotator` | sao lưu và dọn bản cũ theo tuổi | `fs.find`, `fs.delete(dry_run)`, `path.*` |
 | 9 | `data-migrator` | đổi schema JSON hàng loạt | `json.set/get_at/stringify`, `list.*` |

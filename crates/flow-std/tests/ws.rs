@@ -14,6 +14,9 @@ mod common;
 const PORT: u16 = 19888;
 /// Service riêng có trần 2 kết nối.
 const SMALL: u16 = 19887;
+/// Cổng cho các test của `ws.connect`: nhận kết nối mà không trả lời, và trả lời sai.
+const SILENT: u16 = 19886;
+const FAKE: u16 = 19885;
 
 fn echo(conn: WsConn) -> WsFuture {
     Box::pin(async move {
@@ -79,7 +82,8 @@ fn start() {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
         flow_core::grants::init_grants(&format!(
-            "\"net.listen\" = [\"127.0.0.1:{PORT}\", \"127.0.0.1:{SMALL}\"]"
+            "\"net.listen\" = [\"127.0.0.1:{PORT}\", \"127.0.0.1:{SMALL}\"]\n\
+             \"network.http\" = [\"127.0.0.1:{PORT}/**\", \"127.0.0.1:{SMALL}/**\", \"127.0.0.1:{SILENT}/**\", \"127.0.0.1:{FAKE}/**\", \"127.0.0.1:1/**\"]"
         ));
         let service = |name: &str, port: u16, limit: i64| ServiceConfig {
             name: name.to_string(),
@@ -420,4 +424,194 @@ fn blocking_handlers_do_not_starve_others() {
     }
     // Tuần tự là 16 × 300 ms = 4,8 s.
     assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+// ---------------------------------------------------------------- ws.connect (client)
+
+fn headers(pairs: &[(&str, &str)]) -> flow_std::http::Headers {
+    pairs
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
+}
+
+fn connect(target: &str) -> flow_core::FlowResult<WsConn> {
+    start();
+    flow_std::ws::connect_blocking(
+        &format!("ws://127.0.0.1:{PORT}{target}"),
+        Duration::from_secs(5),
+        &headers(&[]),
+    )
+}
+
+fn next(conn: &WsConn) -> Option<String> {
+    flow_std::ws::next_blocking(conn).expect("next")
+}
+
+#[test]
+fn client_exchanges_text_and_binary() {
+    let conn = connect("/echo").expect("connect");
+    for message in ["", "xin chào 🎉", &"x".repeat(200), &"y".repeat(300_000)] {
+        conn.send(message).expect("send");
+        assert_eq!(next(&conn), Some(format!("echo: {message}")));
+    }
+    let conn = connect("/bytes").expect("connect");
+    let data: Vec<u8> = (0..70_000).map(|index| (index % 256) as u8).collect();
+    conn.send_bytes(&data).expect("send_bytes");
+    let mut expected = data;
+    expected.reverse();
+    assert_eq!(
+        flow_std::ws::next_bytes_blocking(&conn).expect("next_bytes"),
+        Some(expected)
+    );
+}
+
+#[test]
+fn client_sees_server_close_and_cannot_send_after() {
+    let conn = connect("/echo").expect("connect");
+    conn.send("bye").expect("send");
+    assert_eq!(next(&conn), None);
+    assert_eq!(next(&conn), None, "gọi lại vẫn là none");
+    assert_eq!(conn.send("muộn").unwrap_err().code, "E4001");
+}
+
+/// Chương trình thường `send` rồi kết thúc: bỏ `WsConn` không được làm mất tin.
+#[test]
+fn dropping_the_client_flushes_what_was_sent() {
+    let mut listener = Client::open("/room?room=flush");
+    assert_eq!(listener.next(), (OP_TEXT, b"joined".to_vec()));
+    let conn = connect("/room?room=flush").expect("connect");
+    assert_eq!(next(&conn), Some("joined".to_string()));
+    let started = Instant::now();
+    for index in 0..2_000 {
+        conn.send(&index.to_string()).expect("send");
+    }
+    drop(conn);
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "đóng quá chậm: {:?}",
+        started.elapsed()
+    );
+    for index in 0..2_000 {
+        assert_eq!(listener.next(), (OP_TEXT, index.to_string().into_bytes()));
+    }
+}
+
+/// Kết nối client cũng vào phòng được: job/handler khác gửi qua nó bằng `ws.broadcast`.
+#[test]
+fn client_connection_joins_a_room_of_its_own_process() {
+    let conn = connect("/echo").expect("connect");
+    conn.join("cầu nối");
+    assert_eq!(flow_std::ws::count("cầu nối"), 1);
+    assert_eq!(
+        flow_std::ws::broadcast("cầu nối", "tin", 0).expect("gửi"),
+        1
+    );
+    assert_eq!(next(&conn), Some("echo: tin".to_string()));
+    drop(conn);
+    assert_eq!(flow_std::ws::count("cầu nối"), 0);
+}
+
+#[test]
+fn client_reports_why_it_cannot_connect() {
+    start();
+    let code = |url: &str, extra: &[(&str, &str)]| {
+        let started = Instant::now();
+        let error =
+            flow_std::ws::connect_blocking(url, Duration::from_millis(700), &headers(extra))
+                .err()
+                .unwrap_or_else(|| panic!("{url} phải lỗi"));
+        assert!(started.elapsed() < Duration::from_secs(4), "{url} chờ lâu");
+        assert_eq!(error.operation, "ws.connect");
+        (error.code.clone(), error.message.clone(), error.retryable)
+    };
+    let base = format!("ws://127.0.0.1:{PORT}");
+
+    let (kind, message, _) = code(&format!("{base}/khong-co"), &[]);
+    assert_eq!(kind, "E6020");
+    assert!(message.contains("404"), "{message}");
+    let (kind, message, _) = code(&format!("{base}/echo"), &[("Origin", "http://la.example")]);
+    assert_eq!(kind, "E6020");
+    assert!(message.contains("403"), "{message}");
+
+    assert_eq!(code("ws://example.com/x", &[]).0, "E3002", "ngoài quyền");
+    assert_eq!(
+        code(&format!("http://127.0.0.1:{PORT}/echo"), &[]).0,
+        "E4005"
+    );
+    assert_eq!(
+        code(&format!("{base}/echo"), &[("Sec-WebSocket-Key", "x")]).0,
+        "E4005"
+    );
+    // Không ai nghe; và `wss` tới cổng không có TLS không được tụt về kết nối thường.
+    let refused = code("ws://127.0.0.1:1/x?token=bi-mat", &[]);
+    assert!(refused.0 == "E4003" || refused.0 == "E4002", "{refused:?}");
+    assert!(refused.2, "thử lại được");
+    assert!(!refused.1.contains("bi-mat"), "lộ query: {}", refused.1);
+    assert_eq!(
+        code(&format!("wss://127.0.0.1:{PORT}/echo"), &[]).0,
+        "E4003"
+    );
+
+    let _silent = std::net::TcpListener::bind(("127.0.0.1", SILENT)).expect("bind");
+    let silent = code(&format!("ws://127.0.0.1:{SILENT}/x"), &[]);
+    assert_eq!((silent.0.as_str(), silent.2), ("E4002", true));
+}
+
+/// Server trả 101 nhưng sai `Sec-WebSocket-Accept`, hoặc tự chọn subprotocol/extension.
+#[test]
+fn client_rejects_a_wrong_handshake() {
+    start();
+    let fake = std::net::TcpListener::bind(("127.0.0.1", FAKE)).expect("bind");
+    let server = std::thread::spawn(move || {
+        for extra in [
+            "",
+            "Sec-WebSocket-Protocol: la\r\n",
+            "Sec-WebSocket-Extensions: permessage-deflate\r\n",
+            "Sec-WebSocket-Protocol: v2\r\n",
+        ] {
+            let (mut stream, _) = fake.accept().expect("accept");
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).expect("head");
+                head.push(byte[0]);
+            }
+            let head = String::from_utf8(head).expect("utf-8");
+            let key = head
+                .lines()
+                .find_map(|line| line.strip_prefix("sec-websocket-key: "))
+                .expect("key");
+            let accept = if extra.is_empty() {
+                "sai".to_string()
+            } else {
+                flow_std::ws::ws_accept(key)
+            };
+            write!(
+                stream,
+                "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {accept}\r\n{extra}\r\n"
+            )
+            .expect("reply");
+            // Tin gửi liền sau 101, chung gói với lời đáp: client không được làm rơi.
+            let _ = stream.write_all(&flow_std::ws::encode(OP_TEXT, b"ngay"));
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let _ = stream.read(&mut [0u8; 64]);
+        }
+    });
+    let open = || {
+        flow_std::ws::connect_blocking(
+            &format!("ws://127.0.0.1:{FAKE}/x"),
+            Duration::from_secs(5),
+            &headers(&[("Sec-WebSocket-Protocol", "v1, v2")]),
+        )
+    };
+    for reason in ["101", "subprotocol", "extension"] {
+        let error = open().err().expect("phải từ chối");
+        assert_eq!(error.code, "E6020");
+        assert!(error.message.contains(reason), "{}", error.message);
+    }
+    let conn = open().expect("v2 đã xin nên nhận");
+    assert_eq!(next(&conn), Some("ngay".to_string()));
+    drop(conn);
+    server.join().expect("server giả");
 }

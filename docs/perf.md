@@ -1002,4 +1002,6 @@ Máy: 28 nhân logic, Windows x64. Server là `demos/ws-chat-server` build `--re
 - Khoảng 48 KB mỗi kết nối. Bản 0.7.0 giữ một thread cho mỗi kết nối, trần 64 (`threads`).
 - `ws.broadcast` một tin tới 2.000 client, tính từ lúc một client gửi tới lúc client cuối nhận, 20 lần: p50 17,8 ms, lớn nhất
   28,7 ms (gồm thời gian Node xử lý 2.000 sự kiện).
+- Đo lại ở 0.8.1, cùng máy và lệnh: 2.000 kết nối rảnh 71,4 MB, 25 thread; `ws.broadcast` p50 17,0 ms, lớn nhất 21,8 ms. Mỗi bản
+  chỉ đo một lượt, chưa tìm nguyên nhân RAM giảm.
 - Lặp lại: `node tools/ws/idle.mjs <exe của ws-chat-server> 2000`. Mạng thật và số kết nối lớn hơn: **chưa đo**.

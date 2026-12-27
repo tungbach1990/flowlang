@@ -60,6 +60,8 @@ struct State {
     died: AtomicBool,
     permits: tokio::sync::Semaphore,
     connections: Arc<tokio::sync::Semaphore>,
+    /// Trần body một request (`max_body` của service), kể cả gRPC.
+    max_body: usize,
     /// Suất kết nối WebSocket, tách khỏi `connections`: kết nối sống lâu không chiếm chỗ HTTP.
     ws_permits: Arc<tokio::sync::Semaphore>,
     /// Định danh service trong hub WebSocket (đóng đúng nhóm khi shutdown).
@@ -437,6 +439,11 @@ async fn serve_request(
         Ok(value) => value,
         Err(error) => return abort_read(stream, read_span, error).await,
     };
+    // Từ chối theo `Content-Length`, trước khi đọc body vào bộ nhớ.
+    if head.content_length > state.max_body {
+        let error = FlowError::new("E4005", "too_large: body vượt max_body của service");
+        return abort_read(stream, read_span, error).await;
+    }
     // gRPC unary (P4.7b): payload là **byte tuỳ ý**, không đi qua `String` được. Nhận diện
     // bằng `Content-Type` **trước** khi đọc body, đọc thẳng ra `Vec<u8>`, ghi thẳng ra socket.
     let grpc_content_type = head
@@ -658,6 +665,7 @@ async fn write_response(
 pub(crate) struct Listener {
     pub(crate) name: String,
     pub(crate) address: String,
+    pub(crate) max_body: usize,
     pub(crate) max_ws_connections: usize,
 }
 
@@ -667,6 +675,7 @@ pub(crate) fn serve_all_async(listeners: Vec<Listener>, dispatch: Dispatch) -> F
         let Listener {
             name,
             address,
+            max_body,
             max_ws_connections,
         } = listener;
         if !flow_core::grants::allows("net.listen", &address) {
@@ -695,6 +704,7 @@ pub(crate) fn serve_all_async(listeners: Vec<Listener>, dispatch: Dispatch) -> F
             died: AtomicBool::new(false),
             permits: tokio::sync::Semaphore::new(concurrency_limit()),
             connections: Arc::new(tokio::sync::Semaphore::new(connection_limit())),
+            max_body,
             ws_permits: Arc::new(tokio::sync::Semaphore::new(
                 max_ws_connections.min(tokio::sync::Semaphore::MAX_PERMITS),
             )),

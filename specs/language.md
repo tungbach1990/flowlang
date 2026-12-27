@@ -726,7 +726,7 @@ Hệ quả codegen:
 Người viết Flow không có `async`/`await`. Compiler suy ra: hàm là `async fn` nếu thân gọi API async
 hoặc gọi hàm async khác (lan theo call graph). API async **duy nhất** hiện tại:
 
-`sleep`, `http.get`, `http.post`, `http.post_bytes`, `process.run`, và `next`/`next_bytes`/`recv` của `WsConn` — cộng các hàm
+`sleep`, `http.get`, `http.post`, `http.post_bytes`, `ws.connect`, `process.run`, và `next`/`next_bytes`/`recv` của `WsConn` — cộng các hàm
 `*_async` khi có.
 
 `fs.read_text`, `fs.write_text`, `fs.append_text`, `fs.exists`, `fs.mkdir`, `fs.list`, `fs.delete`,

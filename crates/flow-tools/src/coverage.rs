@@ -284,13 +284,14 @@ pub fn check_examples(
 ///
 /// - `core.*` gọi bằng tên ngắn (`core.print` → `print(`), riêng namespace `list.`/`map.`/
 ///   `str.`/`time.`/`path.` thì gọi đúng phần sau `core.` (`list.map(`).
-/// - `ws.*` là method trên `WsConn` (`conn.recv()`), nên chỉ khớp tên method.
+/// - `ws.*` là method trên `WsConn` (`conn.recv()`), nên chỉ khớp tên method; riêng `ws.connect` gọi đủ tên
+///   (`pg.connect`/`redis.connect` không được tính thay).
 /// - còn lại khớp đầy đủ `module.tên(`.
 fn call_form(id: &str, module: &str) -> String {
     if module == "core" {
         return format!("{}(", id.trim_start_matches("core."));
     }
-    if module == "ws" {
+    if module == "ws" && id != "ws.connect" {
         let tail = id.rsplit('.').next().unwrap_or(id);
         return format!("{tail}(");
     }
@@ -413,5 +414,6 @@ mod tests {
         assert_eq!(call_form("core.list.map", "core"), "list.map(");
         assert_eq!(call_form("fs.read_text", "fs"), "fs.read_text(");
         assert_eq!(call_form("ws.send", "ws"), "send(");
+        assert_eq!(call_form("ws.connect", "ws"), "ws.connect(");
     }
 }

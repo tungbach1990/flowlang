@@ -4,7 +4,7 @@
 > Sinh lại: `cargo run -q -p flow-tools -- api-doc`
 > Kiểm lệch: `check-m0`.
 
-Tổng: **253 API** trong **21 module**.
+Tổng: **254 API** trong **21 module**.
 
 ## Lưu ý khi viết code (đọc trước)
 
@@ -1497,7 +1497,13 @@ Message kế tiếp dạng byte; none = chưa có
 
 - capability: không cần
 
-## `ws` (13 API)
+## `ws` (14 API)
+
+### `ws.connect(url: string, timeout: duration = "10s", headers: map<string, string>) -> result<WsConn, error>`
+
+Mở kết nối tới server WebSocket (ws:// hoặc wss://), trả WsConn dùng như phía server. Biến ra khỏi phạm vi thì gửi nốt rồi đóng
+
+- capability: `network.http` · lỗi: `E3002`, `E4002`, `E4003`, `E4005`, `E6020` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
 ### `ws.recv(conn: WsConn) -> result<string, error>`
 

@@ -1,0 +1,14 @@
+// expect: E6013
+// flowc: E6013
+//
+// max_body chỉ nhận KiB, MiB hoặc số byte.
+
+service app {
+    address "127.0.0.1:18099"
+    max_body "1MB"
+}
+
+@app.get("/a")
+fn a() -> result<string, error> {
+    return ok("a")
+}

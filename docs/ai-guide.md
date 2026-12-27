@@ -1,6 +1,6 @@
 # Viết Flow cho AI
 
-> Danh sách **đầy đủ 253 API** (chữ ký, capability, mã lỗi, lưu ý): [`api-reference.md`](api-reference.md)
+> Danh sách **đầy đủ 254 API** (chữ ký, capability, mã lỗi, lưu ý): [`api-reference.md`](api-reference.md)
 > — file đó **tự sinh** từ `registry/*.toml`, đừng sửa tay.
 
 Đọc hết file này **trước khi** sinh code Flow. Mục tiêu: code chạy được ngay lần
@@ -162,6 +162,7 @@ tên `record`/`enum` bạn khai (enum được đệ quy trực tiếp — xem �
 | `null` / `undefined` | `option<T>` + `if let`, hoặc `result` |
 | class + method | `record` + `fn` nhận record đó |
 | global state | trong một script: biến `var` top-level. Nhiều request/kết nối/job cùng dùng: `shared.*` (§5.17b) |
+| `new WebSocket(url)` | Windows/Linux: `ws.connect(url)` rồi `conn.next()?` (§5.17); trong trình duyệt: `web.ws_open(url)` hỏi theo frame |
 | async/await | không có; I/O đồng bộ, `parallel` cho nhiều việc |
 | phép bit (`&`, `\|`, `^`, `<<`, `>>`) | viết trực tiếp trên `int`: `1 << 3`, `a & 255` (chưa có literal hex `0x`); ưu tiên như Rust (`1 << 2 + 1` = 8); float/string → `E2003` |
 | hàm như giá trị | `let f: fn(int) -> int = x => x + 1`; truyền tên hàm `twice(inc, 1)`; gọi `f(2)`. **Một tham số**, lambda phải có ngữ cảnh kiểu |
@@ -667,7 +668,8 @@ Cần `"net.listen" = ["127.0.0.1:8080"]`. Method: `get`, `post`, `put`, `patch`
 - Cần status, header tuỳ ý hay JSON lồng nhau: khai `-> result<HttpResponse, error>` rồi trả
   `http.response(status: …, body: json.stringify(...), headers: …)`. `list<...>` không trả thẳng được (`E6004`).
 - `GET /health` có sẵn. `docs true` thêm `/docs` và `/openapi.json`, chỉ trên loopback.
-- Khoá trong khối `service`: `address`, `docs`, `max_body`, `ws_origins`, `max_ws_connections` (và `threads`, không còn tác dụng). **Gõ sai tên khoá thì bị bỏ qua im lặng.**
+- Khoá trong khối `service`: `address`, `docs`, `max_body`, `ws_origins`, `max_ws_connections` (và `threads`, không còn tác dụng). Khoá lạ hoặc viết hai lần → `E6014`.
+- `max_body`: `"512KiB"`, `"2MiB"` hoặc số byte, tối đa 8MiB; request lớn hơn nhận 413.
 - `service` và `@app.*` còn `experimental`: có thể đổi ở bản phụ. Luật đầy đủ: `specs/api-server.md`.
 
 ### 5.17 WebSocket và gRPC
@@ -701,7 +703,38 @@ fn room(conn: WsConn) -> result<unit, error> {
 - `ws.broadcast(phòng, tin, except: conn.id())`, `ws.broadcast_bytes`, `ws.count` gọi được từ route HTTP và `job`.
 - Kết nối rảnh không giữ thread. Client đọc quá chậm bị ngắt, không làm chậm phòng.
 - Trang web khác gốc bị từ chối 403 nếu không khai `ws_origins`. Xác thực bằng `conn.request()` (cookie, header, query).
-- Chưa có TLS (`wss`): đặt sau reverse proxy. Chưa có WebSocket client trên Windows/Linux. Đầy đủ: `specs/websocket.md`.
+- Server chưa có TLS (`wss`): đặt sau reverse proxy. Đầy đủ: `specs/websocket.md`.
+- Client trên Windows/Linux là `ws.connect` (`ws://`, `wss://`), trả `WsConn` dùng như trong handler. Cần
+  `"network.http" = ["app.example.com:443/**"]`. Không tự nối lại; mẫu đầy đủ ở `demos/ws-bot`:
+
+```flow
+use log
+use ws
+
+fn phien() -> result<unit, error> {
+    let conn = ws.connect("wss://app.example.com/room", timeout: 5s, headers: {"authorization": "Bearer abc"})?
+    conn.send("chào")?
+    var mo = true
+    while mo {
+        if let tin = conn.next()? {
+            print(tin)
+        } else {
+            mo = false                         // server đóng hoặc mất mạng
+        }
+    }
+    return ok(())                              // conn ra khỏi phạm vi: gửi nốt rồi tự đóng
+}
+
+while true {
+    try {
+        phien()?
+    } catch e {
+        log.warn("mất kết nối", fields: {"code": e.code})
+    }
+    sleep(5s)
+}
+```
+
 - Client trong trình duyệt (wasm), hỏi mỗi frame, cần `"network.http" = ["app.example.com:443/**"]`:
 
 ```flow
@@ -1033,8 +1066,9 @@ Bảng ở trên theo triệu chứng; bảng này để tra ngược từ mã. 
 | `E6005`, `E6006`, `E6007` | decorator sai chỗ / service không tồn tại / method lạ | `@<tên service>.<get\|post\|put\|patch\|delete\|ws\|grpc>("/…")` ngay trên `fn` |
 | `E6008`, `E6009`, `E6010` | trùng `address` / tổng `threads` quá 64 / trùng tên service | sửa khối `service` |
 | `E6011`, `E6012` | handler WebSocket / gRPC sai chữ ký | §5.17 |
-| `E6013` | `ws_origins`/`max_ws_connections` sai giá trị | gốc dạng `https://host[:cổng]` hoặc `*`; số trong 1..65536 |
-| `E6020`, `E6021`, `E6022`, `E6023` | bắt tay WebSocket sai hoặc Origin lạ (403), message gửi quá 8 MiB, (không còn phát), quá số kết nối | thêm gốc vào `ws_origins`; chia nhỏ message; tăng `max_ws_connections` |
+| `E6013` | khoá của `service` sai giá trị, hoặc thiếu `address` | gốc dạng `https://host[:cổng]` hoặc `*`; `max_ws_connections` 1..65536; `max_body` tối đa `"8MiB"`; `docs true`/`false` |
+| `E6014` | khoá lạ hoặc viết hai lần trong khối `service` | sửa theo tên được gợi ý |
+| `E6020`, `E6021`, `E6022`, `E6023` | bắt tay WebSocket sai, Origin lạ (403) hoặc server không nhận `ws.connect`, message gửi quá 8 MiB, (không còn phát), quá số kết nối | thêm gốc vào `ws_origins`; chia nhỏ message; tăng `max_ws_connections` |
 
 ## 7. Kiểm chứng — bắt buộc
 
@@ -1156,7 +1190,7 @@ giờ, đường dẫn tuyệt đối, hay thứ tự phụ thuộc `parallel`.
 
 ## 10. Sử dụng Flow từ CLI đến build
 
-Trạng thái tài liệu hiện tại (v0.8.0): **21 module, 253 API, 19 capability, 75 mã lỗi**, 31 demo, 28 example.
+Trạng thái tài liệu hiện tại (v0.8.1): **21 module, 254 API, 19 capability, 76 mã lỗi**, 32 demo, 28 example.
 Phiên bản và bốn số đầu do `flow-tools check-m0` kiểm.
 
 ### 10.1 Bản đồ tài liệu

@@ -349,7 +349,7 @@ thêm một draw call).
 
 ### 10.3b Mạng: WebSocket
 
-`web.ws_open`/`ws_state`/`ws_send`/`ws_send_bytes`/`ws_next`/`ws_next_bytes`/`ws_close`: `specs/websocket.md` §4. Hỏi theo frame,
+`web.ws_open`/`ws_state`/`ws_send`/`ws_send_bytes`/`ws_next`/`ws_next_bytes`/`ws_close`: `specs/websocket.md` §5. Hỏi theo frame,
 không có callback. Gate: `flow-tools ws-check`.
 
 ### 10.4 Số đo P3 (2026-12-06)

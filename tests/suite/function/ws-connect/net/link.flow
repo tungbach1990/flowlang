@@ -1,0 +1,5 @@
+use ws
+
+fn open(path: string) -> result<WsConn, error> {
+    return ws.connect("ws://127.0.0.1:1" + path, timeout: 5s)
+}

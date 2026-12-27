@@ -1,0 +1,15 @@
+// expect: E6014
+// flowc: E6014
+//
+// Khoá viết hai lần: giá trị sau bị bỏ qua.
+
+service app {
+    address "127.0.0.1:18099"
+    max_body "1MiB"
+    max_body "2MiB"
+}
+
+@app.get("/a")
+fn a() -> result<string, error> {
+    return ok("a")
+}

@@ -46,6 +46,21 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 - 2026-12-25 — §5: `result` ở `for`/`if let`/`parallel`/`match`, gốc của `x[i]` và đối số generic bắt viết `?` (`E2003`) → nay tự unwrap như mọi chỗ khác.
 - 2026-12-25 — §5: `process.run("x").stdout` (field trên lời gọi trả `result`) qua `check` sạch rồi build hỏng (`E5003`) → nay tự unwrap, chạy được.
 
+## 0.8.1 — 2026-12-27
+
+### Đổi hành vi (code 0.8.0 có thể phải sửa)
+
+- Khoá lạ hoặc viết hai lần trong khối `service` → `E6014` kèm gợi ý. Trước đây bị bỏ qua im lặng.
+- `max_body` của `service` nay có tác dụng: request lớn hơn trần nhận 413. Trước đây khoá này được nhận nhưng không giới hạn gì.
+- `max_body`, `docs` sai giá trị hoặc thiếu `address` → `E6013`; `threads` không phải số → `E6009`.
+
+### Mới
+
+- **`ws.connect`**: WebSocket client trên Windows/Linux (`ws://`, `wss://`), trả `WsConn` như phía server, capability
+  `network.http`. `specs/websocket.md` §4, `demos/ws-bot`.
+- **Gói Linux x64** `flow-0.8.1-linux-x64.tar.gz`: `flow` là file tĩnh, không cần cài Rust. Dựng bằng `tools/release/linux.sh`
+  (`specs/toolchain.md` §6.5).
+
 ## 0.8.0 — 2026-12-27
 
 ### Đổi hành vi (code 0.7.0 có thể phải sửa)

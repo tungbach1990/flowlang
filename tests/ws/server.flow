@@ -8,6 +8,7 @@ use ws
 service app {
     address "127.0.0.1:18791"
     docs false
+    max_body "1KiB"
     ws_origins "http://127.0.0.1:18780"
 }
 

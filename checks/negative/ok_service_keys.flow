@@ -1,0 +1,29 @@
+// expect: ok
+// flowc: ok
+//
+// Mọi khoá hợp lệ của service, và các cách viết max_body.
+
+service a {
+    address "127.0.0.1:18097"
+    docs true
+    max_body "512KiB"
+    ws_origins "https://app.vn, *"
+    max_ws_connections 10
+    threads 2
+}
+
+service b {
+    address "127.0.0.1:18098"
+    docs false
+    max_body 1048576
+}
+
+service c {
+    max_body "8MiB"
+    address "127.0.0.1:18099"
+}
+
+@a.get("/x")
+fn x() -> result<string, error> {
+    return ok("x")
+}

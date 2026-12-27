@@ -1022,8 +1022,9 @@ fn edit_distance(a: string, b: string) -> int {
     return row[nb]
 }
 
-/// Gợi ý tên gần đúng trong scope (biến `env` rồi hàm top-level `fns`) cho lỗi E2001.
-fn suggest_name(borrow st: St, name: string) -> string {
+/// "; có phải ý bạn là 'x'?" với tên gần `name` nhất trong `candidates` (bằng nhau thì lấy tên đứng trước);
+/// rỗng nếu không tên nào đủ gần.
+fn suggest_from(borrow candidates: list<string>, name: string) -> string {
     let n = len(clone(name))
     if n <= 1 {
         return ""
@@ -1034,19 +1035,8 @@ fn suggest_name(borrow st: St, name: string) -> string {
     }
     var best = ""
     var best_dist = max_dist + 1
-    for cand in map.keys(st.env) {
+    for cand in candidates {
         if cand == name {
-            continue
-        }
-        let d = edit_distance(clone(name), clone(cand))
-        if d < best_dist {
-            best_dist = d
-            best = clone(cand)
-        }
-    }
-    for cand in map.keys(st.fns) {
-        // Bỏ tên đã mangle của hàm module (`text__shout`): người dùng viết `text.shout`.
-        if cand == name || str.contains(clone(cand), "__") {
             continue
         }
         let d = edit_distance(clone(name), clone(cand))
@@ -1059,6 +1049,18 @@ fn suggest_name(borrow st: St, name: string) -> string {
         return "; có phải ý bạn là '" + best + "'?"
     }
     return ""
+}
+
+/// Gợi ý tên gần đúng trong scope (biến `env` rồi hàm top-level `fns`) cho lỗi E2001.
+fn suggest_name(borrow st: St, name: string) -> string {
+    var candidates = map.keys(st.env)
+    for cand in map.keys(st.fns) {
+        // Bỏ tên đã mangle của hàm module (`text__shout`): người dùng viết `text.shout`.
+        if !str.contains(clone(cand), "__") {
+            list.push(candidates, cand)
+        }
+    }
+    return suggest_from(candidates, name)
 }
 
 /// Module dựng sẵn (một segment trong `use`) — phải khớp `registry/*.toml`.
@@ -4881,6 +4883,61 @@ fn api_nested_field(borrow program: Program, ty: string) -> string {
     return ""
 }
 
+/// Số nguyên dương của một khoá service; 0 nếu không đọc được.
+fn setting_int(text: string) -> int {
+    var value = 0
+    try {
+        value = int(text)?
+    } catch e {
+        value = 0
+    }
+    return value
+}
+
+/// `max_body`: `"512KiB"`, `"2MiB"` hoặc số byte, trong 1..8MiB (khớp `body_limit` của `flow_std::api`).
+fn body_limit_ok(text: string) -> bool {
+    var parts = [str.trim(text)]
+    var unit = 1
+    if str.ends_with(clone(parts[0]), "KiB") {
+        unit = 1024
+        parts = str.split(clone(parts[0]), "KiB")
+    } else if str.ends_with(clone(parts[0]), "MiB") {
+        unit = 1024 * 1024
+        parts = str.split(clone(parts[0]), "MiB")
+    }
+    // Có hậu tố thì tách ra đúng hai phần, phần sau rỗng.
+    if unit > 1 && len(parts) != 2 {
+        return false
+    }
+    let count = setting_int(str.trim(parts[0]))
+    return count >= 1 && count <= 8 * 1024 * 1024 / unit
+}
+
+/// Khoá lạ hoặc viết hai lần trong khối `service`: bỏ qua im lặng thì người viết tưởng cấu hình đã có tác dụng.
+fn check_service_keys(borrow svc: ServiceDecl) -> result<unit, error> {
+    let known = ["address", "docs", "max_body", "ws_origins", "max_ws_connections", "threads"]
+    var seen: list<string> = []
+    for setting in svc.settings {
+        if !contains(known, clone(setting.key)) {
+            return err("E6014: service '" + svc.name + "' không có khoá '" + setting.key + "'" + suggest_from(known, clone(setting.key)) + " — khoá hợp lệ: " + join(known, ", "))
+        }
+        if contains(seen, clone(setting.key)) {
+            return err("E6014: khoá '" + setting.key + "' viết hai lần trong service '" + svc.name + "' — chỉ giữ một")
+        }
+        list.push(seen, clone(setting.key))
+        if setting.key == "docs" && setting.value != "true" && setting.value != "false" {
+            return err("E6013: docs của service '" + svc.name + "' phải là true hoặc false, thấy '" + setting.value + "'")
+        }
+        if setting.key == "max_body" && !body_limit_ok(clone(setting.value)) {
+            return err("E6013: max_body của service '" + svc.name + "' phải trong 1..8MiB, viết như \"512KiB\" hoặc \"2MiB\", thấy '" + setting.value + "'")
+        }
+    }
+    if !contains(seen, "address") {
+        return err("E6013: service '" + svc.name + "' thiếu address, ví dụ: address \"127.0.0.1:8080\"")
+    }
+    return ok(())
+}
+
 fn check_api_surface(project: Project) -> result<unit, error> {
     let entry = clone(project.entry)
     var names: map<string, string> = {}
@@ -4890,6 +4947,7 @@ fn check_api_surface(project: Project) -> result<unit, error> {
             return err("E6010: service '" + svc.name + "' bị khai báo trùng")
         }
         map.insert(names, svc.name, "1")
+        check_service_keys(svc)?
         for setting in svc.settings {
             if setting.key == "address" {
                 if map.get(addresses, setting.value) != none() {
@@ -4903,7 +4961,7 @@ fn check_api_surface(project: Project) -> result<unit, error> {
     for svc in entry.services {
         for setting in svc.settings {
             if setting.key == "threads" {
-                let count = int(setting.value)?
+                let count = setting_int(setting.value)
                 if count < 1 || count > 64 {
                     return err("E6009: threads của service '" + svc.name + "' phải trong 1..64, thấy " + setting.value)
                 }
@@ -4917,12 +4975,7 @@ fn check_api_surface(project: Project) -> result<unit, error> {
     for svc in entry.services {
         for setting in svc.settings {
             if setting.key == "max_ws_connections" {
-                var limit = 0
-                try {
-                    limit = int(setting.value)?
-                } catch e {
-                    limit = 0
-                }
+                let limit = setting_int(setting.value)
                 if limit < 1 || limit > 65536 {
                     return err("E6013: max_ws_connections của service '" + svc.name + "' phải trong 1..65536, thấy " + setting.value)
                 }

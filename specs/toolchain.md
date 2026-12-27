@@ -56,7 +56,7 @@ chạy `flow run` và `flow vendor` một lần lúc có mạng, hoặc chép ng
 
 - Cần mạng ở lần build đầu (trừ khi có `FLOW_TOOLCHAIN`), để tải bộ dịch và thư viện từ crates.io.
 - Không cross-compile: build cho Linux phải chạy trên Linux. Linux cần `cc` của hệ thống (thiếu ⇒ `E5001` kèm
-  lệnh cài). **Nhánh Linux chưa chạy thử thật**; Linux arm64 chưa hỗ trợ (`E5001`, dùng `FLOW_TOOLCHAIN`).
+  lệnh cài) và `curl` để tải bộ dịch. Linux arm64 chưa hỗ trợ (`E5001`, dùng `FLOW_TOOLCHAIN`).
 - Trên `windows-gnu`, `thread_local!` của std cấp phát ở lần dùng đầu: không dùng nó trong global allocator
   (`crates/flow-core/src/alloc.rs`).
 - Repo dev dùng MSVC, gói dùng `-gnu`: gate thường không phủ nền thứ hai. `flow-tools package` chạy thử
@@ -110,7 +110,7 @@ Có `lib/crates` nghĩa là đang chạy bản phát hành. Khi đó:
 
 `flow build`/`flow run` tự tải bộ dịch theo §1, không dùng Rust có sẵn trên máy.
 
-`package` trên Windows chỉ đóng `flow.exe`; bản Linux phải đóng gói trên Linux.
+`package` chỉ đóng gói cho nền đang chạy; gói Linux dựng theo §6.5.
 
 ### 6.3 Kiểm gói trước khi gửi
 
@@ -122,10 +122,32 @@ flow init --name thu && flow check src/main.flow && flow run src/main.flow
 flow build src/main.flow --release --out thu.exe     # thư mục chỉ thêm đúng thu.exe
 ```
 
-### 6.4 Không nằm trong gói
+### 6.4 Không nằm trong gói (mọi nền)
 
 - `target/`, `build/`, `dist/` cũ; `Cargo.lock` của repo (mô tả cả workspace dev).
 - Mã nguồn compiler, `registry/`, `tests/`, tài liệu phát triển trong `docs/`, `AGENTS.md`, `PLAN.md`, `tools/`.
+
+### 6.5 Gói Linux x64: `tools/release/linux.sh`
+
+```bash
+sh tools/release/linux.sh [commit]                          # → dist/flow-<version>-linux-x64.tar.gz
+SMOKE_IMAGE=almalinux:8 sh tools/release/linux.sh [commit]  # chạy thử gói trên bản Linux khác
+```
+
+Cần Docker, chạy được từ Windows (Git Bash) và Linux. Mã lấy từ commit (mặc định `HEAD`), không lấy cây đang sửa. Ba bước,
+bước nào hỏng thì không có file ra (`tools/release/linux.Dockerfile`):
+
+1. **Dựng `flow` trong Alpine**: file tĩnh (musl), nên không phụ thuộc glibc của máy người dùng. Đánh đổi: `flow check` chậm hơn
+   bản glibc khoảng hai lần (đo 2026-12-27, container Ubuntu 20.04 trên i7-14700K: `demos/pm-web` 57–62 ms so với 23–24 ms,
+   `compiler-v3/cli/main.flow` 2,9–3,1 s so với 1,5–1,9 s).
+2. **Đóng gói trong Debian** bằng `flow-tools package --skip-build`, gồm trọn `suite` chạy bằng chính file đó.
+3. **Chạy thử như người dùng** (`tools/release/smoke.sh`) trên `SMOKE_IMAGE` (mặc định `ubuntu:20.04`), không phải root, không có
+   Rust: `init`, `check`, `run`, `test`, `build --release`, server cùng `ws.connect`, `build --target web`.
+
+File nén không mang giờ và chủ file, nên cùng nội dung thì cùng byte. Layout như §6.1, `flow` thay cho `flow.exe`. Chương trình do
+`flow build` tạo ra liên kết với **glibc của máy build**: chép sang máy có glibc cũ hơn thì có thể không chạy. Trên bản Linux dùng
+musl (Alpine), `flow check` chạy được, còn `flow build` báo `E5001`: bộ dịch tự tải là bản glibc, phải cài Rust và đặt
+`FLOW_TOOLCHAIN`.
 
 ## Dữ liệu nhúng lúc build (0.3.3)
 
@@ -158,7 +180,7 @@ Quy trình, theo thứ tự:
 1. `cargo run -p flow-tools -- suite` — đỏ thì dừng, không bump version.
 2. Bump version (`Cargo.toml`, `flow_version()` trong `compiler-v3/compiler/manifest.flow` — nguồn duy nhất của `--version` và của so sánh `min_flow` (E5007), tài liệu nói "bản mới nhất").
 3. `cargo run -p flow-tools -- suite` lại (version đổi thì selfbuild kiểm `--version` khớp).
-4. `cargo run -p flow-tools -- package` — **tự chạy `suite` trước**, rồi kiểm
+4. `cargo run -p flow-tools -- package` — **tự chạy `suite` trước** (Linux: §6.5), rồi kiểm
    `runtime-lock --check` + `notices --check`, và từ chối đóng gói nếu đỏ;
    `FLOW_SKIP_SUITE=1` chỉ để debug, luôn in cảnh báo.
 5. Kiểm gói theo §6.3 **trong một bản sao**, nén zip bản gốc. Tầng unit chạy bằng

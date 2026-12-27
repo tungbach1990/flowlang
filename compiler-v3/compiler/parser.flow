@@ -1199,6 +1199,11 @@ fn tokens_have_async(tokens: list<Token>) -> bool {
         if tok.kind == TokenKind.Ident && tok.text == "WsConn" {
             return true
         }
+        if tok.kind == TokenKind.Ident && tok.text == "ws" && i + 2 < len(tokens) {
+            if tokens[i + 1].kind == TokenKind.Dot && tokens[i + 2].text == "connect" {
+                return true
+            }
+        }
         if tok.kind == TokenKind.Ident && (tok.text == "fs" || tok.text == "process") && i + 3 < len(tokens) {
             let fn_name = tokens[i + 2].text
             if tokens[i + 1].kind == TokenKind.Dot && tokens[i + 3].kind == TokenKind.LParen {

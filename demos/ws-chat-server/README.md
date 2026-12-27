@@ -14,7 +14,7 @@ gần nhất. Khai báo bằng `service` + `@route`:
 ```bash
 cargo run -p flow-cli -- run demos/ws-chat-server/main.flow
 # nối bằng client bất kỳ: ws://127.0.0.1:8091/room?name=an
-# hoặc chạy demos/web-chat-client (client viết bằng Flow, trên trình duyệt)
+# hoặc client viết bằng Flow: demos/web-chat-client (trình duyệt), demos/ws-bot (Windows/Linux)
 ```
 
 ## API dùng

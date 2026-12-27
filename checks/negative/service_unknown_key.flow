@@ -1,0 +1,14 @@
+// expect: E6014
+// flowc: E6014
+//
+// Gõ sai tên khoá (`ws_origin`): bỏ qua im lặng thì cấu hình không có tác dụng.
+
+service app {
+    address "127.0.0.1:18099"
+    ws_origin "https://app.vn"
+}
+
+@app.get("/a")
+fn a() -> result<string, error> {
+    return ok("a")
+}

@@ -1,13 +1,13 @@
 // Gate `flow-tools ws-check`: server WebSocket viết bằng Flow + client Flow trên wasm, trong Chrome headless.
 //
-//   node tools/wasm/ws.mjs <dist của tests/ws/client.flow> <exe của tests/ws/server.flow>
+//   node tools/wasm/ws.mjs <dist của tests/ws/client.flow> <exe của tests/ws/server.flow> <exe của tests/ws/bot.flow>
 //
 // Cổng cố định (18780 trang, 18791 server) vì Origin và capability của hai chương trình khai sẵn.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { findChrome, staticServer } from './cdp.mjs';
 
 const root = path.resolve(process.argv[2]);
@@ -70,6 +70,16 @@ try {
   want('Origin lạ', await handshake('http://evil.example'), 403);
   want('Origin trong ws_origins', await handshake('http://127.0.0.1:18780'), 101);
   want('client không có Origin', await handshake(), 101);
+  want('body quá max_body', (await fetch(`${API}/size`, { method: 'POST', body: Buffer.alloc(2048) })).status, 413);
+
+  const bot = spawnSync(path.resolve(process.argv[4]), [], { encoding: 'utf8', timeout: 20000 });
+  const said = new Map(
+    [...bot.stdout.matchAll(/^KQ (.+?)=(.*?)\r?$/gm)].map((match) => [match[1], match[2]]),
+  );
+  const botWants = { echo: 'xin chào 🎉', 'server đóng': 'true', 'nhị phân': '5', '500 tin': 'đủ', 'route lạ': 'E6020' };
+  for (const [name, value] of Object.entries(botWants)) want(`ws.connect: ${name}`, said.get(name), value);
+  want('ws.connect: chương trình tự thoát', bot.status, 0);
+  if (bot.status !== 0) console.log(bot.stderr.slice(-600));
 
   await new Promise((resolve, reject) => {
     pages.once('error', reject);

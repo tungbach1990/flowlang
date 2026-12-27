@@ -1,7 +1,8 @@
 # WebSocket
 
-Trạng thái: **đã chạy** (server từ 0.3, viết lại async ở 0.8.0; client wasm từ 0.8.0). Bề mặt còn `experimental`.
-Demo: `demos/ws-chat-server` (server), `demos/web-chat-client` (client trên trình duyệt), `demos/game-server`.
+Trạng thái: **đã chạy** (server từ 0.3, viết lại async ở 0.8.0; client wasm từ 0.8.0; client Windows/Linux từ 0.8.1). Bề mặt
+còn `experimental`. Demo: `demos/ws-chat-server` (server), `demos/ws-bot` (client Windows/Linux), `demos/web-chat-client` (client
+trên trình duyệt), `demos/game-server`.
 
 ## 1. Server
 
@@ -78,7 +79,41 @@ không lan sang tiến trình khác.
 - Phần tính toán của handler chạy như code đồng bộ (`block_in_place`): vòng lặp nặng chậm chính kết nối đó và chiếm một
   worker, không dừng các kết nối khác.
 
-## 4. Client trên trình duyệt (wasm)
+## 4. Client trên Windows/Linux: `ws.connect`
+
+```flow
+use ws
+
+let conn = ws.connect("wss://chat.example.com/room", timeout: 5s, headers: {"authorization": "Bearer …"})
+conn.send("chào")
+if let reply = conn.next() {
+    print(reply)
+}
+```
+
+`ws.connect(url, timeout: 10s, headers: {…}) -> result<WsConn, error>` trả đúng kiểu `WsConn` của §1.1: `next`, `next_bytes`,
+`recv`, `send`, `send_bytes`, `close`, `join`, `leave`, `id` dùng như phía server. `conn.request()` là lời bắt tay **đã gửi**.
+Lời gọi là async: chờ mà không giữ thread, gọi được từ top-level, hàm phụ, route, `job`.
+
+- **URL** chỉ `ws://` hoặc `wss://`; khác → `E4005`. `wss` kiểm chứng chỉ theo hostname với gốc tin cậy webpki nhúng sẵn, nên
+  chứng chỉ tự ký hay CA nội bộ bị từ chối (`E4003`). Không tụt từ `wss` về `ws`.
+- **Quyền** `network.http`, khoá `"host:port/path"` (cổng mặc định 80/443): thiếu → `E3001`, ngoài phạm vi → `E3002`.
+- **Không theo redirect**: server trả mã khác 101 là `E6020`, thông báo có mã HTTP và địa chỉ `Location`. Cũng `E6020` khi lời đáp
+  101 sai `Sec-WebSocket-Accept`, tự bật extension, hoặc chọn subprotocol không xin.
+- **Header**: thêm tuỳ ý, gồm `Sec-WebSocket-Protocol` (danh sách cách nhau dấu phẩy). Header của bắt tay (`Connection`, `Upgrade`,
+  `Sec-WebSocket-Key`, `-Version`, `-Accept`, `-Extensions`, `Content-Length`, `Transfer-Encoding`) → `E4005`. Không tự gửi `Origin`.
+- **Lỗi thử lại được** (`e.retryable`): không nối được `E4003`, quá `timeout` `E4002`.
+- **Mất kết nối**: `next` trả `none`, dù server đóng hay mất mạng (ping 30 s, im lặng 90 s như §3). Không tự nối lại: gọi `ws.connect`
+  lại, nên chờ lâu dần (`demos/ws-bot`).
+- **Đóng**: biến `WsConn` ra khỏi phạm vi thì gửi nốt hàng đợi, đóng 1000; chờ tối đa 5 s nên tin `send` ngay trước khi chương trình
+  kết thúc không mất.
+- **Phải gọi `next` đều**: ping của server chỉ được trả lời trong lúc đang chờ đọc.
+- **Vừa chờ đọc vừa gửi định kỳ**: `conn.join("bot")` rồi `ws.broadcast("bot", …)` từ `job` hay handler khác. Phòng là của tiến
+  trình này, không phải phòng trên server.
+- Proxy theo `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` như `http.*`.
+- Build `--target web` → `E2015`: trong trình duyệt dùng `web.ws_open` (§5).
+
+## 5. Client trên trình duyệt (wasm)
 
 | API | Ý nghĩa |
 |---|---|
@@ -97,22 +132,24 @@ không lan sang tiến trình khác.
   lọt vào log của proxy.
 - Build cho Windows/Linux: mọi `web.*` là `E2015`.
 
-## 5. Mã lỗi
+## 6. Mã lỗi
 
 | Mã | Nghĩa |
 |---|---|
 | E6011 | Handler WS sai chữ ký |
-| E6013 | `ws_origins` hoặc `max_ws_connections` sai giá trị |
-| E6020 | Bắt tay không hợp lệ (400/426) hoặc `Origin` không được phép (403) |
+| E6013 | `ws_origins` hoặc `max_ws_connections` sai giá trị (và `max_body`, `docs`, `address`: `specs/api-server.md` §1) |
+| E6020 | Server: bắt tay không hợp lệ (400/426) hoặc `Origin` không được phép (403). `ws.connect`: server từ chối bắt tay |
 | E6021 | Message gửi đi vượt 8 MiB |
 | E6023 | Vượt `max_ws_connections` (503) |
 
-## 6. Kiểm
+## 7. Kiểm
 
-- `cargo test -p flow-std --test ws --test ws_frame`: codec, mảnh, ping, đóng, phòng, client chậm, shutdown, trần kết nối.
-- `flow-tools ws-check`: server Flow build `--release` + client Flow wasm trong Chrome headless (`tests/ws/`).
+- `cargo test -p flow-std --test ws --test ws_frame`: codec, mảnh, ping, đóng, phòng, client chậm, shutdown, trần kết nối, `ws.connect`.
+- `flow-tools ws-check`: server Flow và client `ws.connect` build `--release`, cùng client Flow wasm trong Chrome headless
+  (`tests/ws/`). Mã lỗi khi không nối được: `tests/suite/function/ws-connect`.
+- `wss://` với server công cộng thật: chạy tay 2026-12-27 (text và nhị phân), chưa có trong gate.
 
-## 7. Không làm
+## 8. Không làm
 
-permessage-deflate, subprotocol, TLS ngay trong Flow (đặt sau reverse proxy), WebSocket **client** trên Windows/Linux, phòng
-xuyên nhiều tiến trình.
+permessage-deflate, subprotocol phía server, TLS phía server (đặt sau reverse proxy), CA riêng cho `wss`, phòng xuyên nhiều
+tiến trình.

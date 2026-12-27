@@ -2,8 +2,8 @@
 
 Ngôn ngữ ứng dụng tổng quát, **tự host** (compiler viết bằng chính Flow), engine Rust thực thi — mục tiêu chốt 2026-12-14, `docs/review20261213.md` §5 mục 1b.
 
-Mã nguồn mở, giấy phép [MIT](LICENSE). Tải bản Windows x64 ở
-[Releases](https://github.com/tungbach1990/flowlang/releases), giải nén rồi:
+Mã nguồn mở, giấy phép [MIT](LICENSE). Tải bản Windows x64 (`.zip`) hoặc Linux x64
+(`.tar.gz`) ở [Releases](https://github.com/tungbach1990/flowlang/releases), giải nén, thêm thư mục đó vào `PATH` rồi:
 
 ```bash
 flow init --name demo     # tạo Flow.toml + src/main.flow
@@ -11,9 +11,9 @@ flow run                  # lần đầu tự tải bộ dịch đúng phiên b�
 flow test                 # so output và property test từ requires/ensures
 ```
 
-Trên Linux chưa có gói sẵn: clone repo rồi dùng `cargo` như mục "Dùng thử".
+Trên Linux cần thêm `curl` và `cc` (Ubuntu/Debian: `sudo apt install curl build-essential`). Cách dựng gói: `specs/toolchain.md` §6.5.
 
-**Trạng thái:** v0.8.0 chạy được trên **Windows x64, Linux x64 và wasm32 (trình duyệt)** — `check`
+**Trạng thái:** v0.8.1 chạy được trên **Windows x64, Linux x64 và wasm32 (trình duyệt)** — `check`
 (JSON diagnostics), `emit --rust|--ir`, `build` (`--target host|web`, debug/release/min-size),
 `run` (kể cả `--job`), `inspect`, `diff`, `test`, `init`, `add`, `remove`, `doc`, `vendor`, `api`, `ai context`, `--version`.
 28 example; e2e: 15 ví dụ build+chạy đúng, 1 ví dụ kiểm stderr, 6 ví dụ chỉ build, 3 ví dụ GUI
@@ -152,8 +152,8 @@ bậc feature — build file thứ hai nhanh hơn nhiều so với lần đầu.
 ```bash
 cargo run -p flow-tools -- check-m0       # spec + registry + manifest + hình dạng .flow
 cargo run -p flow-tools -- check-docs     # mọi khối ```flow trong docs/ai-guide.md phải check sạch
-cargo run -p flow-tools -- check-examples # 253 API đều có ví dụ chạy được (--build: biên dịch thật)
-cargo run -p flow-tools -- check-demos    # 31 demo phủ đủ 253 API
+cargo run -p flow-tools -- check-examples # 254 API đều có ví dụ chạy được (--build: biên dịch thật)
+cargo run -p flow-tools -- check-demos    # 32 demo phủ đủ 254 API
 cargo run -p flow-tools -- e2e            # build CLI -> build ví dụ -> chạy -> so output
 cargo run -p flow-tools -- selfhost       # compiler tự build chính nó tới điểm bất động
 cargo run -p flow-tools -- selfhost-cli   # Flow tự build: seed → flowc1 → flowc2 → flowc3, rồi build sạch 48 chương trình
@@ -221,7 +221,7 @@ compiler-v3/            compiler self-host viết bằng Flow: parse, check, cod
 bootstrap/flowc/        snapshot Rust của compiler, chỉ dùng để bootstrap
 crates/flow-cli/        binary `flow`: check | emit | build | run | inspect | diff |
                         fmt | ai | api | init | test | vendor | --version (kèm commit)
-registry/*.toml         253 API, source of truth; `flow api`/`flow ai context` đọc
+registry/*.toml         254 API, source of truth; `flow api`/`flow ai context` đọc
                         trực tiếp, compiler hard-code chữ ký (`flow-tools check-m0` giữ đồng bộ)
 examples/               28 chương trình mẫu
 bench/wasm/             benchmark worker pool + đường nóng kiểu game (Chrome headless)
@@ -327,8 +327,8 @@ bằng stderr; `http`/`parallel`/`job` chỉ build trong e2e (chạy cần mạn
 
 - [docs/ai-guide.md](docs/ai-guide.md) — viết code Flow (AI đọc trước)
 - [docs/README.md](docs/README.md) — chỉ mục docs: tài liệu sống và ảnh chụp review
-- [docs/api-reference.md](docs/api-reference.md) — toàn bộ **253 API**, tự sinh từ registry
-- [docs/api-examples.md](docs/api-examples.md) — **ví dụ cho từng API** (253 mục, mỗi mục một khối ```flow biên dịch được)
+- [docs/api-reference.md](docs/api-reference.md) — toàn bộ **254 API**, tự sinh từ registry
+- [docs/api-examples.md](docs/api-examples.md) — **ví dụ cho từng API** (254 mục, mỗi mục một khối ```flow biên dịch được)
 - [specs/language.md](specs/language.md) — ngữ nghĩa ngôn ngữ
 - [specs/types.md](specs/types.md) — kiểu, move/clone, in được
 - [specs/errors.md](specs/errors.md) — mã lỗi ổn định
@@ -342,7 +342,7 @@ bằng stderr; `http`/`parallel`/`job` chỉ build trong e2e (chạy cần mạn
 - [docs/platform-matrix.md](docs/platform-matrix.md) — ma trận môi trường
 - [docs/perf.md](docs/perf.md) — số đo hiệu năng (gồm worker pool wasm)
 - [specs/bootstrap-gaps.md](specs/bootstrap-gaps.md) — chỗ compiler self-host còn thiếu
-- [demos/](demos/) — **31 sản phẩm mẫu** ở thư mục riêng, phủ đủ 253 API (`flow-tools check-demos`)
+- [demos/](demos/) — **32 sản phẩm mẫu** ở thư mục riêng, phủ đủ 254 API (`flow-tools check-demos`)
 
 ## Giấy phép
 

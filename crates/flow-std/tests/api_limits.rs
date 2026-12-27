@@ -37,7 +37,7 @@ fn start(port: u16) {
                 address: format!("127.0.0.1:{port}"),
                 docs: false,
                 threads: 1,
-                max_body: "8MiB".to_string(),
+                max_body: "1KiB".to_string(),
                 ws_origins: Vec::new(),
                 max_ws_connections: 1024,
             }],
@@ -108,6 +108,21 @@ fn transport_limits_hold_under_idle_and_slow_clients() {
             response.contains("200"),
             "request thật phải được phục vụ dù có kết nối rảnh: {response}"
         );
+    }
+
+    // 1b. `max_body` của service: đúng trần thì qua, quá một byte là 413 và không chờ body tới.
+    for (length, expected) in [(1024usize, "405"), (1025, "413")] {
+        let mut stream = connect(port);
+        write!(
+            stream,
+            "POST /ok HTTP/1.1\r\nHost: t\r\nConnection: close\r\nContent-Length: {length}\r\n\r\n"
+        )
+        .expect("write");
+        if length <= 1024 {
+            stream.write_all(&vec![b'x'; length]).expect("body");
+        }
+        let response = read_status(&mut stream);
+        assert!(response.contains(expected), "{length} byte: {response}");
     }
 
     // 2. Vượt trần kết nối thì ngừng accept; đóng một kết nối rảnh thì phục vụ lại.

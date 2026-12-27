@@ -78,6 +78,21 @@ Alpine (musl) đạt 5/5 bước của `tools/matrix/run.sh`.
 
 Chưa chạy trên Linux ở lần này: `cargo test --all-features`, `wasm-check`, `game-check`, gói phát hành.
 
+## Gói phát hành Linux x64 (2026-12-27, bản 0.8.1)
+
+Lệnh: `sh tools/release/linux.sh`. `suite` 113 ca đạt với `flow` tĩnh trong Debian bookworm. Sau đó dùng gói như người mới
+(`tools/release/smoke.sh`): không phải root, không có Rust, chỉ thêm `curl` và `gcc`.
+
+| Bản Linux | `init`, `run`, `test` | `build --release` | Server + `ws.connect` | `build --target web` |
+|---|---|---|---|---|
+| Ubuntu 20.04 | đạt | đạt | đạt | đạt |
+| Ubuntu 24.04 | đạt | đạt | đạt | đạt |
+| Debian 12 | đạt | đạt | đạt | đạt |
+| AlmaLinux 8 | đạt | đạt | đạt | đạt |
+| Alpine 3.20 (musl) | chỉ `flow check`; `flow build` báo `E5001` | – | – | – |
+
+Lỗi chỉ lộ trên Linux, đã sửa: `flow` không tự cài được bộ dịch (`could not create home directory … File exists`).
+
 ## Phát hiện từ lần đo đầu
 
 - **`flow-std` không build được trên Linux**: `pub mod gui;` vô điều kiện nhưng `gui.rs` gọi

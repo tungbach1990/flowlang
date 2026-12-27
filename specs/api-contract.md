@@ -37,7 +37,7 @@ tra cả ba: tiền tố crate, tiền tố module, và tên hàm cuối.
 | `capabilities` | có, có thể `[]` | tên trong `registry/capabilities.toml` |
 | `params` | có, có thể `[]` | danh sách tham số, thứ tự cố định |
 | `returns` | có | `unit`, kiểu cụ thể, `result<T, error>`, `option<T>`, `list<T>` |
-| `errors` | có nếu `returns` là `result` | tập mã API có thể sinh: `E4xxx`, và `E3002`/`E3003` khi lỗi policy xảy ra lúc chạy |
+| `errors` | có nếu `returns` là `result` | tập mã API có thể sinh: `E4xxx`, `E3002`/`E3003` khi lỗi policy xảy ra lúc chạy, `E6020`/`E6021` của WebSocket |
 | `destructive` | không, mặc định `false` | xóa/ghi/tiến trình con — `flow inspect` dùng để cảnh báo |
 | `pure` | không, mặc định `false` | cùng đầu vào cho cùng kết quả, không đọc/ghi gì bên ngoài: dùng được trong `requires`/`ensures` (`docs/formal.md` §2). Ghi `pure = true` ở **đầu file** (cấp module) để đặt mặc định cho cả module, rồi `pure = false` ở từng API ngoại lệ. API có `capabilities` hoặc `destructive` không được `pure` (`check-m0`) |
 | `mutates` | không | `"arg0"` cho hàm sửa tham số tại chỗ (`list.push`, `map.insert`) |
