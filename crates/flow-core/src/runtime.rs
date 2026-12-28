@@ -1536,7 +1536,7 @@ pub mod signal {
         }
         const SIGINT: i32 = 2;
         const SIGTERM: i32 = 15;
-        let handler = on_signal as usize;
+        let handler = on_signal as *const () as usize;
         // SAFETY: handler có chữ ký `extern "C" fn(i32)` đúng như `signal(2)` yêu cầu.
         unsafe {
             signal(SIGINT, handler);

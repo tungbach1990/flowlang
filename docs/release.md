@@ -312,7 +312,9 @@ Gồm việc của `learngo.md` và đợt sửa theo [neon-review.md](neon-revi
 Đổi hành vi chi tiết ở [CHANGELOG.md](../CHANGELOG.md). Không có bản 0.9.3 tới 0.9.8.
 
 - **Rust 1.90.0 → 1.101.0** cho cả repo và bộ dịch của gói (`specs/toolchain.md` §2). Mã Rust do Flow sinh ra không phải đổi. Runtime chỉ
-  sửa sáu chỗ clippy mới (`chunks_exact` → `as_chunks`).
+  sửa bảy chỗ theo luật clippy mới; một chỗ nằm trong code `cfg(unix)` nên clippy trên Windows không thấy. Kiểm code Linux ngay trên
+  Windows: `cargo clippy --target x86_64-unknown-linux-gnu`, với `CC_x86_64_unknown_linux_gnu` và `AR_x86_64_unknown_linux_gnu` trỏ tới
+  `gcc`/`ar` của w64devkit (chỉ để `ring` qua được build script, không link).
 - **Tốc độ trên Windows**: vòng lặp tính toán nhanh khoảng 3 lần (`docs/perf.md`, "Rust 1.101 thay 1.90").
 - **Hướng dẫn cho AI**: `docs/ai-guide.md` §5.21, số đo từ `tools/bench/patterns.flow`.
 - **Gate (Windows x64, 2026-12-28)**: xanh `check-m0`, `check-docs` 35 khối, `check-examples`, `check-demos` 256/256 API, `golden`,
