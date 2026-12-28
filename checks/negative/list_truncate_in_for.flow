@@ -1,0 +1,9 @@
+// expect: E2016
+// flowc: E2016
+//
+// `list.truncate` không được cắt list đang lặp.
+
+var xs = [1, 2]
+for x in xs {
+    list.truncate(xs, x)
+}

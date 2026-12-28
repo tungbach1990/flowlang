@@ -4,7 +4,7 @@
 > Sinh lại: `cargo run -q -p flow-tools -- api-doc`
 > Kiểm lệch: `check-m0`.
 
-Tổng: **254 API** trong **21 module**.
+Tổng: **256 API** trong **21 module**.
 
 ## Lưu ý khi viết code (đọc trước)
 
@@ -31,7 +31,7 @@ Ghi text vào clipboard
 
 - capability: `clipboard.write` · lỗi: `E4001` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-## `core` (74 API)
+## `core` (76 API)
 
 ### `core.print(text: string) -> unit`
 
@@ -350,6 +350,18 @@ Kiểm tra list có chứa phần tử value không (so sánh theo PartialEq)
 Đảo ngược list, trả list mới (không sửa list gốc)
 
 - capability: không cần
+
+### `core.list.pop(list: list<T>) -> option<T>`
+
+Bỏ phần tử cuối tại chỗ và trả nó (none nếu list rỗng); list phải là biến var
+
+- capability: không cần
+
+### `core.list.truncate(list: list<T>, count: int) -> result<unit, error>`
+
+Giữ count phần tử đầu, bỏ phần còn lại tại chỗ; count lớn hơn độ dài thì không đổi, count âm là E4005
+
+- capability: không cần · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
 ### `core.map.has(map: map<string, T>, key: string) -> bool`
 

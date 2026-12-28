@@ -1,0 +1,15 @@
+// expect: E2017
+// flowc: E2017
+//
+// Hai `inout` vào cùng một list: chỉ số động có thể trỏ cùng phần tử.
+
+fn swap(inout a: int, inout b: int) -> int {
+    let t = a
+    a = b
+    b = t
+    return t
+}
+
+var xs = [1, 2]
+var i = 0
+swap(inout xs[i], inout xs[1])

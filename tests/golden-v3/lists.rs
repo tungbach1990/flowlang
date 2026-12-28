@@ -16,44 +16,40 @@ fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 4);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 5);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
     flow_core::runtime::begin_app();
     let __flow_result: FlowResult<()> = flow_core::runtime::run_large_stack(move || match std::panic::catch_unwind(
         std::panic::AssertUnwindSafe(|| -> FlowResult<()> {
-            __FLOW_LINE.with(|c| c.set(3));
             let nums: Vec<i64> = vec![3i64, 1i64, 2i64];
             __FLOW_LINE.with(|c| c.set(5));
-            let doubled: Vec<i64> = nums.clone().into_iter().map(|x| (x * 2i64)).collect::<Vec<_>>();
+            let doubled: Vec<i64> = nums.iter().cloned().map(|x| (x * 2i64)).collect::<Vec<_>>();
             __FLOW_LINE.with(|c| c.set(6));
-            let evens: Vec<i64> = nums.clone().into_iter().filter(|x| { let x = (*x).clone(); ((x % 2i64) == 0i64) }).collect::<Vec<_>>();
+            let evens: Vec<i64> = nums.iter().cloned().filter(|x| { let x = (*x).clone(); ((x % 2i64) == 0i64) }).collect::<Vec<_>>();
             __FLOW_LINE.with(|c| c.set(7));
             let sorted: Vec<i64> = { let mut __v = nums.clone(); if true { __v.sort_by_key(|x| { let x = x.clone(); std::cmp::Reverse(x) }) } else { __v.sort_by_key(|x| { let x = x.clone(); x }) } __v };
-            __FLOW_LINE.with(|c| c.set(9));
             let mut stack: Vec<flow_core::FlowString> = vec![];
-            __FLOW_LINE.with(|c| c.set(10));
-            stack.push(flow_core::FlowString::from("a"));
-            __FLOW_LINE.with(|c| c.set(11));
-            stack.push(flow_core::FlowString::from("b"));
+            stack.push(flow_core::FlowString::from_static("a"));
+            stack.push(flow_core::FlowString::from_static("b"));
             for n in doubled.iter().cloned() {
                 flow_core::runtime::checkpoint();
                 __FLOW_LINE.with(|c| c.set(14));
-                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from("doubled: "), flow_core::FlowString::from(format!("{}", n)))))); flow_core::obs::end(__flow_span); };
+                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("doubled: "), flow_core::FlowString::from(format!("{}", n)))))); flow_core::obs::end(__flow_span); };
             }
             for n in evens.iter().cloned() {
                 flow_core::runtime::checkpoint();
                 __FLOW_LINE.with(|c| c.set(18));
-                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from("even: "), flow_core::FlowString::from(format!("{}", n)))))); flow_core::obs::end(__flow_span); };
+                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("even: "), flow_core::FlowString::from(format!("{}", n)))))); flow_core::obs::end(__flow_span); };
             }
             for n in sorted.iter().cloned() {
                 flow_core::runtime::checkpoint();
                 __FLOW_LINE.with(|c| c.set(22));
-                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from("sorted: "), flow_core::FlowString::from(format!("{}", n)))))); flow_core::obs::end(__flow_span); };
+                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("sorted: "), flow_core::FlowString::from(format!("{}", n)))))); flow_core::obs::end(__flow_span); };
             }
             __FLOW_LINE.with(|c| c.set(25));
-            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from("stack size = "), flow_core::FlowString::from(format!("{}", (stack.len() as i64))))))); flow_core::obs::end(__flow_span); };
+            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("stack size = "), flow_core::FlowString::from(format!("{}", (stack.len() as i64))))))); flow_core::obs::end(__flow_span); };
             flow_core::ok(())
         }),
     ) {

@@ -16,7 +16,7 @@ fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 4);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 5);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
@@ -34,13 +34,13 @@ fn main() {
 
 async fn __flow_main() -> FlowResult<()> {
             __FLOW_LINE.with(|c| c.set(6));
-            let response: flow_std::http::HttpResponse = flow_core::obs::call_result_async("http.get", async { flow_core::runtime::cancellable(async { flow_std::http::get_async(&flow_core::FlowString::from("https://example.com/health"), std::time::Duration::from_millis(5000u64), 2i64, &(std::collections::BTreeMap::<String, String>::new()).to_rust()).await }).await }).await?;
+            let response: flow_std::http::HttpResponse = flow_core::obs::call_result_async("http.get", async { flow_core::runtime::cancellable(async { flow_std::http::get_async(&flow_core::FlowString::from_static("https://example.com/health"), std::time::Duration::from_millis(5000u64), 2i64, &(std::collections::BTreeMap::<String, String>::new()).to_rust()).await }).await }).await?;
             if (response.status.clone().to_flow() == 200i64) {
                 __FLOW_LINE.with(|c| c.set(9));
-                flow_core::obs::call_unit("log.info", || flow_core::log_event("info", &flow_core::FlowString::from("healthy"), &(std::collections::BTreeMap::from([(flow_core::FlowString::from("status"), flow_core::FlowString::from("200"))])).to_rust()));
+                flow_core::obs::call_unit("log.info", || flow_core::log_event("info", &flow_core::FlowString::from_static("healthy"), &(std::collections::BTreeMap::from([(flow_core::FlowString::from_static("status"), flow_core::FlowString::from_static("200"))])).to_rust()));
             } else {
                 __FLOW_LINE.with(|c| c.set(11));
-                flow_core::obs::call_unit("log.error", || flow_core::log_event("error", &flow_core::FlowString::from("unhealthy"), &(std::collections::BTreeMap::from([(flow_core::FlowString::from("status"), flow_core::FlowString::from(format!("{}", response.status.clone().to_flow())))])).to_rust()));
+                flow_core::obs::call_unit("log.error", || flow_core::log_event("error", &flow_core::FlowString::from_static("unhealthy"), &(std::collections::BTreeMap::from([(flow_core::FlowString::from_static("status"), flow_core::FlowString::from(format!("{}", response.status.clone().to_flow())))])).to_rust()));
             }
     flow_core::ok(())
 }

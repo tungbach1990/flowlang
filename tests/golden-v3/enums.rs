@@ -26,14 +26,14 @@ fn describe(t: Token) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
     __FLOW_LINE.with(|c| c.set(10));
     return match t.clone() {
-        Token::Ident { value: v } => flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from("ident:"), v)),
-        Token::Number { value: n } => flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from("number:"), flow_core::FlowString::from(format!("{}", n)))),
-        Token::Eof => flow_core::FlowString::from("eof"),
+        Token::Ident { value: v } => flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("ident:"), v)),
+        Token::Number { value: n } => flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("number:"), flow_core::FlowString::from(format!("{}", n)))),
+        Token::Eof => flow_core::FlowString::from_static("eof"),
     };
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 4);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 5);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
@@ -41,7 +41,7 @@ fn main() {
     let __flow_result: FlowResult<()> = flow_core::runtime::run_large_stack(move || match std::panic::catch_unwind(
         std::panic::AssertUnwindSafe(|| -> FlowResult<()> {
             __FLOW_LINE.with(|c| c.set(17));
-            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", describe(Token::Ident { value: flow_core::FlowString::from("let") }))); flow_core::obs::end(__flow_span); };
+            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", describe(Token::Ident { value: flow_core::FlowString::from_static("let") }))); flow_core::obs::end(__flow_span); };
             __FLOW_LINE.with(|c| c.set(18));
             { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", describe(Token::Number { value: 42i64 }))); flow_core::obs::end(__flow_span); };
             __FLOW_LINE.with(|c| c.set(19));

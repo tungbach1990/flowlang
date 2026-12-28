@@ -61,8 +61,8 @@ không phải xác suất.
 ## 4. Ngữ nghĩa gán (quan trọng)
 
 - `int`, `float`, `bool`, `duration`, `datetime`: **copy**.
-- `string`: bất biến, ngữ nghĩa value; engine dùng `flow_core::FlowString` bọc `Arc<String>`
-  (clone O(1); `push_str` copy-on-write nên tích luỹ chuỗi không bậc hai). Codegen bật feature
+- `string`: bất biến, ngữ nghĩa value; engine dùng `flow_core::FlowString`: hằng trong mã nguồn trỏ vào vùng
+  dữ liệu tĩnh (không cấp phát, từ 0.9.1), chuỗi tính lúc chạy bọc `Arc<String>` (clone O(1); `push_str` copy-on-write nên tích luỹ chuỗi không bậc hai). Codegen bật feature
   `arc-strings` cho project sinh ra; biên API/field opaque chuyển đổi bằng `.to_rust()`/`.to_flow()`
   (field opaque vẫn cấp phát khi đọc vì struct flow-std giữ `String`).
 - `record`, `list`, `map`, `bytes`: **move** khi gán, truyền tham số, trả về.

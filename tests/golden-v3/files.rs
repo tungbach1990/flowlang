@@ -16,29 +16,28 @@ fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 4);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 5);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
     flow_core::runtime::begin_app();
     let __flow_result: FlowResult<()> = flow_core::runtime::run_large_stack(move || match std::panic::catch_unwind(
         std::panic::AssertUnwindSafe(|| -> FlowResult<()> {
-            __FLOW_LINE.with(|c| c.set(5));
-            let path: flow_core::FlowString = flow_core::FlowString::from("examples/out.txt");
+            let path: flow_core::FlowString = flow_core::FlowString::from_static("examples/out.txt");
             __FLOW_LINE.with(|c| c.set(7));
-            flow_core::obs::call_result("fs.write_text", || flow_std::fs::write_text(&path.clone(), &flow_core::FlowString::from("hello\nworld\n"), true))?;
+            flow_core::obs::call_result("fs.write_text", || flow_std::fs::write_text(&path.clone(), &flow_core::FlowString::from_static("hello\nworld\n"), true))?;
             __FLOW_LINE.with(|c| c.set(8));
             let text: flow_core::FlowString = flow_core::obs::call_result("fs.read_text", || flow_std::fs::read_text(&path.clone())).to_flow()?;
             __FLOW_LINE.with(|c| c.set(9));
-            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from("bytes = "), flow_core::FlowString::from(format!("{}", (text.chars().count() as i64))))))); flow_core::obs::end(__flow_span); };
+            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("bytes = "), flow_core::FlowString::from(format!("{}", (text.chars().count() as i64))))))); flow_core::obs::end(__flow_span); };
             __FLOW_LINE.with(|c| c.set(11));
-            let found: Vec<flow_core::FlowString> = flow_core::obs::call_result("fs.find", || flow_std::fs::find(&flow_core::FlowString::from("examples"), &flow_core::FlowString::from("*.flow"), std::time::Duration::ZERO, 100i64)).to_flow()?;
+            let found: Vec<flow_core::FlowString> = flow_core::obs::call_result("fs.find", || flow_std::fs::find(&flow_core::FlowString::from_static("examples"), &flow_core::FlowString::from_static("*.flow"), std::time::Duration::ZERO, 100i64)).to_flow()?;
             __FLOW_LINE.with(|c| c.set(12));
-            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from("số file .flow = "), flow_core::FlowString::from(format!("{}", (found.len() as i64))))))); flow_core::obs::end(__flow_span); };
+            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("số file .flow = "), flow_core::FlowString::from(format!("{}", (found.len() as i64))))))); flow_core::obs::end(__flow_span); };
             __FLOW_LINE.with(|c| c.set(14));
             let report: flow_std::fs::DeleteReport = flow_core::obs::call_result("fs.delete", || flow_std::fs::delete(std::slice::from_ref(&(path.clone()).to_rust()), 1000i64, true))?;
             __FLOW_LINE.with(|c| c.set(15));
-            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from("sẽ xóa "), flow_core::FlowString::from(format!("{}", report.count.clone().to_flow())), flow_core::FlowString::from(" mục (dry_run = "), flow_core::FlowString::from(format!("{}", report.dry_run.clone().to_flow())), flow_core::FlowString::from(")"))))); flow_core::obs::end(__flow_span); };
+            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("sẽ xóa "), flow_core::FlowString::from(format!("{}", report.count.clone().to_flow())), flow_core::FlowString::from_static(" mục (dry_run = "), flow_core::FlowString::from(format!("{}", report.dry_run.clone().to_flow())), flow_core::FlowString::from_static(")"))))); flow_core::obs::end(__flow_span); };
             flow_core::ok(())
         }),
     ) {

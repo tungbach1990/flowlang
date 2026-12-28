@@ -1,0 +1,7 @@
+// expect: E2002
+// flowc: E2002
+//
+// `list.pop` sửa list tại chỗ nên list phải là `var`.
+
+let xs = [1, 2]
+list.pop(xs)

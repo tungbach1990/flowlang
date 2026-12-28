@@ -1,0 +1,10 @@
+// `for x in xs` đang mượn `xs`: truyền `inout xs` trong thân vòng là E2016, như gán hay `list.push`.
+fn addx(inout xs: list<int>) -> result<unit, error> {
+    list.push(xs, 1)
+    return ok(())
+}
+var xs = [1, 2]
+for x in xs {
+    addx(inout xs)
+}
+print(str(len(xs)))

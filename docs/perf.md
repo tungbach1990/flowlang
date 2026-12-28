@@ -1005,3 +1005,23 @@ Máy: 28 nhân logic, Windows x64. Server là `demos/ws-chat-server` build `--re
 - Đo lại ở 0.8.1, cùng máy và lệnh: 2.000 kết nối rảnh 71,4 MB, 25 thread; `ws.broadcast` p50 17,0 ms, lớn nhất 21,8 ms. Mỗi bản
   chỉ đo một lượt, chưa tìm nguyên nhân RAM giảm.
 - Lặp lại: `node tools/ws/idle.mjs <exe của ws-chat-server> 2000`. Mạng thật và số kết nối lớn hơn: **chưa đo**.
+
+## Mượn thay cho chép (2026-12-28, bản 0.9.1)
+
+Máy: i7-14700K, Windows x64. Chương trình `tools/bench/borrow.flow`, `--release`, 5 lần chạy. Cả hai bản dùng bộ dịch của gói phát hành
+(Rust 1.90, `windows-gnu`).
+
+| Việc | 0.8.1 | 0.9.1 |
+|---|---:|---:|
+| đọc 20.000 ô qua `w.maps[m].cells` (list 90.000 ô) | 332–346 ms | 0–1 ms |
+| `map.has` 20.000 lần qua `w.maps[m].objs` (200 khoá) | 70–77 ms | 11–12 ms |
+| vòng số học 100 triệu lần, 4 câu lệnh | 1.627–1.682 ms | 403–411 ms |
+
+- Hai dòng đầu là bản chép cả container cho mỗi lần đọc, nay không còn. Đọc qua tham số `borrow` ở hai bản như nhau.
+- Dòng cuối là việc ghi số dòng Flow cho `(dòng N)`: chỉ còn trước câu lệnh có thể lỗi. Mỗi lần ghi tốn khoảng 4,6 ns với `windows-gnu`,
+  vì nền này giả lập biến thread-local bằng lời gọi hàm. Build bằng `windows-msvc` thì gần như không tốn: 128 ms dù ghi 1 hay 4 lần mỗi
+  vòng. **Đo tốc độ chương trình thì dùng bộ dịch của gói**, đừng dùng `cargo` của repo.
+- Compiler (`flowc` release; `dist/flow-0.8.1` so với cây 0.9.1, trên `compiler-v3/cli/main.flow`): `check` 1.794–1.867 ms → 1.183–1.484 ms;
+  `build --emit-rust` 2.884–2.966 ms → 2.240–2.280 ms.
+- Mã Rust của chính compiler: `.clone()` 8.198 → 5.497, chỗ ghi số dòng 8.459 → 5.425, chỗ chép hai lần liền 2.732 → 0.
+- Linux và wasm: **chưa đo**.

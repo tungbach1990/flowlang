@@ -38,15 +38,12 @@ struct Wave {
 
 fn spawn(name: flow_core::FlowString) -> Enemy {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(25));
     return Enemy { pos: Vec2 { x: 0f64, y: 0f64 }, vx: 10f64, hp: 3i64, name: name.clone() };
 }
 
 fn step(wave: Wave, dt: f64) -> Wave {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(29));
     let mut w: Wave = wave;
-    __FLOW_LINE.with(|c| c.set(30));
     let mut i: i64 = 0i64;
     while (i < (w.enemies.len() as i64)) {
         flow_core::runtime::checkpoint();
@@ -57,7 +54,7 @@ fn step(wave: Wave, dt: f64) -> Wave {
         __FLOW_LINE.with(|c| c.set(34));
         w.enemies[i as usize].hp -= 1i64;
         __FLOW_LINE.with(|c| c.set(35));
-        w.enemies[i as usize].name = flow_core::FlowString::from(format!("{}{}", w.enemies[i as usize].name, flow_core::FlowString::from("*")));
+        w.enemies[i as usize].name = flow_core::FlowString::from(format!("{}{}", w.enemies[i as usize].name, flow_core::FlowString::from_static("*")));
         __FLOW_LINE.with(|c| c.set(36));
         i += 1i64;
     }
@@ -65,12 +62,11 @@ fn step(wave: Wave, dt: f64) -> Wave {
     w.grid[1i64 as usize][0i64 as usize] += 5i64;
     __FLOW_LINE.with(|c| c.set(39));
     w.tick += 1i64;
-    __FLOW_LINE.with(|c| c.set(40));
     return w;
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 4);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 5);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
@@ -78,16 +74,16 @@ fn main() {
     let __flow_result: FlowResult<()> = flow_core::runtime::run_large_stack(move || match std::panic::catch_unwind(
         std::panic::AssertUnwindSafe(|| -> FlowResult<()> {
             __FLOW_LINE.with(|c| c.set(43));
-            let mut wave: Wave = Wave { enemies: vec![spawn(flow_core::FlowString::from("a")), spawn(flow_core::FlowString::from("b"))], grid: vec![vec![0i64, 0i64], vec![0i64, 0i64]], tick: 0i64 };
+            let mut wave: Wave = Wave { enemies: vec![spawn(flow_core::FlowString::from_static("a")), spawn(flow_core::FlowString::from_static("b"))], grid: vec![vec![0i64, 0i64], vec![0i64, 0i64]], tick: 0i64 };
             __FLOW_LINE.with(|c| c.set(48));
             wave = step(wave, 0.5f64);
             for e in wave.enemies.iter().cloned() {
                 flow_core::runtime::checkpoint();
                 __FLOW_LINE.with(|c| c.set(51));
-                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", e.name, flow_core::FlowString::from(" "))), flow_core::FlowString::from(format!("{}", e.pos.x)))), flow_core::FlowString::from(" "))), flow_core::FlowString::from(format!("{}", e.pos.y)))), flow_core::FlowString::from(" "))), flow_core::FlowString::from(format!("{}", e.hp)))))); flow_core::obs::end(__flow_span); };
+                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", e.name, flow_core::FlowString::from_static(" "))), flow_core::FlowString::from(format!("{}", e.pos.x)))), flow_core::FlowString::from_static(" "))), flow_core::FlowString::from(format!("{}", e.pos.y)))), flow_core::FlowString::from_static(" "))), flow_core::FlowString::from(format!("{}", e.hp)))))); flow_core::obs::end(__flow_span); };
             }
             __FLOW_LINE.with(|c| c.set(53));
-            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from(format!("{}", wave.grid[1i64 as usize][0i64 as usize])), flow_core::FlowString::from(" "), flow_core::FlowString::from(format!("{}", wave.tick)))))); flow_core::obs::end(__flow_span); };
+            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from(format!("{}", wave.grid[1i64 as usize][0i64 as usize])), flow_core::FlowString::from_static(" "), flow_core::FlowString::from(format!("{}", wave.tick)))))); flow_core::obs::end(__flow_span); };
             flow_core::ok(())
         }),
     ) {

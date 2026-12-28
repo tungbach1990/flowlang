@@ -16,21 +16,20 @@ fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 4);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 5);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
     flow_core::runtime::begin_app();
     let __flow_result: FlowResult<()> = flow_core::runtime::run_large_stack(move || match std::panic::catch_unwind(
         std::panic::AssertUnwindSafe(|| -> FlowResult<()> {
-            __FLOW_LINE.with(|c| c.set(3));
             let mut i: i64 = 0i64;
-            __FLOW_LINE.with(|c| c.set(4));
             let mut evens: i64 = 0i64;
             while (i < 20i64) {
                 flow_core::runtime::checkpoint();
                 __FLOW_LINE.with(|c| c.set(7));
                 i += 1i64;
+                __FLOW_LINE.with(|c| c.set(9));
                 if (((i % 2i64) == 0i64) && (i < 10i64)) {
                     __FLOW_LINE.with(|c| c.set(10));
                     evens += 1i64;
@@ -42,14 +41,14 @@ fn main() {
             }
             if (evens > 3i64) {
                 __FLOW_LINE.with(|c| c.set(20));
-                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from("nhiều số chẵn: "), flow_core::FlowString::from(format!("{}", evens)))))); flow_core::obs::end(__flow_span); };
+                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("nhiều số chẵn: "), flow_core::FlowString::from(format!("{}", evens)))))); flow_core::obs::end(__flow_span); };
             } else {
                 if (evens > 0i64) {
                     __FLOW_LINE.with(|c| c.set(22));
-                    { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from("vài số chẵn"))); flow_core::obs::end(__flow_span); };
+                    { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from_static("vài số chẵn"))); flow_core::obs::end(__flow_span); };
                 } else {
                     __FLOW_LINE.with(|c| c.set(24));
-                    { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from("không có số chẵn"))); flow_core::obs::end(__flow_span); };
+                    { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from_static("không có số chẵn"))); flow_core::obs::end(__flow_span); };
                 }
             }
             flow_core::ok(())

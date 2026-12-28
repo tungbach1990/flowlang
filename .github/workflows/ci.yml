@@ -180,6 +180,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Dựng và chạy thử gói Linux
         run: sh tools/release/linux.sh
+      # Gói dựng ở đây là gói đem phát hành (specs/toolchain.md §6.5): máy dev không cần Docker.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: matrix.smoke == 'ubuntu:20.04'
+        with:
+          name: flow-linux-x64
+          path: dist/*-linux-x64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
 
   # Alpine = musl: chứng minh workspace + chương trình Flow sinh ra build và chạy được
   # trên libc khác glibc. Dùng đúng script mà dev chạy trong tools/matrix.

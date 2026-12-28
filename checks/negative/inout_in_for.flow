@@ -1,0 +1,14 @@
+// expect: E2016
+// flowc: E2016
+//
+// Không sửa list đang được `for` lặp, kể cả qua `inout`.
+
+fn add(inout xs: list<int>, x: int) -> int {
+    list.push(xs, x)
+    return len(xs)
+}
+
+var xs = [1, 2]
+for x in xs {
+    add(inout xs, x)
+}

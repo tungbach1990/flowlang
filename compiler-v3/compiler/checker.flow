@@ -126,13 +126,16 @@ fn places_overlap(left: string, right: string) -> bool {
     if left == right {
         return true
     }
-    if str.contains(clone(left), clone(right) + ".") || str.contains(clone(left), clone(right) + "[") {
+    if str.starts_with(left, right + ".") || str.starts_with(left, right + "[") {
         return true
     }
-    if str.contains(clone(right), clone(left) + ".") || str.contains(clone(right), clone(left) + "[") {
-        return true
-    }
-    return false
+    return str.starts_with(right, left + ".") || str.starts_with(right, left + "[")
+}
+
+/// Phần place trước chỉ số đầu tiên: `w.a[i].b` → `w.a`.
+fn cut_index(place: string) -> string {
+    let parts = str.split(place, "[")
+    return parts[0]
 }
 
 fn join(items: list<string>, separator: string) -> string {
@@ -755,7 +758,11 @@ fn list_elem(ty: string) -> result<string, error> {
 /// Kiểu lặp được (`for x in xs`): list/map/string. Kiểu khác thì codegen gọi `.iter()` trên số
 /// và rustc báo E0599.
 fn iterable_elem(ty: string, what: string) -> result<string, error> {
-    if ty == "unknown" || starts(clone(ty), "list<") || starts(clone(ty), "map<") || ty == "string" {
+    // `map` lặp theo key, `string` theo từng ký tự: đều là `string`.
+    if starts(clone(ty), "map<") || ty == "string" {
+        return ok("string")
+    }
+    if ty == "unknown" || starts(clone(ty), "list<") {
         return list_elem(clone(ty))
     }
     return err("E2003: '" + what + "' cần list/map/string, thấy " + ty)
@@ -1211,6 +1218,34 @@ fn index_place_probe(borrow st: St, base: int, index: int) -> string {
     return match node.kind {
         ExprKind.IntLit(text) => inner + "[" + text + "]",
         _ => "",
+    }
+}
+
+/// Place để **sửa tại chỗ** (`inout`, `list.push`…): như `place_probe` nhưng nhận cả chỉ số động, ghi `[*]`.
+/// Không dùng cho luật move: hai chỉ số động khác nhau ra cùng một chuỗi.
+fn mut_place_probe(borrow st: St, id: int) -> string {
+    return match st.exprs[id].kind {
+        ExprKind.Path(parts) => path_place(st.env, parts),
+        ExprKind.Field(base, name) => mut_field_probe(mut_place_probe(st, base), name),
+        ExprKind.Index(base, index) => mut_index_probe(st, mut_place_probe(st, base), index),
+        _ => "",
+    }
+}
+
+fn mut_field_probe(inner: string, name: string) -> string {
+    if inner == "" {
+        return ""
+    }
+    return inner + "." + name
+}
+
+fn mut_index_probe(borrow st: St, inner: string, index: int) -> string {
+    if inner == "" {
+        return ""
+    }
+    return match st.exprs[index].kind {
+        ExprKind.IntLit(text) => inner + "[" + text + "]",
+        _ => inner + "[*]",
     }
 }
 
@@ -2775,7 +2810,7 @@ fn check_sdf(borrow exprs: list<Expr>, name: string, borrow args: list<Arg>) -> 
 /// API **sửa tại chỗ** đối số 0 (`mutates = "arg0"` trong `registry/core.toml`).
 /// Danh sách này phải khớp registry — `check-m0` kiểm (không để lệch âm thầm).
 fn mutates_arg0(name: string) -> bool {
-    return name == "list.push" || name == "map.insert" || name == "map.remove" || name == "bytes.push"
+    return name == "list.push" || name == "map.insert" || name == "map.remove" || name == "bytes.push" || name == "list.pop" || name == "list.truncate"
 }
 
 /// Đích của kiểu hàm `fn(T)->U`: trả `some(U)`; `none()` nếu không phải kiểu hàm.
@@ -3027,7 +3062,7 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>) -> result<ExprResul
     }
     // API sửa tại chỗ đối số 0 mà list/map đó đang bị `for` mượn ⇒ E2016 (Rust báo E0502 lúc build).
     if mutates_arg0(clone(name)) && len(args) > 0 {
-        let place = place_probe(current, args[0].value)
+        let place = mut_place_probe(current, args[0].value)
         if len(place) == 0 {
             return err("E2002: '" + name + "' sửa tại chỗ đối số 1 nên cần biến var (x, x.f, xs[i]) — không nhận biểu thức tạm")
         }
@@ -3040,8 +3075,8 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>) -> result<ExprResul
         if contains(current.parallel_captures, clone(root)) {
             return err("E2002: biến '" + root + "' của scope ngoài là chỉ đọc trong thân parallel — không sửa qua API")
         }
-        if enters_borrowed(current.borrowed, clone(place)) {
-            return err("E2016: " + place + " đang bị vòng `for` mượn — không sửa trong thân vòng lặp")
+        if contains(current.borrowed, clone(root)) {
+            return err("E2016: " + root + " đang bị vòng `for` mượn — không sửa trong thân vòng lặp")
         }
     }
     if name == "str" && len(arg_types) > 0 && arg_types[0] == "unit" {
@@ -3112,9 +3147,9 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>) -> result<ExprResul
                 return err(missing_inout(name, i, want_inout))
             }
             if want_inout {
-                let place = place_probe(current, arg.value)
+                let place = mut_place_probe(current, arg.value)
                 if len(place) > 0 {
-                    if contains(seen, clone(place)) {
+                    if contains(seen, clone(place)) && !str.contains(place, "[*]") {
                         return err("E2017: '" + name + "' dùng cùng place '" + place + "' hai lần trong một lời gọi (luật độc quyền của inout)")
                     }
                     list.push(seen, clone(place))
@@ -3132,6 +3167,15 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>) -> result<ExprResul
                     var other_index = 0
                     for other in args {
                         if other_index != i {
+                            if other.ref_mut {
+                                let other_mut = mut_place_probe(current, other.value)
+                                if other_mut != "" && other_mut != place && places_overlap(cut_index(place), cut_index(other_mut)) && (str.contains(place, "[") || str.contains(other_mut, "[")) {
+                                    return err("E2017: '" + name + "' nhận hai place inout trong cùng một list ('" + place + "' và '" + other_mut + "') — không sửa cùng lúc được; gọi hai lần, hoặc chép một phần tử ra biến var rồi gán lại")
+                                }
+                                if other_mut == place && str.contains(place, "[*]") {
+                                    return err("E2017: '" + name + "' nhận hai place inout trong cùng một list ('" + place + "') — không sửa cùng lúc được; gọi hai lần, hoặc chép một phần tử ra biến var rồi gán lại")
+                                }
+                            }
                             let other_place = place_probe(current, other.value)
                             if len(other_place) > 0 && places_overlap(clone(place), clone(other_place)) {
                                 return err("E2017: '" + name + "' nhận '" + place + "' là inout nhưng cũng dùng '" + other_place + "' ở đối số khác — hai place chồng nhau nên không mượn được (tách bản sao hoặc gọi hai lần)")
@@ -3141,6 +3185,7 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>) -> result<ExprResul
                     }
                 }
                 let root = place_root(clone(place))
+                ensure_not_borrowed(current.borrowed, clone(root))?
                 if let writable = map.get(current.muts, clone(root)) {
                     if !writable {
                         return err("E2017: '" + root + "' khai báo bằng let (hoặc là tham số) nên không truyền inout được; đổi thành var")
@@ -3242,6 +3287,12 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>) -> result<ExprResul
                     ty = first_ty
                 }
             }
+        }
+    }
+    if name == "list.pop" && len(arg_types) > 0 {
+        let popped = list_elem_scan(value_ty(clone(arg_types[0])))
+        if popped != "" && popped != "unknown" {
+            ty = "option<" + popped + ">"
         }
     }
     if name == "pg.transaction" && len(arg_types) > 0 && arg_types[0] != "unknown" {

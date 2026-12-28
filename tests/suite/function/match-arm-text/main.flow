@@ -1,0 +1,35 @@
+// Tên bind trong nhánh `match` dùng nhiều lần: chỉ chép khi giá trị còn được dùng sau đó.
+enum V {
+    S(v: string),
+    L(xs: list<int>),
+    N,
+}
+
+fn low(s: string) -> string {
+    let t = s
+    return t + "."
+}
+
+fn size(xs: list<int>) -> int {
+    return len(xs)
+}
+
+fn go(v: V) -> string {
+    return match v {
+        V.S(s) => match low(clone(s)) == "a." {
+            true => low(clone(s)),
+            false => clone(s) + low(s),
+        },
+        V.L(xs) => str(size(clone(xs)) + size(xs)),
+        V.N => "n",
+    }
+}
+
+print(go(V.S("a")) + go(V.S("b")) + go(V.L([1, 2])) + go(V.N))
+
+let v = V.S("q")
+print(match v {
+        V.S(s) => low(s) + low(s),
+        V.L(_) => "l",
+        V.N => "n",
+    })

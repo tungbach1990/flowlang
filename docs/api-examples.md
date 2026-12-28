@@ -332,6 +332,23 @@ let middle = list.slice([10, 20, 30, 40], 1, 3)?
 print(str(len(middle)))
 ```
 
+## core.list.pop
+
+```flow
+var stack = [1, 2, 3]
+if let top = list.pop(stack) {
+    print(str(top) + " " + str(len(stack)))
+}
+```
+
+## core.list.truncate
+
+```flow
+var scores = [9, 7, 5, 1]
+list.truncate(scores, 3)?
+print(str(len(scores)))
+```
+
 ## core.list.concat
 
 ```flow

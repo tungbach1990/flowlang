@@ -16,30 +16,26 @@ fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 4);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 5);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
     flow_core::runtime::begin_app();
     let __flow_result: FlowResult<()> = flow_core::runtime::run_large_stack(move || match std::panic::catch_unwind(
         std::panic::AssertUnwindSafe(|| -> FlowResult<()> {
-            __FLOW_LINE.with(|c| c.set(3));
             let mut counts: std::collections::BTreeMap<flow_core::FlowString, i64> = std::collections::BTreeMap::new();
-            __FLOW_LINE.with(|c| c.set(4));
-            counts.insert(flow_core::FlowString::from("a"), 1i64);
-            __FLOW_LINE.with(|c| c.set(5));
-            counts.insert(flow_core::FlowString::from("b"), 2i64);
-            __FLOW_LINE.with(|c| c.set(6));
-            counts.insert(flow_core::FlowString::from("a"), 3i64);
+            counts.insert(flow_core::FlowString::from_static("a"), 1i64);
+            counts.insert(flow_core::FlowString::from_static("b"), 2i64);
+            counts.insert(flow_core::FlowString::from_static("a"), 3i64);
             for key in counts.keys().cloned().collect::<Vec<flow_core::FlowString>>().iter().cloned() {
                 flow_core::runtime::checkpoint();
-                if let Some(value) = counts.get(&key.clone()).cloned() {
+                if let Some(value) = counts.get(&key).cloned() {
                     __FLOW_LINE.with(|c| c.set(10));
-                    { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", key, flow_core::FlowString::from(" = "))), flow_core::FlowString::from(format!("{}", value)))))); flow_core::obs::end(__flow_span); };
+                    { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", key, flow_core::FlowString::from_static(" = "))), flow_core::FlowString::from(format!("{}", value)))))); flow_core::obs::end(__flow_span); };
                 }
             }
             __FLOW_LINE.with(|c| c.set(14));
-            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from("số key = "), flow_core::FlowString::from(format!("{}", (counts.keys().cloned().collect::<Vec<flow_core::FlowString>>().len() as i64))))))); flow_core::obs::end(__flow_span); };
+            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("số key = "), flow_core::FlowString::from(format!("{}", (counts.keys().cloned().collect::<Vec<flow_core::FlowString>>().len() as i64))))))); flow_core::obs::end(__flow_span); };
             flow_core::ok(())
         }),
     ) {

@@ -40,7 +40,7 @@ Khoảng mã:
 | E2012 | `?` dùng ngoài ngữ cảnh `result` | Đề xuất `if let`/`match` |
 | E2015 | Cấu trúc hợp lệ nhưng **chưa được compiler hiện tại hỗ trợ** (M1) — gồm chu trình kiểu record/enum, enum tự trỏ qua `option`/`result`, `return` trong `try`, và API/nền chưa hỗ trợ | Chỉ ra mốc sẽ có trong `PLAN.md` hoặc cách viết gián tiếp (`list<Self>`, arena) |
 | E2016 | Sửa/chuyển quyền giá trị đang bị vòng lặp `for` mượn | Chỉ dòng của vòng lặp `for` |
-| E2017 | Khai báo/lời gọi `inout` sai: tham số ghi cùng lúc `inout` và `borrow` (cả `inout borrow` lẫn `borrow inout`), thiếu/thừa `inout` ở lời gọi, đối số không phải place, hoặc place của đối số `inout` **chồng** place của đối số khác trong cùng lời gọi (`f(inout a, a)`, `f(inout a, inout a)`, `f(inout r.f, r)`); hai field khác nhau (`f(inout r.a, r.b)`) thì hợp lệ | In tên hàm / vị trí lỗi và hai place chồng nhau |
+| E2017 | Khai báo/lời gọi `inout` sai: tham số ghi cùng lúc `inout` và `borrow` (cả `inout borrow` lẫn `borrow inout`), thiếu/thừa `inout` ở lời gọi, đối số không phải place, hai `inout` vào cùng một list (`f(inout xs[i], inout xs[j])`), `inout` vào field của kiểu dựng sẵn, hoặc place của đối số `inout` **chồng** place của đối số khác trong cùng lời gọi (`f(inout a, a)`, `f(inout a, inout a)`, `f(inout r.f, r)`); hai field khác nhau (`f(inout r.a, r.b)`) thì hợp lệ | In tên hàm / vị trí lỗi và hai place chồng nhau |
 | E2020 | SDF `sql.literal-query`: tham số `literal` (câu SQL của `pg.query`/`pg.execute`) không phải string literal — `specs/rules.md` | Nêu tên API + tham số; không in giá trị |
 | E2021 | SDF `db.no-credential-literal`: URL kết nối là literal có `user:password` — `specs/rules.md` | **Không** in lại URL; gợi ý `os.env.get` |
 | E2022 | `PgTx` thoát khỏi handler của `pg.transaction` (nằm trong kiểu trả về, field record, list/map, hoặc kiểu khai báo ngoài tham số) — `specs/db.md` §8 | Chỉ dùng `PgTx` làm tham số trực tiếp và truyền xuống hàm con |
@@ -86,7 +86,7 @@ API nào có thể sinh mã nào.
 | E4019 | DB: kết quả vượt `max_rows` (không trả kết quả cắt cụt) | `false` |
 | E4020 | Vi phạm contract: `requires` sai (lỗi ở nơi gọi, thông báo kèm dòng gọi) hoặc `ensures` sai (lỗi ở chính hàm). Là lỗi của người viết code nên `try` không bắt được — `docs/formal.md` §3 | `false` |
 
-Lỗi index ngoài biên (`E4001`) và tràn số/chia 0/đệ quy quá sâu (`E4005`) có hậu tố `(dòng N)` — dòng Flow của câu lệnh đơn đang chạy trên thread chính; trong thread khác (parallel, handler) và trong điều kiện if/while thì dòng là của câu lệnh đơn trước đó hoặc không có.
+Lỗi index ngoài biên (`E4001`) và tràn số/chia 0/đệ quy quá sâu (`E4005`) có hậu tố `(dòng N)` — dòng Flow đang chạy trên thread chính, gồm cả điều kiện `if`/`while`/`for` (từ 0.9.1; trước đó lỗi trong điều kiện chỉ vào câu lệnh trước). Trong thread khác (`parallel`, handler) thì là dòng trước đó hoặc không có. Test: `tests/suite/function/line-of-panic`.
 
 ## E5xxx — tooling
 

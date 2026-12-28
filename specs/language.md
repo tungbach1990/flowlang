@@ -142,8 +142,8 @@ script `.flow` → binary native. Một chức năng chỉ có một cách chu�
 - `list.push(xs, v)` kiểm **kiểu phần tử**: `v` không khớp `T` của `list<T>` là `E2003`
   (Rust báo E0308). `list_elem_scan` quét tới `>` để lấy `T` — đừng dùng `substring(len-1)`
   (đã từng lệch một ký tự với tên record dài và báo oan cả `demos/todo-cli`).
-- API sửa tại chỗ (`list.push`, `map.insert`, `map.remove`, `bytes.push`) cần place gốc `var`
-  (`x`, `x.f`, `xs[i]`); `let`/tham số/biểu thức tạm → `E2002`, `for` borrow → `E2016`, biến ngoài
+- API sửa tại chỗ (`list.push`, `list.pop`, `list.truncate`, `map.insert`, `map.remove`, `bytes.push`) cần place gốc `var`
+  (`x`, `x.f`, `xs[i]`, kể cả chỉ số động từ 0.9.1); `let`/tham số/biểu thức tạm → `E2002`, `for` borrow → `E2016`, biến ngoài
   `parallel` → `E2002`.
 - `return` **trong `try` lồng nhau** là `E2015` — codegen bọc thân try trong closure trả
   `FlowResult<()>`, nên `return <giá trị>` ở trong sinh Rust sai (E0308). Một mức `try` thì vẫn
@@ -265,11 +265,19 @@ Luật (vi phạm → `E2017`, trừ chỗ ghi khác):
 - `inout` đứng trước **tên tham số** khi khai báo, và trước **đối số** khi gọi. Thiếu `inout`
   ở lời gọi hoặc thừa `inout` (hàm không khai báo) đều là `E2017`.
 - Đối số của `inout` phải là **place** và gốc phải là biến `var`; biểu thức như
-  `f(inout a + 1)` là `E2017`. Place nhận: `x`, `x.f`, và `xs[i]` **với index literal**
-  (`xs[0]`); index động (`xs[i]` với `i` là biến) bị từ chối vì hai index động khác nhau sẽ ra cùng
-  chuỗi place và luật chồng place báo nhầm.
+  `f(inout a + 1)` là `E2017`. Place nhận: `x`, `x.f`, `xs[i]` và mọi cách ghép (`w.maps[m].mobs[i].name`);
+  chỉ số là biểu thức `int` bất kỳ (từ 0.9.1; trước đó chỉ nhận literal). Chỉ số tính **trước** khi mượn, đúng một lần.
+- Hàm sửa thẳng ô nhớ của người gọi, với **mọi kiểu** (`string`, `enum`, `option`, `record`, `list`, `map`, số). Trước 0.9.1
+  codegen phát `&mut x.clone()` cho `string`/`enum`/`option` và cho phần tử không phải số của list: `check` và build đều
+  sạch nhưng thay đổi bị mất.
+- Field của kiểu dựng sẵn (`resp.body`) không truyền `inout` được: `flow build` báo `E2017`; chép ra biến `var` trước.
+- Hai `inout` vào **cùng một list** (`f(inout xs[i], inout xs[j])`) là `E2017` dù `i != j`: chỉ số chỉ biết lúc chạy, và Rust
+  không mượn hai phần tử cùng lúc. Hai list khác nhau (`f(inout w.a[i], inout w.b)`) thì được.
+- Đối số **khác** đọc cùng biến gốc trong một biểu thức thì được: `f(inout a, g(a))`, `f(inout xs[i], xs[j].hp)`. Các đối số
+  tính theo thứ tự từ trái sang phải, xong hết rồi mới sửa.
+- Truyền `inout xs` trong thân `for x in xs` là `E2016`, như gán hay `list.push`.
 - Trong **một** lời gọi, place của đối số `inout` **không được chồng** place của **bất kỳ** đối số
-  nào khác — `f(inout a, inout a)`, `f(inout a, a)`, `f(inout r.f, r)` đều là `E2017`; còn
+  nào khác viết thẳng thành place — `f(inout a, inout a)`, `f(inout a, a)`, `f(inout r.f, r)` đều là `E2017`; còn
   `f(inout r.a, r.b)` (hai field khác nhau) thì **được**. Luật này khớp với Rust: engine phát
   `f(&mut a, a)` sẽ bị borrow checker từ chối (E0502), nên checker phải chặn để giữ bất biến
   "`check` sạch ⇒ `build` được". Chồng nhau tính theo biên: `a` chồng `a`, `a.f`, `a[0]`; `a` và
@@ -371,7 +379,7 @@ print(str(add2(1)) + "," + str(twice(x => x * 2, 3)) + "," + str(twice(inc, 1)))
   `Display`).
 - Suy luận kiểu kết quả: `list.map` trả `list<kiểu trả của lambda>`; `map.get`/`map.remove` trả
   `option<kiểu value của map>` (map literal có kiểu `map<string, T>`); `list.sort`/`list.concat`
-  trả `list<T>`; `list.slice` trả `result<list<T>, error>`. Nhờ vậy `let xs = list.map([1], x =>
+  trả `list<T>`; `list.pop` trả `option<T>`; `list.slice` trả `result<list<T>, error>`. Nhờ vậy `let xs = list.map([1], x =>
   "s"); let y: string = xs[0]` check đúng, còn gán `xs[0]`/`map.get` vào `int` → `E2003`.
 - `list.sort` cần phần tử có **thứ tự tự nhiên** (`int`/`float`/`string`/`bool`/`bytes`/`duration`/
   `datetime`, hoặc `list`/`map`/`option` của chúng); `float` sắp xếp theo IEEE 754 `total_cmp`,
@@ -394,7 +402,7 @@ let m = take(xs)        // hợp lệ: `take` chỉ mượn `xs`
 print(str(n + m + len(xs)))
 ```
 
-Đọc qua index (`xs[i]`, `ps[0].name`) **không move** tham số container — `bare_param` trong `compiler-v3/compiler/load.flow` trả `""` cho nhánh `ExprKind.Index`; codegen đã phát `.clone()` cho phần tử.
+Đọc qua index (`xs[i]`, `ps[0].name`) **không move** tham số container — `bare_param` trong `compiler-v3/compiler/load.flow` trả `""` cho nhánh `ExprKind.Index`; codegen mượn thẳng phần tử khi chỉ đọc, và chép phần tử khi cần giá trị (§4.2).
 
 Áp dụng cho `list<…>`, `map<…>`, `string`. **Record thì move** như bình thường
 (`fn take_p(p: P)` + `take_p(p)` hai lần là `E2004`). Move qua `let`/gán vẫn bị bắt.
@@ -455,7 +463,17 @@ print(str(total(boxed)))   // OK — không move
 - Trong thân hàm `x` là `&T` trong Rust: đọc field/gọi hàm nhận `borrow` thì được, còn **move**
   (trả về, đưa vào record/list) là `E2016` (§4.3).
 - `borrow` trên `int`/`float`/`bool`/`duration`/`datetime`/`unit` hợp lệ nhưng không có tác dụng: giá trị được truyền thẳng.
-- Test thường trực: `tests/suite/function/borrow-params`.
+- Test thường trực: `tests/suite/function/borrow-params`, `borrow-shapes`.
+
+**Khi nào có bản chép** (từ 0.9.1). Chỉ đọc thì không chép, kể cả khi đi qua chỉ số. `total(w.maps[m])` phát
+`total(&w.maps[m])`; `map.get(w.a[i].m, k)`, `map.has`, `map.keys`, `len`, `str.join`, `list.sort`, `for x in w.a[i].items`,
+`list.map(w.a[i].items, …)` mượn thẳng container và khoá. Compiler giữ bản chép ở ba chỗ:
+
+- Đối số khác trong **cùng lời gọi** sửa hoặc move cùng vùng nhớ: `total(w.maps[m], grow(inout w))`.
+- Thân `for` sửa hoặc move chính place đang lặp: `for x in w.a[i].items { list.push(w.a[i].items, x) }` lặp trên bản lúc vào vòng.
+- Bạn cần giá trị: gán, `return`, đưa vào record/list, `clone(x)`. `clone` của một giá trị vừa tính ra không chép thêm.
+
+Số `.clone()` của mã sinh ra được ghim ở `tests/golden-v3/clones.txt` (gate `golden`).
 
 `WsConn`: method sửa trạng thái kết nối (mọi method trừ `id`/`request`) gọi trên tham số `borrow` là `E2016`. Nhận theo
 giá trị hoặc `inout`. Test: `checks/negative/ws_borrow_send.flow`, `ok_ws_handle_params.flow`.

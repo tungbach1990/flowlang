@@ -1,0 +1,27 @@
+// expect: ok
+// flowc: ok
+//
+// Hai `inout` vào hai field khác nhau của một `var`, và một `inout` vào field của phần tử chỉ số động.
+
+record P { ps: list<int>, ns: list<int> }
+
+fn move_one(inout a: list<int>, inout b: list<int>) -> int {
+    if let x = list.pop(a) {
+        list.push(b, x)
+    }
+    return len(b)
+}
+
+fn drop_one(inout a: list<int>) -> bool {
+    if let _ = list.pop(a) {
+        return true
+    }
+    return false
+}
+
+var p = P { ps: [1, 2, 3], ns: [] }
+print(str(move_one(inout p.ps, inout p.ns)) + str(len(p.ps)))
+
+var all = [p]
+let i = 0
+print(str(drop_one(inout all[i].ps)) + str(len(all[0].ps)))

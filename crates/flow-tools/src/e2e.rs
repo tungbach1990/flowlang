@@ -36,12 +36,13 @@ const CASES: &[(&str, &[&str])] = &[
         "files",
         &[
             "bytes = 12",
-            "số file .flow = 30",
+            "số file .flow = 31",
             "sẽ xóa 1 mục (dry_run = true)",
         ],
     ),
     ("json", &["name = flow", "version = 1", "json lại = 1"]),
     ("nested_assign", &["a* 5 -1 2", "b* 5 -1 2", "5 1"]),
+    ("borrow_place", &["-2 b*", "40 3"]),
 ];
 
 /// Ví dụ chỉ ghi ra stderr (module log): so khớp chuỗi con.

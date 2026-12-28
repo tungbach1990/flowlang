@@ -81,7 +81,7 @@ Build web + serve + theo dõi file + `Page.reload` qua CDP (đo: build 0,86–1,
 
 ## 3. Phiên bản & artifact
 
-- `flow --version` = **0.8.1** (version workspace trong `Cargo.toml`).
+- `flow --version` = **0.9.1** (version workspace trong `Cargo.toml`).
 - Toolchain: xem `rust-toolchain.toml` (pin, không dùng latest).
 - Artifact: `release/flow` trong target dir của cargo (mặc định `target/release/flow`,
   đổi được bằng `build.target-dir` trong `.cargo/config.toml`).
@@ -306,6 +306,25 @@ Gồm việc của `learngo.md` và đợt sửa theo [neon-review.md](neon-revi
 - **Giới hạn**: property test là thử nhiều ca, không phải chứng minh; `flow verify` (SMT) chưa làm (`formal.md` §8). Khoá lạ trong
   khối `service` (gõ sai tên) vẫn bị bỏ qua im lặng. Mã nguồn và gói Windows ở
   <https://github.com/tungbach1990/flowlang>; chưa có gói cho Linux.
+
+## Flow v0.9.1 — `inout` sửa đúng mọi kiểu, đọc dữ liệu lớn không chép
+
+Đổi hành vi chi tiết ở [CHANGELOG.md](../CHANGELOG.md).
+
+- **Lỗi nặng đã sửa**: `inout` trên `string`/`enum`/`option` và phần tử không phải số của list sinh `&mut x.clone()`, nên thay đổi
+  mất mà không báo gì. Có từ lúc `inout` ra đời; test cũ chỉ thử `int`, `record`, `list`. Nay `golden` cấm hẳn mẫu
+  `&mut ….clone()` trong mã sinh ra, và `tests/suite/function/inout-kinds` thử mọi kiểu.
+- **Mượn thay cho chép** ở đối số, `map.*`, `for`, khoá: `specs/language.md` §4.2, số đo ở `docs/perf.md`.
+- **Gate mới trong `golden`**: `tests/golden-v3/clones.txt` ghim số `.clone()` của từng ví dụ và của chính compiler. Số lệch là đỏ;
+  đổi có lý do thì chạy `flow-tools golden --write` và giải thích trong commit.
+- **`list.pop`, `list.truncate`**, `inout` với chỉ số động: `examples/borrow_place.flow`, `demos/bench-harness` bài 7.
+- **Gate (Windows x64, 2026-12-28)**: xanh `check-m0`, `check-docs` 33 khối, `check-examples`, `check-demos` 256/256 API, `golden`,
+  `determinism`, `proto-check`, `checker-parity` 394/394, `check-build-parity` 218 chương trình + 320 ca âm, `check-packages`,
+  `suite` 120 ca, `selfhost-cli`, `bootstrap-check`, `e2e`, `ws-check` 23 mục, `wasm-check`, `game-check`, `gfx-check`, `perf-check`,
+  `benchmark`, `tools/type-matrix.py`, `cargo test --workspace --all-features` 443, `clippy`, `fmt`. `game-check` hỏng 1 trên 9 lần, đúng
+  lúc máy chạy kín việc khác (bài này ngắm bắn theo thời gian thực).
+- **Giới hạn**: hai phần tử của cùng một list không sửa được trong một lời gọi (`E2017`); `parallel` vẫn chép mọi biến trong
+  scope vào từng nhánh.
 
 ## Flow v0.8.1 — WebSocket client trên Windows/Linux, gói Linux, khoá `service` sai là lỗi
 

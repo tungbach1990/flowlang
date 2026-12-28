@@ -46,6 +46,34 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 - 2026-12-25 — §5: `result` ở `for`/`if let`/`parallel`/`match`, gốc của `x[i]` và đối số generic bắt viết `?` (`E2003`) → nay tự unwrap như mọi chỗ khác.
 - 2026-12-25 — §5: `process.run("x").stdout` (field trên lời gọi trả `result`) qua `check` sạch rồi build hỏng (`E5003`) → nay tự unwrap, chạy được.
 
+## 0.9.1 — 2026-12-28
+
+Không có bản 0.9.0.
+
+### Đổi hành vi (code 0.8.1 có thể phải sửa)
+
+- **`inout` nay sửa thật** với `string`, `enum`, `option` và phần tử không phải số của list. Trước đây `check` và build đều sạch
+  nhưng thay đổi rơi vào bản chép rồi mất. Chương trình đang vô tình dựa vào chỗ mất đó sẽ cho kết quả khác: rà các lời gọi
+  có `inout` với bốn loại này.
+- Hai `inout` vào cùng một list (`f(inout xs[i], inout xs[j])`) → `E2017`. Trước đây hỏng ở build hoặc mất thay đổi.
+- `inout xs` trong thân `for x in xs` → `E2016`. Trước đây qua `check` rồi hỏng ở build.
+- `(dòng N)` của lỗi lúc chạy trong điều kiện `if`/`while`/`for` là dòng của chính điều kiện đó, trước đây là câu lệnh trước.
+- Runtime contract 4 → 5: build lại chương trình bằng bản `flow` mới, không trộn file của hai bản.
+
+### Mới
+
+- **`list.pop(xs)`** lấy phần tử cuối ra (`option<T>`), **`list.truncate(xs, n)`** cắt ngắn tại chỗ.
+- **`inout` và API sửa tại chỗ nhận chỉ số động**: `hurt(inout w.maps[m].mobs[i], 3)`, `list.push(w.maps[m].log, x)`.
+  Trước đây chỉ số của `inout` phải là số viết thẳng.
+- **Đọc không chép**: đối số `borrow`, `map.*`, `list.*`, `str.join`, `len`, vòng `for` và khoá `map` mượn thẳng dữ liệu, kể cả
+  qua `w.maps[m].cells`. Khi nào còn bản chép: `specs/language.md` §4.2. Số đo: `docs/perf.md`.
+- Chuỗi viết thẳng trong code không cấp phát lúc chạy. Câu lệnh không thể lỗi không còn ghi số dòng.
+
+### Sửa lỗi
+
+- `check` sạch mà build hỏng (`E5003`): `s += "x"` với `s` là `inout string`; so sánh tham số `inout`; `f(inout a, g(a))`;
+  `xs[len(xs) - 1] = v` qua nhiều lớp chỉ số; dùng lại list sau `str.join`.
+
 ## 0.8.1 — 2026-12-27
 
 ### Đổi hành vi (code 0.8.0 có thể phải sửa)

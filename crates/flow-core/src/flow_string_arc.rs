@@ -1,7 +1,6 @@
-//! `FlowString`: biểu diễn `string` của Flow bằng `Arc<str>` để clone O(1).
-//!
-//! Đây là bước nền của B7.1 (`docs/20261216.md`); codegen sẽ chuyển `string` sang kiểu này ở
-//! bước tiếp theo. Chuyển đổi với API Rust (`String`/`&str`) nằm ở biên `From`/`Deref`.
+//! `FlowString`: kiểu `string` của Flow. Hằng chuỗi trong mã nguồn trỏ thẳng vào vùng dữ liệu tĩnh của
+//! binary (không cấp phát); chuỗi tính lúc chạy nằm sau `Arc` nên clone là O(1). Chuyển đổi với API
+//! Rust (`String`/`&str`) nằm ở biên `From`/`Deref`.
 
 use std::borrow::Borrow;
 use std::collections::BTreeMap;
@@ -9,23 +8,51 @@ use std::fmt;
 use std::ops::Deref;
 use std::sync::Arc;
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct FlowString(Arc<String>);
+#[derive(Clone)]
+enum Repr {
+    Static(&'static str),
+    Shared(Arc<String>),
+}
+
+#[derive(Clone)]
+pub struct FlowString(Repr);
 
 impl FlowString {
     pub fn new(text: &str) -> Self {
-        Self(Arc::new(text.to_string()))
+        Self::owned(text.to_string())
+    }
+
+    /// Hằng chuỗi: không cấp phát, clone chỉ chép con trỏ.
+    pub const fn from_static(text: &'static str) -> Self {
+        Self(Repr::Static(text))
+    }
+
+    fn owned(text: String) -> Self {
+        Self(Repr::Shared(Arc::new(text)))
     }
 
     pub fn as_str(&self) -> &str {
-        self.0.as_str()
+        match &self.0 {
+            Repr::Static(text) => text,
+            Repr::Shared(text) => text.as_str(),
+        }
     }
 
     pub fn into_string(self) -> String {
-        match Arc::try_unwrap(self.0) {
-            Ok(text) => text,
-            Err(shared) => (*shared).clone(),
+        match self.0 {
+            Repr::Static(text) => text.to_string(),
+            Repr::Shared(text) => Arc::try_unwrap(text).unwrap_or_else(|shared| (*shared).clone()),
         }
+    }
+
+    /// Sửa tại chỗ trên bản riêng: hằng thì chép ra heap, chuỗi đang dùng chung thì tách.
+    fn edit(&mut self, change: impl FnOnce(&mut String)) {
+        let mut text = match std::mem::replace(&mut self.0, Repr::Static("")) {
+            Repr::Static(text) => Arc::new(text.to_string()),
+            Repr::Shared(text) => text,
+        };
+        change(Arc::make_mut(&mut text));
+        self.0 = Repr::Shared(text);
     }
 
     pub fn into_arc(self) -> Arc<str> {
@@ -33,17 +60,17 @@ impl FlowString {
     }
 
     pub fn push_str(&mut self, text: &str) {
-        Arc::make_mut(&mut self.0).push_str(text);
+        self.edit(|owned| owned.push_str(text));
     }
 
     pub fn push(&mut self, ch: char) {
-        Arc::make_mut(&mut self.0).push(ch);
+        self.edit(|owned| owned.push(ch));
     }
 }
 
 impl Default for FlowString {
     fn default() -> Self {
-        Self(Arc::new(String::new()))
+        Self::from_static("")
     }
 }
 
@@ -51,19 +78,47 @@ impl Deref for FlowString {
     type Target = str;
 
     fn deref(&self) -> &str {
-        self.0.as_str()
+        self.as_str()
     }
 }
 
 impl AsRef<str> for FlowString {
     fn as_ref(&self) -> &str {
-        self.0.as_str()
+        self.as_str()
     }
 }
 
 impl Borrow<str> for FlowString {
     fn borrow(&self) -> &str {
-        self.0.as_str()
+        self.as_str()
+    }
+}
+
+// So sánh theo nội dung: `"a"` tĩnh và `"a"` trên heap là một, kể cả khi làm khoá `BTreeMap`/`HashMap`
+// (`Borrow<str>` đòi `Eq`/`Ord`/`Hash` trùng với `str`).
+impl PartialEq for FlowString {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for FlowString {}
+
+impl PartialOrd for FlowString {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for FlowString {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+impl std::hash::Hash for FlowString {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
     }
 }
 
@@ -81,31 +136,31 @@ impl fmt::Debug for FlowString {
 
 impl From<&str> for FlowString {
     fn from(text: &str) -> Self {
-        Self(Arc::new(text.to_string()))
+        Self::owned(text.to_string())
     }
 }
 
 impl From<char> for FlowString {
     fn from(ch: char) -> Self {
-        Self(Arc::new(ch.to_string()))
+        Self::owned(ch.to_string())
     }
 }
 
 impl From<String> for FlowString {
     fn from(text: String) -> Self {
-        Self(Arc::new(text))
+        Self::owned(text)
     }
 }
 
 impl From<&String> for FlowString {
     fn from(text: &String) -> Self {
-        Self(Arc::new(text.clone()))
+        Self::owned(text.clone())
     }
 }
 
 impl From<Arc<str>> for FlowString {
     fn from(text: Arc<str>) -> Self {
-        Self(Arc::new(text.to_string()))
+        Self::owned(text.to_string())
     }
 }
 
@@ -117,13 +172,13 @@ impl From<FlowString> for String {
 
 impl FromIterator<char> for FlowString {
     fn from_iter<I: IntoIterator<Item = char>>(iter: I) -> Self {
-        Self(Arc::new(iter.into_iter().collect::<String>()))
+        Self::owned(iter.into_iter().collect::<String>())
     }
 }
 
 impl<'a> FromIterator<&'a str> for FlowString {
     fn from_iter<I: IntoIterator<Item = &'a str>>(iter: I) -> Self {
-        Self(Arc::new(iter.into_iter().collect::<String>()))
+        Self::owned(iter.into_iter().collect::<String>())
     }
 }
 
@@ -147,7 +202,7 @@ impl PartialEq<String> for FlowString {
 
 impl From<std::borrow::Cow<'_, str>> for FlowString {
     fn from(text: std::borrow::Cow<'_, str>) -> Self {
-        Self(Arc::new(text.into_owned()))
+        Self::owned(text.into_owned())
     }
 }
 
@@ -374,7 +429,7 @@ mod tests {
     fn cheap_clone_shares_storage_and_behaves_like_string() {
         let text = FlowString::from("xin chào");
         let copy = text.clone();
-        assert!(Arc::ptr_eq(&text.0, &copy.0));
+        assert_eq!(text.as_str().as_ptr(), copy.as_str().as_ptr());
         assert_eq!(copy.as_str(), "xin chào");
         assert_eq!(format!("{}", copy), "xin chào");
         assert_eq!(format!("{:?}", copy), "\"xin chào\"");
@@ -386,6 +441,30 @@ mod tests {
         assert!(text == "abc");
         let owned = String::from("abc");
         assert!(text.eq(&owned));
+    }
+
+    #[test]
+    fn static_text_equals_heap_text_and_detaches_on_write() {
+        const LIT: FlowString = FlowString::from_static("khoá");
+        let heap = FlowString::from("khoá");
+        assert_eq!(LIT, heap);
+        assert_eq!(LIT.cmp(&heap), std::cmp::Ordering::Equal);
+        let mut map: BTreeMap<FlowString, i64> = BTreeMap::new();
+        map.insert(LIT, 1);
+        assert_eq!(map.get(&heap), Some(&1));
+        assert_eq!(map.insert(heap, 2), Some(1));
+        let hashed: std::collections::HashSet<FlowString> =
+            [LIT, FlowString::from("khoá")].into_iter().collect();
+        assert_eq!(hashed.len(), 1);
+
+        let mut grown = LIT;
+        let before = grown.clone();
+        grown.push_str("!");
+        grown.push('?');
+        assert_eq!(grown.as_str(), "khoá!?");
+        assert_eq!(before.as_str(), "khoá");
+        assert_eq!(LIT.into_string(), "khoá");
+        assert_eq!(FlowString::default().as_str(), "");
     }
 
     #[test]

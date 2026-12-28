@@ -1,6 +1,6 @@
 # Viết Flow cho AI
 
-> Danh sách **đầy đủ 254 API** (chữ ký, capability, mã lỗi, lưu ý): [`api-reference.md`](api-reference.md)
+> Danh sách **đầy đủ 256 API** (chữ ký, capability, mã lỗi, lưu ý): [`api-reference.md`](api-reference.md)
 > — file đó **tự sinh** từ `registry/*.toml`, đừng sửa tay.
 
 Đọc hết file này **trước khi** sinh code Flow. Mục tiêu: code chạy được ngay lần
@@ -511,10 +511,11 @@ print("hits = " + str(s.hits))  // hits = 3
 
 Luật (vi phạm → `E2017`):
 - Viết `inout` ở **cả** khai báo và lời gọi. `bump(n)` khi hàm khai báo `inout` là lỗi.
-- Đối số phải là place gốc `var`: `bump(inout n)`, `record_hit(inout s)`, `f(inout xs[i])`.
-  `bump(inout n + 1)` và `bump(inout let_var)` là lỗi.
+- Đối số phải là place gốc `var`: `bump(inout n)`, `record_hit(inout s)`, `hurt(inout w.maps[m].mobs[i], 3)` với `m`, `i` là
+  biến. `bump(inout n + 1)` và `bump(inout let_var)` là lỗi. Đừng chép phần tử ra biến rồi gán lại: sửa thẳng tại chỗ.
 - Trong một lời gọi không được truyền cùng place hai lần hoặc vừa `inout` vừa đọc:
-  `f(inout s, inout s)` và `f(inout s, s)` đều lỗi.
+  `f(inout s, inout s)` và `f(inout s, s)` đều lỗi (`E2017`). Hai phần tử của cùng một list
+  (`f(inout xs[i], inout xs[j])`) cũng vậy. `f(inout s, g(s))` thì được.
 - API dựng sẵn không có `inout`: `print(inout n)` là lỗi.
 
 ### 5.13 Contract — `requires` / `ensures`
@@ -915,7 +916,7 @@ log.info("đã xem trạng thái", fields: {"luc": luc, "dong": str(len(str.line
 | gán `map.get(...)`/`map.remove(...)`/`list.map(...)[i]`/`list.sort`/`list.slice` vào sai kiểu | `E2003` | `list.map` suy ra `list<kiểu lambda>`, `map.get`/`map.remove` suy ra `option<kiểu value>`, `list.sort`/`concat` ra `list<T>`, `list.slice` ra `result<list<T>,error>`; ép/khai báo đúng kiểu |
 | `list.map(xs, f)`, `list.filter(xs, f)`, `list.sort_by(xs, f)` với `f` là tên hàm hoặc biến hàm | `E2003` | viết lambda tại chỗ: `list.map(xs, x => f(x))` |
 | `list.sort` trên list<record>/list<enum>/opaque/function | `E2003` | `list.sort` cần phần tử có thứ tự tự nhiên: int/float/string/bool/bytes/duration/datetime hoặc list/map/option của chúng; dùng `list.sort_by(xs, x => key)` |
-| `list.push`/`map.insert`/`map.remove`/`bytes.push` trên biến `let`/tham số/biểu thức tạm | `E2002` | API sửa tại chỗ cần place gốc `var` (`x`, `x.f`, `xs[i]`); đổi `let` thành `var` hoặc gán vào biến `var` |
+| `list.push`/`list.pop`/`list.truncate`/`map.insert`/`map.remove`/`bytes.push` trên biến `let`/tham số/biểu thức tạm | `E2002` | API sửa tại chỗ cần place gốc `var` (`x`, `x.f`, `xs[i]`); đổi `let` thành `var` hoặc gán vào biến `var` |
 | ép ngầm `int`/`float` ở `let`, gán, `return`, tham số, field record/enum, `list.push` (`let x: int = 1.0`) | `E2003` | đổi kiểu tường minh bằng `int(...)`/`float(...)`; không trộn số ở vị trí giá trị |
 | `if let`/`match` trên `none()` hoặc trên chuỗi `some`/`ok` bọc `none()` (kể cả lồng nhau), hoặc chuỗi đó bỏ làm statement | `E2003` | luôn sai/không suy ra kiểu; gán cho biến có kiểu cụ thể rồi dùng `if let`/`match`, hoặc bỏ statement |
 | lambda không có ngữ cảnh `fn(T)->U` (`let f = x => …`, `str(lambda)`) | `E2003` | gán vào biến/tham số có kiểu `fn(T)->U` trước khi dùng |
@@ -971,7 +972,9 @@ log.info("đã xem trạng thái", fields: {"luc": luc, "dong": str(len(str.line
 | điều kiện contract gọi `print`, `fs.*`, `now()`, hàm có `inout`, hoặc dùng `result`/`old` sai chỗ | `E2024` | điều kiện chỉ gọi hàm thuần; cần dữ liệu ngoài thì truyền vào bằng tham số |
 | callback của `shared.*` gọi `log`, `now()`, mạng, file hay `shared.*` khác | `E2025` | tính bên ngoài rồi truyền qua tham số thứ ba; ghi log sau khi `shared.update` trả về |
 | chương trình dừng với "vi phạm requires/ensures" | `E4020` | `requires`: sửa **nơi gọi** (dòng ghi ở cuối thông báo); `ensures`: sửa thân hàm. Không xoá contract, không bọc `try` |
-| `xs[10]` ngoài biên / tràn số / chia 0 lúc chạy | `E4001` / `E4005` kèm `(dòng N)` | `N` là dòng Flow của câu lệnh đơn đang chạy trên thread chính; trong thread khác (parallel, handler) và trong điều kiện if/while thì là câu lệnh đơn trước đó hoặc không có |
+| `xs[10]` ngoài biên / tràn số / chia 0 lúc chạy | `E4001` / `E4005` kèm `(dòng N)` | `N` là dòng Flow đang chạy trên thread chính, gồm cả điều kiện `if`/`while`/`for`; trong thread khác (`parallel`, handler) thì là dòng trước đó hoặc không có |
+| bỏ phần tử cuối, cắt ngắn list tại chỗ | `list.pop(xs)`, `list.truncate(xs, n)?` | `pop` trả `option<T>`; `truncate` với `n` âm là `E4005`, `n` lớn hơn độ dài thì không đổi; `xs` phải là `var` |
+| hàm đọc một phần của dữ liệu lớn trong list | `fn cell(borrow cells: list<int>, i: int) -> int`; gọi `cell(w.maps[m].cells, i)` | không chép gì; đừng viết `clone(w.maps[m].cells)` |
 | kiểm map có key, xoá key | `map.has(m, k)`, `map.remove(m, k)` | remove trả `option<T>`, xoá tại chỗ nên `m` phải là `var` |
 | sửa một nhánh JSON | `json.set(v, "a.b", giá_trị)?` | trả cây mới (không sửa `v`); tạo object trung gian, array phải có sẵn |
 | kiểm/dừng tiến trình, liệt kê tiến trình | `process.exists(pid)`, `process.kill(pid)?`, `process.list()?` | `kill` từ chối pid ≤ 4 và pid hiện tại; cần capability `process.spawn` |
@@ -1190,7 +1193,7 @@ giờ, đường dẫn tuyệt đối, hay thứ tự phụ thuộc `parallel`.
 
 ## 10. Sử dụng Flow từ CLI đến build
 
-Trạng thái tài liệu hiện tại (v0.8.1): **21 module, 254 API, 19 capability, 76 mã lỗi**, 32 demo, 28 example.
+Trạng thái tài liệu hiện tại (v0.9.1): **21 module, 256 API, 19 capability, 76 mã lỗi**, 32 demo, 29 example.
 Phiên bản và bốn số đầu do `flow-tools check-m0` kiểm.
 
 ### 10.1 Bản đồ tài liệu

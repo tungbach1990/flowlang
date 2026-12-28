@@ -16,7 +16,7 @@ fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 4);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 5);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
@@ -33,8 +33,7 @@ fn main() {
 }
 
 async fn __flow_main() -> FlowResult<()> {
-            __FLOW_LINE.with(|c| c.set(6));
-            let urls: Vec<flow_core::FlowString> = vec![flow_core::FlowString::from("https://example.com/a"), flow_core::FlowString::from("https://example.com/b")];
+            let urls: Vec<flow_core::FlowString> = vec![flow_core::FlowString::from_static("https://example.com/a"), flow_core::FlowString::from_static("https://example.com/b")];
             {
                 let __flow_items = (urls).clone();
                 let __flow_limit = ((4i64).clamp(1, flow_core::limits::max_concurrency())) as usize;
@@ -63,13 +62,13 @@ async fn __flow_main() -> FlowResult<()> {
                                             __FLOW_LINE.with(|c| c.set(13));
                                             let r: flow_std::http::HttpResponse = flow_core::obs::call_result_async("http.get", async { flow_core::runtime::cancellable(async { flow_std::http::get_async(&url.clone(), std::time::Duration::from_millis(3000u64), 0i64, &(std::collections::BTreeMap::<String, String>::new()).to_rust()).await }).await }).await?;
                                             __FLOW_LINE.with(|c| c.set(14));
-                                            flow_core::obs::call_unit("log.info", || flow_core::log_event("info", &flow_core::FlowString::from("ok"), &(std::collections::BTreeMap::from([(flow_core::FlowString::from("url"), url.clone()), (flow_core::FlowString::from("status"), flow_core::FlowString::from(format!("{}", r.status.clone().to_flow())))])).to_rust()));
+                                            flow_core::obs::call_unit("log.info", || flow_core::log_event("info", &flow_core::FlowString::from_static("ok"), &(std::collections::BTreeMap::from([(flow_core::FlowString::from_static("url"), url.clone()), (flow_core::FlowString::from_static("status"), flow_core::FlowString::from(format!("{}", r.status.clone().to_flow())))])).to_rust()));
                                         flow_core::ok(())
                                     }.await;
                                     if let Err(__flow_err) = __flow_try {
                                         let e: FlowError = __flow_err;
                                         __FLOW_LINE.with(|c| c.set(16));
-                                        flow_core::obs::call_unit("log.warn", || flow_core::log_event("warn", &flow_core::FlowString::from("fail"), &(std::collections::BTreeMap::from([(flow_core::FlowString::from("url"), url.clone()), (flow_core::FlowString::from("reason"), e.message.clone().to_flow().clone())])).to_rust()));
+                                        flow_core::obs::call_unit("log.warn", || flow_core::log_event("warn", &flow_core::FlowString::from_static("fail"), &(std::collections::BTreeMap::from([(flow_core::FlowString::from_static("url"), url.clone()), (flow_core::FlowString::from_static("reason"), e.message.clone().to_flow().clone())])).to_rust()));
                                     }
                                 flow_core::ok(())
                             });

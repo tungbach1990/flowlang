@@ -1,0 +1,60 @@
+// Đọc và sửa phần tử của list mà không chép: `borrow`, `inout`, `for`, `map.*` qua chỉ số động.
+//
+// `tests/golden-v3/clones.txt` ghim số `.clone()` của mã Rust sinh ra cho file này: hàm chỉ đọc ô lưới
+// không được chép cả lưới (specs/language.md §4.2).
+
+record Mob {
+    hp: int,
+    name: string,
+    path: list<int>,
+}
+
+record Area {
+    cells: list<int>,
+    mobs: list<Mob>,
+    index: map<string, int>,
+}
+
+record World {
+    areas: list<Area>,
+    tick: int,
+}
+
+fn cell(borrow cells: list<int>, at: int) -> int {
+    return cells[at]
+}
+
+fn hurt(inout mob: Mob, by: int) -> int {
+    mob.hp -= by
+    mob.name += "*"
+    return mob.hp
+}
+
+var w = World {
+    areas: [
+        Area { cells: [1, 2, 3], mobs: [Mob { hp: 9, name: "a", path: [4, 5, 6] }], index: { "a": 0 } },
+        Area { cells: [7, 8, 9], mobs: [Mob { hp: 5, name: "b", path: [1, 2] }], index: { "b": 0 } },
+    ],
+    tick: 0,
+}
+
+let key = "b"
+var a = 0
+while a < len(w.areas) {
+    w.tick += cell(w.areas[a].cells, 1)
+    for x in w.areas[a].cells {
+        w.tick += x
+    }
+    if map.has(w.areas[a].index, key) {
+        if let m = map.get(w.areas[a].index, key) {
+            print(str(hurt(inout w.areas[a].mobs[m], w.areas[a].cells[0])) + " " + w.areas[a].mobs[m].name)
+        }
+    }
+    a += 1
+}
+
+list.push(w.areas[0].mobs[0].path, w.tick)
+list.truncate(w.areas[0].mobs[0].path, 5)
+if let last = list.pop(w.areas[0].mobs[0].path) {
+    print(str(last) + " " + str(len(w.areas[0].mobs[0].path)))
+}

@@ -803,7 +803,7 @@ fn clause_problem(borrow exprs: list<Expr>, cond: int, borrow purity: Purity) ->
         if reason != "" {
             return reason
         }
-        if name == "list.push" || name == "map.insert" || name == "map.remove" || name == "bytes.push" {
+        if name == "list.push" || name == "map.insert" || name == "map.remove" || name == "bytes.push" || name == "list.pop" || name == "list.truncate" {
             return "'" + name + "' sửa đối số"
         }
         if name == "" {

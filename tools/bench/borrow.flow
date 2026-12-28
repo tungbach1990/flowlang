@@ -1,0 +1,77 @@
+// Đọc dữ liệu lớn qua chỉ số, và vòng lặp số học: số đo ở docs/perf.md, "Mượn thay cho chép".
+//
+//   flow build tools/bench/borrow.flow --release --out borrow.exe
+record Map { cells: list<int>, objs: map<string, int> }
+record World { maps: list<Map> }
+fn at(borrow xs: list<int>, i: int) -> int {
+    return xs[i]
+}
+fn at_world(borrow w: World, m: int, i: int) -> int {
+    return w.maps[m].cells[i]
+}
+fn loop1(borrow w: World, m: int, n: int) -> int {
+    var s = 0
+    for i in list.range(0, n) {
+        s += at(w.maps[m].cells, i)
+    }
+    return s
+}
+fn loop2(borrow w: World, m: int, n: int) -> int {
+    var s = 0
+    for i in list.range(0, n) {
+        s += at_world(w, m, i)
+    }
+    return s
+}
+fn has1(borrow w: World, m: int, n: int) -> int {
+    var s = 0
+    for i in list.range(0, n) {
+        if map.has(w.maps[m].objs, "k5") {
+            s += 1
+        }
+    }
+    return s
+}
+fn has_in(borrow o: map<string, int>) -> bool {
+    return map.has(o, "k5")
+}
+fn has2(borrow o: map<string, int>, n: int) -> int {
+    var s = 0
+    for i in list.range(0, n) {
+        if has_in(o) {
+            s += 1
+        }
+    }
+    return s
+}
+fn arith(n: int) -> int {
+    var a = 1
+    var b = 2
+    for i in list.range(0, n) {
+        a = a ^ i
+        b = b + a
+        a = a & 1048575
+        b = b & 1048575
+    }
+    return a + b
+}
+var objs: map<string, int> = {}
+for i in list.range(0, 200) {
+    map.insert(objs, "k" + str(i), i)
+}
+let w = World { maps: [Map { cells: list.range(0, 90000), objs: clone(objs) }] }
+var t = now_ms()
+let r1 = loop1(w, 0, 20000)
+print("đọc ô qua w.maps[m].cells, 20.000 lần: " + str(now_ms() - t) + " ms " + str(r1))
+t = now_ms()
+let r2 = loop2(w, 0, 20000)
+print("đọc ô qua tham số borrow, 20.000 lần: " + str(now_ms() - t) + " ms " + str(r2))
+t = now_ms()
+let r3 = has1(w, 0, 20000)
+print("map.has qua w.maps[m].objs, 20.000 lần: " + str(now_ms() - t) + " ms " + str(r3))
+t = now_ms()
+let r4 = has2(objs, 20000)
+print("map.has qua tham số borrow, 20.000 lần: " + str(now_ms() - t) + " ms " + str(r4))
+t = now_ms()
+let r5 = arith(100000000)
+print("số học, 100 triệu vòng: " + str(now_ms() - t) + " ms " + str(r5))

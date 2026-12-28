@@ -1,0 +1,131 @@
+// `inout` phải ghi về người gọi với mọi kiểu và mọi hình dạng place (specs/language.md §4.1). Trước 0.9.1
+// string/enum/option, và phần tử không phải số của list, bị sửa trên bản chép: `check` sạch, kết quả sai.
+// Kèm `list.push`/`map.insert`/`map.remove`/`list.pop`/`list.truncate` qua chỉ số, `for` có thân sửa chính
+// list đang lặp, và gán có chỉ số đọc lại biến gốc.
+enum Color { Red, Blue, Named(name: string) }
+record One { v: int, name: string, tags: list<string>, c: Color, o: option<string>, m: map<string, int> }
+record Map { one: One, cells: list<int>, log: string }
+record World { maps: list<Map>, grid: list<list<int>>, cur: int, tick: int, names: map<string, list<int>>, free: list<int> }
+
+fn new_one(v: int) -> One {
+    return One { v: v, name: "n", tags: [], c: Color.Red, o: none(), m: {} }
+}
+fn new_map(v: int) -> Map {
+    return Map { one: new_one(v), cells: [v, v + 1, v + 2], log: "" }
+}
+fn set_s(inout s: string, t: string) -> int { s = s + "<" + t
+    s += ">"
+    if s == "a<b>" { return 1 }
+    return len(s) }
+fn set_c(inout c: Color) -> int { c = Color.Named("x")
+    return 0 }
+fn set_o(inout o: option<string>) -> int { o = some("có")
+    return 0 }
+fn set_one(inout o: One, by: int) -> int { o.v += by
+    o.name += "!"
+    list.push(o.tags, "t")
+    map.insert(o.m, "k", o.v)
+    return o.v }
+fn push(inout xs: list<int>, v: int) -> int { list.push(xs, v)
+    return len(xs) }
+fn bump(inout n: int) -> int { n += 1
+    return n }
+fn next(inout w: World) -> int { w.tick += 1
+    return w.tick }
+fn sum(borrow xs: list<int>, k: int) -> int {
+    var n = k
+    for x in xs { n += x }
+    return n
+}
+fn two(inout a: int, inout b: list<int>, k: int) -> int { a += k
+    list.push(b, a)
+    return a }
+fn eat(w: World) -> int { return len(w.maps) }
+fn name_of(c: Color) -> string { return match c { Color.Red => "red", Color.Blue => "blue", Color.Named(n) => n, } }
+fn pick(borrow xs: list<int>, w: World) -> int { return len(xs) + eat(w) }
+fn has(borrow m: map<string, int>, k: string) -> bool { return map.has(m, k) }
+
+var w = World { maps: [new_map(1), new_map(10)], grid: [[1, 2], [3]], cur: 1, tick: 0, names: { "a": [1] }, free: [7, 8, 9] }
+var i = 1
+// inout mọi kiểu, chỉ số động
+var s = "a"
+print(str(set_s(inout s, "b")) + s)
+set_s(inout w.maps[i].log, "q")
+set_s(inout w.maps[i].one.name, "q")
+print(w.maps[1].log + w.maps[1].one.name)
+set_c(inout w.maps[i].one.c)
+print(name_of(w.maps[1].one.c))
+set_o(inout w.maps[w.cur].one.o)
+if let o = w.maps[1].one.o { print(o) }
+print(str(set_one(inout w.maps[i].one, w.maps[0].one.v)))
+print(str(w.maps[1].one.v) + w.maps[1].one.name + str(len(w.maps[1].one.tags)) + str(map.has(w.maps[i].one.m, "k")))
+push(inout w.maps[i].cells, sum(w.maps[i].cells, 0))
+push(inout w.grid[w.grid[0][0]], w.grid[1][0] + 1)
+push(inout w.grid[bump(inout w.cur) - 2], w.cur)
+print(str(w.grid[0][2]) + " " + str(w.grid[1][1]) + " " + str(w.maps[1].cells[3]) + " " + str(w.cur))
+two(inout w.tick, inout w.maps[i - 1].cells, w.maps[i].cells[0])
+print(str(w.tick) + " " + str(w.maps[0].cells[3]))
+// borrow + đối số khác sửa cùng gốc
+print(str(sum(w.maps[0].cells, next(inout w))))
+print(str(sum(w.maps[i].cells, push(inout w.maps[i].cells, 100))))
+// push/insert qua chỉ số
+list.push(w.maps[i].cells, w.maps[i].cells[0] + len(w.maps[i].cells))
+map.insert(w.maps[i].one.m, "z", map.len(w.maps[i].one.m))
+print(str(w.maps[1].cells[5]) + " " + str(map.len(w.maps[1].one.m)))
+if let r = map.remove(w.maps[i].one.m, "z") { print("r" + str(r) + str(map.len(w.maps[1].one.m))) }
+if let p = list.pop(w.maps[i].cells) { print("p" + str(p)) }
+list.truncate(w.maps[i].cells, 2)?
+print(str(len(w.maps[1].cells)))
+// for + thân sửa/không sửa
+var t = 0
+for x in w.maps[i].cells { t += x }
+for x in w.maps[i].cells { list.push(w.maps[i].cells, x) }
+for x in w.free { w.tick += x }
+for x in w.free { list.push(w.free, x) }
+for k in w.maps[i].one.m { map.insert(w.maps[i].one.m, k + k, 1) }
+print(str(t) + " " + str(len(w.maps[1].cells)) + " " + str(w.tick) + " " + str(len(w.free)) + " " + str(map.len(w.maps[1].one.m)))
+// gán
+w.grid[0][len(w.grid[0]) - 1] = w.grid[0][0] + 40
+w.maps[i].log += w.maps[0].log + "+"
+w.maps[i].one.name = w.maps[i].one.name + "~"
+s += s
+print(str(w.grid[0][2]) + w.maps[1].log + w.maps[1].one.name + s)
+// clone
+let c1 = clone(w.maps[i].one)
+let c2 = clone(clone(w.maps[i].cells))
+let c3 = clone(new_map(3))
+let c4 = clone(i)
+print(str(c1.v) + str(len(c2)) + str(c3.one.v) + str(c4))
+// hof, registry
+let ys = list.map(w.maps[i].cells, x => x * 2)
+let zs = list.filter(w.maps[i].cells, x => x > 10)
+let us = list.sort_by(w.maps[i].cells, x => 0 - x)
+print(str(len(ys)) + str(len(zs)) + str(us[0]) + str(list.contains(w.maps[i].cells, 11)))
+let words = ["x", "y"]
+print(str.join(words, ",") + str.join(words, "-") + str.upper(words[0]))
+var key = "k"
+let kk = "k"
+print(str(has(w.maps[i].one.m, key)) + str(has(w.maps[i].one.m, "no")) + str(map.has(w.maps[i].one.m, kk + "k")))
+if let v = map.get(w.maps[i].one.m, key) { print(str(v)) }
+print(json.stringify(w.maps[0].cells))
+let kind = match w.maps[i].one.name { "zz" => 1, _ => 2, }
+print(str(kind) + str.replace(w.maps[i].log, "q", "Q"))
+parallel x in w.maps[0].cells limit 2 { let q = x + 1 }
+print(str(pick(w.free, w)))
+// so sánh, tính toán trên `inout` số; đối số khác đọc chính biến đó
+fn step(inout n: int, k: int) -> int {
+    if n > 3 { n = 0 }
+    let m = n + k
+    n = m * n + k
+    return n
+}
+var a = 2
+step(inout a, step(inout a, a * 2))
+print(str(a))
+fn each(inout n: int, xs: list<int>) -> result<unit, error> {
+    parallel x in xs limit 1 { print(str(x + n)) }
+    n += 1
+    return ok(())
+}
+each(inout a, [1, 2])
+print(str(a))

@@ -1,0 +1,4 @@
+[project]
+name = "match-arm-text"
+version = "0.1.0"
+src = "."

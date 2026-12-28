@@ -134,6 +134,9 @@ sh tools/release/linux.sh [commit]                          # → dist/flow-<ver
 SMOKE_IMAGE=almalinux:8 sh tools/release/linux.sh [commit]  # chạy thử gói trên bản Linux khác
 ```
 
+Không có Docker thì lấy gói từ CI: job `linux-package` (`ubuntu:20.04`) dựng bằng đúng script này và giữ artifact `flow-linux-x64`
+14 ngày (`gh run download <run> -n flow-linux-x64 -D dist`).
+
 Cần Docker, chạy được từ Windows (Git Bash) và Linux. Mã lấy từ commit (mặc định `HEAD`), không lấy cây đang sửa. Ba bước,
 bước nào hỏng thì không có file ra (`tools/release/linux.Dockerfile`):
 

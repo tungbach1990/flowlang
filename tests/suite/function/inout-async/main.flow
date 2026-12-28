@@ -1,0 +1,24 @@
+// `inout`/`borrow` qua chỉ số trong hàm async và trong `try`; đối số khác sửa cùng phần tử.
+record R { xs: list<int>, s: string }
+record W { rs: list<R>, n: int }
+fn slow(borrow r: R, k: int) -> result<int, error> {
+    sleep(1ms)
+    return ok(len(r.xs) + k)
+}
+fn grow(inout r: R, k: int) -> result<int, error> {
+    sleep(1ms)
+    list.push(r.xs, k)
+    r.s += "z"
+    return ok(k)
+}
+var w = W { rs: [R { xs: [1], s: "a" }], n: 0 }
+let i = 0
+print(str(slow(w.rs[i], w.n)))
+grow(inout w.rs[i], slow(w.rs[i], 5))
+print(str(slow(w.rs[i], grow(inout w.rs[i], 1))) + w.rs[0].s)
+try {
+    grow(inout w.rs[i], len(w.rs[i].xs))
+    list.truncate(w.rs[i].xs, 0 - 1)
+} catch e {
+    print(e.code + " " + str(len(w.rs[0].xs)))
+}

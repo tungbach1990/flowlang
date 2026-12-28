@@ -33,6 +33,8 @@ record G {
     borrows: map<string, bool>,
     /// Field tự tham chiếu của enum: "Enum.Variant" -> chỉ số field bị bọc `Box` ("0,1").
     enum_boxed: map<string, string>,
+    /// Field kiểu string của variant: "Enum.Variant" -> chỉ số ("0,2"). Tên gắn vào nó đọc nhiều lần được.
+    enum_texts: map<string, string>,
     /// Kiểu trả về của hàm đang phát (`unit` cho top-level) — dùng cho `fail` (`fail::<RET>`).
     ret: string,
     /// Bảng API sinh từ registry (dựng một lần trong `emit_project`, khoá cả id đầy đủ và tên bỏ `core.`).
@@ -335,6 +337,7 @@ fn collect_async(entry: Program, units: list<Unit>) -> list<string> {
 }
 
 record PlaceText {
+    lets: string,
     text: string,
     g: G,
 }
@@ -636,6 +639,50 @@ fn enum_boxed_map(enums: list<EnumDecl>) -> map<string, string> {
     return out
 }
 
+/// Field `string` của từng variant: "Enum.Variant" -> "0,2".
+fn enum_text_map(borrow enums: list<EnumDecl>) -> map<string, string> {
+    var out: map<string, string> = {}
+    for decl in enums {
+        for variant in decl.variants {
+            var indexes: list<string> = []
+            var index = 0
+            for field in variant.fields {
+                if field.ty == "string" {
+                    list.push(indexes, str(index))
+                }
+                index += 1
+            }
+            if len(indexes) > 0 {
+                map.insert(out, decl.name + "." + variant.name, join_text(indexes, ","))
+            }
+        }
+    }
+    return out
+}
+
+/// Tên trong nhánh `match` gắn vào field `string`.
+fn arm_texts(borrow enum_texts: map<string, string>, pattern: Pattern) -> list<string> {
+    return match pattern {
+        Pattern.Variant(enum_name, variant, bindings) => text_bindings(enum_texts, enum_name + "." + variant, bindings),
+        _ => [],
+    }
+}
+
+fn text_bindings(borrow enum_texts: map<string, string>, variant: string, bindings: list<string>) -> list<string> {
+    var out: list<string> = []
+    if let raw = map.get(enum_texts, variant) {
+        let indexes = str.split(raw, ",")
+        var position = 0
+        for binding in bindings {
+            if list.contains(indexes, str(position)) {
+                list.push(out, binding)
+            }
+            position += 1
+        }
+    }
+    return out
+}
+
 fn enum_map(enums: list<EnumDecl>) -> map<string, string> {
     var out: map<string, string> = {}
     for decl in enums {
@@ -875,7 +922,7 @@ fn emit_expr(g: G, id: int) -> result<EE, error> {
         ExprKind.IntLit(text) => ok(EE { text: text + "i64", ty: "int", g: g }),
         ExprKind.FloatLit(text) => ok(EE { text: float_text(text) + "f64", ty: "float", g: g }),
         ExprKind.BoolLit(flag) => ok(EE { text: str(flag), ty: "bool", g: g }),
-        ExprKind.StrLit(text) => ok(EE { text: "flow_core::FlowString::from(\"" + escape_str(text) + "\")", ty: "string", g: g }),
+        ExprKind.StrLit(text) => ok(EE { text: "flow_core::FlowString::from_static(\"" + escape_str(text) + "\")", ty: "string", g: g }),
         ExprKind.DurationLit(text) => ok(EE { text: "std::time::Duration::from_millis(" + str(duration_millis(text)?) + "u64)", ty: "duration", g: g }),
         ExprKind.UnitLit => ok(EE { text: "()", ty: "unit", g: g }),
         ExprKind.Path(parts) => emit_path(g, parts),
@@ -1018,7 +1065,11 @@ fn emit_path_ref(g: G, parts: list<string>) -> result<EE, error> {
         ty = next_ty
         i += 1
     }
-    var text = path_text(parts, base_ty)
+    var text = path_text(clone(parts), base_ty)
+    if len(parts) == 1 && map.has(g.inouts, parts[0]) {
+        // Tham số `inout` là `&mut T`: so sánh, tính toán, gọi method trên giá trị phải deref.
+        text = "(*" + parts[0] + ")"
+    }
     if wrap_flow {
         text = text + ".clone().to_flow()"
     }
@@ -1204,6 +1255,9 @@ fn bind_local(g: G, name: string, ty: string) -> G {
     if map.has(out.borrows, clone(name)) {
         map.insert(out.borrows, clone(name), false)
     }
+    if map.has(out.inouts, clone(name)) {
+        map.remove(out.inouts, clone(name))
+    }
     map.insert(out.env, name, ty)
     return out
 }
@@ -1212,6 +1266,7 @@ fn bind_local(g: G, name: string, ty: string) -> G {
 fn emit_expr_bound(g: G, name: string, ty: string, id: int) -> result<EE, error> {
     let outer = clone(g.env)
     let outer_borrows = clone(g.borrows)
+    let outer_inouts = clone(g.inouts)
     let body_g = bind_local(g, name, ty)
     let body = emit_expr(body_g, id)?
     let text = body.text
@@ -1219,6 +1274,7 @@ fn emit_expr_bound(g: G, name: string, ty: string, id: int) -> result<EE, error>
     var out_g = body.g
     out_g.env = outer
     out_g.borrows = outer_borrows
+    out_g.inouts = outer_inouts
     return ok(EE { text: text, ty: ty_out, g: out_g })
 }
 
@@ -1306,7 +1362,7 @@ fn emit_map_lit(g: G, keys: list<string>, values: list<int>) -> result<EE, error
     var elem = "unknown"
     for value_id in values {
         let value = unwrap_value(emit_expr(current, value_id)?)?
-        list.push(rendered, "(flow_core::FlowString::from(\"" + escape_str(keys[index]) + "\"), " + value.text + ")")
+        list.push(rendered, "(flow_core::FlowString::from_static(\"" + escape_str(keys[index]) + "\"), " + value.text + ")")
         if index == 0 {
             elem = value.ty
         }
@@ -1436,8 +1492,32 @@ fn unwrap_bindings(borrow enum_boxed: map<string, string>, enum_name: string, va
     return out
 }
 
+/// Có nhánh hằng chuỗi và không nhánh nào gắn tên cho giá trị.
+fn arms_compare_only(borrow arms: list<Arm>) -> bool {
+    var has_text = false
+    for arm in arms {
+        let kind = match arm.pattern {
+            Pattern.StrLit(_) => "text",
+            Pattern.Wild => "wild",
+            _ => "other",
+        }
+        if kind == "other" {
+            return false
+        }
+        has_text = has_text || kind == "text"
+    }
+    return has_text
+}
+
 fn emit_match(g: G, scrutinee: int, arms: list<Arm>) -> result<EE, error> {
-    let scrut_value = unwrap_value(emit_expr(g, scrutinee)?)?
+    // `match` trên chuỗi với nhánh toàn hằng/`_` chỉ so sánh: không cần giữ bản chép chuỗi.
+    var scrut_value = EE { text: "", ty: "", g: g }
+    if arms_compare_only(arms) {
+        let operand = emit_operand(scrut_value.g, scrutinee)?
+        scrut_value = EE { text: operand.text, ty: operand.ty, g: operand.g }
+    } else {
+        scrut_value = unwrap_value(emit_expr(scrut_value.g, scrutinee)?)?
+    }
     var scrut = scrut_value.text
     if scrut_value.ty == "string" {
         scrut = scrut + ".as_str()"
@@ -1451,7 +1531,25 @@ fn emit_match(g: G, scrutinee: int, arms: list<Arm>) -> result<EE, error> {
         // Field đệ quy bind ra `Box<Enum>`: mở hộp ngay đầu nhánh (`let l = *l;`), rồi dùng như cũ.
         // Tính **trước** `emit_expr` vì nó move `current`, và tên sinh ra thuộc `pattern` cũ.
         let unwrap = arm_unwrap(current.enum_boxed, clone(arm.pattern))
-        let body = emit_expr(current, arm.body)?
+        // `string` là kiểu giá trị: gắn kiểu để mỗi lần đọc là một bản chép rẻ, đọc hai lần không bị move.
+        let texts = arm_texts(current.enum_texts, clone(arm.pattern))
+        var outer: map<string, string> = {}
+        var outer_borrows: map<string, bool> = {}
+        var outer_inouts: map<string, bool> = {}
+        if len(texts) > 0 {
+            outer = clone(current.env)
+            outer_borrows = clone(current.borrows)
+            outer_inouts = clone(current.inouts)
+            for name in texts {
+                current = bind_local(current, name, "string")
+            }
+        }
+        var body = emit_expr(current, arm.body)?
+        if len(texts) > 0 {
+            body.g.env = outer
+            body.g.borrows = outer_borrows
+            body.g.inouts = outer_inouts
+        }
         if len(unwrap) > 0 {
             out = out + "        " + pattern + " => { " + unwrap + body.text + " },\n"
         } else {
@@ -1506,6 +1604,621 @@ record Rendered {
     g: G,
 }
 
+// ------------------------------------------------- đối số: mượn, sửa tại chỗ, lấy giá trị
+//
+// Mỗi đối số có một cách dùng (`arg_modes`): `ref` chỉ đọc nên phát `&place`, `mut` sửa tại chỗ nên phát
+// `&mut place`, `value` lấy giá trị (chép hoặc move), `res` như `value` nhưng giữ nguyên `result`.
+// Chép cả container chỉ để đọc là thừa; chép container để *sửa* thì mất thay đổi mà Rust không báo, nên
+// `mut` không bao giờ đi qua `emit_expr` (specs/language.md §4.1, §4.2).
+
+/// Biểu thức con cùng cách biểu thức cha dùng nó.
+record Kid {
+    id: int,
+    mode: string,
+}
+
+/// Khoá của place, cắt ở chỉ số đầu tiên: `w.a[i].b` → `w.a[`; "" nếu không phải place gốc biến.
+/// Rust mượn cả list khi đi qua chỉ số nên phần sau chỉ số không phân biệt được hai place.
+fn place_key(borrow g: G, id: int) -> string {
+    return match g.exprs[id].kind {
+        ExprKind.Path(parts) => path_key(g, parts),
+        ExprKind.Field(base, name) => field_key(place_key(g, base), name),
+        ExprKind.Index(base, _) => index_key(place_key(g, base)),
+        _ => "",
+    }
+}
+
+fn path_key(borrow g: G, parts: list<string>) -> string {
+    if map.has(g.env, parts[0]) {
+        return join_path(parts)
+    }
+    // Tên gắn trong nhánh `match` không nằm trong `env` nhưng vẫn là biến; tên hàm và enum thì không.
+    if map.has(g.fns, parts[0]) || map.has(g.enum_names, parts[0]) {
+        return ""
+    }
+    return join_path(parts)
+}
+
+fn field_key(base: string, name: string) -> string {
+    if base == "" || ends(base, "[") {
+        return base
+    }
+    return base + "." + name
+}
+
+fn index_key(base: string) -> string {
+    if base == "" || ends(base, "[") {
+        return base
+    }
+    return base + "["
+}
+
+fn key_root(key: string) -> string {
+    let parts = str.split(str.replace(key, "[", ""), ".")
+    return parts[0]
+}
+
+/// Hai place dùng chung vùng nhớ: bằng nhau, hoặc cái này nằm trong cái kia.
+fn keys_overlap(left: string, right: string) -> bool {
+    if left == "" || right == "" {
+        return false
+    }
+    let a = str.replace(left, "[", "")
+    let b = str.replace(right, "[", "")
+    return a == b || str.starts_with(a, b + ".") || str.starts_with(b, a + ".")
+}
+
+/// Kiểu của place không đi qua chỉ số; "unknown" khi không biết.
+fn plain_place_ty(borrow g: G, id: int) -> string {
+    return match g.exprs[id].kind {
+        ExprKind.Path(parts) => plain_path_ty(g, parts),
+        ExprKind.Field(base, name) => plain_field_ty(g, plain_place_ty(g, base), name),
+        _ => "unknown",
+    }
+}
+
+fn plain_path_ty(borrow g: G, parts: list<string>) -> string {
+    var ty = "unknown"
+    if let known = map.get(g.env, parts[0]) {
+        ty = known
+    }
+    var i = 1
+    while i < len(parts) {
+        ty = plain_field_ty(g, ty, parts[i])
+        i += 1
+    }
+    return ty
+}
+
+fn plain_field_ty(borrow g: G, base_ty: string, name: string) -> string {
+    if let known = map.get(g.records, base_ty + "." + name) {
+        return known
+    }
+    return "unknown"
+}
+
+/// Đọc place này ở ngữ cảnh giá trị thì Rust move nó (không `Copy`, codegen không chèn `.clone()`).
+fn place_moves(borrow g: G, id: int, key: string) -> bool {
+    if ends(key, "[") {
+        return false
+    }
+    let ty = plain_place_ty(g, id)
+    return !as_copy_ty(ty) && !type_clone(g.enum_names, ty)
+}
+
+/// Biến gốc của place có kiểu `result`: đọc field là unwrap, tức là move biến.
+fn root_is_result(borrow g: G, key: string) -> bool {
+    if let ty = map.get(g.env, key_root(key)) {
+        return starts(ty, "result<")
+    }
+    return false
+}
+
+fn same_modes(mode: string, count: int) -> list<string> {
+    var out: list<string> = []
+    for _i in list.range(0, count) {
+        list.push(out, mode)
+    }
+    return out
+}
+
+/// Builtin chỉ đọc mọi đối số (codegen gọi method hoặc truyền tham chiếu).
+fn reads_args(name: string) -> bool {
+    return match name {
+        "print" => true,
+        "str" => true,
+        "len" => true,
+        "clone" => true,
+        "int" => true,
+        "float" => true,
+        "bool" => true,
+        "str.split" => true,
+        "str.contains" => true,
+        "str.replace" => true,
+        "str.trim" => true,
+        "str.chars" => true,
+        "str.char_at" => true,
+        "str.substring" => true,
+        "map.get" => true,
+        "map.keys" => true,
+        "map.len" => true,
+        "json.parse" => true,
+        "json.stringify" => true,
+        "json.get_at" => true,
+        _ => false,
+    }
+}
+
+/// Vị trí tham số registry ứng với đối số thứ `index` (đặt tên, hoặc theo thứ tự không tên như `pick`).
+fn api_param_index(borrow spec: ApiSpec, borrow args: list<Arg>, index: int) -> int {
+    var position = 0
+    if args[index].name != "" {
+        for param in spec.params {
+            if param.name == args[index].name {
+                return position
+            }
+            position += 1
+        }
+        return -1
+    }
+    var i = 0
+    while i < index {
+        if args[i].name == "" {
+            position += 1
+        }
+        i += 1
+    }
+    return position
+}
+
+/// Cách lời gọi `name(args)` dùng từng đối số, theo đúng thứ tự `emit_call` chọn nhánh.
+fn arg_modes(borrow g: G, name: string, borrow args: list<Arg>) -> list<string> {
+    var out: list<string> = []
+    if let bound = map.get(g.env, name) {
+        if starts(bound, "fn(") {
+            return same_modes("value", len(args))
+        }
+    }
+    if let spec = map.get(g.api_specs, name) {
+        for index in list.range(0, len(args)) {
+            let position = api_param_index(spec, args, index)
+            var mode = "value"
+            if position >= 0 && position < len(spec.params) {
+                if spec.params[position].pass == "ref" || spec.params[position].pass == "mut" {
+                    mode = spec.params[position].pass
+                }
+            }
+            list.push(out, mode)
+        }
+        return out
+    }
+    if let sig = map.get(g.fns, name) {
+        let params = sig_params(sig)
+        for index in list.range(0, len(args)) {
+            var want = ""
+            if index < len(params) {
+                want = params[index]
+            }
+            var mode = "value"
+            if args[index].ref_mut {
+                mode = "mut"
+            } else if starts(want, "&result<") {
+                mode = "refres"
+            } else if starts(want, "&") {
+                mode = "ref"
+            } else if starts(want, "result<") {
+                mode = "res"
+            }
+            list.push(out, mode)
+        }
+        return out
+    }
+    if reads_args(name) {
+        return same_modes("ref", len(args))
+    }
+    if name == "list.push" || name == "map.insert" || name == "list.map" || name == "list.filter" || name == "list.sort_by" {
+        out = same_modes("value", len(args))
+        if len(out) > 0 {
+            out[0] = "ref"
+            if name == "list.push" || name == "map.insert" {
+                out[0] = "mut"
+            }
+        }
+        return out
+    }
+    return same_modes("value", len(args))
+}
+
+/// Biểu thức con trực tiếp. Với place chỉ trả các biểu thức chỉ số: gốc và field là chính place đó.
+fn expr_kids(borrow g: G, id: int) -> list<Kid> {
+    return match g.exprs[id].kind {
+        ExprKind.Binary(_, left, right) => [Kid { id: left, mode: "ref" }, Kid { id: right, mode: "ref" }],
+        ExprKind.Unary(_, inner) => [Kid { id: inner, mode: "ref" }],
+        ExprKind.Call(callee, args) => call_kids(g, join_path(callee), args),
+        ExprKind.ListLit(items) => value_kids(items),
+        ExprKind.MapLit(_, values) => value_kids(values),
+        ExprKind.RecordLit(_, fields) => init_kids(fields),
+        ExprKind.Field(base, _) => base_kids(g, base),
+        ExprKind.Index(base, index) => index_kids(g, base, index),
+        ExprKind.Lambda(_, body) => [Kid { id: body, mode: "value" }],
+        ExprKind.TryExpr(inner) => [Kid { id: inner, mode: "value" }],
+        ExprKind.Match(scrutinee, arms) => match_kids(scrutinee, arms),
+        _ => [],
+    }
+}
+
+fn value_kids(ids: list<int>) -> list<Kid> {
+    var out: list<Kid> = []
+    for id in ids {
+        list.push(out, Kid { id: id, mode: "value" })
+    }
+    return out
+}
+
+fn init_kids(fields: list<Init>) -> list<Kid> {
+    var out: list<Kid> = []
+    for field in fields {
+        list.push(out, Kid { id: field.value, mode: "value" })
+    }
+    return out
+}
+
+fn match_kids(scrutinee: int, arms: list<Arm>) -> list<Kid> {
+    var out = [Kid { id: scrutinee, mode: "value" }]
+    for arm in arms {
+        list.push(out, Kid { id: arm.body, mode: "value" })
+    }
+    return out
+}
+
+fn call_kids(borrow g: G, name: string, args: list<Arg>) -> list<Kid> {
+    let modes = arg_modes(g, name, args)
+    var out: list<Kid> = []
+    var index = 0
+    for arg in args {
+        list.push(out, Kid { id: arg.value, mode: modes[index] })
+        index += 1
+    }
+    return out
+}
+
+fn base_kids(borrow g: G, base: int) -> list<Kid> {
+    if place_key(g, base) == "" {
+        return [Kid { id: base, mode: "ref" }]
+    }
+    return expr_kids(g, base)
+}
+
+fn index_kids(borrow g: G, base: int, index: int) -> list<Kid> {
+    var out = base_kids(g, base)
+    list.push(out, Kid { id: index, mode: "ref" })
+    return out
+}
+
+/// Biểu thức có đọc hay ghi place chồng `key` không.
+fn expr_mentions(borrow g: G, id: int, key: string) -> bool {
+    if id < 0 {
+        return false
+    }
+    if keys_overlap(place_key(g, id), key) {
+        return true
+    }
+    for kid in expr_kids(g, id) {
+        if expr_mentions(g, kid.id, key) {
+            return true
+        }
+    }
+    return false
+}
+
+/// Tính biểu thức này có sửa hoặc move place chồng `key` không. Nghi ngờ thì trả `true`: nơi gọi giữ bản
+/// chép, chỉ tốn thời gian chứ không sai.
+fn expr_touches(borrow g: G, id: int, key: string, mode: string) -> bool {
+    if id < 0 {
+        return false
+    }
+    let own = place_key(g, id)
+    if keys_overlap(own, key) {
+        if mode == "mut" || root_is_result(g, own) {
+            return true
+        }
+        if mode != "ref" && place_moves(g, id, own) {
+            return true
+        }
+    }
+    for kid in expr_kids(g, id) {
+        if expr_touches(g, kid.id, key, kid.mode) {
+            return true
+        }
+    }
+    return false
+}
+
+fn body_touches(borrow g: G, borrow ids: list<int>, key: string, in_try: bool) -> bool {
+    for id in ids {
+        if stmt_touches(g, id, key, in_try) {
+            return true
+        }
+    }
+    return false
+}
+
+fn stmt_touches(borrow g: G, id: int, key: string, in_try: bool) -> bool {
+    return match g.stmt_nodes[id].kind {
+        StmtKind.Let(_, _, _, value) => expr_touches(g, value, key, "value"),
+        StmtKind.Assign(place, _, value) => assign_touches(g, place, value, key),
+        StmtKind.If(cond, then, otherwise) => expr_touches(g, cond, key, "ref") || body_touches(g, then, key, in_try) || body_touches(g, otherwise, key, in_try),
+        StmtKind.IfLet(_, scrutinee, then, otherwise) => expr_touches(g, scrutinee, key, "value") || body_touches(g, then, key, in_try) || body_touches(g, otherwise, key, in_try),
+        StmtKind.While(cond, body) => expr_touches(g, cond, key, "ref") || body_touches(g, body, key, in_try),
+        StmtKind.For(_, iter, body) => expr_touches(g, iter, key, "ref") || body_touches(g, body, key, in_try),
+        StmtKind.Every(interval, body) => expr_touches(g, interval, key, "ref") || body_touches(g, body, key, in_try),
+        StmtKind.Parallel(_, iter, _, body) => expr_touches(g, iter, key, "ref") || body_touches(g, body, key, in_try),
+        StmtKind.Try(body, _, catch_body) => body_touches(g, body, key, true) || body_touches(g, catch_body, key, in_try),
+        StmtKind.Return(value) => return_touches(g, value, key, in_try),
+        StmtKind.ExprStmt(value) => expr_touches(g, value, key, "value"),
+        _ => false,
+    }
+}
+
+/// `return x` rời vòng lặp nên move `x` được; trong `try` thì thân là closure, move vào nó là lỗi.
+fn return_touches(borrow g: G, value: int, key: string, in_try: bool) -> bool {
+    if in_try {
+        return expr_touches(g, value, key, "value")
+    }
+    return expr_touches(g, value, key, "ref")
+}
+
+fn assign_key(place: Place) -> string {
+    var key = place.base
+    for step in place.steps {
+        let field = step_field(clone(step))
+        if field == "" {
+            return key
+        }
+        key = key + "." + field
+    }
+    return key
+}
+
+fn assign_touches(borrow g: G, place: Place, value: int, key: string) -> bool {
+    if keys_overlap(assign_key(clone(place)), key) || expr_touches(g, value, key, "value") {
+        return true
+    }
+    for step in place.steps {
+        if let index = step_index(clone(step)) {
+            if expr_touches(g, index, key, "ref") {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+fn has_call(borrow g: G, id: int) -> bool {
+    let called = match g.exprs[id].kind {
+        ExprKind.Call(_, _) => true,
+        _ => false,
+    }
+    if called {
+        return true
+    }
+    for kid in expr_kids(g, id) {
+        if has_call(g, kid.id) {
+            return true
+        }
+    }
+    return false
+}
+
+/// Chỉ số phải tính ra biến tạm trước khi mượn `&mut`: có lời gọi, hoặc đọc chính biến gốc.
+fn index_needs_let(borrow g: G, index: int, root: string) -> bool {
+    return has_call(g, index) || expr_mentions(g, index, root)
+}
+
+fn place_needs_let(borrow g: G, id: int, key: string) -> bool {
+    let root = key_root(key)
+    for kid in expr_kids(g, id) {
+        if index_needs_let(g, kid.id, root) {
+            return true
+        }
+    }
+    return false
+}
+
+record ArgText {
+    /// Câu `let` phải chạy trước lời gọi ("" khi không cần).
+    lets: string,
+    text: string,
+    ty: string,
+    /// `text` là place (không phải giá trị tạm).
+    place: bool,
+    g: G,
+}
+
+/// Biểu thức ở ngữ cảnh chỉ đọc: place thì không chép; còn lại như `emit_expr`, `result` tự unwrap.
+fn emit_operand(g: G, id: int) -> result<ArgText, error> {
+    let key = place_key(g, id)
+    var current = g
+    if key != "" && !root_is_result(current, key) {
+        let value = emit_place_expr(current, id)?
+        if !starts(value.ty, "result<") && !ends(value.text, ".clone().to_flow()") {
+            return ok(ArgText { lets: "", text: value.text, ty: value.ty, place: true, g: value.g })
+        }
+        current = value.g
+    }
+    let value = unwrap_value(emit_expr(current, id)?)?
+    return ok(ArgText { lets: "", text: value.text, ty: value.ty, place: false, g: value.g })
+}
+
+/// Place để sửa tại chỗ; không bao giờ chép.
+fn emit_mut_place(g: G, id: int) -> result<ArgText, error> {
+    let root = key_root(place_key(g, id))
+    return match g.exprs[id].kind {
+        ExprKind.Path(parts) => mut_path(g, parts),
+        ExprKind.Field(base, name) => mut_field(g, base, name),
+        ExprKind.Index(base, index) => mut_index(g, base, index, root),
+        _ => err("E2017: đối số sửa tại chỗ phải là place (x, x.f, xs[i])"),
+    }
+}
+
+fn mut_path(g: G, parts: list<string>) -> result<ArgText, error> {
+    let value = emit_path_ref(g, parts)?
+    if ends(value.text, ".clone().to_flow()") {
+        return err("E2017: '" + join_path(parts) + "' là field của kiểu dựng sẵn — không sửa tại chỗ được; chép ra biến var trước")
+    }
+    return ok(ArgText { lets: "", text: value.text, ty: value.ty, place: true, g: value.g })
+}
+
+fn mut_field(g: G, base: int, name: string) -> result<ArgText, error> {
+    let value = emit_mut_place(g, base)?
+    var ty = "unknown"
+    if let known = map.get(value.g.records, value.ty + "." + name) {
+        ty = known
+    }
+    return ok(ArgText { lets: value.lets, text: value.text + "." + name, ty: ty, place: true, g: value.g })
+}
+
+fn mut_index(g: G, base: int, index: int, root: string) -> result<ArgText, error> {
+    let hoist = index_needs_let(g, index, root)
+    let value = emit_mut_place(g, base)?
+    let index_value = unwrap_value(emit_expr(value.g, index)?)?
+    var lets = value.lets
+    var index_text = index_value.text
+    if hoist {
+        let name = "__flow_i" + str(index)
+        lets = lets + "let " + name + " = " + index_text + "; "
+        index_text = name
+    }
+    var elem = "unknown"
+    if starts(value.ty, "list<") {
+        elem = inner_of(value.ty, "list")?
+    }
+    return ok(ArgText { lets: lets, text: value.text + "[" + index_text + " as usize]", ty: elem, place: true, g: index_value.g })
+}
+
+record ArgSet {
+    lets: string,
+    /// Giá trị hoặc place, chưa có `&`.
+    texts: list<string>,
+    /// Đúng dạng truyền cho tham số: `&x`, `&mut x`, hoặc giá trị.
+    passed: list<string>,
+    places: list<bool>,
+    tys: list<string>,
+    names: list<string>,
+    g: G,
+}
+
+record ArgPlan {
+    /// Mọi đối số không phải `mut` tính ra biến tạm trước lời gọi.
+    hoist: bool,
+    /// Đối số `ref` phải chép vì đối số khác sửa/move cùng place.
+    snapshot: list<bool>,
+}
+
+fn plan_args(borrow g: G, name: string, borrow args: list<Arg>, borrow modes: list<string>) -> ArgPlan {
+    var plan = ArgPlan { hoist: false, snapshot: [] }
+    // `x.push(f(x))` hợp lệ trong Rust (two-phase borrow) khi `x` không đi qua chỉ số.
+    let method = name == "list.push" || name == "map.insert"
+    for i in list.range(0, len(args)) {
+        var snapshot = false
+        let mode = modes[i]
+        if mode == "mut" || (mode == "ref" && len(args) > 1) {
+            let key = place_key(g, args[i].value)
+            if mode == "mut" && place_needs_let(g, args[i].value, key) {
+                plan.hoist = true
+            }
+            if key != "" {
+                for k in list.range(0, len(args)) {
+                    if k != i && mode == "ref" {
+                        snapshot = snapshot || expr_touches(g, args[k].value, key, modes[k])
+                    }
+                    if k != i && mode == "mut" && !plan.hoist && expr_mentions(g, args[k].value, key) {
+                        plan.hoist = !method || ends(key, "[") || expr_touches(g, args[k].value, key, modes[k])
+                    }
+                }
+            }
+        }
+        list.push(plan.snapshot, snapshot)
+    }
+    return plan
+}
+
+/// Biểu thức không cần biến tạm: hằng, lambda (cần ngữ cảnh kiểu), tên hàm, variant không field.
+fn inline_arg(borrow g: G, id: int) -> bool {
+    return match g.exprs[id].kind {
+        ExprKind.IntLit(_) => true,
+        ExprKind.FloatLit(_) => true,
+        ExprKind.BoolLit(_) => true,
+        ExprKind.StrLit(_) => true,
+        ExprKind.DurationLit(_) => true,
+        ExprKind.UnitLit => true,
+        ExprKind.Lambda(_, _) => true,
+        ExprKind.Path(parts) => path_key(g, parts) == "",
+        _ => false,
+    }
+}
+
+fn emit_args(g: G, name: string, args: list<Arg>) -> result<ArgSet, error> {
+    let modes = arg_modes(g, name, args)
+    let plan = plan_args(g, name, args, modes)
+    var out = ArgSet { lets: "", texts: [], passed: [], places: [], tys: [], names: [], g: g }
+    var index = 0
+    for arg in args {
+        let mode = modes[index]
+        let key = place_key(out.g, arg.value)
+        let is_ref = is_borrow_param(out.g, arg.value)
+        let inline = inline_arg(out.g, arg.value)
+        // Giá trị move ra khỏi tham số `borrow` là không được: chép (builtin nhận theo giá trị).
+        let copy_out = key != "" && map.get(out.g.borrows, key_root(key)) == some(true) && place_moves(out.g, arg.value, key)
+        var value = ArgText { lets: "", text: "", ty: "", place: false, g: out.g }
+        if mode == "mut" {
+            value = emit_mut_place(value.g, arg.value)?
+        } else if mode == "ref" {
+            value = emit_operand(value.g, arg.value)?
+        } else {
+            var plain = emit_expr(value.g, arg.value)?
+            if mode == "value" {
+                plain = unwrap_value(plain)?
+            }
+            value = ArgText { lets: "", text: plain.text, ty: plain.ty, place: false, g: plain.g }
+        }
+        var text = value.text
+        var place = value.place
+        out.lets = out.lets + value.lets
+        if (plan.snapshot[index] && place) || (copy_out && !place) {
+            text = text + ".clone()"
+            place = false
+        }
+        if plan.hoist && !place && !inline {
+            let temp = "__flow_v" + str(index)
+            out.lets = out.lets + "let " + temp + " = " + text + "; "
+            text = temp
+        }
+        var passed = clone(text)
+        if mode == "mut" {
+            passed = "&mut " + text
+        } else if mode == "refres" || (mode == "ref" && !(is_ref && place)) {
+            passed = "&" + text
+        }
+        list.push(out.texts, text)
+        list.push(out.passed, passed)
+        list.push(out.places, place)
+        list.push(out.tys, value.ty)
+        list.push(out.names, arg.name)
+        out.g = value.g
+        index += 1
+    }
+    return ok(out)
+}
+
+/// Lời gọi kèm các câu `let` của đối số. Có ngoặc tròn để đứng được ở đầu câu lệnh.
+fn with_lets(lets: string, call: string) -> string {
+    if lets == "" {
+        return call
+    }
+    return "({ " + lets + call + " })"
+}
+
 fn render_args(g: G, args: list<Arg>) -> result<Rendered, error> {
     var texts: list<string> = []
     var tys: list<string> = []
@@ -1513,12 +2226,7 @@ fn render_args(g: G, args: list<Arg>) -> result<Rendered, error> {
     var current = g
     for arg in args {
         let value = unwrap_value(emit_expr(current, arg.value)?)?
-        var text = value.text
-        if arg.ref_mut {
-            // `f(inout x)` phát `f(&mut x)`; `f(inout r.f)` phát `f(&mut r.f)`.
-            text = "&mut " + text
-        }
-        list.push(texts, text)
+        list.push(texts, value.text)
         list.push(tys, value.ty)
         list.push(names, arg.name)
         current = value.g
@@ -1837,22 +2545,50 @@ fn string_boundary_ty(ty: string) -> bool {
     return ty == "string" || ty == "list<string>" || ty == "map<string, string>" || ty == "map<string,string>" || ty == "option<string>" || ty == "result<string, error>" || ty == "result<string,error>"
 }
 
-fn emit_registry_call(borrow texts: list<string>, borrow names: list<string>, borrow spec: ApiSpec) -> string {
+/// `pick` cho danh sách cờ: đối số ứng với tham số này có phải place không.
+fn pick_place(borrow set: ArgSet, target: string, pos: int) -> bool {
+    var flags: list<string> = []
+    for place in set.places {
+        list.push(flags, str(place))
+    }
+    return pick(flags, set.names, target, pos) == "true"
+}
+
+/// Tham số `ref` có kiểu chứa `string`: hàm Rust nhận `&str`, hoặc container của `String` (phải đổi).
+fn boundary_ref(ty: string, text: string, passed: string, place: bool) -> string {
+    if ty == "string" {
+        return passed
+    }
+    if !place {
+        return "&" + text + ".to_rust()"
+    }
+    if starts(ty, "list<") || starts(ty, "map<") {
+        // `to_rust` trên tham chiếu chép phần tử, không move container của người gọi.
+        return "&(&" + text + ").to_rust()"
+    }
+    return "&" + text + ".clone().to_rust()"
+}
+
+fn emit_registry_call(borrow set: ArgSet, borrow spec: ApiSpec) -> string {
     var pieces: list<string> = []
     var index = 0
     for param in spec.params {
-        var piece = pick(texts, names, param.name, index)
-        if piece == "" {
+        let text = pick(set.texts, set.names, param.name, index)
+        var piece = pick(set.passed, set.names, param.name, index)
+        let boundary = string_boundary_ty(clone(param.ty)) && !(spec.id == "pg.transaction" && param.name == "handler") && !(spec.id == "web.loop" && param.name == "update") && !(spec.id == "thread.submit" && param.name == "worker")
+        if text == "" {
             // Tham số không truyền: dùng default từ registry (bảng sinh ra đã là biểu thức Rust).
             piece = param.default
-        }
-        if string_boundary_ty(clone(param.ty)) && !(spec.id == "pg.transaction" && param.name == "handler") && !(spec.id == "web.loop" && param.name == "update") && !(spec.id == "thread.submit" && param.name == "worker") {
+            if boundary {
+                piece = piece + ".to_rust()"
+            }
+            if param.pass == "ref" {
+                piece = "&" + piece
+            }
+        } else if boundary && param.pass == "ref" {
+            piece = boundary_ref(param.ty, text, piece, pick_place(set, param.name, index))
+        } else if boundary {
             piece = piece + ".to_rust()"
-        }
-        if param.pass == "ref" {
-            piece = "&" + piece
-        } else if param.pass == "mut" {
-            piece = "&mut " + piece
         }
         list.push(pieces, piece)
         index += 1
@@ -1879,18 +2615,40 @@ fn emit_registry_call(borrow texts: list<string>, borrow names: list<string>, bo
     if str.contains(clone(spec.returns), "string") {
         result = result + ".to_flow()"
     }
-    return result
+    return with_lets(set.lets, result)
 }
+
+/// `json.*`: đối số chỉ đọc, `stringify` nhận kiểu bất kỳ nên không được thừa một tầng tham chiếu.
+fn emit_json_call(g: G, name: string, args: list<Arg>) -> result<EE, error> {
+    let set = emit_args(g, name, args)?
+    var text = "flow_std::json::parse(" + pick(set.passed, set.names, "text", 0) + ")"
+    if name == "json.stringify" {
+        text = "flow_std::json::stringify(" + pick(set.passed, set.names, "value", 0) + ")"
+    } else if name == "json.get_at" {
+        text = "flow_std::json::get_at(" + pick(set.passed, set.names, "value", 0) + ", " + pick(set.passed, set.names, "path", 1) + ")"
+    }
+    let ty = module_ret(clone(name))
+    var result = obs_wrap(name, text)
+    if str.contains(clone(ty), "string") {
+        result = result + ".to_flow()"
+    }
+    return ok(EE { text: with_lets(set.lets, result), ty: ty, g: set.g })
+}
+
 fn emit_module_call(g: G, name: string, args: list<Arg>) -> result<EE, error> {
+    if name == "json.parse" || name == "json.stringify" || name == "json.get_at" {
+        return emit_json_call(g, name, args)
+    }
+    if let spec = map.get(g.api_specs, name) {
+        // API mới: bảng sinh từ registry (api_table.flow) — không cần arm tay.
+        let set = emit_args(g, name, args)?
+        let code = emit_registry_call(set, spec)
+        return ok(EE { text: code, ty: "unknown", g: set.g })
+    }
     let rendered = render_args(g, args)?
     let texts = rendered.texts
     let tys = rendered.tys
     let names = rendered.names
-    // API mới: bảng sinh từ registry (api_table.flow) — không cần arm tay.
-    if let spec = map.get(rendered.g.api_specs, name) {
-        let code = emit_registry_call(texts, names, spec)
-        return ok(EE { text: code, ty: "unknown", g: rendered.g })
-    }
     var text = ""
     if name == "fs.read_text_async" {
         text = "flow_std::fs::read_text_async(&" + pick(texts, names, "path", 0) + ")"
@@ -1958,12 +2716,6 @@ fn emit_module_call(g: G, name: string, args: list<Arg>) -> result<EE, error> {
         text = "flow_std::os::exe_path()"
     } else if name == "os.cwd" {
         text = "flow_std::os::cwd()"
-    } else if name == "json.parse" {
-        text = "flow_std::json::parse(&" + pick(texts, names, "text", 0) + ")"
-    } else if name == "json.stringify" {
-        text = "flow_std::json::stringify(&" + pick(texts, names, "value", 0) + ")"
-    } else if name == "json.get_at" {
-        text = "flow_std::json::get_at(&" + pick(texts, names, "value", 0) + ", &" + pick(texts, names, "path", 1) + ")"
     } else if name == "log.debug" || name == "log.info" || name == "log.warn" || name == "log.error" {
         var level = "info"
         if name == "log.debug" {
@@ -2063,12 +2815,6 @@ fn obs_wrap(name: string, code: string) -> string {
     }
     return "flow_core::obs::call_result(\"" + name + "\", || " + code + ")"
 }
-fn place_arg(kind: ExprKind) -> result<string, error> {
-    return match kind {
-        ExprKind.Path(parts) => ok(join_path(parts)),
-        _ => err("B3: place không hỗ trợ ở đây"),
-    }
-}
 
 /// `region` optional: có thì `Some(&x)`, không thì `None` (khớp seed).
 fn optional_some(text: string) -> string {
@@ -2118,6 +2864,9 @@ fn subst_registry_ret(name: string, spec_ret: string, borrow arg_tys: list<strin
         if starts(clone(arg_tys[0]), "list<") && !str.contains(clone(arg_tys[0]), "unknown") {
             return ok("result<" + clone(arg_tys[0]) + ",error>")
         }
+    }
+    if name == "list.pop" && len(arg_tys) > 0 && starts(clone(arg_tys[0]), "list<") && !str.contains(clone(arg_tys[0]), "unknown") {
+        return ok("option<" + inner_of(clone(arg_tys[0]), "list")? + ">")
     }
     if name == "map.remove" && len(arg_tys) > 0 && starts(clone(arg_tys[0]), "map<") {
         let inner = inner_of(clone(arg_tys[0]), "map")?
@@ -2430,47 +3179,25 @@ fn emit_call(g: G, callee: list<string>, args: list<Arg>) -> result<EE, error> {
     let raw_sig = map.get(cur.fns, name)
 
     if let spec = map.get(cur.api_specs, name) {
-        let call_args = render_args(cur, args)?
-        let code = emit_registry_call(call_args.texts, call_args.names, spec)
+        let call_args = emit_args(cur, name, args)?
+        let code = emit_registry_call(call_args, spec)
         // Giữ nguyên `result<...>`: text của lời gọi **là** Result (`obs::call_result`), nên
         // `let`/đối số/`!` tự chèn `?` qua `unwrap_value` (đúng như seed desugar).
         let spec_ty = subst_registry_ret(clone(name), clone(spec.returns), call_args.tys)?
         return ok(EE { text: code, ty: spec_ty, g: call_args.g })
     }
     if raw_sig != none() {
-        var rendered: list<string> = []
-        var current = cur
-        var arg_index = 0
-        var want_params: list<string> = []
-        if let raw = clone(raw_sig) {
-            want_params = sig_params(raw)
-        }
-        for arg in args {
-            var value = emit_expr(current, arg.value)?
-            let want_res = arg_index < len(want_params) && (starts(clone(want_params[arg_index]), "result<") || starts(clone(want_params[arg_index]), "&result<"))
-            if !arg.ref_mut && !want_res {
-                value = unwrap_value(value)?
-            }
-            var text = value.text
-            if arg.ref_mut {
-                // `f(inout x)` → `f(&mut x)`: tham số `inout` là `&mut T` trong Rust.
-                text = "&mut " + text
-            } else if arg_index < len(want_params) && starts(clone(want_params[arg_index]), "&") {
-                // Tham số `borrow`: truyền địa chỉ; người gọi giữ quyền sở hữu (specs/language.md §4.2).
-                text = "&" + text
-            }
-            list.push(rendered, text)
-            current = value.g
-            arg_index += 1
-        }
+        let set = emit_args(cur, name, args)?
+        let current = set.g
         var ret = "unit"
         if let raw = raw_sig {
             ret = sig_ret(raw)
         }
-        var call_text = name + "(" + join_text(rendered, ", ") + ")"
+        var call_text = name + "(" + join_text(set.passed, ", ") + ")"
         if in_async && list_has(current.async_fns, name) {
             call_text = "Box::pin(" + call_text + ").await"
         }
+        call_text = with_lets(set.lets, call_text)
         return ok(EE { text: call_text, ty: ret, g: current })
     }
 
@@ -2499,40 +3226,19 @@ fn emit_call(g: G, callee: list<string>, args: list<Arg>) -> result<EE, error> {
         return emit_module_call(cur, name, args)
     }
 
-    var place_target = ""
-    if (name == "list.push" || name == "map.insert") && len(args) > 0 {
-        place_target = place_arg(cur.exprs[args[0].value].kind)?
-    }
-    // `print`/`str`/`len` nhận tham chiếu: đối số 0 phát lại ở ngữ cảnh mượn.
-    let borrow0 = name == "print" || name == "str" || name == "len"
-    var rendered: list<string> = []
+    // Mỗi đối số phát **một lần** theo `arg_modes`: phát hai lần làm lời gọi lồng nhau tốn 2^độ sâu.
+    let set = emit_args(cur, name, args)?
+    let rendered = set.texts
+    let passed = set.passed
     var ref0 = ""
-    // Không `clone(g)` ở đây: đây là đường chạy **mỗi lời gọi builtin** (`str`, `print`,
-    // `list.push`, …), mà `g.out` đã dài ~500 KB ⇒ mỗi clone chép cả arena + output ⇒ O(n²).
-    var current = cur
     var first_ty = "unknown"
-    var index = 0
-    for arg in args {
-        // Giá trị cho builtin (`str.*`, `list.*`…): là `result` thì chèn `?` (seed desugar ở
-        // mọi vị trí); `place_target` của `list.push`/`map.insert` tính riêng bên dưới.
-        let resolved = unwrap_value(emit_expr(current, arg.value)?)?
-        if index == 0 {
-            first_ty = clone(resolved.ty)
-        }
-        // Gán `current` **đúng một chỗ**: trước đây mỗi nhánh (`if index == 0` × `if borrow0`)
-        // gán riêng, làm move-analysis khó thấy là mọi nhánh đều gán lại ⇒ báo oan E2004.
-        var next_g = resolved.g
-        if index == 0 && borrow0 {
-            // `print`/`str`/`len` cần **giá trị**: bọc `?` nếu đối số là `result`
-            // (seed desugar như vậy: `format!("{}", ok(x)?)`).
-            let borrowed = unwrap_value(emit_ref(next_g, arg.value)?)?
-            ref0 = borrowed.text
-            next_g = borrowed.g
-        }
-        current = next_g
-        list.push(rendered, resolved.text)
-        index += 1
+    var first_place = false
+    if len(rendered) > 0 {
+        ref0 = rendered[0]
+        first_ty = clone(set.tys[0])
+        first_place = set.places[0]
     }
+    let current = set.g
 
     if name == "print" {
         if first_ty == "JsonValue" {
@@ -2646,6 +3352,10 @@ fn emit_call(g: G, callee: list<string>, args: list<Arg>) -> result<EE, error> {
         return ok(EE { text: "((" + rendered[0] + ").round() as i64)", ty: "int", g: current })
     }
     if name == "clone" {
+        if !first_place {
+            // Giá trị vừa tính ra là của riêng biểu thức này: không chép thêm lần nữa.
+            return ok(EE { text: rendered[0], ty: first_ty, g: current })
+        }
         return ok(EE { text: "(" + rendered[0] + ").clone()", ty: first_ty, g: current })
     }
     if name == "ok" {
@@ -2683,10 +3393,10 @@ fn emit_call(g: G, callee: list<string>, args: list<Arg>) -> result<EE, error> {
             let parts = str.split(inner, ",")
             elem = parts[len(parts) - 1]
         }
-        return ok(EE { text: rendered[0] + ".get(&" + rendered[1] + ").cloned()", ty: "option<" + elem + ">", g: current })
+        return ok(EE { text: rendered[0] + ".get(" + passed[1] + ").cloned()", ty: "option<" + elem + ">", g: current })
     }
     if name == "map.insert" {
-        return ok(EE { text: place_target + ".insert(" + rendered[1] + ", " + rendered[2] + ")", ty: "unit", g: current })
+        return ok(EE { text: with_lets(set.lets, rendered[0] + ".insert(" + rendered[1] + ", " + rendered[2] + ")"), ty: "unit", g: current })
     }
     if name == "map.keys" {
         return ok(EE { text: rendered[0] + ".keys().cloned().collect::<Vec<flow_core::FlowString>>()", ty: "list<string>", g: current })
@@ -2695,16 +3405,7 @@ fn emit_call(g: G, callee: list<string>, args: list<Arg>) -> result<EE, error> {
         return ok(EE { text: "(" + rendered[0] + ").len() as i64", ty: "int", g: current })
     }
     if name == "list.push" {
-        return ok(EE { text: place_target + ".push(" + rendered[1] + ")", ty: "unit", g: current })
-    }
-    // API mới: bảng sinh từ registry (api_table.flow).
-    if let spec = map.get(current.api_specs, name) {
-        let code = emit_registry_call(rendered, [], spec)
-        var ty = clone(spec.returns)
-        if str.contains(ty, "result<") {
-            ty = "unknown"
-        }
-        return ok(EE { text: code, ty: ty, g: current })
+        return ok(EE { text: with_lets(set.lets, rendered[0] + ".push(" + rendered[1] + ")"), ty: "unit", g: current })
     }
     return err("B3 chưa hỗ trợ gọi '" + name + "'")
 }
@@ -2774,8 +3475,13 @@ fn emit_list_hof(g: G, name: string, args: list<Arg>) -> result<EE, error> {
     if len(args) > 2 {
         desc_id = args[2].value
     }
-    let list_value = unwrap_value(emit_expr(g, first_id)?)?
-    let list_text = list_value.text
+    let list_value = emit_operand(g, first_id)?
+    var list_text = list_value.text
+    var items = list_text + ".into_iter()"
+    if list_value.place {
+        items = list_text + ".iter().cloned()"
+        list_text = list_text + ".clone()"
+    }
     let list_ty = list_value.ty
     let lambda = lambda_parts(list_value.g, lambda_id)
     if lambda.body < 0 {
@@ -2789,14 +3495,14 @@ fn emit_list_hof(g: G, name: string, args: list<Arg>) -> result<EE, error> {
     let body_text = body.text
     if name == "list.map" {
         return ok(EE {
-                text: list_text + ".clone().into_iter().map(|" + lambda.param + "| " + body_text + ").collect::<Vec<_>>()",
+                text: items + ".map(|" + lambda.param + "| " + body_text + ").collect::<Vec<_>>()",
                 ty: "list<" + body.ty + ">",
                 g: body.g,
             })
     }
     if name == "list.filter" {
         return ok(EE {
-                text: list_text + ".clone().into_iter().filter(|" + lambda.param + "| { let " + lambda.param + " = (*" + lambda.param + ").clone(); " + body_text + " }).collect::<Vec<_>>()",
+                text: items + ".filter(|" + lambda.param + "| { let " + lambda.param + " = (*" + lambda.param + ").clone(); " + body_text + " }).collect::<Vec<_>>()",
                 ty: list_text_ty(list_ty),
                 g: body.g,
             })
@@ -2809,7 +3515,7 @@ fn emit_list_hof(g: G, name: string, args: list<Arg>) -> result<EE, error> {
         desc_g = desc_value.g
     }
     return ok(EE {
-            text: "{ let mut __v = " + list_text + ".clone(); if " + desc + " { __v.sort_by_key(|" + lambda.param + "| { let " + lambda.param + " = " + lambda.param + ".clone(); std::cmp::Reverse(" + body_text + ") }) } else { __v.sort_by_key(|" + lambda.param + "| { let " + lambda.param + " = " + lambda.param + ".clone(); " + body_text + " }) } __v }",
+            text: "{ let mut __v = " + list_text + "; if " + desc + " { __v.sort_by_key(|" + lambda.param + "| { let " + lambda.param + " = " + lambda.param + ".clone(); std::cmp::Reverse(" + body_text + ") }) } else { __v.sort_by_key(|" + lambda.param + "| { let " + lambda.param + " = " + lambda.param + ".clone(); " + body_text + " }) } __v }",
             ty: list_text_ty(list_ty),
             g: desc_g,
         })
@@ -2850,25 +3556,32 @@ fn step_field(step: PlaceStep) -> string {
     }
 }
 
-fn place_text(g: G, place: Place) -> result<PlaceText, error> {
+/// `hoist`: tính mọi chỉ số ra biến tạm (`lets`) trước khi ghi.
+fn place_text(g: G, place: Place, hoist: bool) -> result<PlaceText, error> {
     var text = place.base
-    // Tham số `inout` là `&mut T` trong Rust: ghi vào chính nó phải `*a`; ghi vào field
-    // thì `a.f` đã tự deref. Gán cả place (`a = v`) chỉ hợp lệ với `*a`.
+    // Tham số `inout` là `&mut T` trong Rust: ghi vào chính nó phải `(*a)`; ghi vào field
+    // thì `a.f` đã tự deref. Gán cả place (`a = v`) chỉ hợp lệ với `*a`; ngoặc để `(*a).push_str` đúng.
     if len(place.steps) == 0 && map.get(g.inouts, place.base) != none() {
-        text = "*" + place.base
+        text = "(*" + place.base + ")"
     }
+    var lets = ""
     var current = g
     for step in place.steps {
         let index_expr = step_index(step)
         if let idx = index_expr {
             let value = unwrap_value(emit_expr(current, idx)?)?
-            text = text + "[" + value.text + " as usize]"
+            var index_text = value.text
+            if hoist {
+                index_text = "__flow_i" + str(idx)
+                lets = lets + "let " + index_text + " = " + value.text + "; "
+            }
+            text = text + "[" + index_text + " as usize]"
             current = value.g
         } else {
             text = text + "." + step_field(step)
         }
     }
-    return ok(PlaceText { text: text, g: current })
+    return ok(PlaceText { lets: lets, text: text, g: current })
 }
 
 /// Một khối: tên khai bên trong hết hiệu lực khi khối đóng, để `parallel` phía sau không capture
@@ -2876,12 +3589,14 @@ fn place_text(g: G, place: Place) -> result<PlaceText, error> {
 fn emit_stmts(g: G, ids: list<int>, level: int) -> result<G, error> {
     let outer = clone(g.env)
     let outer_borrows = clone(g.borrows)
+    let outer_inouts = clone(g.inouts)
     var current = g
     for id in ids {
         current = emit_stmt(current, id, level)?
     }
     current.env = outer
     current.borrows = outer_borrows
+    current.inouts = outer_inouts
     return ok(current)
 }
 
@@ -2889,28 +3604,129 @@ fn emit_stmts(g: G, ids: list<int>, level: int) -> result<G, error> {
 fn emit_bound(g: G, name: string, ty: string, ids: list<int>, level: int) -> result<G, error> {
     let outer = clone(g.env)
     let outer_borrows = clone(g.borrows)
+    let outer_inouts = clone(g.inouts)
     var current = bind_local(g, name, ty)
     current = emit_stmts(current, ids, level)?
     current.env = outer
     current.borrows = outer_borrows
+    current.inouts = outer_inouts
     return ok(current)
 }
 
 fn emit_stmt(g: G, id: int, level: int) -> result<G, error> {
     let node = g.stmt_nodes[id]
     let line = node.line
-    let tagged = match node.kind {
-        StmtKind.Let(_, _, _, _) => true,
-        StmtKind.Assign(_, _, _) => true,
-        StmtKind.Return(_) => true,
-        StmtKind.ExprStmt(_) => true,
-        _ => false,
-    }
     var next = g
-    if tagged && line > 0 {
-        next = append(next, indent(level) + "__FLOW_LINE.with(|c| c.set(" + str(line) + "));\n")
+    if line > 0 && stmt_may_fail(next, node.kind) {
+        next = append(next, indent(level) + set_line(line) + "\n")
     }
     return emit_stmt_inner(next, id, level)
+}
+
+fn set_line(line: int) -> string {
+    return "__FLOW_LINE.with(|c| c.set(" + str(line) + "));"
+}
+
+/// Câu lệnh cần ghi số dòng: phần chạy ngay của nó có thể dừng chương trình (chỉ số ngoài biên, tràn số,
+/// chia 0) hoặc gọi hàm khác. Câu chỉ chép/gán biến thì không, nên vòng nóng không trả giá.
+fn stmt_may_fail(borrow g: G, kind: StmtKind) -> bool {
+    return match kind {
+        StmtKind.Let(_, _, _, value) => may_fail(g, value),
+        StmtKind.Assign(place, op, value) => assign_may_fail(g, place, op, value),
+        StmtKind.If(cond, _, _) => may_fail(g, cond),
+        StmtKind.IfLet(_, scrutinee, _, _) => may_fail(g, scrutinee),
+        StmtKind.For(_, iter, _) => may_fail(g, iter),
+        StmtKind.Parallel(_, iter, _, _) => may_fail(g, iter),
+        StmtKind.Return(value) => may_fail(g, value),
+        StmtKind.ExprStmt(value) => may_fail(g, value),
+        _ => false,
+    }
+}
+
+fn assign_may_fail(borrow g: G, place: Place, op: string, value: int) -> bool {
+    if has_index_step(clone(place)) || may_fail(g, value) {
+        return true
+    }
+    if op == "=" {
+        return false
+    }
+    var ty = "unknown"
+    try {
+        ty = place_ty(g, place)?
+    } catch e {
+        ty = "unknown"
+    }
+    return ty != "string" && ty != "float"
+}
+
+fn may_fail(borrow g: G, id: int) -> bool {
+    if id < 0 {
+        return false
+    }
+    let key = place_key(g, id)
+    if key != "" && (ends(key, "[") || root_is_result(g, key)) {
+        return true
+    }
+    let own = match g.exprs[id].kind {
+        ExprKind.Call(callee, _) => !cannot_fail(g, join_path(callee)),
+        ExprKind.Binary(op, _, _) => op == "+" || op == "-" || op == "*" || op == "/" || op == "%" || op == "<<" || op == ">>",
+        ExprKind.Unary(op, inner) => op == "-" && !is_number_lit(g, inner),
+        ExprKind.Index(_, _) => true,
+        ExprKind.TryExpr(_) => true,
+        _ => false,
+    }
+    if own {
+        return true
+    }
+    for kid in expr_kids(g, id) {
+        if may_fail(g, kid.id) {
+            return true
+        }
+    }
+    return false
+}
+
+fn is_number_lit(borrow g: G, id: int) -> bool {
+    return match g.exprs[id].kind {
+        ExprKind.IntLit(_) => true,
+        ExprKind.FloatLit(_) => true,
+        _ => false,
+    }
+}
+
+/// Builtin và constructor không bao giờ dừng chương trình (đối số vẫn được xét riêng).
+fn cannot_fail(borrow g: G, name: string) -> bool {
+    if map.has(g.fns, name) || map.has(g.env, name) {
+        return false
+    }
+    if map.has(g.enums, name) {
+        return true
+    }
+    return match name {
+        "clone" => true,
+        "some" => true,
+        "none" => true,
+        "ok" => true,
+        "err" => true,
+        "len" => true,
+        "str" => true,
+        "map.get" => true,
+        "map.has" => true,
+        "map.len" => true,
+        "map.keys" => true,
+        "map.insert" => true,
+        "map.remove" => true,
+        "list.push" => true,
+        "list.pop" => true,
+        "str.contains" => true,
+        "str.starts_with" => true,
+        "str.ends_with" => true,
+        "str.trim" => true,
+        "str.replace" => true,
+        "str.split" => true,
+        "str.chars" => true,
+        _ => false,
+    }
 }
 
 fn emit_stmt_inner(g: G, id: int, level: int) -> result<G, error> {
@@ -3028,7 +3844,11 @@ record PushCheck {
     g: G,
 }
 
-fn push_str_target(borrow g: G, place: Place, op: string, value: int) -> option<int> {
+fn push_str_target(borrow g: G, place: Place, op: string, value: int, borrow holder_ty: string) -> option<int> {
+    // `place += e` trên string: mọi hình dạng place (`x`, `r.a.b`, `xs[i].name`).
+    if op == "+=" && holder_ty == "string" {
+        return some(value)
+    }
     // Place hợp lệ: `x` (biến string) hoặc `x.f` (một field, field kiểu string) — đúng đường
     // nóng `out = out + …` và `g.out = g.out + …`.
     var field = ""
@@ -3064,9 +3884,6 @@ fn push_str_target(borrow g: G, place: Place, op: string, value: int) -> option<
     }
     if holder != "string" {
         return none()
-    }
-    if op == "+=" {
-        return some(value)
     }
     if op != "=" {
         return none()
@@ -3139,19 +3956,30 @@ fn place_ty(borrow g: G, place: Place) -> result<string, error> {
 }
 
 fn emit_assign(g: G, place: Place, op: string, value: int, level: int) -> result<G, error> {
-    if let target_id = push_str_target(g, clone(place), clone(op), value) {
-        let target = place_text(g, clone(place))?
-        let rhs = unwrap_value(emit_ref(target.g, target_id)?)?
+    let target_ty = place_ty(g, clone(place))?
+    // Rust mượn cả list khi ghi qua chỉ số: chỉ số có lời gọi hoặc đọc chính biến gốc, và vế phải của
+    // `push_str` đọc biến gốc, phải tính ra biến tạm trước.
+    let hoist = assign_needs_let(g, clone(place))
+    if let target_id = push_str_target(g, clone(place), clone(op), value, target_ty) {
+        let key = assign_key(clone(place))
+        let through_index = has_index_step(clone(place))
+        let spill = hoist || (through_index && expr_mentions(g, target_id, key)) || expr_touches(g, target_id, key, "value") || keys_overlap(place_key(g, target_id), key)
+        if spill {
+            let rhs = unwrap_value(emit_expr(g, target_id)?)?
+            let target = place_text(rhs.g, place, true)?
+            return ok(append(target.g, indent(level) + "{ let __flow_v = " + rhs.text + "; " + target.lets + target.text + ".push_str(&__flow_v); }\n"))
+        }
+        let target = place_text(g, clone(place), false)?
+        let rhs = emit_operand(target.g, target_id)?
         return ok(append(rhs.g, indent(level) + target.text + ".push_str(&" + rhs.text + ");\n"))
     }
     var emitted = emit_expr(g, value)?
     // Đích khai `result<…>` nhận nguyên giá trị; đích khác thì chèn `?` như mọi chỗ cần `T`.
-    let target_ty = place_ty(emitted.g, clone(place))?
     if op != "=" || !starts(target_ty, "result<") {
         emitted = unwrap_value(emitted)?
     }
     let value_text = emitted.text
-    let target = place_text(emitted.g, place)?
+    let target = place_text(emitted.g, place, hoist)?
     var sym = "="
     if op == "+=" {
         sym = "+="
@@ -3159,7 +3987,49 @@ fn emit_assign(g: G, place: Place, op: string, value: int, level: int) -> result
     if op == "-=" {
         sym = "-="
     }
+    if hoist {
+        return ok(append(target.g, indent(level) + "{ let __flow_v = " + value_text + "; " + target.lets + target.text + " " + sym + " __flow_v; }\n"))
+    }
     return ok(append(target.g, indent(level) + target.text + " " + sym + " " + value_text + ";\n"))
+}
+
+fn has_index_step(place: Place) -> bool {
+    for step in place.steps {
+        if step_index(step) != none() {
+            return true
+        }
+    }
+    return false
+}
+
+/// Gán `g[i][len(g[i]) - 1] = v`: từ chỉ số thứ hai trở đi Rust đang mượn `g` để ghi nên không đọc được nó.
+fn assign_needs_let(borrow g: G, place: Place) -> bool {
+    var indexes = 0
+    var reads_root = false
+    for step in place.steps {
+        if let index = step_index(step) {
+            indexes += 1
+            reads_root = reads_root || expr_mentions(g, index, place.base) || has_call_to_fn(g, index)
+        }
+    }
+    return indexes > 1 && reads_root
+}
+
+/// Có lời gọi hàm người dùng (có thể nhận `inout` biến gốc) trong biểu thức.
+fn has_call_to_fn(borrow g: G, id: int) -> bool {
+    let called = match g.exprs[id].kind {
+        ExprKind.Call(callee, _) => map.has(g.fns, join_path(callee)),
+        _ => false,
+    }
+    if called {
+        return true
+    }
+    for kid in expr_kids(g, id) {
+        if has_call_to_fn(g, kid.id) {
+            return true
+        }
+    }
+    return false
 }
 
 fn emit_if(g: G, cond: int, then: list<int>, otherwise: list<int>, level: int) -> result<G, error> {
@@ -3192,8 +4062,15 @@ fn emit_if_let(g: G, name: string, scrutinee: int, then: list<int>, otherwise: l
 }
 
 fn emit_while(g: G, cond: int, body: list<int>, level: int) -> result<G, error> {
+    let line = g.exprs[cond].line
+    let tagged = line > 0 && may_fail(g, cond)
     let cond_value = unwrap_value(emit_expr(g, cond)?)?
-    var current = append(cond_value.g, indent(level) + "while " + cond_value.text + " {\n")
+    var cond_text = cond_value.text
+    if tagged {
+        // Điều kiện tính lại mỗi vòng, sau khi thân đã ghi dòng của nó.
+        cond_text = "{ " + set_line(line) + " " + cond_text + " }"
+    }
+    var current = append(cond_value.g, indent(level) + "while " + cond_text + " {\n")
     current = append(current, indent(level) + "    flow_core::runtime::checkpoint();\n")
     current = emit_stmts(current, body, level + 1)?
     current = append(current, indent(level) + "}\n")
@@ -3233,16 +4110,26 @@ fn emit_for(g: G, name: string, iter: int, body: list<int>, level: int) -> resul
         elem = "int"
         source = "(" + start_val.text + ")..(" + end_val.text + ")"
     } else {
-        let value = unwrap_value(emit_expr(current, iter)?)?
+        // Mượn thẳng thứ đang lặp; chỉ chép khi thân vòng sửa hoặc move chính place đó. Biến đơn thì
+        // checker đã cấm (E2016) nên không phải dò.
+        let key = place_key(current, iter)
+        let touched = key != "" && key != key_root(key) && body_touches(current, body, key, false)
+        let value = emit_operand(current, iter)?
         current = value.g
         source = value.text + ".iter().cloned()"
         if starts(value.ty, "list<") {
             elem = str.substring(value.ty, 5, len(value.ty) - 1)?
         }
+        if touched && value.place {
+            source = value.text + ".clone().into_iter()"
+        }
         // `map` lặp theo **key** (string) — `.iter()` của BTreeMap trả cặp (k, v) nên Rust báo E0271.
         if starts(value.ty, "map<") {
             elem = "string"
             source = value.text + ".keys().cloned()"
+            if touched && value.place {
+                source = source + ".collect::<Vec<_>>().into_iter()"
+            }
         }
         // `string` không có `.iter()`: lặp theo từng ký tự (scalar Unicode), kiểu `string`.
         if value.ty == "string" {
@@ -3348,11 +4235,23 @@ fn emit_every(g: G, interval: int, body: list<int>, level: int) -> result<G, err
     return ok(current)
 }
 fn emit_parallel(g: G, var: string, iter: int, limit: int, body: list<int>, level: int) -> result<G, error> {
-    let value = unwrap_value(emit_expr(g, iter)?)?
-    let iter_text = value.text
+    let value = emit_operand(g, iter)?
+    var iter_text = value.text
+    if value.place {
+        iter_text = "(" + iter_text + ").clone()"
+    }
     var elem = "unknown"
     if starts(value.ty, "list<") {
         elem = str.substring(value.ty, 5, len(value.ty) - 1)?
+    }
+    // Như `for`: `map` chạy theo key, `string` theo từng ký tự.
+    if starts(value.ty, "map<") {
+        elem = "string"
+        iter_text = "(" + value.text + ").keys().cloned().collect::<Vec<_>>()"
+    }
+    if value.ty == "string" {
+        elem = "string"
+        iter_text = "flow_core::core::str_chars(&" + value.text + ").to_flow()"
     }
     var captures: list<string> = []
     let keys = map.keys(value.g.env)
@@ -3369,7 +4268,7 @@ fn emit_parallel(g: G, var: string, iter: int, limit: int, body: list<int>, leve
             return err("parallel có 'await' chưa hỗ trợ trên wasm (specs/wasm.md §2)")
         }
         var serial = append(value.g, pad + "{\n")
-        serial = append(serial, pad + "    let __flow_items = (" + iter_text + ").clone();\n")
+        serial = append(serial, pad + "    let __flow_items = " + iter_text + ";\n")
         serial = append(serial, pad + "    for (__flow_index, __flow_item) in __flow_items.into_iter().enumerate() {\n")
         serial = append(serial, pad + "        if flow_core::runtime::cancelled() { break; }\n")
         for name in clone(captures) {
@@ -3381,7 +4280,13 @@ fn emit_parallel(g: G, var: string, iter: int, limit: int, body: list<int>, leve
         }
         serial = append(serial, pad + "        let __flow_result: FlowResult<()> = (|| -> FlowResult<()> {\n")
         serial = append(serial, pad + "            flow_core::runtime::checkpoint();\n")
+        let previous_inouts = clone(serial.inouts)
+        let previous_borrows = clone(serial.borrows)
+        serial.inouts = {}
+        serial.borrows = {}
         serial = emit_bound(serial, var, elem, body, level + 3)?
+        serial.inouts = previous_inouts
+        serial.borrows = previous_borrows
         serial = append(serial, pad + "            flow_core::ok(())\n")
         serial = append(serial, pad + "        })();\n")
         serial = append(serial, pad + "        let _ = __flow_index;\n")
@@ -3391,7 +4296,7 @@ fn emit_parallel(g: G, var: string, iter: int, limit: int, body: list<int>, leve
         return ok(serial)
     }
     var current = append(value.g, pad + "{\n")
-    current = append(current, pad + "    let __flow_items = (" + iter_text + ").clone();\n")
+    current = append(current, pad + "    let __flow_items = " + iter_text + ";\n")
     current = append(current, pad + "    let __flow_limit = ((" + str(limit) + "i64).clamp(1, flow_core::limits::max_concurrency())) as usize;\n")
     current = append(current, pad + "    let __flow_gate = flow_core::parallel::Gate::new(__flow_limit);\n")
     current = append(current, pad + "    let __flow_gate_ref = &__flow_gate;\n")
@@ -3425,7 +4330,14 @@ fn emit_parallel(g: G, var: string, iter: int, limit: int, body: list<int>, leve
         current = append(current, pad + "                let __flow_result: FlowResult<()> = (|| -> FlowResult<()> {\n")
     }
     current = append(current, pad + "                    flow_core::runtime::checkpoint();\n")
+    // Trong thân, tham số `inout`/`borrow` bên ngoài là bản chép riêng của luồng, không còn là tham chiếu.
+    let previous_inouts = clone(current.inouts)
+    let previous_borrows = clone(current.borrows)
+    current.inouts = {}
+    current.borrows = {}
     current = emit_bound(current, var, elem, body, level + 6)?
+    current.inouts = previous_inouts
+    current.borrows = previous_borrows
     current = append(current, pad + "                    flow_core::ok(())\n")
     if body_async {
         current = append(current, pad + "                });\n")
@@ -3896,6 +4808,7 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
     let enums_map = enum_map(clone(all_enums))
     let enum_names = enum_name_map(clone(all_enums))
     let boxed_map = enum_boxed_map(clone(all_enums))
+    let texts_map = enum_text_map(all_enums)
     let records_map = record_map(clone(all_records))
     let record_order = record_order_map(clone(all_records))
     let specs_map = api_specs_map()
@@ -3927,6 +4840,7 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
         enums: clone(enums_map),
         enum_names: clone(enum_names),
         enum_boxed: clone(boxed_map),
+        enum_texts: clone(texts_map),
         records: clone(records_map),
         record_order: clone(record_order),
         env: {},
@@ -3960,6 +4874,7 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
             enums: clone(enums_map),
             enum_names: clone(enum_names),
             enum_boxed: clone(boxed_map),
+            enum_texts: clone(texts_map),
             records: clone(records_map),
             record_order: clone(record_order),
             env: {},
@@ -4018,7 +4933,7 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
         g = emit_grpc_routes(g, clone(entry))?
     }
     g = append(g, "fn main() {\n")
-    g = append(g, "    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 4);\n")
+    g = append(g, "    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 5);\n")
     g = append(g, "    flow_core::runtime::init(env!(\"CARGO_PKG_NAME\"));\n")
     // Luôn nhúng grants, kể cả rỗng: rỗng = **deny-all** lúc chạy. Phát literal đã parse
     // (capability + scope), không để runtime parse lại TOML của manifest.
@@ -4275,7 +5190,7 @@ fn pb_default(field_ty: string) -> string {
         return "false"
     }
     if field_ty == "string" {
-        return "flow_core::FlowString::from(\"\")"
+        return "flow_core::FlowString::from_static(\"\")"
     }
     return ""
 }

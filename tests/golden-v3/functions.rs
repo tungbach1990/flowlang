@@ -18,7 +18,6 @@ fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
 fn fact(n: i64) -> i64 {
     flow_core::runtime::checkpoint();
     if (n <= 1i64) {
-        __FLOW_LINE.with(|c| c.set(5));
         return 1i64;
     }
     __FLOW_LINE.with(|c| c.set(7));
@@ -28,7 +27,6 @@ fn fact(n: i64) -> i64 {
 fn fib(n: i64) -> i64 {
     flow_core::runtime::checkpoint();
     if (n < 2i64) {
-        __FLOW_LINE.with(|c| c.set(12));
         return n;
     }
     __FLOW_LINE.with(|c| c.set(14));
@@ -36,7 +34,7 @@ fn fib(n: i64) -> i64 {
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 4);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 5);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
@@ -44,9 +42,9 @@ fn main() {
     let __flow_result: FlowResult<()> = flow_core::runtime::run_large_stack(move || match std::panic::catch_unwind(
         std::panic::AssertUnwindSafe(|| -> FlowResult<()> {
             __FLOW_LINE.with(|c| c.set(17));
-            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from("10! = "), flow_core::FlowString::from(format!("{}", fact(10i64))))))); flow_core::obs::end(__flow_span); };
+            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("10! = "), flow_core::FlowString::from(format!("{}", fact(10i64))))))); flow_core::obs::end(__flow_span); };
             __FLOW_LINE.with(|c| c.set(18));
-            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from("fib(20) = "), flow_core::FlowString::from(format!("{}", fib(20i64))))))); flow_core::obs::end(__flow_span); };
+            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("fib(20) = "), flow_core::FlowString::from(format!("{}", fib(20i64))))))); flow_core::obs::end(__flow_span); };
             flow_core::ok(())
         }),
     ) {

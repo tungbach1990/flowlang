@@ -16,16 +16,14 @@ fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 4);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 5);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
     flow_core::runtime::begin_app();
     let __flow_result: FlowResult<()> = flow_core::runtime::run_large_stack(move || match std::panic::catch_unwind(
         std::panic::AssertUnwindSafe(|| -> FlowResult<()> {
-            __FLOW_LINE.with(|c| c.set(5));
-            let job: flow_core::FlowString = flow_core::FlowString::from("cleanup");
-            __FLOW_LINE.with(|c| c.set(6));
+            let job: flow_core::FlowString = flow_core::FlowString::from_static("cleanup");
             let mut processed: i64 = 0i64;
             for i in vec![1i64, 2i64, 3i64].iter().cloned() {
                 flow_core::runtime::checkpoint();
@@ -33,18 +31,18 @@ fn main() {
                 processed += i;
             }
             __FLOW_LINE.with(|c| c.set(12));
-            flow_core::obs::call_unit("log.debug", || flow_core::log_event("debug", &flow_core::FlowString::from("bắt đầu"), &(std::collections::BTreeMap::from([(flow_core::FlowString::from("job"), job.clone())])).to_rust()));
+            flow_core::obs::call_unit("log.debug", || flow_core::log_event("debug", &flow_core::FlowString::from_static("bắt đầu"), &(std::collections::BTreeMap::from([(flow_core::FlowString::from_static("job"), job.clone())])).to_rust()));
             __FLOW_LINE.with(|c| c.set(13));
-            flow_core::obs::call_unit("log.info", || flow_core::log_event("info", &flow_core::FlowString::from("đã xử lý"), &(std::collections::BTreeMap::from([(flow_core::FlowString::from("job"), job.clone()), (flow_core::FlowString::from("processed"), flow_core::FlowString::from(format!("{}", processed)))])).to_rust()));
+            flow_core::obs::call_unit("log.info", || flow_core::log_event("info", &flow_core::FlowString::from_static("đã xử lý"), &(std::collections::BTreeMap::from([(flow_core::FlowString::from_static("job"), job.clone()), (flow_core::FlowString::from_static("processed"), flow_core::FlowString::from(format!("{}", processed)))])).to_rust()));
             if (processed > 10i64) {
                 __FLOW_LINE.with(|c| c.set(16));
-                flow_core::obs::call_unit("log.warn", || flow_core::log_event("warn", &flow_core::FlowString::from("vượt ngưỡng"), &(std::collections::BTreeMap::<String, String>::new()).to_rust()));
+                flow_core::obs::call_unit("log.warn", || flow_core::log_event("warn", &flow_core::FlowString::from_static("vượt ngưỡng"), &(std::collections::BTreeMap::<String, String>::new()).to_rust()));
             } else {
                 __FLOW_LINE.with(|c| c.set(18));
-                flow_core::obs::call_unit("log.info", || flow_core::log_event("info", &flow_core::FlowString::from("trong ngưỡng"), &(std::collections::BTreeMap::<String, String>::new()).to_rust()));
+                flow_core::obs::call_unit("log.info", || flow_core::log_event("info", &flow_core::FlowString::from_static("trong ngưỡng"), &(std::collections::BTreeMap::<String, String>::new()).to_rust()));
             }
             __FLOW_LINE.with(|c| c.set(21));
-            flow_core::obs::call_unit("log.error", || flow_core::log_event("error", &flow_core::FlowString::from("ví dụ lỗi"), &(std::collections::BTreeMap::from([(flow_core::FlowString::from("job"), job.clone())])).to_rust()));
+            flow_core::obs::call_unit("log.error", || flow_core::log_event("error", &flow_core::FlowString::from_static("ví dụ lỗi"), &(std::collections::BTreeMap::from([(flow_core::FlowString::from_static("job"), job.clone())])).to_rust()));
             flow_core::ok(())
         }),
     ) {

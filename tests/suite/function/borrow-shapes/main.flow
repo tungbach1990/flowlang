@@ -1,0 +1,28 @@
+// Tham số `borrow` đi qua mọi dạng chỉ đọc: registry, `match`, `for`, `clone`, `list.map`, so sánh.
+enum K { A, B(x: int) }
+record P { id: int, k: K }
+fn api(borrow xs: list<int>, borrow m: map<string, int>, borrow s: string, borrow ws: list<string>, borrow p: P) -> string {
+    let sorted = list.sort(xs)
+    var out = str(sorted[0]) + str(list.contains(xs, 2)) + json.stringify(xs) + str(map.has(m, s))
+    if let v = map.get(m, s) { out += str(v) }
+    out += str.join(ws, "-") + str(list.contains(ws, s)) + str.upper(s)
+    out += match s { "k" => "K", _ => "?", }
+    for k in m { out += k }
+    let cp = clone(xs)
+    let pp = clone(p)
+    out += str(len(cp)) + str(pp.id) + str(len(list.map(xs, x => x + 1))) + str(len(list.filter(ws, x => x == s)))
+    let two = list.concat(xs, xs)
+    if s == "k" && ws[0] != s { out += "!" }
+    return out + str(len(two))
+}
+let p = P { id: 4, k: K.B(1) }
+let ws = ["a", "k"]
+print(api([3, 2], { "k": 9 }, "k", ws, p))
+print(api([3, 2], { "k": 9 }, ws[0], ws, p))
+fn add2(inout a: P, inout ns: list<int>) -> int { a.id += 1
+    list.push(ns, a.id)
+    return 0 }
+record Q { ps: list<P>, ns: list<int> }
+var q = Q { ps: [clone(p)], ns: [] }
+for j in list.range(0, 2) { add2(inout q.ps[0 * j], inout q.ns) }
+print(str(q.ps[0].id) + str(len(q.ns)))

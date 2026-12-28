@@ -22,6 +22,37 @@ fn measure(results: list<Result>, name: string, runs: int, total_ms: int) -> lis
     return next
 }
 
+/// Lưới ô có lịch sử sửa: `cells` lớn, `undo` giữ các ô vừa đổi để quay lại.
+record Grid {
+    width: int,
+    cells: list<int>,
+    undo: list<Edit>,
+}
+
+record Edit {
+    at: int,
+    old: int,
+}
+
+/// `borrow`: đọc một ô mà không chép cả lưới, kể cả khi gọi qua `grids[i].cells`.
+fn cell(borrow cells: list<int>, at: int) -> int {
+    return cells[at]
+}
+
+fn put(inout grid: Grid, at: int, value: int) -> unit {
+    list.push(grid.undo, Edit { at: at, old: grid.cells[at] })
+    grid.cells[at] = value
+}
+
+/// Gỡ thay đổi cuối: `list.pop` lấy phần tử cuối ra, list rỗng → `none`.
+fn undo(inout grid: Grid) -> bool {
+    if let edit = list.pop(grid.undo) {
+        grid.cells[edit.at] = edit.old
+        return true
+    }
+    return false
+}
+
 /// Micro giây mỗi lần: số nguyên, tránh `float()` (hàm này không trả `result`).
 fn micros_per_op(result: Result) -> int {
     if result.runs <= 0 {
@@ -103,6 +134,32 @@ fn run_bench() -> result<unit, error> {
     start = core.now_ms()
     sleep(100ms)
     results = measure(results, "sleep(100ms)", 1, diff(start))
+
+    // 7) Lưới 90.000 ô trong list record: đọc bằng `borrow`, sửa bằng `inout` qua chỉ số động.
+    var grids = [Grid { width: 300, cells: list.range(0, 90000), undo: [] }]
+    let which = len(grids) - 1
+    start = core.now_ms()
+    index = 0
+    var seen = 0
+    while index < 20000 {
+        seen += cell(grids[which].cells, index * 4)
+        index += 1
+    }
+    results = measure(results, "đọc ô lưới 90.000", 20000, diff(start))
+    start = core.now_ms()
+    index = 0
+    while index < 20000 {
+        put(inout grids[which], index, 0)
+        index += 1
+    }
+    results = measure(results, "sửa ô lưới 90.000", 20000, diff(start))
+    // Chỉ giữ 1.000 thay đổi đầu trong lịch sử rồi quay lại hết.
+    list.truncate(grids[which].undo, 1000)?
+    var undone = 0
+    while undo(inout grids[which]) {
+        undone += 1
+    }
+    print("quay lại " + str(undone) + " thay đổi, ô 999 = " + str(cell(grids[which].cells, 999)) + ", tổng đọc " + str(seen))
 
     // In + ghi file.
     for result in results {

@@ -18,16 +18,16 @@ fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
 async fn job__health() -> flow_core::FlowResult<()> {
     flow_core::runtime::checkpoint();
     __FLOW_LINE.with(|c| c.set(15));
-    let r: flow_std::http::HttpResponse = flow_core::obs::call_result_async("http.get", async { flow_core::runtime::cancellable(async { flow_std::http::get_async(&flow_core::FlowString::from("https://example.com/health"), std::time::Duration::from_millis(2000u64), 0i64, &(std::collections::BTreeMap::<String, String>::new()).to_rust()).await }).await }).await?;
+    let r: flow_std::http::HttpResponse = flow_core::obs::call_result_async("http.get", async { flow_core::runtime::cancellable(async { flow_std::http::get_async(&flow_core::FlowString::from_static("https://example.com/health"), std::time::Duration::from_millis(2000u64), 0i64, &(std::collections::BTreeMap::<String, String>::new()).to_rust()).await }).await }).await?;
     __FLOW_LINE.with(|c| c.set(16));
-    flow_core::obs::call_unit("log.info", || flow_core::log_event("info", &flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from("status = "), flow_core::FlowString::from(format!("{}", r.status.clone().to_flow())))), &(std::collections::BTreeMap::<String, String>::new()).to_rust()));
+    flow_core::obs::call_unit("log.info", || flow_core::log_event("info", &flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("status = "), flow_core::FlowString::from(format!("{}", r.status.clone().to_flow())))), &(std::collections::BTreeMap::<String, String>::new()).to_rust()));
     flow_core::ok(())
 }
 
 fn job__nightly() -> flow_core::FlowResult<()> {
     flow_core::runtime::checkpoint();
     __FLOW_LINE.with(|c| c.set(20));
-    flow_core::obs::call_unit("log.info", || flow_core::log_event("info", &flow_core::FlowString::from("chạy lúc 02:00 UTC"), &(std::collections::BTreeMap::<String, String>::new()).to_rust()));
+    flow_core::obs::call_unit("log.info", || flow_core::log_event("info", &flow_core::FlowString::from_static("chạy lúc 02:00 UTC"), &(std::collections::BTreeMap::<String, String>::new()).to_rust()));
     flow_core::ok(())
 }
 
@@ -36,7 +36,7 @@ fn job__health__blocking() -> FlowResult<()> {
     flow_core::runtime::block_on(job__health())
 }
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 4);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 5);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
@@ -58,7 +58,7 @@ fn main() {
             loop {
                 flow_core::runtime::checkpoint();
                 __FLOW_LINE.with(|c| c.set(10));
-                flow_core::obs::call_unit("log.debug", || flow_core::log_event("debug", &flow_core::FlowString::from("tick"), &(std::collections::BTreeMap::<String, String>::new()).to_rust()));
+                flow_core::obs::call_unit("log.debug", || flow_core::log_event("debug", &flow_core::FlowString::from_static("tick"), &(std::collections::BTreeMap::<String, String>::new()).to_rust()));
                 break;
                 flow_core::runtime::sleep_interruptible(std::time::Duration::from_millis(100u64));
             }

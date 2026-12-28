@@ -16,16 +16,14 @@ fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 4);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 5);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
     flow_core::runtime::begin_app();
     let __flow_result: FlowResult<()> = flow_core::runtime::run_large_stack(move || match std::panic::catch_unwind(
         std::panic::AssertUnwindSafe(|| -> FlowResult<()> {
-            __FLOW_LINE.with(|c| c.set(3));
             let version: i64 = 1i64;
-            __FLOW_LINE.with(|c| c.set(4));
             let mut total: i64 = 0i64;
             __FLOW_LINE.with(|c| c.set(6));
             total += version;
@@ -33,16 +31,14 @@ fn main() {
             total = (total * 2i64);
             __FLOW_LINE.with(|c| c.set(8));
             total -= 1i64;
-            __FLOW_LINE.with(|c| c.set(10));
             let ratio: f64 = 3.5f64;
-            __FLOW_LINE.with(|c| c.set(11));
             let enabled: bool = true;
             __FLOW_LINE.with(|c| c.set(13));
-            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from("total = "), flow_core::FlowString::from(format!("{}", total)))))); flow_core::obs::end(__flow_span); };
+            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("total = "), flow_core::FlowString::from(format!("{}", total)))))); flow_core::obs::end(__flow_span); };
             __FLOW_LINE.with(|c| c.set(14));
-            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from("ratio = "), flow_core::FlowString::from(format!("{}", ratio)))))); flow_core::obs::end(__flow_span); };
+            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("ratio = "), flow_core::FlowString::from(format!("{}", ratio)))))); flow_core::obs::end(__flow_span); };
             __FLOW_LINE.with(|c| c.set(15));
-            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from("enabled = "), flow_core::FlowString::from(format!("{}", enabled)))))); flow_core::obs::end(__flow_span); };
+            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("enabled = "), flow_core::FlowString::from(format!("{}", enabled)))))); flow_core::obs::end(__flow_span); };
             flow_core::ok(())
         }),
     ) {

@@ -368,6 +368,23 @@ pub fn list_slice<T: Clone>(xs: &[T], start: i64, end: i64) -> FlowResult<Vec<T>
     Ok(xs[start as usize..end as usize].to_vec())
 }
 
+/// `list.pop(xs)` — bỏ phần tử cuối tại chỗ và trả nó.
+pub fn list_pop<T>(xs: &mut Vec<T>) -> Option<T> {
+    xs.pop()
+}
+
+/// `list.truncate(xs, count)` — giữ `count` phần tử đầu; `count` âm là `E4005`.
+pub fn list_truncate<T>(xs: &mut Vec<T>, count: i64) -> FlowResult<()> {
+    let keep = usize::try_from(count).map_err(|_| {
+        FlowError::new(
+            "E4005",
+            format!("list.truncate cần count >= 0, thấy {count}"),
+        )
+    })?;
+    xs.truncate(keep);
+    Ok(())
+}
+
 /// `list.concat(a, b)` — nối hai list, không sửa list gốc.
 pub fn list_concat<T: Clone>(a: &[T], b: &[T]) -> Vec<T> {
     let mut out = Vec::with_capacity(a.len() + b.len());
@@ -405,6 +422,20 @@ mod collection_tools_tests {
             list_sort(&["b".to_string(), "a".to_string()]),
             vec!["a", "b"]
         );
+    }
+
+    #[test]
+    fn pop_and_truncate_edit_in_place() {
+        let mut xs = vec![1, 2, 3, 4];
+        assert_eq!(list_pop(&mut xs), Some(4));
+        assert!(list_truncate(&mut xs, 9).is_ok());
+        assert_eq!(xs, vec![1, 2, 3]);
+        assert!(list_truncate(&mut xs, 1).is_ok());
+        assert_eq!(xs, vec![1]);
+        let error = list_truncate(&mut xs, -1).err().map(|e| e.code);
+        assert_eq!(error.as_deref(), Some("E4005"));
+        assert!(list_truncate(&mut xs, 0).is_ok());
+        assert_eq!(list_pop(&mut xs), None);
     }
 
     #[test]

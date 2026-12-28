@@ -1,0 +1,6 @@
+// Hai `inout` vào cùng một list: Rust không mượn được hai phần tử cùng lúc nên checker phải chặn.
+fn sw(inout a: int, inout b: int) -> int { a += b
+    return a }
+var xs = [1, 2]
+let i = 0
+sw(inout xs[i], inout xs[1])

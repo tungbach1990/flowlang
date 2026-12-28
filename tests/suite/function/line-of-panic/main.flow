@@ -1,0 +1,8 @@
+// Panic ở điều kiện `while` báo dòng của `while`, không phải câu lệnh cuối trong thân.
+let xs = [1, 2]
+var i = 0
+let a = 1
+while xs[i] > 0 {
+    i += 1
+    let b = a
+}

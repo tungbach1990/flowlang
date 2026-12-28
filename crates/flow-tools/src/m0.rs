@@ -830,7 +830,15 @@ impl Checker {
                 .unwrap_or("")
                 .to_string();
             let short = api_id.strip_prefix("core.").unwrap_or(&api_id).to_string();
-            if !matches!(short.as_str(), "list.push" | "map.insert" | "bytes.push") {
+            if !matches!(
+                short.as_str(),
+                "list.push"
+                    | "list.pop"
+                    | "list.truncate"
+                    | "map.insert"
+                    | "map.remove"
+                    | "bytes.push"
+            ) {
                 self.fail(format!(
                     "{tag}: API có mutates nhưng checker chưa có trong `mutates_arg0` ({short})"
                 ));

@@ -556,6 +556,34 @@ returns = "list<T>"
 dispatch = "registry"
 
 [[api]]
+id = "core.list.pop"
+rust = "flow_core::core::list_pop"
+description = "Bỏ phần tử cuối tại chỗ và trả nó (none nếu list rỗng); list phải là biến var"
+capabilities = []
+destructive = false
+mutates = "arg0"
+params = [
+  { name = "list", type = "list<T>", pass = "mut" },
+]
+returns = "option<T>"
+dispatch = "registry"
+
+[[api]]
+id = "core.list.truncate"
+rust = "flow_core::core::list_truncate"
+description = "Giữ count phần tử đầu, bỏ phần còn lại tại chỗ; count lớn hơn độ dài thì không đổi, count âm là E4005"
+capabilities = []
+destructive = false
+mutates = "arg0"
+params = [
+  { name = "list", type = "list<T>", pass = "mut" },
+  { name = "count", type = "int" },
+]
+returns = "result<unit, error>"
+errors = ["E4005"]
+dispatch = "registry"
+
+[[api]]
 id = "core.map.has"
 rust = "flow_core::core::map_has"
 description = "Map có key không (không clone giá trị)"
@@ -574,6 +602,7 @@ rust = "flow_core::core::map_remove"
 description = "Xoá key tại chỗ, trả giá trị cũ (none nếu không có)"
 capabilities = []
 destructive = false
+mutates = "arg0"
 params = [
   { name = "map", type = "map<string, T>", pass = "mut" },
   { name = "key", type = "string", pass = "ref" },
