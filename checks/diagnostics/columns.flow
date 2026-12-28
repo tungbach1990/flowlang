@@ -1,0 +1,17 @@
+// Cột lỗi chỉ vào biểu thức sai, không phải đầu câu lệnh (gate `e2e`).
+record P {
+    a: int,
+    b: string,
+}
+
+fn f(a: int, b: string) -> int {
+    return a + len(b)
+}
+
+let q = 1 + f(2, 3) + 4
+let t: string = f(1, "a")
+let p = P {
+    a: 1,
+    b: 5,
+}
+print(str(q))

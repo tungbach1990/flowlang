@@ -66,7 +66,7 @@ fn step(wave: Wave, dt: f64) -> Wave {
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 5);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 6);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
@@ -77,7 +77,7 @@ fn main() {
             let mut wave: Wave = Wave { enemies: vec![spawn(flow_core::FlowString::from_static("a")), spawn(flow_core::FlowString::from_static("b"))], grid: vec![vec![0i64, 0i64], vec![0i64, 0i64]], tick: 0i64 };
             __FLOW_LINE.with(|c| c.set(48));
             wave = step(wave, 0.5f64);
-            for e in wave.enemies.iter().cloned() {
+            for e in wave.enemies.iter() {
                 flow_core::runtime::checkpoint();
                 __FLOW_LINE.with(|c| c.set(51));
                 { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", e.name, flow_core::FlowString::from_static(" "))), flow_core::FlowString::from(format!("{}", e.pos.x)))), flow_core::FlowString::from_static(" "))), flow_core::FlowString::from(format!("{}", e.pos.y)))), flow_core::FlowString::from_static(" "))), flow_core::FlowString::from(format!("{}", e.hp)))))); flow_core::obs::end(__flow_span); };

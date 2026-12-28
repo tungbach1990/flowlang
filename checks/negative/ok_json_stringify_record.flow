@@ -1,0 +1,10 @@
+// expect: ok
+// flowc: ok
+//
+// `json.stringify` nhận record và list record (từ 0.10.0; trước đó `E2003`).
+
+record P {
+    n: int,
+}
+
+print(json.stringify([P { n: 1 }]))

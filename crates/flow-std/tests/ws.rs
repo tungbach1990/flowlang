@@ -93,6 +93,7 @@ fn start() {
             max_body: "8MiB".to_string(),
             ws_origins: vec!["https://web.vn".to_string()],
             max_ws_connections: limit,
+            schemas: "{}",
         };
         let handlers: [(&str, &str, flow_std::ws::WsHandler); 5] = [
             ("app", "/echo", echo),
@@ -109,6 +110,7 @@ fn start() {
                     service: service.to_string(),
                     method: "ws".to_string(),
                     path: path.to_string(),
+                    operation: "{}",
                 })
                 .collect(),
             Vec::new(),

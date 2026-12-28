@@ -1,0 +1,56 @@
+// Đọc phần tử lớn của list/map qua một biến: số đo ở docs/perf.md, "Biến chỉ đọc không chép".
+//
+//   flow build tools/bench/read-borrow.flow --release --out read-borrow.exe
+record Row { id: int, name: string, cells: list<int>, tags: list<string> }
+
+fn make(n: int, cells: int) -> list<Row> {
+    var out: list<Row> = []
+    for i in list.range(0, n) {
+        list.push(out, Row { id: i, name: "r" + str(i), cells: list.range(0, cells), tags: ["a", "b"] })
+    }
+    return out
+}
+
+let rows = make(200, 2000)
+var by: map<string, Row> = {}
+for r in rows {
+    map.insert(by, r.name, r)
+}
+
+var t = now_ms()
+var total = 0
+for k in list.range(0, 100) {
+    for i in list.range(0, len(rows)) {
+        let row = rows[i]
+        total += row.cells[k] + row.id
+    }
+}
+print("let row = rows[i]: " + str(now_ms() - t) + " ms " + str(total))
+
+t = now_ms()
+total = 0
+for k in list.range(0, 100) {
+    for i in list.range(0, 200) {
+        if let row = map.get(by, "r" + str(i)) {
+            total += row.cells[k] + len(row.tags)
+        }
+    }
+}
+print("if let row = map.get: " + str(now_ms() - t) + " ms " + str(total))
+
+t = now_ms()
+total = 0
+for k in list.range(0, 100) {
+    let hit = list.filter(rows, r => r.cells[k] > 5 && r.id < 3)
+    let ids = list.map(rows, r => r.id + len(r.cells))
+    total += len(hit) + ids[0]
+}
+print("list.filter + list.map: " + str(now_ms() - t) + " ms " + str(total))
+
+t = now_ms()
+total = 0
+for k in list.range(0, 100) {
+    let s = list.sort_by(rows, r => len(r.cells) - r.id)
+    total += s[0].id
+}
+print("list.sort_by: " + str(now_ms() - t) + " ms " + str(total))

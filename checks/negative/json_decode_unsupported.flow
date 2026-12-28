@@ -1,0 +1,9 @@
+// expect: E2003
+// flowc: E2003
+//
+// Enum có variant mang dữ liệu không có dạng JSON.
+enum Hinh { Tron(r: float), Vuong(a: float) }
+record Ban { hinh: Hinh }
+
+let b: Ban = json.decode("{}")
+print("x")

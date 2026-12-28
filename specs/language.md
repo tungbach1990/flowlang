@@ -114,7 +114,7 @@ script `.flow` → binary native. Một chức năng chỉ có một cách chu�
   ```
 
 - Chỉ số list `xs[i]` (đọc hoặc gán) phải là `int`; float/string → `E2003` (Rust báo E0605 hoặc
-  ép kiểu ngầm). Đọc `xs[i]` clone phần tử (Rust không move ra khỏi index), nên phần tử phải `Clone`;
+  ép kiểu ngầm). Lấy `xs[i]` làm giá trị là chép phần tử (khi nào bản chép được bỏ: §4.2), nên phần tử phải `Clone`;
   `list<WsConn>` hay list record chứa `WsConn` → `E2003` (rustc E0599).
 - Phần tử của list literal và value của map literal phải **cùng kiểu**; `int`/`float` không trộn
   được (`E2003`, Rust E0308). `result` tự unwrap và `unknown` (ví dụ `some(1)`/`none()`) vẫn được
@@ -145,12 +145,10 @@ script `.flow` → binary native. Một chức năng chỉ có một cách chu�
 - API sửa tại chỗ (`list.push`, `list.pop`, `list.truncate`, `map.insert`, `map.remove`, `bytes.push`) cần place gốc `var`
   (`x`, `x.f`, `xs[i]`, kể cả chỉ số động từ 0.9.1); `let`/tham số/biểu thức tạm → `E2002`, `for` borrow → `E2016`, biến ngoài
   `parallel` → `E2002`.
-- `return` **trong `try` lồng nhau** là `E2015` — codegen bọc thân try trong closure trả
-  `FlowResult<()>`, nên `return <giá trị>` ở trong sinh Rust sai (E0308). Một mức `try` thì vẫn
-  chạy được; muốn thoát sớm thì gán kết quả vào biến rồi `return` sau khối try.
-- **Thân `try` là closure**: `return` trong thân try là `E2015`; `break`/`continue` trong thân
-  try cũng `E2015` (Rust báo E0267/E0308). Thân `catch` thì **không** — nó chạy ở match arm nên
-  `return` trong catch vẫn hợp lệ. Muốn thoát sớm: đặt cờ hoặc gán kết quả rồi xử lý sau khối try.
+- `return`, `break`, `continue` dùng được trong thân `try` và `catch`, kể cả `try` lồng nhau (từ 0.10.0; trước đó `E2015` trong thân
+  `try`). `return` rời **hàm**, `break`/`continue` tác động lên vòng lặp chứa khối `try`; `catch` không chạy. `return err(...)` cũng
+  rời hàm, không rơi vào `catch` của chính khối đó: muốn vào `catch` thì để `?` hay một lời gọi có thể lỗi phát sinh nó.
+  Hàm mà cả thân `try` lẫn `catch` đều `return` là đủ đường trả về. Test: `tests/suite/function/try-exits`.
 - `match` trên `int`/`string`/`float` **phải** có nhánh `_` (`E2005`; Rust báo E0004). `bool` phải
   có **đủ** nhánh `true` và `false` (hoặc `_`/bind); hai nhánh `true` trùng vẫn thiếu `false` →
   `E2005`. `option` phủ bằng hai nhánh/wildcard là đủ.
@@ -473,6 +471,18 @@ print(str(total(boxed)))   // OK — không move
 - Thân `for` sửa hoặc move chính place đang lặp: `for x in w.a[i].items { list.push(w.a[i].items, x) }` lặp trên bản lúc vào vòng.
 - Bạn cần giá trị: gán, `return`, đưa vào record/list, `clone(x)`. `clone` của một giá trị vừa tính ra không chép thêm.
 
+**Biến chỉ đọc lấy từ list/map** (từ 0.10.0) cũng mượn thay vì chép, khi phần tử là list, map, record hoặc enum:
+
+- `let row = rows[i]`, `if let row = map.get(m, k)`, `for row in rows`, và tham số của lambda trong `list.map`, `list.filter`,
+  `list.sort_by`.
+- Điều kiện: từ chỗ khai tới hết khối, `row` chỉ được đọc (field, chỉ số, so sánh, đối số của hàm chỉ đọc), và list/map gốc không bị
+  sửa hay move. Có một chỗ sửa, `return`, đưa `row` vào record/list, hoặc dùng `row` trong `parallel` hay lambda khác thì `row` là bản
+  chép như trước.
+- Kết quả chương trình không đổi, chỉ đổi số bản chép. Test: `tests/suite/function/read-borrow`, `read-borrow-edges`.
+
+Đối số tính theo thứ tự viết: `f(g, h(g))` với `f` lấy hẳn `g` thì `h(g)` đọc xong rồi `g` mới bị move
+(`tests/suite/function/arg-order`). Toán hạng cũng vậy: `p.name + str(take(p))` đọc `p.name` trước (`operand-order`).
+
 Số `.clone()` của mã sinh ra được ghim ở `tests/golden-v3/clones.txt` (gate `golden`).
 
 `WsConn`: method sửa trạng thái kết nối (mọi method trừ `id`/`request`) gọi trên tham số `borrow` là `E2016`. Nhận theo
@@ -591,6 +601,26 @@ Luật đầy đủ, property test và giới hạn: [`docs/formal.md`](../docs/
   thúc với exit code 1. Ở profile `panic=abort` có giới hạn được ghi trong
   `specs/runtime.md` §6.1.
 - Không có exception ẩn, không có giá trị "null".
+
+### 5.1 JSON và kiểu Flow
+
+`json.stringify(x)` nhận mọi kiểu đổi được sang JSON; `json.decode(nguồn)` đọc ngược lại, nguồn là `string` hoặc `JsonValue`.
+
+| Kiểu Flow | JSON |
+|---|---|
+| `string`, `int`, `float`, `bool` | string, số, số, true/false. `float` nhận cả số nguyên; `int` không nhận số có phần lẻ |
+| `list<T>`, `map<string, T>` | mảng, object. Map khoá khác `string` → `E2003` |
+| `option<T>` | `null` khi `none()`. Đọc: thiếu khoá hoặc `null` → `none()` |
+| `record` | object, khoá theo thứ tự khai field. Field tên `type_` ứng với khoá `type` (bỏ một dấu `_` cuối), để dùng khoá trùng từ khoá |
+| `enum` không dữ liệu | tên variant; chuỗi khác → lỗi |
+| `JsonValue` | giữ nguyên |
+| còn lại (`bytes`, `duration`, `datetime`, enum có dữ liệu, `fn`, opaque) | `E2003`, nêu đường dẫn tới field, ví dụ `Don.con.cho: duration` |
+
+- Kiểu đích của `json.decode` lấy từ chỗ nhận: `let x: T = json.decode(s)`, `x = json.decode(s)` với `x` đã có kiểu, hoặc
+  `return json.decode(s)`. Chỗ khác (kể cả làm đối số) → `E2003`.
+- Đọc nghiêm: sai kiểu, thiếu field không phải `option` → `E4005` nêu đường dẫn, ví dụ
+  `json.decode: items[2].gia: cần int, thấy string`; thông báo không chép dữ liệu. Khoá thừa bị bỏ qua.
+- Test: `tests/suite/function/json-record`.
 
 ## 6. Concurrency và lập lịch
 
@@ -785,10 +815,10 @@ Trước 1.0, bản phụ (`0.N` → `0.N+1`) được phép phá vỡ, nhưng p
 
 **Thử nghiệm (`experimental`)** — được đổi hoặc bỏ ở bất kỳ bản phụ nào, không cần báo trước một bản:
 
-- `service` và decorator `@app.<method>`/`@get`/`@ws` (`specs/api-server.md`): body/response chỉ đọc và ghi được record
-  JSON **phẳng**; record lồng hay `list` trả 501.
 - `@grpc` (`specs/api-server.md`).
 
-Muốn dùng lâu dài thì chọn `http.serve` + `json.*`, phần này theo chính sách chung.
+`service` và `@app.<method>`/`@get`/`@ws` rời danh sách này từ 0.10.0: cú pháp, luật chọn tham số, mã trạng thái, dạng JSON của
+record và dạng body lỗi 422/500 trong `specs/api-server.md` theo chính sách chung ở bảng trên. Nội dung chữ của `detail` và phần mô tả
+trong OpenAPI thì không cam kết.
 
 Ranh giới package (`pub`, `mod.Type`, `Flow.lock`; `specs/packages.md`) có từ 0.6.0 và theo chính sách chung ở bảng trên.

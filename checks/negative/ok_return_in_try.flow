@@ -1,0 +1,14 @@
+// expect: ok
+// flowc: ok
+//
+// `return` trong thân `try` rời hàm thật (từ 0.10.0; trước đó `E2015`).
+
+fn f() -> result<int, error> {
+    try {
+        return ok(1)
+    } catch e {
+        return err(e.message)
+    }
+}
+
+print(str(f()?))

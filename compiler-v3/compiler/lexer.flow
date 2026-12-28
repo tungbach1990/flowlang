@@ -117,6 +117,16 @@ fn punct_one(one: string) -> option<Punct> {
     }
 }
 
+fn char_hint(c: string) -> string {
+    return match c {
+        ";" => " — câu lệnh Flow kết thúc bằng xuống dòng",
+        "'" => " — chuỗi dùng nháy kép",
+        "#" => " — chú thích dùng `//`",
+        "?" => "",
+        _ => "",
+    }
+}
+
 fn tokenize(source: string) -> result<list<Token>, error> {
     // Bỏ BOM nếu file được lưu bằng editor Windows (mirror `parse.rs` của seed).
     var text_source = source
@@ -270,7 +280,7 @@ fn tokenize(source: string) -> result<list<Token>, error> {
             continue
         }
 
-        return err(tok.diag("E1001", "ký tự không hỗ trợ: " + c, start_line, start_column))
+        return err(tok.diag("E1001", "ký tự không hỗ trợ: " + c + char_hint(c), start_line, start_column))
     }
 
     list.push(tokens, Token { kind: TokenKind.Eof, text: "", line: line, column: column })

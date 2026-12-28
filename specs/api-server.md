@@ -1,6 +1,6 @@
 # API server kiểu FastAPI (`service` + `@app.get`)
 
-Trạng thái: **đã chạy**, bề mặt còn `experimental`. Cách dùng nhanh: `docs/ai-guide.md` §5.16.
+Trạng thái: **ổn định từ 0.10.0** (`specs/language.md` §12), trừ `@grpc` còn `experimental`. Cách dùng nhanh: `docs/ai-guide.md` §5.16.
 
 ## 1. Cú pháp người dùng
 
@@ -35,7 +35,6 @@ fn create_user(body: User) -> result<User, error> {
 ```
 
 Quy tắc:
-- **Trạng thái: thử nghiệm** (`experimental`, `specs/language.md` §12): `service`, `@app.*`, `@grpc` có thể đổi ở bản phụ.
 - `service` là **keyword mới** (không dùng `app1 { }` trần để tránh nhập nhằng với record literal).
 - Tối đa **8 service**/chương trình; tên service duy nhất trong một namespace top-level.
 - Decorator: `@<service>.<method>("path")`, method ∈ {get, post, put, patch, delete, ws}.
@@ -56,19 +55,32 @@ Quy tắc:
 - `{name}` là path parameter; kiểu lấy từ tham số hàm trùng tên (`int`, `string`, `float`, `bool`).
   Giá trị path segment được **percent-decode** (`%XX` UTF-8) trước khi parse/truyền cho handler;
   `+` trong path giữ nguyên (chỉ query dùng `+` = space).
-- Tham số không có trong path là **query** (kiểu đơn) hoặc **body** (`record` từ JSON, hoặc `bytes` thô) — tối đa một body, hai trở lên → `E6003`.
+- Tham số không có trong path:
+
+  | Kiểu | Lấy từ |
+  |---|---|
+  | `string`, `int`, `float`, `bool` | query, bắt buộc có |
+  | `option<kiểu đơn>` | query, thiếu → `none()` |
+  | `record`, `list<T>`, `map<string, T>`, `JsonValue` | body JSON (luật đọc: `specs/language.md` §5.1) |
+  | `bytes` | body thô |
+  | `HttpRequest` | cả request: `method`, `path`, `query`, `headers` (khoá chữ thường), `body` |
+
+  Tối đa một body và một `HttpRequest`, thêm nữa → `E6003`. `HttpRequest` đi chung với các tham số khác được. Kiểu khác → `E6003`/`E6004`;
+  tham số `inout` → `E6003`.
+- `bool` ở query và path nhận `true`, `1`, `false`, `0`; giá trị khác → 422 (trước 0.10.0 được coi là `false`).
   Query key và value đều percent-decode (`%XX` UTF-8) sau khi đổi `+` → space; `%` thiếu/sai hex giữ
   nguyên; byte không phải UTF-8 thay bằng U+FFFD (`percent_decode` trong `api.rs`).
-- Handler trả `result<T, error>` (kiểu khác → `E6004`). `T` là `string`/`int`/`float`/`bool` → text/plain; `unit` → body
-  rỗng; `record` khai trong file entry → JSON; `bytes` → `application/octet-stream`; `HttpResponse` → trả nguyên trạng
+- Handler trả `result<T, error>` (kiểu khác → `E6004`). `T` là `string`/`int`/`float`/`bool` → `text/plain; charset=utf-8`; `unit` → body
+  rỗng; `record`, `list`, `map<string, …>`, `option`, enum không dữ liệu, `JsonValue` → `application/json`; `bytes` → `application/octet-stream`; `HttpResponse` → trả nguyên trạng
   (tự đặt status, header, body bằng `http.response`/`http.response_bytes`).
 - Body không phải UTF-8 gửi tới route không có tham số `bytes` → **400** (`E4005`).
-- `record` của body và response chỉ được có field `int`/`string`/`float`/`bool`. Field `list`, `map`, `option`, `enum` hay
-  `record` khác → `E6004` (trước 0.7.0: body thì build hỏng, response thì chạy ra 501).
+- Record lồng nhau và record khai trong module đều dùng được. Kiểu không có dạng JSON ở bất kỳ tầng nào → `E6004`.
+- Body JSON sai → **422** `{"detail":"body: mon[0].gia: cần float, thấy string"}`: có đường dẫn tới chỗ sai, không chép dữ liệu của client.
+  Path hoặc query sai → 422 `{"detail":"<tên> không hợp lệ"}`.
 - Handler trả `err(...)` → 500 `{"detail":"lỗi nội bộ","code":"<mã>"}`, không trả `error.message` cho client để tránh lộ
   đường dẫn/payload; lỗi thật nằm ở log JSON phía server. Mọi chuỗi trong body lỗi (422/500/501) được escape JSON hợp lệ.
 - Handler panic (tràn số, contract sai…) → 500 `{"error":{"code":"<mã>"}}` và một dòng log `error` (`specs/runtime.md` §5).
-- **Chưa có**: đọc header của request, trả `list<...>`. Cần những thứ đó thì dùng `http.serve`.
+- **Chưa có**: middleware, đặt header chung cho mọi response. Đặt status hay header cho một route thì trả `HttpResponse`.
 - `GET /health` có sẵn ở mọi service.
 
 ## 3. Ánh xạ runtime
@@ -115,7 +127,9 @@ Quy tắc:
 ## 4. Docs
 
 - `docs true` bật `GET /openapi.json` + `GET /docs` (HTML tối giản, không CDN) **chỉ trên loopback**.
-- OpenAPI 3.1 sinh từ route + kiểu tham số; schema record lấy từ `record` của chương trình.
+- OpenAPI 3.1 sinh từ chữ ký handler: `parameters` (path, query), `requestBody`, `responses`, và `components.schemas` cho mọi record/enum
+  mà route dùng tới. Route WebSocket và gRPC không có trong tài liệu. Handler trả `HttpResponse` hoặc nhận `HttpRequest` thì phần đó không
+  mô tả được.
 - `docs false` (mặc định khi bind non-loopback) → 404.
 
 ## 5. WebSocket
@@ -151,6 +165,7 @@ Quy tắc:
 5. `Ctrl-C` khi có 1.000 request đang chờ → thoát trong `shutdown_timeout`.
 6. 3.000 TPS/8 threads: p95 < 5 ms trên máy dev (đo và ghi `docs/perf.md`).
 7. `e2e` + `selfhost` + golden xanh; V2 sinh cùng byte.
+8. Body/response lồng, header, query `option`, 422 có đường dẫn, OpenAPI: `tests/suite/function/service-json`.
 
 ## 8. Không làm trong V1
 

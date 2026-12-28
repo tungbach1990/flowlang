@@ -41,11 +41,13 @@ fn async_handlers_run_concurrently() {
                 max_body: "8MiB".to_string(),
                 ws_origins: Vec::new(),
                 max_ws_connections: 1024,
+                schemas: "{}",
             }],
             vec![Route {
                 service: "app1".to_string(),
                 method: "get".to_string(),
                 path: "/slow".to_string(),
+                operation: "{}",
             }],
             vec![BoundRoute {
                 route_index: 0,

@@ -31,11 +31,13 @@ fn docs_enabled_serves_openapi_and_html() {
                 max_body: "8MiB".to_string(),
                 ws_origins: Vec::new(),
                 max_ws_connections: 1024,
+                schemas: "{\"U\":{\"type\":\"object\"}}",
             }],
             vec![Route {
                 service: "app1".to_string(),
                 method: "get".to_string(),
                 path: "/u/{id}".to_string(),
+                operation: "{\"operationId\":\"xem\"}",
             }],
             vec![],
         );
@@ -48,6 +50,11 @@ fn docs_enabled_serves_openapi_and_html() {
         openapi.contains("/u/{id}"),
         "openapi phải có path: {openapi}"
     );
+    assert!(openapi.contains("content-type: application/json"));
+    let body = openapi.split("\r\n\r\n").nth(1).expect("body");
+    let spec: serde_json::Value = serde_json::from_str(body).expect("openapi là JSON");
+    assert_eq!(spec["paths"]["/u/{id}"]["get"]["operationId"], "xem");
+    assert_eq!(spec["components"]["schemas"]["U"]["type"], "object");
     let docs = get(port, "/docs");
     assert!(docs.contains("<html>"), "docs phải HTML: {docs}");
 }

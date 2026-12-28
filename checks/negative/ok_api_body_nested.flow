@@ -1,5 +1,8 @@
-// expect: E6004
-// Trước 0.7.0 `check` cho qua rồi build hỏng (`E5003`).
+// expect: ok
+// flowc: ok
+//
+// Body là record lồng record (từ 0.10.0; trước đó `E6004`).
+
 record Con { a: int }
 record Cha { ten: string, con: Con }
 

@@ -118,6 +118,15 @@ pub fn none<T>() -> Option<T> {
     None
 }
 
+/// Thân `try` là closure, nên `return`/`break`/`continue` trong thân trả giá trị này ra ngoài để code sinh ra
+/// làm tiếp ở đúng chỗ. `N`/`J` là `Infallible` khi thân không bao giờ chạy hết / không có `break`, `continue`.
+pub enum TryExit<R, N, J> {
+    Next(N),
+    Return(R),
+    Break(J),
+    Continue(J),
+}
+
 /// Dừng chương trình với lỗi do script chọn (exit code 1).
 /// Dùng cho `fail(message)`; không trả về và không statement nào sau đó được chạy
 /// (specs/runtime.md §6).

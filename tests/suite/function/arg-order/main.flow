@@ -1,0 +1,14 @@
+// f(g, h(g)): h đọc g trước khi g bị move vào f (0.9.9: check sạch, rustc báo E0382).
+record G { n: int, out: list<string> }
+record P { g: G, t: string }
+fn show(g: G) -> string {
+    return str(g.n) + str(len(g.out))
+}
+fn add(g: G, text: string) -> G {
+    var x = g
+    list.push(x.out, text)
+    return x
+}
+var g = G { n: 1, out: [] }
+g = add(g, "a" + show(g))
+print(str(len(g.out)))

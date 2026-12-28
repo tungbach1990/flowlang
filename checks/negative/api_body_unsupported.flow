@@ -1,0 +1,15 @@
+// expect: E6004
+// flowc: E6004
+//
+// `duration` không có dạng JSON: field lồng bên trong body cũng bị chặn, lỗi nêu đường dẫn tới field.
+record Con { cho: duration }
+record Cha { ten: string, con: list<Con> }
+
+service app {
+    address "127.0.0.1:18080"
+}
+
+@app.post("/cha")
+fn nhan(c: Cha) -> result<string, error> {
+    return ok(c.ten)
+}

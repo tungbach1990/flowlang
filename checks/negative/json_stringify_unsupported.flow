@@ -1,0 +1,7 @@
+// expect: E2003
+// flowc: E2003
+//
+// `duration` trong record không đổi được ra JSON.
+record P { cho: duration }
+
+print(json.stringify([P { cho: 1s }]))

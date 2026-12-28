@@ -175,7 +175,7 @@ tên `record`/`enum` bạn khai (enum được đệ quy trực tiếp — xem �
 | kiểu của package | luôn viết kèm module: `mod.Type`, biến thể `mod.Enum.Variant` (cả trong `match`); tên trần không trỏ sang package khác |
 | hai module trùng tên gọi | `use a.util as util_a` và `use b.util as util_b` (bí danh chỉ có hiệu lực trong file đó) |
 | `class Foo { state }` đổi trạng thái | `enum` trạng thái + hàm thuần nhận trạng thái cũ, trả trạng thái mới (§5.14) |
-| Express / FastAPI | khối `service` + `@app.get("/x/{id}")` (§5.16); cần tự đặt status hay header thì `http.serve` (§5.9) |
+| Express / FastAPI | khối `service` + `@app.get("/x/{id}")` (§5.16); tự đặt status hay header thì handler trả `HttpResponse` |
 | `Promise.all(xs.map(f))` | `parallel x in xs limit 8 { }` (§5.18); không trả giá trị ra ngoài |
 | `setInterval` / cron | `job tên every 30s { }` hoặc `job tên cron "0 2 * * *" { }` (§5.8) |
 | `child_process.exec("git log")` | `process.run("git", args: ["log"], timeout: 30s)`: không qua shell, đối số là list (§5.19) |
@@ -197,7 +197,45 @@ fs.write_text("target/docs-demo/out.txt", text + "\n", overwrite: true)
 print("đã ghi")
 ```
 
-### 5.2 JSON lồng nhau
+### 5.2 JSON
+
+Biết trước hình dạng thì đọc thẳng vào `record`:
+
+```flow
+use json
+
+enum Muc { Thap, Cao }
+
+record Mon {
+    ten: string,
+    gia: float,
+    ghi_chu: option<string>,        // thiếu khoá hoặc null → none()
+}
+
+record Don {
+    id: int,
+    type_: string,                  // khoá JSON là "type"
+    muc: Muc,                       // "Thap" hoặc "Cao"
+    mon: list<Mon>,
+}
+
+let raw = "{\"id\":7,\"type\":\"le\",\"muc\":\"Cao\",\"mon\":[{\"ten\":\"but\",\"gia\":5}]}"
+let don: Don = json.decode(raw)     // kiểu đích lấy từ `: Don`
+print(don.mon[0].ten)
+print(json.stringify(don))
+
+try {
+    let sai: Don = json.decode("{\"id\":\"x\"}")
+    print(str(sai.id))
+} catch e {
+    print(e.code + " " + e.message)  // E4005 json.decode: id: cần int, thấy string
+}
+```
+
+- Phải viết kiểu đích: `let x: T = json.decode(s)` hoặc `return json.decode(s)`; thiếu → `E2003`.
+- `bytes`, `duration`, `datetime`, enum có dữ liệu, map khoá khác `string` không có dạng JSON → `E2003`. Bảng đầy đủ: `specs/language.md` §5.1.
+
+Chưa biết hình dạng thì đi theo cây:
 
 ```flow
 use json
@@ -653,25 +691,55 @@ Cần `"net.listen" = ["127.0.0.1:8080"]`. Method: `get`, `post`, `put`, `patch`
 |---|---|
 | trùng tên `{id}` trong path | path; chỉ `int`, `string`, `float`, `bool` (`E6003`) |
 | kiểu đơn còn lại | query `?q=…&gioi_han=…`; **bắt buộc có**, thiếu → 422 |
-| một `record` | body JSON |
+| `option<kiểu đơn>` | query, thiếu → `none()` |
+| một `record`, `list`, `map<string, T>` hoặc `JsonValue` | body JSON, lồng bao nhiêu tầng cũng được (luật: §5.2) |
+| một `HttpRequest` | cả request: đọc header bằng `map.get(req.headers, "authorization")`, khoá chữ thường |
 | một `bytes` | body thô, mọi byte (không có tham số này thì body không phải UTF-8 → 400) |
 
 | Client nhận | Khi |
 |---|---|
-| 200 | `ok(string)` → text; `ok(record)` → JSON; `ok(bytes)` → octet-stream; `ok(())` → body rỗng |
+| 200 | `ok(string)`, `ok(int)` → text; `ok(record)`, `ok(list)`, `ok(map)` → JSON; `ok(bytes)` → octet-stream; `ok(())` → body rỗng |
 | tuỳ bạn | `ok(HttpResponse)`: `http.response(status: 201, body: …, headers: …)` hoặc `http.response_bytes(…)` |
-| 422 | path, query hoặc body sai kiểu, thiếu field |
+| 422 | path, query hoặc body sai kiểu, thiếu field; body nêu chỗ sai: `{"detail":"body: mon[0].gia: cần float, thấy string"}` |
 | 404 / 405 | route lạ / sai method |
 | 500 | handler trả `err(...)`, tràn số, contract sai… Body chỉ có mã; lý do ở log của server |
 
-- `record` của body và response chỉ có field `int`, `string`, `float`, `bool`; field `list`, `map`, `option`, `record` →
-  `E6004`. Khai `record` đó ngay trong file entry.
-- Cần status, header tuỳ ý hay JSON lồng nhau: khai `-> result<HttpResponse, error>` rồi trả
-  `http.response(status: …, body: json.stringify(...), headers: …)`. `list<...>` không trả thẳng được (`E6004`).
+- Cần status hay header tuỳ ý: khai `-> result<HttpResponse, error>` rồi trả
+  `http.response(status: …, body: json.stringify(...), headers: …)`. `err(...)` luôn là 500, nên 404 hay 401 cũng trả theo cách này.
 - `GET /health` có sẵn. `docs true` thêm `/docs` và `/openapi.json`, chỉ trên loopback.
 - Khoá trong khối `service`: `address`, `docs`, `max_body`, `ws_origins`, `max_ws_connections` (và `threads`, không còn tác dụng). Khoá lạ hoặc viết hai lần → `E6014`.
 - `max_body`: `"512KiB"`, `"2MiB"` hoặc số byte, tối đa 8MiB; request lớn hơn nhận 413.
-- `service` và `@app.*` còn `experimental`: có thể đổi ở bản phụ. Luật đầy đủ: `specs/api-server.md`.
+- `docs true`: OpenAPI sinh từ chữ ký handler và các `record`, không phải viết tay.
+- Ổn định từ 0.10.0; riêng `@grpc` còn `experimental`. Luật đầy đủ: `specs/api-server.md`.
+
+```flow
+use http
+use json
+
+record Dong { ma: string, so_luong: int }
+record Don { khach: string, dong: list<Dong>, ghi_chu: option<string> }
+
+service shop {
+    address "127.0.0.1:8081"
+}
+
+@shop.post("/don")
+fn dat(don: Don, req: HttpRequest) -> result<HttpResponse, error> {
+    if !map.has(req.headers, "authorization") {
+        return http.response(status: 401, body: "{\"detail\":\"thiếu token\"}")
+    }
+    return http.response(status: 201, body: json.stringify(don), headers: {"content-type": "application/json"})
+}
+
+@shop.get("/dong")
+fn liet_ke(trang: option<int>) -> result<list<Dong>, error> {
+    var so = 1
+    if let t = trang {
+        so = t
+    }
+    return ok([Dong { ma: "a", so_luong: so }])
+}
+```
 
 ### 5.17 WebSocket và gRPC
 
@@ -884,24 +952,26 @@ Viết thẳng ý trước, đo, rồi mới sửa chỗ chậm. Hai nguyên nh�
 
 - **Đọc không chép.** Tham số chỉ đọc (list, map, string, record) được tự mượn; `len`, `for`, `map.get`/`map.has`, `str.join`, `xs[i]`
   mượn thẳng container dù nằm sâu: `cell(w.maps[m].cells, i)`. Đừng `clone` trước khi truyền, đừng tách biến toàn cục để né bản chép.
+- **Biến chỉ đọc cũng không chép** (từ 0.10.0): `let row = rows[i]`, `if let row = map.get(m, k)`, `for row in rows`, lambda của `list.map`/
+  `filter`/`sort_by`, miễn là sau đó không sửa hay lấy hẳn `row`, và không sửa `rows`/`m` trong khi còn dùng `row`.
 - **Sửa tại chỗ không chép:** `w.maps[m].mobs[i].hp -= 1`, `inout`, `list.push`/`pop`/`truncate`, `map.insert`/`remove`.
 - `for i in list.range(a, b)` không tạo list. `s += x` và `s = s + x` nối tại chỗ. Chép một `string` không chép nội dung.
 - Nhánh `parallel` mượn chung biến ngoài, kể cả list hàng triệu phần tử (§5.18).
 
-**Bản chép chỉ xuất hiện khi bạn cần hẳn giá trị:** `let row = rows[i]`, `return w.items`, đưa vào record/list trong khi còn dùng biến gốc
-(`clone`), và phần tử mà `map.get` trả về. Với số, `bool`, `string` thì rẻ; với list, map, record lớn thì phải tránh trong vòng lặp.
+**Bản chép chỉ xuất hiện khi bạn cần hẳn giá trị:** `var row = rows[i]` rồi sửa `row`, `return w.items`, đưa vào record/list trong khi còn
+dùng biến gốc (`clone`). Với số, `bool`, `string` thì rẻ; với list, map, record lớn thì phải tránh trong vòng lặp.
 
 | Chậm | Nhanh | Đo được |
 |---|---|---|
-| `var row = rows[r]`, sửa, rồi `rows[r] = row` | `rows[r][i] = v`, hoặc `f(inout rows[r])` | 20.000 lần, dòng 10.000 ô: 23–69 → 0 ms |
-| `map<string, list<T>>` rồi `map.get(m, k)` trong vòng lặp (chép cả list mỗi lần) | để dữ liệu trong `list`, map chỉ giữ **vị trí**: `rows[r][i]` | 20.000 lần, list 10.000 ô: 24–72 → 0 ms |
-| `for` lồng `for` để tìm theo id | dựng `map<string, int>` id → vị trí một lần | 5.000 × 5.000: 99–142 → 1–2 ms |
-| `list.contains(seen, id)` trong vòng lặp | `map<string, bool>` + `map.has` | 10.000 id: 78–87 → 7–9 ms |
-| `str.char_at(s, i)`, `str.substring(s, i, i + 1)` trong vòng lặp (đếm lại từ đầu chuỗi) | `let cs = str.chars(s)` một lần, rồi `cs[i]` hoặc `for c in cs` | 20.000 ký tự: 8–11 → 2 ms |
-| `while i < len(s)` với `s` là `string` (`len` đếm lại mỗi vòng) | `let n = len(s)` trước vòng. `len` của list, map, bytes thì O(1) | 20.000 ký tự: 11–12 → 0 ms |
-| `xs = list.concat(xs, [x])` | `list.push(xs, x)` | 20.000 phần tử: 35–112 → 0 ms |
-| gọi API từng phần tử: `json.stringify(x)`, `log.info`, `fs.append_text` | gom lại rồi gọi một lần | 100.000 số: 52–59 → 5 ms |
-| `list.filter` + `list.map` rồi cộng, trên list rất lớn | một vòng `for` | 1.000.000 phần tử: 20–21 → 9–10 ms |
+| `var row = rows[r]`, sửa, rồi `rows[r] = row` | `rows[r][i] = v`, hoặc `f(inout rows[r])` | 20.000 lần, dòng 10.000 ô: 23 → 0–1 ms |
+| `map<string, list<T>>` rồi `map.get(m, k)`, sửa và `map.insert` lại (chép cả list mỗi lần) | để dữ liệu trong `list`, map chỉ giữ **vị trí**: `rows[r][i] = v` | 20.000 lần, list 10.000 ô: 23 → 0 ms |
+| `for` lồng `for` để tìm theo id | dựng `map<string, int>` id → vị trí một lần | 5.000 × 5.000: 13–14 → 2 ms |
+| `list.contains(seen, id)` trong vòng lặp | `map<string, bool>` + `map.has` | 10.000 id: 79–83 → 7 ms |
+| `str.char_at(s, i)`, `str.substring(s, i, i + 1)` trong vòng lặp (đếm lại từ đầu chuỗi) | `let cs = str.chars(s)` một lần, rồi `cs[i]` hoặc `for c in cs` | 20.000 ký tự: 8–9 → 2 ms |
+| `while i < len(s)` với `s` là `string` (`len` đếm lại mỗi vòng) | `let n = len(s)` trước vòng. `len` của list, map, bytes thì O(1) | 20.000 ký tự: 11 → 0 ms |
+| `xs = list.concat(xs, [x])` | `list.push(xs, x)` | 20.000 phần tử: 34–124 → 0–1 ms |
+| gọi API từng phần tử: `json.stringify(x)`, `log.info`, `fs.append_text` | gom lại rồi gọi một lần | 100.000 số: 54–58 → 1 ms |
+| `list.filter` + `list.map` rồi cộng, trên list rất lớn | một vòng `for` | 1.000.000 phần tử: 6–7 → 2–3 ms |
 
 ```flow
 record Mob { id: string, hp: int }
@@ -965,7 +1035,7 @@ print(str(total) + " sau " + str(now_ms() - t) + " ms")   // in kết quả ra, 
 
 Bảy dòng đầu của bảng tăng theo **bình phương** kích thước dữ liệu: gấp 10 dữ liệu thì chậm khoảng 100 lần.
 
-Cột "Đo được": i7-14700K, Windows 11 x64, `--release` với bộ dịch của gói (Rust 1.101), 3 lần chạy. Linux và wasm **chưa đo**. Luật chép đầy
+Cột "Đo được": i7-14700K, Windows 11 x64, `--release` với gói 0.10.0 (Rust 1.101), 3 lần chạy. Linux và wasm **chưa đo**. Luật chép đầy
 đủ: `specs/language.md` §4.2.
 
 ## 6. Lỗi AI hay mắc
@@ -989,8 +1059,9 @@ Cột "Đo được": i7-14700K, Windows 11 x64, `--release` với bộ dịch c
 | trả `ok(...)` trong hàm không khai `result` | `E2003` | khai `-> result<T, error>` |
 | `return x` (với `x: T`) trong hàm `-> result<T, error>`, hoặc `let r: result<T, error> = x` | `E2003` | `return ok(x)`: Flow tự lấy giá trị ra khỏi `result`, không tự bọc vào |
 | `break`/`continue` ngoài `while`/`for` | `E1003` | chỉ dùng trong vòng lặp |
-| `break`/`continue`/`return` **trong thân `try`** | `E2015` | thân try là closure: đặt cờ hoặc gán kết quả rồi thoát sau khối try (thân `catch` thì `return` được) |
-| `return` trong `try` lồng nhau | `E2015` | gán kết quả vào biến rồi return sau khối try |
+| `return err(...)` trong `try` để nhảy vào `catch` | — | `return` rời hàm, `catch` không chạy; muốn vào `catch` thì gọi hàm trả `result` |
+| `json.decode(s)` không có kiểu đích | `E2003` | `let x: T = json.decode(s)` |
+| đọc từng khoá bằng `json.get_at` rồi `int(...)`, `str(...)` | — | khai `record`, dùng `json.decode` (§5.2) |
 | `if let` trên giá trị không phải option | `E2003` | `if let` chỉ cho `option<T>`; giá trị thường dùng `if` |
 | `list.push(xs, v)` sai kiểu phần tử | `E2003` | `xs` là `list<T>` thì `v` phải là `T` |
 | `for`/`parallel` trên số (`for i in 5`) | `E2003` | `for i in list.range(0, 5)` |
@@ -1286,7 +1357,7 @@ giờ, đường dẫn tuyệt đối, hay thứ tự phụ thuộc `parallel`.
 
 ## 10. Sử dụng Flow từ CLI đến build
 
-Trạng thái tài liệu hiện tại (v0.9.9): **21 module, 256 API, 19 capability, 76 mã lỗi**, 32 demo, 29 example.
+Trạng thái tài liệu hiện tại (v0.10.0): **21 module, 257 API, 19 capability, 76 mã lỗi**, 32 demo, 29 example.
 Phiên bản và bốn số đầu do `flow-tools check-m0` kiểm.
 
 ### 10.1 Bản đồ tài liệu
@@ -1296,7 +1367,7 @@ Phiên bản và bốn số đầu do `flow-tools check-m0` kiểm.
 | Cú pháp, mẫu viết code, lỗi hay mắc | file này (`docs/ai-guide.md`) |
 | **Kiểm chứng**: contract, property test, mẫu theo loại hàm | §7, `docs/formal.md` |
 | Chữ ký API, capability, lỗi | `docs/api-reference.md` (tự sinh từ `registry/*.toml`) |
-| Ví dụ cho **từng API** | `docs/api-examples.md` (253 mục) |
+| Ví dụ cho **từng API** | `docs/api-examples.md` (257 mục) |
 | Dùng, viết và phát hành package | `docs/packages.md` (luật đầy đủ: `specs/packages.md`) |
 | Ngôn ngữ, kiểu, move, ngữ pháp | `specs/language.md`, `specs/types.md`, `specs/grammar.pest` |
 | Viết cho nhanh, khi nào có bản chép | §5.21, `specs/language.md` §4.2 |
@@ -1435,7 +1506,7 @@ Biến môi trường:
 - `web.*` chỉ có trên wasm; gọi trên host trả `E2015`.
 - GUI/vision chỉ Windows x64; desktop Linux cần X11/công cụ hệ thống (xem `specs/platform.md`).
 - Contract không phải chứng minh: xanh là chưa tìm ra lỗi (§7.5). Không có `forall`, không có bất biến cho `record` hay vòng lặp.
-- `service` chưa tự đặt được status/header và chưa trả được JSON lồng nhau (§5.16).
+- `service` chưa có middleware và TLS (§5.16); đặt sau reverse proxy khi mở ra ngoài.
 - `pg`/`redis` là feature tùy chọn (`db-postgres`/`db-redis`); không có sẵn trong mọi binary.
 - Không có exception ẩn; lỗi chỉ đến từ `result`/`fail()`. `check` sạch chưa chắc build được —
   luôn chạy `flow build` khi cần binary thật.

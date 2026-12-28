@@ -1,0 +1,7 @@
+E4001: 200 {"id":1,"muc":"Cao","mon":[{"ten":"a","gia":1.5}],"ghi_chu":null}
+422 {"detail":"body: mon[0].gia: cần float, thấy string"}
+200 [{"ten":"khach","gia":3.0}]
+200 [{"ten":"be/true","gia":3.0}]
+422 {"detail":"vip không hợp lệ"}
+200 {"a":1.5}
+gia: number

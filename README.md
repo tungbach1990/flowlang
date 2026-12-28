@@ -13,7 +13,7 @@ flow test                 # so output và property test từ requires/ensures
 
 Trên Linux cần thêm `curl` và `cc` (Ubuntu/Debian: `sudo apt install curl build-essential`). Cách dựng gói: `specs/toolchain.md` §6.5.
 
-**Trạng thái:** v0.9.9 chạy được trên **Windows x64, Linux x64 và wasm32 (trình duyệt)** — `check`
+**Trạng thái:** v0.10.0 chạy được trên **Windows x64, Linux x64 và wasm32 (trình duyệt)** — `check`
 (JSON diagnostics), `emit --rust|--ir`, `build` (`--target host|web`, debug/release/min-size),
 `run` (kể cả `--job`), `inspect`, `diff`, `test`, `init`, `add`, `remove`, `doc`, `vendor`, `api`, `ai context`, `--version`.
 29 example; e2e: 16 ví dụ build+chạy đúng, 1 ví dụ kiểm stderr, 6 ví dụ chỉ build, 3 ví dụ GUI

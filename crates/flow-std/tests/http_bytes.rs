@@ -45,6 +45,7 @@ fn start() {
             service: "api".to_string(),
             method: "post".to_string(),
             path: path.to_string(),
+            operation: "{}",
         };
         serve_all(
             vec![ServiceConfig {
@@ -55,6 +56,7 @@ fn start() {
                 max_body: "8MiB".to_string(),
                 ws_origins: Vec::new(),
                 max_ws_connections: 1024,
+                schemas: "{}",
             }],
             vec![route("/upload"), route("/text")],
             vec![

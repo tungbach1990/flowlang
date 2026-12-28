@@ -349,6 +349,24 @@ fn check_gui_cases(ctx: &Ctx, failures: &mut Vec<String>) {
     }
 }
 
+/// `mã:dòng:cột` của từng chẩn đoán trong output `flow check --json`, cách nhau dấu cách.
+fn diagnostic_spots(stdout: &str) -> String {
+    let parsed: serde_json::Value = match serde_json::from_str(stdout.trim()) {
+        Ok(value) => value,
+        Err(e) => return format!("không phải JSON: {e}"),
+    };
+    let spots: Vec<String> = parsed["diagnostics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|d| {
+            let code = d["code"].as_str().unwrap_or("?");
+            format!("{code}:{}:{}", d["line"], d["column"])
+        })
+        .collect();
+    spots.join(" ")
+}
+
 /// Các lệnh CLI: check hello, inspect --json, ai context, api list, docs và flow test.
 fn check_cli_commands(ctx: &Ctx, failures: &mut Vec<String>) {
     let checked_hello = exec_or_record(
@@ -414,6 +432,26 @@ fn check_cli_commands(ctx: &Ctx, failures: &mut Vec<String>) {
             "api list: output sai\n{}{}",
             api_list.stdout, api_list.stderr
         ));
+    }
+
+    // (file, [mã:dòng:cột]) — đúng danh sách, đúng thứ tự: thiếu là dừng sớm, thừa là lỗi giả.
+    let diagnostics = [
+        ("syntax-many", "E1003:2:1 E1001:3:10 E1001:5:13 E1003:8:6"),
+        ("columns", "E2003:11:18 E2003:12:17 E2003:15:8"),
+    ];
+    for (name, want) in diagnostics {
+        let file = format!("{}/checks/diagnostics/{name}.flow", ctx.root_str);
+        let checked = exec_or_record(
+            &ctx.flow,
+            &["check", "--json", &file],
+            ctx.root,
+            "check --json: chạy flow lỗi",
+            failures,
+        );
+        let got = diagnostic_spots(&checked.stdout);
+        if got != want {
+            failures.push(format!("{name}: chẩn đoán {got:?}, cần {want:?}"));
+        }
     }
 
     if !docs::run(ctx.root, Some(Path::new(&ctx.flow)), true) {

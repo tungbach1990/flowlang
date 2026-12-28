@@ -1,0 +1,6 @@
+// expect: E2003
+// flowc: E2003
+//
+// `json.decode` lấy kiểu đích từ chỗ nhận giá trị; `let` không khai kiểu thì không biết đọc vào đâu.
+let x = json.decode("1")
+print(str(x))

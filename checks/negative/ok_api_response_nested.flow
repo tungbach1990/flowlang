@@ -1,5 +1,8 @@
-// expect: E6004
-// Trước 0.7.0 `check` cho qua rồi route luôn trả 501.
+// expect: ok
+// flowc: ok
+//
+// Response là record có field list (từ 0.10.0; trước đó `E6004`).
+
 record Trang { muc: list<string> }
 
 service app {

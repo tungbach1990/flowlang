@@ -1,0 +1,28 @@
+// Toán hạng bên trái đọc trước khi bên phải sửa hoặc move cùng biến (0.9.9: check sạch, rustc báo E0505).
+record P { name: string, v: list<int>, n: int }
+fn take(p: P) -> list<int> {
+    var q = p
+    list.push(q.v, 1)
+    return q.v
+}
+fn bump(inout p: P) -> int {
+    p.n += 1
+    p.name = p.name + "!"
+    return p.n
+}
+fn mk() -> P {
+    return P { name: "a", v: [1], n: 5 }
+}
+let a = mk()
+print(a.name + str(take(a)[0]))
+let b = mk()
+print("x" + b.name + "-" + b.name + "y" + str(len(take(b))))
+let c = mk()
+print(str(c.n + take(c)[0]))
+let d = mk()
+print(str(d.name == str(len(take(d)))))
+let e = mk()
+print(str(e.v == take(e)))
+var f = mk()
+print(f.name + str(bump(inout f)) + f.name)
+print(str(f.n * 10 + bump(inout f)) + str(f.n < bump(inout f)))

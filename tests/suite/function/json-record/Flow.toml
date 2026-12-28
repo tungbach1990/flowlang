@@ -1,0 +1,4 @@
+[project]
+name = "json-record"
+version = "0.1.0"
+src = "."

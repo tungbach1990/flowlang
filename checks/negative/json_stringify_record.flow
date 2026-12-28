@@ -1,9 +1,0 @@
-// expect: E2003
-// flowc: E2003
-// record không có dạng JSON sẵn: trước 0.6.0 `check` cho qua rồi rustc mới báo.
-
-record P {
-    n: int,
-}
-
-print(json.stringify([P { n: 1 }]))

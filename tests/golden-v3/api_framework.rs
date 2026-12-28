@@ -52,24 +52,24 @@ fn chat(conn: flow_std::ws::WsConn) -> flow_core::FlowResult<()> {
 
 fn __flow_api_services() -> Vec<flow_std::api::ServiceConfig> {
     vec![
-        flow_std::api::ServiceConfig { name: "app1".to_string(), address: "127.0.0.1:8080".to_string(), docs: true, threads: 2i64, max_body: "8MiB".to_string(), ws_origins: vec![], max_ws_connections: 1024i64 },
+        flow_std::api::ServiceConfig { name: "app1".to_string(), address: "127.0.0.1:8080".to_string(), docs: true, threads: 2i64, max_body: "8MiB".to_string(), ws_origins: vec![], max_ws_connections: 1024i64, schemas: "{\"User\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"format\":\"int64\"},\"name\":{\"type\":\"string\"}},\"required\":[\"id\",\"name\"]}}" },
     ]
 }
 
 fn __flow_api_routes() -> Vec<flow_std::api::Route> {
     vec![
-        flow_std::api::Route { service: "app1".to_string(), method: "get".to_string(), path: "/users/{id}".to_string() },
-        flow_std::api::Route { service: "app1".to_string(), method: "get".to_string(), path: "/search".to_string() },
-        flow_std::api::Route { service: "app1".to_string(), method: "get".to_string(), path: "/profile/{id}".to_string() },
-        flow_std::api::Route { service: "app1".to_string(), method: "post".to_string(), path: "/users".to_string() },
-        flow_std::api::Route { service: "app1".to_string(), method: "ws".to_string(), path: "/chat".to_string() },
+        flow_std::api::Route { service: "app1".to_string(), method: "get".to_string(), path: "/users/{id}".to_string(), operation: "{\"operationId\":\"get_user\",\"parameters\":[{\"name\":\"id\",\"in\":\"path\",\"required\":true,\"schema\":{\"type\":\"integer\",\"format\":\"int64\"}}],\"responses\":{\"200\":{\"description\":\"OK\",\"content\":{\"text/plain\":{\"schema\":{\"type\":\"string\"}}}},\"422\":{\"description\":\"tham số hoặc body sai kiểu\"}}}" },
+        flow_std::api::Route { service: "app1".to_string(), method: "get".to_string(), path: "/search".to_string(), operation: "{\"operationId\":\"search\",\"parameters\":[{\"name\":\"q\",\"in\":\"query\",\"required\":true,\"schema\":{\"type\":\"string\"}},{\"name\":\"limit\",\"in\":\"query\",\"required\":true,\"schema\":{\"type\":\"integer\",\"format\":\"int64\"}}],\"responses\":{\"200\":{\"description\":\"OK\",\"content\":{\"text/plain\":{\"schema\":{\"type\":\"string\"}}}},\"422\":{\"description\":\"tham số hoặc body sai kiểu\"}}}" },
+        flow_std::api::Route { service: "app1".to_string(), method: "get".to_string(), path: "/profile/{id}".to_string(), operation: "{\"operationId\":\"profile\",\"parameters\":[{\"name\":\"id\",\"in\":\"path\",\"required\":true,\"schema\":{\"type\":\"integer\",\"format\":\"int64\"}}],\"responses\":{\"200\":{\"description\":\"OK\",\"content\":{\"application/json\":{\"schema\":{\"$ref\":\"#/components/schemas/User\"}}}},\"422\":{\"description\":\"tham số hoặc body sai kiểu\"}}}" },
+        flow_std::api::Route { service: "app1".to_string(), method: "post".to_string(), path: "/users".to_string(), operation: "{\"operationId\":\"create_user\",\"parameters\":[],\"requestBody\":{\"required\":true,\"content\":{\"application/json\":{\"schema\":{\"$ref\":\"#/components/schemas/User\"}}}},\"responses\":{\"200\":{\"description\":\"OK\",\"content\":{\"text/plain\":{\"schema\":{\"type\":\"string\"}}}},\"422\":{\"description\":\"tham số hoặc body sai kiểu\"}}}" },
+        flow_std::api::Route { service: "app1".to_string(), method: "ws".to_string(), path: "/chat".to_string(), operation: "" },
     ]
 }
 
-fn __flow_route_0(request: flow_std::http::HttpRequest) -> flow_std::api::HandlerFuture {
+fn __flow_route_0(__flow_request: flow_std::http::HttpRequest) -> flow_std::api::HandlerFuture {
     Box::pin(async move {
-    let __flow_segments: Vec<&str> = request.path.trim_matches('/').split('/').collect();
-    let id: i64 = match __flow_segments.get(1).and_then(|s| flow_std::api::percent_decode(s).parse::<i64>().ok()) { Some(value) => value, None => return Ok(flow_std::api::bad_request("id")), };
+    let __flow_segments: Vec<&str> = __flow_request.path.trim_matches('/').split('/').collect();
+    let id: i64 = match __flow_segments.get(1).and_then(|s| flow_std::api::percent_decode(s).parse::<i64>().ok()) { Some(value) => value, None => return Ok(flow_std::api::bad_request("id")) };
     match get_user(id) {
         Ok(value) => Ok(flow_std::api::ok_text(value.to_rust())),
         Err(err) => Ok(flow_std::api::error_response(err)),
@@ -77,11 +77,10 @@ fn __flow_route_0(request: flow_std::http::HttpRequest) -> flow_std::api::Handle
     })
 }
 
-fn __flow_route_1(request: flow_std::http::HttpRequest) -> flow_std::api::HandlerFuture {
+fn __flow_route_1(__flow_request: flow_std::http::HttpRequest) -> flow_std::api::HandlerFuture {
     Box::pin(async move {
-    let __flow_segments: Vec<&str> = request.path.trim_matches('/').split('/').collect();
-    let q: flow_core::FlowString = match flow_std::api::query_str(&request.query, "q") { Some(value) => flow_core::FlowString::from(value), None => return Ok(flow_std::api::bad_request("q")), };
-    let limit: i64 = match flow_std::api::query_i64(&request.query, "limit") { Some(value) => value, None => return Ok(flow_std::api::bad_request("limit")), };
+    let q: flow_core::FlowString = match flow_std::api::query_text(&__flow_request.query, "q") { Some(value) => value, None => return Ok(flow_std::api::bad_request("q")) };
+    let limit: i64 = match flow_std::api::query_i64(&__flow_request.query, "limit") { Some(value) => value, None => return Ok(flow_std::api::bad_request("limit")) };
     match search(q, limit) {
         Ok(value) => Ok(flow_std::api::ok_text(value.to_rust())),
         Err(err) => Ok(flow_std::api::error_response(err)),
@@ -89,24 +88,20 @@ fn __flow_route_1(request: flow_std::http::HttpRequest) -> flow_std::api::Handle
     })
 }
 
-fn __flow_route_2(request: flow_std::http::HttpRequest) -> flow_std::api::HandlerFuture {
+fn __flow_route_2(__flow_request: flow_std::http::HttpRequest) -> flow_std::api::HandlerFuture {
     Box::pin(async move {
-    let __flow_segments: Vec<&str> = request.path.trim_matches('/').split('/').collect();
-    let id: i64 = match __flow_segments.get(1).and_then(|s| flow_std::api::percent_decode(s).parse::<i64>().ok()) { Some(value) => value, None => return Ok(flow_std::api::bad_request("id")), };
+    let __flow_segments: Vec<&str> = __flow_request.path.trim_matches('/').split('/').collect();
+    let id: i64 = match __flow_segments.get(1).and_then(|s| flow_std::api::percent_decode(s).parse::<i64>().ok()) { Some(value) => value, None => return Ok(flow_std::api::bad_request("id")) };
     match profile(id) {
-        Ok(value) => Ok(flow_std::api::json_ok({ let mut __flow_out = String::from("{"); __flow_out.push_str("\"id\":"); __flow_out.push_str(&format!("{}", value.id)); __flow_out.push(','); __flow_out.push_str("\"name\":"); __flow_out.push_str(&flow_std::json::stringify(&value.name)); __flow_out.push('}'); __flow_out })),
+        Ok(value) => Ok(flow_std::api::json_ok(flow_std::json::stringify(&value))),
         Err(err) => Ok(flow_std::api::error_response(err)),
     }
     })
 }
 
-fn __flow_route_3(request: flow_std::http::HttpRequest) -> flow_std::api::HandlerFuture {
+fn __flow_route_3(__flow_request: flow_std::http::HttpRequest) -> flow_std::api::HandlerFuture {
     Box::pin(async move {
-    let __flow_segments: Vec<&str> = request.path.trim_matches('/').split('/').collect();
-    let user: User = match flow_std::json::parse(&request.body) { Ok(__flow_body) => User {
-        id: match flow_std::json::get_at(&__flow_body, "id") { Some(value) => match flow_std::json::to_int(&value) { Ok(value) => value, Err(_) => return Ok(flow_std::api::bad_request("id")) }, None => return Ok(flow_std::api::bad_request("id")) },
-        name: match flow_std::json::get_at(&__flow_body, "name") { Some(value) => flow_core::FlowString::from(flow_std::json::to_str(&value)), None => return Ok(flow_std::api::bad_request("name")) },
-    }, Err(_) => return Ok(flow_std::api::bad_request("body")) };
+    let user: User = match flow_std::api::body_json(&__flow_request) { Ok(value) => value, Err(reply) => return Ok(reply) };
     match create_user(&user) {
         Ok(value) => Ok(flow_std::api::ok_text(value.to_rust())),
         Err(err) => Ok(flow_std::api::error_response(err)),
@@ -133,7 +128,7 @@ fn __flow_api_bindings() -> Vec<flow_std::api::BoundRoute> {
     ]
 }
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 5);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 6);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
@@ -153,4 +148,21 @@ fn main() {
     let __flow_result = __flow_result.and_then(|()| flow_core::runtime::supervise());
     flow_core::runtime::finish(flow_core::runtime::finalize(__flow_result));
 }
+
+impl flow_std::json::ToJson for User {
+    fn write_json(&self, out: &mut String) {
+        flow_std::json::write_record(out, &[("id", &self.id), ("name", &self.name)]);
+    }
+}
+
+impl flow_std::json::FromJson for User {
+    fn from_json(value: &flow_std::json::JsonValue) -> Result<Self, flow_std::json::DecodeError> {
+        let fields = flow_std::json::fields(value)?;
+        Ok(User {
+            id: fields.get("id")?,
+            name: fields.get("name")?,
+        })
+    }
+}
+
 

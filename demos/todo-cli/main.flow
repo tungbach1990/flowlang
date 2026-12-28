@@ -10,8 +10,7 @@ use os
 //   flow run demos/todo-cli/main.flow -- done 1
 //
 // Dữ liệu ở target/demo-todo/todos.json nên chạy thử không làm bẩn repo.
-// Mỗi việc là một object JSON với giá trị string (map<string, string>) để `json.stringify`
-// tự escape, không phải ghép chuỗi bằng tay.
+// `json.stringify` ghi thẳng list record, `json.decode` đọc lại vào list record.
 
 record Todo {
     id: int,
@@ -24,56 +23,20 @@ fn data_file() -> string {
 }
 
 fn load() -> result<list<Todo>, error> {
-    var items: list<Todo> = []
     if !fs.exists(data_file()) {
-        return ok(items)
+        return ok([])
     }
     let text = fs.read_text(data_file())
     if len(str.trim(text)) == 0 {
-        return ok(items)
+        return ok([])
     }
-    let doc = json.parse(text)
-    // Đọc từng phần tử tới khi hết: `json.get_at` trả `none` khi chỉ số vượt cuối mảng.
-    var index = 0
-    var more = true
-    while more {
-        if let row = json.get_at(doc, "[" + str(index) + "]") {
-            let id = json.get_at(row, "id")
-            let content = json.get_at(row, "text")
-            let done = json.get_at(row, "done")
-            if let id_value = id {
-                if let text_value = content {
-                    if let done_value = done {
-                        list.push(items, Todo {
-                                id: int(id_value),
-                                text: str(text_value),
-                                done: str(done_value) == "true",
-                            })
-                    }
-                }
-            }
-            index += 1
-        } else {
-            more = false
-        }
-    }
-    return ok(items)
+    // Kiểu đích lấy từ kiểu trả về. File hỏng hoặc thiếu field → E4005 nêu đúng chỗ, ví dụ `items[2].id`.
+    return json.decode(text)
 }
 
 fn save(items: list<Todo>) -> result<unit, error> {
     fs.mkdir("target/demo-todo", parents: true)
-    var rows: list<map<string, string>> = []
-    for item in items {
-        var row: map<string, string> = {}
-        map.insert(row, "id", str(item.id))
-        map.insert(row, "text", item.text)
-        map.insert(row, "done", match item.done {
-                true => "true",
-                false => "false",
-            })
-        list.push(rows, row)
-    }
-    fs.write_text(data_file(), json.stringify(rows), overwrite: true)
+    fs.write_text(data_file(), json.stringify(items), overwrite: true)
     return ok(())
 }
 

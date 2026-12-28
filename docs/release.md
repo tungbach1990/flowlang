@@ -81,7 +81,7 @@ Build web + serve + theo dõi file + `Page.reload` qua CDP (đo: build 0,86–1,
 
 ## 3. Phiên bản & artifact
 
-- `flow --version` = **0.9.9** (version workspace trong `Cargo.toml`).
+- `flow --version` = **0.10.0** (version workspace trong `Cargo.toml`).
 - Toolchain: xem `rust-toolchain.toml` (pin, không dùng latest).
 - Artifact: `release/flow` trong target dir của cargo (mặc định `target/release/flow`,
   đổi được bằng `build.target-dir` trong `.cargo/config.toml`).
@@ -306,6 +306,28 @@ Gồm việc của `learngo.md` và đợt sửa theo [neon-review.md](neon-revi
 - **Giới hạn**: property test là thử nhiều ca, không phải chứng minh; `flow verify` (SMT) chưa làm (`formal.md` §8). Khoá lạ trong
   khối `service` (gõ sai tên) vẫn bị bỏ qua im lặng. Mã nguồn và gói Windows ở
   <https://github.com/tungbach1990/flowlang>; chưa có gói cho Linux.
+
+## Flow v0.10.0 — JSON ↔ record, `service` ổn định
+
+Đổi hành vi chi tiết ở [CHANGELOG.md](../CHANGELOG.md).
+
+- **JSON ↔ record** (`specs/language.md` §5.1): luật kiểu, `impl ToJson`/`FromJson` và schema OpenAPI cùng nằm ở
+  `compiler-v3/compiler/json_types.flow`; phần scalar/list/map/option ở `crates/flow-std/src/json.rs`.
+- **`service` vào cam kết ổn định** (`specs/language.md` §12, `specs/api-server.md`): body và response lồng nhau, `option` ở query,
+  `HttpRequest`, OpenAPI đủ tham số và kiểu. `@grpc` còn thử nghiệm.
+- **`return`/`break`/`continue` trong `try`**: thân `try` có lối ra thì trả `flow_core::TryExit`, thân không có lối ra sinh mã như cũ.
+- **Chẩn đoán**: `compiler-v3/compiler/recover.flow` tìm mọi lỗi cú pháp; cột lỗi chỉ vào biểu thức. Gate `e2e` giữ danh sách lỗi của
+  `checks/diagnostics/`.
+- **Mượn biến chỉ đọc** và **file `--release` nhỏ hơn** khoảng 30 %: `docs/perf.md`.
+- **Lỗi compiler tìm thấy khi làm**: thứ tự tính đối số và toán hạng (`arg-order`, `operand-order`), `.await` lọt vào closure thường khi
+  lồng API (`service-json`), route HTTP lệch chỉ số sau route WebSocket.
+- `RUNTIME_CONTRACT_VERSION` 5 → 6 (`specs/runtime.md` §9); snapshot bootstrap sinh lại.
+- **Gate (Windows x64, 2026-12-29)**: xanh `check-m0`, `check-docs` 37 khối, `check-examples`, `check-demos` 257/257 API, `golden`,
+  `determinism`, `proto-check`, `checker-parity` 401/401, `check-build-parity` 233 chương trình + 320 ca âm, `check-packages`, `suite`,
+  `selfhost-cli`, `bootstrap-check`, `e2e`, `ws-check` 23 mục, `wasm-check`, `game-check`, `gfx-check`, `perf-check`, `benchmark` 50/50,
+  `tools/type-matrix.py` 2.058 ca, `cargo test --workspace --all-features` 448, `clippy` (Windows và Linux), `fmt`.
+- **Chưa đo/chưa kiểm**: OpenAPI chưa kiểm bằng công cụ validate ngoài; hiệu năng trên Linux và wasm.
+- **Giới hạn**: `service` chưa có middleware và TLS; kiểu đích của `json.decode` phải viết ở `let`/gán/`return`, không suy ra khi làm đối số.
 
 ## Flow v0.9.9 — Rust 1.101, hướng dẫn viết cho nhanh
 

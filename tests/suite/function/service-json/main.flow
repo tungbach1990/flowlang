@@ -1,0 +1,72 @@
+// service: body/response là record lồng, list, map; đọc header; query option; lỗi 422 nêu đường dẫn; OpenAPI.
+// Chương trình tự gọi route của mình rồi fail để dừng (service chạy mãi), nên kết quả so ở stderr.
+use http
+use json
+use lifecycle
+
+enum Muc { Thap, Cao }
+
+record Mon {
+    ten: string,
+    gia: float,
+}
+
+record Don {
+    id: int,
+    muc: Muc,
+    mon: list<Mon>,
+    ghi_chu: option<string>,
+}
+
+service app {
+    address "127.0.0.1:18799"
+    docs true
+}
+
+@app.post("/don")
+fn tao(don: Don) -> result<Don, error> {
+    return ok(don)
+}
+
+@app.get("/don/{id}")
+fn xem(id: int, vip: option<bool>, request: HttpRequest) -> result<list<Mon>, error> {
+    var ten = "khach"
+    if let ai = map.get(request.headers, "x-ten") {
+        ten = ai
+    }
+    if let co = vip {
+        ten = ten + "/" + str(co)
+    }
+    return ok([Mon { ten: ten, gia: float(id) }])
+}
+
+@app.post("/gop")
+fn gop(ds: list<Mon>) -> result<map<string, float>, error> {
+    var out: map<string, float> = {}
+    for m in ds {
+        map.insert(out, m.ten, m.gia)
+    }
+    return ok(out)
+}
+
+let goc = "http://127.0.0.1:18799"
+var dong: list<string> = []
+
+fn tom_tat(borrow r: HttpResponse) -> string {
+    return str(r.status) + " " + r.body
+}
+
+lifecycle.ready()
+let don = Don { id: 1, muc: Muc.Cao, mon: [Mon { ten: "a", gia: 1.5 }], ghi_chu: none() }
+let gui = json.stringify(don)
+list.push(dong, tom_tat(http.post(goc + "/don", gui)))
+list.push(dong, tom_tat(http.post(goc + "/don", str.replace(gui, "1.5", "\"x\""))))
+list.push(dong, tom_tat(http.get(goc + "/don/3")))
+list.push(dong, tom_tat(http.get(goc + "/don/3?vip=true", headers: {"x-ten": "be"})))
+list.push(dong, tom_tat(http.get(goc + "/don/3?vip=co")))
+list.push(dong, tom_tat(http.post(goc + "/gop", json.stringify(don.mon))))
+let mo_ta = json.parse(http.get(goc + "/openapi.json").body)?
+if let kieu = json.get_at(mo_ta, "components.schemas.Mon.properties.gia.type") {
+    list.push(dong, "gia: " + str(kieu))
+}
+fail(str.join(dong, "\n"))

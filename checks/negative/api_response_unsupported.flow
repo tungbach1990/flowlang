@@ -1,0 +1,13 @@
+// expect: E6004
+// flowc: E6004
+//
+// Map trả về phải có khoá string.
+service app {
+    address "127.0.0.1:18080"
+}
+
+@app.get("/dem")
+fn dem() -> result<map<int, string>, error> {
+    var m: map<int, string> = {}
+    return ok(m)
+}

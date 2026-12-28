@@ -1,0 +1,128 @@
+// return/break/continue trong thân try: rời hàm hoặc vòng lặp thật, catch không bắt.
+fn chia(a: int, b: int) -> result<int, error> {
+    if b == 0 {
+        return err("chia 0")
+    }
+    return ok(a / b)
+}
+
+// Mọi đường đều return, kể cả catch.
+fn an_toan(a: int, b: int) -> int {
+    try {
+        return chia(a, b)?
+    } catch e {
+        return -1
+    }
+}
+
+// return err(...) rời hàm, không vào catch.
+fn thang(a: int) -> result<int, error> {
+    try {
+        if a < 0 {
+            return err("am")
+        }
+        let x = chia(10, a)?
+        return ok(x)
+    } catch e {
+        return ok(-9)
+    }
+}
+
+// return có điều kiện, biến ngoài vẫn dùng được sau khối.
+fn tim(xs: list<int>, can: int) -> list<int> {
+    var mac_dinh: list<int> = []
+    try {
+        for x in xs {
+            list.push(mac_dinh, x)
+            if x == can {
+                return mac_dinh
+            }
+            if chia(x, x - 3)? > 100 {
+                break
+            }
+        }
+    } catch e {
+        print("catch " + str(len(mac_dinh)))
+    }
+    return [len(mac_dinh)]
+}
+
+fn long(n: int) -> string {
+    var i = 0
+    while i < 5 {
+        i += 1
+        try {
+            if i == 1 {
+                continue
+            }
+            try {
+                if i == n {
+                    return "ra o " + str(i)
+                }
+                let _ = chia(1, i - 3)?
+            } catch e {
+                if n == 0 {
+                    break
+                }
+                print("trong " + str(i))
+            }
+        } catch e {
+            print("ngoai")
+        }
+    }
+    return "het " + str(i)
+}
+
+fn don_vi(n: int) {
+    try {
+        if n == 1 {
+            return
+        }
+        print("n=" + str(n))
+    } catch e {
+        print("x")
+    }
+    print("cuoi")
+}
+
+fn hong(n: int) -> int {
+    try {
+        if n > 100 {
+            fail("lon qua")
+        }
+        return n
+    } catch e {
+        return 0
+    }
+}
+
+print(str(an_toan(6, 2)) + " " + str(an_toan(1, 0)))
+print(str(thang(5)?) + " " + str(thang(0)?))
+try {
+    print(str(thang(-1)?))
+} catch e {
+    print("loi " + e.message)
+}
+print(str(len(tim([1, 2, 5], 2))) + " " + str(len(tim([1, 2, 3], 9))))
+print(long(4))
+print(long(0))
+don_vi(1)
+don_vi(2)
+print(str(hong(3)))
+for i in [1, 2, 3] {
+    try {
+        if i == 2 {
+            continue
+        }
+        print("vong " + str(i))
+    } catch e {
+        print("khong toi")
+    }
+}
+try {
+    print("truoc")
+    return
+} catch e {
+    print("sai")
+}
+print("khong toi")

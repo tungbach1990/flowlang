@@ -1,0 +1,4 @@
+[project]
+name = "read-borrow-edges"
+version = "0.1.0"
+src = "."

@@ -37,6 +37,7 @@ fn start_services() {
                         max_body: "8MiB".to_string(),
                         ws_origins: Vec::new(),
                         max_ws_connections: 1024,
+                        schemas: "{}",
                     },
                     ServiceConfig {
                         name: "b".to_string(),
@@ -46,6 +47,7 @@ fn start_services() {
                         max_body: "8MiB".to_string(),
                         ws_origins: Vec::new(),
                         max_ws_connections: 1024,
+                        schemas: "{}",
                     },
                 ],
                 vec![
@@ -53,16 +55,19 @@ fn start_services() {
                         service: "a".to_string(),
                         method: "get".to_string(),
                         path: "/x".to_string(),
+                        operation: "{}",
                     },
                     Route {
                         service: "b".to_string(),
                         method: "get".to_string(),
                         path: "/x".to_string(),
+                        operation: "{}",
                     },
                     Route {
                         service: "b".to_string(),
                         method: "get".to_string(),
                         path: "/only-b".to_string(),
+                        operation: "{}",
                     },
                 ],
                 vec![

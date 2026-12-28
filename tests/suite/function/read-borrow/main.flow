@@ -1,0 +1,75 @@
+// Biến chỉ đọc lấy từ list/map được mượn thay vì chép; kết quả phải như bản chép.
+record Con { k: int, xs: list<int> }
+record Row { ten: string, n: int, con: Con, tags: list<string> }
+
+fn tong(r: Row) -> int {
+    return r.n + r.con.k + len(r.tags)
+}
+fn nuot(r: Row) -> Row {
+    var x = r
+    x.n += 1
+    return x
+}
+fn rows() -> list<Row> {
+    return [Row { ten: "a", n: 1, con: Con { k: 2, xs: [1, 2] }, tags: ["x"] }, Row { ten: "b", n: 5, con: Con { k: 3, xs: [] }, tags: [] }]
+}
+var rs = rows()
+var i = 0
+while i < len(rs) {
+    let row = rs[i]
+    print(row.ten + str(tong(row)) + str(len(row.con.xs)))
+    for t in row.tags {
+        print(t)
+    }
+    i += 1
+}
+let r0 = clone(rs[0])
+rs[0].n = 100
+print(str(r0.n) + " " + str(rs[0].n))
+let r1 = clone(rs[1])
+let r1b = nuot(r1)
+print(str(r1b.n))
+let con = clone(rs[0].con)
+print(str(con.k) + str(con == rs[0].con) + str(con.xs == [1, 2]))
+var m: map<string, Row> = {}
+for r in rs {
+    map.insert(m, r.ten, r)
+}
+for r in rs {
+    print(r.ten + str(r.n))
+}
+if let r = map.get(m, "a") {
+    print(r.ten + str(r.n) + str(len(r.tags)))
+} else {
+    map.remove(m, "a")
+}
+if let r = map.get(m, "b") {
+    map.remove(m, "b")
+    print(r.ten + str(map.len(m)))
+}
+var mm: map<string, map<string, list<int>>> = {}
+map.insert(mm, "x", { "y": [1, 2, 3] })
+if let a = map.get(mm, "x") {
+    if let b = map.get(a, "y") {
+        print(str(len(b)) + str(b[1]))
+    }
+}
+let big = list.filter(rs, r => r.n > 50)
+print(str(len(big)) + big[0].ten)
+let names = list.map(rs, r => r.ten + str(len(r.tags)))
+print(str.join(names, ","))
+let cons = list.map(rs, r => r.con)
+print(str(len(cons)))
+let sorted = list.sort_by(rs, r => r.n)
+print(sorted[0].ten + sorted[1].ten)
+let desc = list.sort_by(list.filter(rows(), r => len(r.tags) >= 0), r => r.n, desc: true)
+print(desc[0].ten)
+for r in rows() {
+    print(r.ten)
+}
+let last = rs[len(rs) - 1]
+parallel k in [1, 2] limit 2 {
+    print(str(last.n))
+}
+let sums = list.map([1, 2], k => k + last.n)
+print(str(sums[1]))

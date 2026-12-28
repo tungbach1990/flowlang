@@ -13,6 +13,8 @@ pub struct ServiceConfig {
     pub ws_origins: Vec<String>,
     /// Trần kết nối WebSocket đồng thời của service.
     pub max_ws_connections: i64,
+    /// `components.schemas` của OpenAPI (object JSON) cho các kiểu mà route của service dùng.
+    pub schemas: &'static str,
 }
 
 /// Route WebSocket đã bind handler.
@@ -29,6 +31,8 @@ pub struct Route {
     pub service: String,
     pub method: String,
     pub path: String,
+    /// Operation OpenAPI (object JSON) do codegen dựng từ chữ ký handler; rỗng với `ws`/`grpc`.
+    pub operation: &'static str,
 }
 
 #[cfg(feature = "http")]
@@ -75,7 +79,7 @@ pub type Handler = fn(HttpRequest) -> HandlerFuture;
 pub struct BoundRoute {
     pub route_index: usize,
     pub handler: Handler,
-    /// Handler nhận body `bytes`; route khác từ chối body không phải UTF-8 (400).
+    /// Handler nhận body `bytes` hoặc `HttpRequest`; route khác từ chối body không phải UTF-8 (400).
     pub binary: bool,
 }
 
@@ -102,26 +106,44 @@ pub(crate) fn service_for_listener(local: &str) -> Option<String> {
         .map(|service| service.name.clone())
 }
 
+/// Response có `content-type`; `body` lấy nguyên.
+#[cfg(feature = "http")]
+fn reply(status: i64, content_type: &str, body: String) -> HttpResponse {
+    HttpResponse {
+        status,
+        body,
+        headers: BTreeMap::from([("content-type".to_string(), content_type.to_string())]),
+        raw: None,
+    }
+}
+
+#[cfg(feature = "http")]
+const JSON: &str = "application/json";
+
 #[cfg(feature = "http")]
 fn openapi_json(service: &ServiceConfig, routes: &[Route]) -> HttpResponse {
-    let mut paths = String::from("{");
-    let mut first = true;
-    for route in routes.iter().filter(|route| route.service == service.name) {
-        if !first {
-            paths.push(',');
-        }
-        first = false;
-        paths.push_str(&format!(
-            "\"{}\":{{\"{}\":{{\"responses\":{{\"200\":{{\"description\":\"OK\"}}}}}}}}",
-            route.path, route.method
+    // Một path có nhiều method là một khoá với nhiều operation, không phải hai khoá trùng.
+    let mut by_path: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for route in routes
+        .iter()
+        .filter(|route| route.service == service.name && !route.operation.is_empty())
+    {
+        by_path.entry(&route.path).or_default().push(format!(
+            "{}:{}",
+            json_str(&route.method),
+            route.operation
         ));
     }
-    paths.push('}');
-    let body = format!(
-        "{{\"openapi\":\"3.1.0\",\"info\":{{\"title\":\"{}\",\"version\":\"0.1.0\"}},\"paths\":{paths}}}",
-        service.name
-    );
-    json_ok(body)
+    let paths: Vec<String> = by_path
+        .iter()
+        .map(|(path, operations)| format!("{}:{{{}}}", json_str(path), operations.join(",")))
+        .collect();
+    json_ok(format!(
+        "{{\"openapi\":\"3.1.0\",\"info\":{{\"title\":{},\"version\":\"0.1.0\"}},\"paths\":{{{}}},\"components\":{{\"schemas\":{}}}}}",
+        json_str(&service.name),
+        paths.join(","),
+        service.schemas
+    ))
 }
 
 #[cfg(feature = "http")]
@@ -138,53 +160,28 @@ fn docs_html(service: &ServiceConfig, routes: &[Route]) -> HttpResponse {
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>{}</title></head><body><h1>{}</h1><p><a href=\"/openapi.json\">openapi.json</a></p><ul>{items}</ul></body></html>",
         service.name, service.name
     );
-    HttpResponse {
-        status: 200,
-        body,
-        headers: BTreeMap::new(),
-        raw: None,
-    }
+    reply(200, "text/html; charset=utf-8", body)
 }
 
 #[cfg(feature = "http")]
 fn health() -> HttpResponse {
-    HttpResponse {
-        status: 200,
-        body: "{\"status\":\"ok\"}".to_string(),
-        headers: BTreeMap::new(),
-        raw: None,
-    }
+    reply(200, JSON, "{\"status\":\"ok\"}".to_string())
 }
 
 #[cfg(feature = "http")]
 fn method_not_allowed() -> HttpResponse {
-    HttpResponse {
-        status: 405,
-        body: "{\"detail\":\"method not allowed\"}".to_string(),
-        headers: BTreeMap::new(),
-        raw: None,
-    }
+    reply(405, JSON, "{\"detail\":\"method not allowed\"}".to_string())
 }
 
 #[cfg(feature = "http")]
 fn not_found() -> HttpResponse {
-    HttpResponse {
-        status: 404,
-        body: "{\"detail\":\"not found\"}".to_string(),
-        headers: BTreeMap::new(),
-        raw: None,
-    }
+    reply(404, JSON, "{\"detail\":\"not found\"}".to_string())
 }
 
 /// Response 200 text/plain (handler trả string).
 #[cfg(feature = "http")]
 pub fn ok_text(body: String) -> HttpResponse {
-    HttpResponse {
-        status: 200,
-        body,
-        headers: BTreeMap::new(),
-        raw: None,
-    }
+    reply(200, "text/plain; charset=utf-8", body)
 }
 
 /// Escape chuỗi thành JSON string literal (có sẵn ngoặc kép), không panic.
@@ -197,12 +194,20 @@ fn json_str(text: &str) -> String {
 #[cfg(feature = "http")]
 pub fn bad_request(field: &str) -> HttpResponse {
     let detail = format!("{field} không hợp lệ");
-    HttpResponse {
-        status: 422,
-        body: format!("{{\"detail\":{}}}", json_str(&detail)),
-        headers: BTreeMap::new(),
-        raw: None,
-    }
+    reply(422, JSON, format!("{{\"detail\":{}}}", json_str(&detail)))
+}
+
+/// Body JSON của request vào kiểu của tham số handler; sai thì response 422 nêu trường sai.
+#[cfg(feature = "http")]
+pub fn body_json<T: crate::json::FromJson>(request: &HttpRequest) -> Result<T, HttpResponse> {
+    let value = crate::json::parse(&request.body).map_err(|_| bad_request("body"))?;
+    T::from_json(&value).map_err(|error| {
+        reply(
+            422,
+            JSON,
+            format!("{{\"detail\":{}}}", json_str(&format!("body: {error}"))),
+        )
+    })
 }
 
 /// Response 500 khi handler trả lỗi (chưa map HttpError riêng).
@@ -217,26 +222,20 @@ pub fn error_response(error: flow_core::FlowError) -> HttpResponse {
         fields.insert("operation".to_string(), error.operation.clone());
     }
     flow_core::log_event("error", &error.message, &fields);
-    HttpResponse {
-        status: 500,
-        body: format!(
+    reply(
+        500,
+        JSON,
+        format!(
             "{{\"detail\":\"lỗi nội bộ\",\"code\":{}}}",
             json_str(&error.code)
         ),
-        headers: BTreeMap::new(),
-        raw: None,
-    }
+    )
 }
 
 /// 501 khi handler/response dùng kiểu chưa hỗ trợ ở V1.
 #[cfg(feature = "http")]
 pub fn unsupported(what: &str) -> HttpResponse {
-    HttpResponse {
-        status: 501,
-        body: format!("{{\"detail\":{}}}", json_str(what)),
-        headers: BTreeMap::new(),
-        raw: None,
-    }
+    reply(501, JSON, format!("{{\"detail\":{}}}", json_str(what)))
 }
 
 #[cfg(feature = "http")]
@@ -514,12 +513,11 @@ fn decide_all(request: &HttpRequest) -> Decision {
             && route.method == method
             && route_path_matches(&route.path, &request.path)
     }) {
-        return Decision::Reply(HttpResponse {
-            status: 501,
-            body: "{\"detail\":\"handler chưa nối\"}".to_string(),
-            headers: BTreeMap::new(),
-            raw: None,
-        });
+        return Decision::Reply(reply(
+            501,
+            JSON,
+            "{\"detail\":\"handler chưa nối\"}".to_string(),
+        ));
     }
     Decision::Reply(not_found())
 }
@@ -534,12 +532,7 @@ fn handler_at(index: usize) -> Option<Handler> {
 /// Body không phải UTF-8 tới một route chỉ nhận chuỗi/record.
 #[cfg(feature = "http")]
 fn not_utf8() -> HttpResponse {
-    HttpResponse {
-        status: 400,
-        body: "{\"error\":{\"code\":\"E4005\"}}".to_string(),
-        headers: BTreeMap::new(),
-        raw: None,
-    }
+    reply(400, JSON, "{\"error\":{\"code\":\"E4005\"}}".to_string())
 }
 
 /// Phân giải rồi chạy handler trên blocking pool để handler gọi API đồng bộ
@@ -550,6 +543,9 @@ async fn dispatch_all_async(request: HttpRequest) -> FlowResult<HttpResponse> {
         Decision::Reply(response) => Ok(response),
         Decision::Handle(index) => match handler_at(index) {
             Some(handler) => {
+                // Header nội bộ của transport, handler không được thấy.
+                let mut request = request;
+                request.headers.remove(crate::http::LISTENER_HEADER);
                 let handle = tokio::runtime::Handle::current();
                 match tokio::task::spawn_blocking(move || handle.block_on(handler(request))).await {
                     Ok(result) => result,
@@ -633,20 +629,35 @@ pub fn query_f64(query: &str, name: &str) -> Option<f64> {
 
 #[cfg(feature = "http")]
 pub fn query_bool(query: &str, name: &str) -> Option<bool> {
-    query_str(query, name).map(|value| value == "true" || value == "1")
+    match query_str(query, name)?.as_str() {
+        "true" | "1" => Some(true),
+        "false" | "0" => Some(false),
+        _ => None,
+    }
 }
 
-/// Response 200 JSON (handler trả record).
+#[cfg(feature = "http")]
+pub fn query_text(query: &str, name: &str) -> Option<flow_core::FlowString> {
+    query_str(query, name).map(flow_core::FlowString::from)
+}
+
+/// Query tuỳ chọn (`option<T>`): không có là `None`; có mà sai kiểu là 422 như query bắt buộc.
+#[cfg(feature = "http")]
+pub fn query_option<T>(
+    query: &str,
+    name: &str,
+    read: fn(&str, &str) -> Option<T>,
+) -> Result<Option<T>, HttpResponse> {
+    if query_str(query, name).is_none() {
+        return Ok(None);
+    }
+    read(query, name).map(Some).ok_or_else(|| bad_request(name))
+}
+
+/// Response 200 JSON.
 #[cfg(feature = "http")]
 pub fn json_ok(body: String) -> HttpResponse {
-    let mut headers = BTreeMap::new();
-    headers.insert("content-type".to_string(), "application/json".to_string());
-    HttpResponse {
-        status: 200,
-        body,
-        headers,
-        raw: None,
-    }
+    reply(200, JSON, body)
 }
 
 /// Response 200 nhị phân (handler trả `bytes`).
@@ -732,11 +743,13 @@ mod tests {
                 max_body: "8MiB".to_string(),
                 ws_origins: Vec::new(),
                 max_ws_connections: 1024,
+                schemas: "{}",
             }],
             vec![Route {
                 service: "ws-denied".to_string(),
                 method: "ws".to_string(),
                 path: "/ws".to_string(),
+                operation: "{}",
             }],
             Vec::new(),
             vec![WsRoute {

@@ -3,7 +3,9 @@
 //! `JsonValue` là `serde_json::Value`; map mặc định của serde_json là `BTreeMap`
 //! nên key luôn theo thứ tự tăng dần — đúng yêu cầu của `json.stringify`.
 
-use flow_core::{FlowError, FlowResult};
+use std::collections::BTreeMap;
+
+use flow_core::{FlowError, FlowResult, FlowString};
 use serde_json::Value;
 
 pub type JsonValue = Value;
@@ -33,95 +35,367 @@ pub fn get_at(value: &JsonValue, path: &str) -> Option<JsonValue> {
     Some(current.clone())
 }
 
-/// `json.stringify` — giá trị Flow gì cũng in được thành JSON compact.
+/// `json.stringify` — giá trị Flow ghi được thành JSON compact. Record và enum không dữ liệu do codegen sinh
+/// `impl`; khoá của record theo thứ tự khai báo, khoá của map theo thứ tự tăng dần.
 pub trait ToJson {
-    fn to_json(&self) -> String;
+    fn write_json(&self, out: &mut String);
+
+    fn to_json(&self) -> String {
+        let mut out = String::new();
+        self.write_json(&mut out);
+        out
+    }
 }
 
 pub fn stringify<T: ToJson + ?Sized>(value: &T) -> String {
     value.to_json()
 }
 
+/// Chuỗi JSON có ngoặc kép. Phần lớn chuỗi không có ký tự cần escape nên chép thẳng.
+pub fn write_text(out: &mut String, text: &str) {
+    if text
+        .bytes()
+        .any(|byte| byte < 0x20 || byte == b'"' || byte == b'\\')
+    {
+        out.push_str(&serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string()));
+        return;
+    }
+    out.push('"');
+    out.push_str(text);
+    out.push('"');
+}
+
+/// Object JSON của một record: tên khoá và giá trị theo thứ tự khai báo (gọi từ `impl` do codegen sinh).
+pub fn write_record(out: &mut String, fields: &[(&str, &dyn ToJson)]) {
+    out.push('{');
+    for (index, (name, value)) in fields.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        write_text(out, name);
+        out.push(':');
+        value.write_json(out);
+    }
+    out.push('}');
+}
+
+fn write_display(out: &mut String, value: impl std::fmt::Display) {
+    use std::fmt::Write;
+    // Ghi vào `String` không bao giờ lỗi.
+    let _ = write!(out, "{value}");
+}
+
 /// Tham số `borrow` trong Flow là tham chiếu ở Rust sinh ra.
 impl<T: ToJson + ?Sized> ToJson for &T {
-    fn to_json(&self) -> String {
-        (**self).to_json()
+    fn write_json(&self, out: &mut String) {
+        (**self).write_json(out);
     }
 }
 
 impl ToJson for JsonValue {
-    fn to_json(&self) -> String {
-        self.to_string()
+    fn write_json(&self, out: &mut String) {
+        write_display(out, self);
     }
 }
 
 impl ToJson for str {
-    fn to_json(&self) -> String {
-        // Serialize thẳng: trước đây dựng `Value::String` (một alloc) rồi mới
-        // `to_string()` (alloc thứ hai) cho mỗi chuỗi.
-        serde_json::to_string(self).unwrap_or_else(|_| "\"\"".to_string())
+    fn write_json(&self, out: &mut String) {
+        write_text(out, self);
     }
 }
 
 impl ToJson for String {
-    fn to_json(&self) -> String {
-        self.as_str().to_json()
+    fn write_json(&self, out: &mut String) {
+        write_text(out, self);
     }
 }
 
-impl ToJson for flow_core::FlowString {
-    fn to_json(&self) -> String {
-        self.as_str().to_json()
+impl ToJson for FlowString {
+    fn write_json(&self, out: &mut String) {
+        write_text(out, self.as_str());
     }
 }
 
 impl ToJson for i64 {
-    fn to_json(&self) -> String {
-        self.to_string()
+    fn write_json(&self, out: &mut String) {
+        write_display(out, self);
     }
 }
 
 impl ToJson for bool {
-    fn to_json(&self) -> String {
-        self.to_string()
+    fn write_json(&self, out: &mut String) {
+        out.push_str(if *self { "true" } else { "false" });
     }
 }
 
 impl ToJson for f64 {
-    fn to_json(&self) -> String {
+    fn write_json(&self, out: &mut String) {
         // JSON không có NaN/Infinity: in thành null thay vì bịa số.
-        serde_json::Number::from_f64(*self)
-            .map(Value::Number)
-            .unwrap_or(Value::Null)
-            .to_string()
+        match serde_json::Number::from_f64(*self) {
+            Some(number) => write_display(out, number),
+            None => out.push_str("null"),
+        }
+    }
+}
+
+/// `none` là `null`.
+impl<T: ToJson> ToJson for Option<T> {
+    fn write_json(&self, out: &mut String) {
+        match self {
+            Some(value) => value.write_json(out),
+            None => out.push_str("null"),
+        }
     }
 }
 
 impl<T: ToJson> ToJson for Vec<T> {
-    fn to_json(&self) -> String {
-        let items: Vec<String> = self.iter().map(|item| item.to_json()).collect();
-        format!("[{}]", items.join(","))
+    fn write_json(&self, out: &mut String) {
+        out.push('[');
+        for (index, item) in self.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            item.write_json(out);
+        }
+        out.push(']');
     }
 }
 
-impl<T: ToJson> ToJson for std::collections::BTreeMap<String, T> {
-    fn to_json(&self) -> String {
-        let items: Vec<String> = self
-            .iter()
-            .map(|(key, value)| format!("{}:{}", key.as_str().to_json(), value.to_json()))
-            .collect();
-        format!("{{{}}}", items.join(","))
+fn write_map<'a, T: ToJson + 'a>(
+    out: &mut String,
+    entries: impl Iterator<Item = (&'a str, &'a T)>,
+) {
+    out.push('{');
+    for (index, (key, value)) in entries.enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        write_text(out, key);
+        out.push(':');
+        value.write_json(out);
+    }
+    out.push('}');
+}
+
+impl<T: ToJson> ToJson for BTreeMap<String, T> {
+    fn write_json(&self, out: &mut String) {
+        write_map(out, self.iter().map(|(key, value)| (key.as_str(), value)));
     }
 }
 
-impl<T: ToJson> ToJson for std::collections::BTreeMap<flow_core::FlowString, T> {
-    fn to_json(&self) -> String {
-        let items: Vec<String> = self
-            .iter()
-            .map(|(key, value)| format!("{}:{}", key.as_str().to_json(), value.to_json()))
-            .collect();
-        format!("{{{}}}", items.join(","))
+impl<T: ToJson> ToJson for BTreeMap<FlowString, T> {
+    fn write_json(&self, out: &mut String) {
+        write_map(out, self.iter().map(|(key, value)| (key.as_str(), value)));
     }
+}
+
+/// Chỗ sai kiểu khi đọc JSON vào kiểu Flow: `path` dạng `items[2].gia` tính từ gốc (rỗng = chính gốc).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecodeError {
+    path: String,
+    message: String,
+}
+
+impl DecodeError {
+    fn new(message: String) -> Self {
+        DecodeError {
+            path: String::new(),
+            message,
+        }
+    }
+
+    fn wrong_type(want: &str, value: &JsonValue) -> Self {
+        Self::new(format!("cần {want}, thấy {}", kind_of(value)))
+    }
+
+    /// Lỗi của phần tử con, nhìn từ cha: `gia` + `items[2]` → `items[2].gia`.
+    fn under(mut self, step: &str) -> Self {
+        if self.path.is_empty() || self.path.starts_with('[') {
+            self.path.insert_str(0, step);
+        } else {
+            self.path = format!("{step}.{}", self.path);
+        }
+        self
+    }
+
+    fn into_flow(self, operation: &str) -> FlowError {
+        FlowError::new("E4005", format!("{operation}: {self}"))
+    }
+}
+
+/// Chỉ nêu đường dẫn và loại giá trị, không chép dữ liệu nhận được.
+impl std::fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.path.is_empty() {
+            f.write_str(&self.message)
+        } else {
+            write!(f, "{}: {}", self.path, self.message)
+        }
+    }
+}
+
+/// `json.decode` — đọc JSON vào kiểu Flow, chặt: không tự đổi `"5"` thành `5`. Record và enum không dữ liệu
+/// do codegen sinh `impl`.
+pub trait FromJson: Sized {
+    fn from_json(value: &JsonValue) -> Result<Self, DecodeError>;
+
+    /// Giá trị khi khoá không có trong object; chỉ `option` có.
+    fn missing() -> Option<Self> {
+        None
+    }
+}
+
+impl FromJson for JsonValue {
+    fn from_json(value: &JsonValue) -> Result<Self, DecodeError> {
+        Ok(value.clone())
+    }
+}
+
+impl FromJson for FlowString {
+    fn from_json(value: &JsonValue) -> Result<Self, DecodeError> {
+        match value {
+            Value::String(text) => Ok(FlowString::from(text.as_str())),
+            other => Err(DecodeError::wrong_type("string", other)),
+        }
+    }
+}
+
+impl FromJson for i64 {
+    fn from_json(value: &JsonValue) -> Result<Self, DecodeError> {
+        match value {
+            Value::Number(number) => number.as_i64().ok_or_else(|| {
+                DecodeError::new("cần int, thấy số có phần lẻ hoặc ngoài 64 bit".to_string())
+            }),
+            other => Err(DecodeError::wrong_type("int", other)),
+        }
+    }
+}
+
+impl FromJson for f64 {
+    fn from_json(value: &JsonValue) -> Result<Self, DecodeError> {
+        value
+            .as_f64()
+            .ok_or_else(|| DecodeError::wrong_type("float", value))
+    }
+}
+
+impl FromJson for bool {
+    fn from_json(value: &JsonValue) -> Result<Self, DecodeError> {
+        value
+            .as_bool()
+            .ok_or_else(|| DecodeError::wrong_type("bool", value))
+    }
+}
+
+/// `null` và khoá thiếu đều là `none`.
+impl<T: FromJson> FromJson for Option<T> {
+    fn from_json(value: &JsonValue) -> Result<Self, DecodeError> {
+        if value.is_null() {
+            return Ok(None);
+        }
+        T::from_json(value).map(Some)
+    }
+
+    fn missing() -> Option<Self> {
+        Some(None)
+    }
+}
+
+impl<T: FromJson> FromJson for Vec<T> {
+    fn from_json(value: &JsonValue) -> Result<Self, DecodeError> {
+        let Value::Array(items) = value else {
+            return Err(DecodeError::wrong_type("array", value));
+        };
+        items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                T::from_json(item).map_err(|error| error.under(&format!("[{index}]")))
+            })
+            .collect()
+    }
+}
+
+impl<T: FromJson> FromJson for BTreeMap<FlowString, T> {
+    fn from_json(value: &JsonValue) -> Result<Self, DecodeError> {
+        let Value::Object(entries) = value else {
+            return Err(DecodeError::wrong_type("object", value));
+        };
+        entries
+            .iter()
+            .map(|(key, item)| match T::from_json(item) {
+                Ok(item) => Ok((FlowString::from(key.as_str()), item)),
+                Err(error) => Err(error.under(key)),
+            })
+            .collect()
+    }
+}
+
+/// Object nguồn của một record (gọi từ `impl` do codegen sinh). Khoá thừa bị bỏ qua.
+pub struct Fields<'a>(&'a serde_json::Map<String, Value>);
+
+pub fn fields(value: &JsonValue) -> Result<Fields<'_>, DecodeError> {
+    match value {
+        Value::Object(entries) => Ok(Fields(entries)),
+        other => Err(DecodeError::wrong_type("object", other)),
+    }
+}
+
+impl Fields<'_> {
+    pub fn get<T: FromJson>(&self, name: &str) -> Result<T, DecodeError> {
+        match self.0.get(name) {
+            Some(value) => T::from_json(value).map_err(|error| error.under(name)),
+            None => T::missing()
+                .ok_or_else(|| DecodeError::new("thiếu trường bắt buộc".to_string()).under(name)),
+        }
+    }
+}
+
+/// Vị trí của tên variant trong `names` (gọi từ `impl` do codegen sinh cho enum không dữ liệu).
+pub fn variant(value: &JsonValue, names: &[&str]) -> Result<usize, DecodeError> {
+    let Value::String(text) = value else {
+        return Err(DecodeError::wrong_type("string", value));
+    };
+    names
+        .iter()
+        .position(|name| name == text)
+        .ok_or_else(|| DecodeError::new(format!("giá trị phải là một trong {}", names.join(", "))))
+}
+
+/// Nguồn của `json.decode`: chuỗi JSON, hoặc cây `JsonValue` đã parse.
+pub trait JsonSource {
+    fn read<T: FromJson>(&self) -> FlowResult<T>;
+}
+
+impl JsonSource for JsonValue {
+    fn read<T: FromJson>(&self) -> FlowResult<T> {
+        T::from_json(self).map_err(|error| error.into_flow("json.decode"))
+    }
+}
+
+impl JsonSource for str {
+    fn read<T: FromJson>(&self) -> FlowResult<T> {
+        let value: JsonValue = serde_json::from_str(self)
+            .map_err(|e| FlowError::new("E4005", format!("json.decode: {e}")))?;
+        value.read()
+    }
+}
+
+impl JsonSource for FlowString {
+    fn read<T: FromJson>(&self) -> FlowResult<T> {
+        self.as_str().read()
+    }
+}
+
+impl<S: JsonSource + ?Sized> JsonSource for &S {
+    fn read<T: FromJson>(&self) -> FlowResult<T> {
+        (**self).read()
+    }
+}
+
+/// `json.decode` — kiểu đích lấy từ chỗ nhận giá trị.
+pub fn decode<T: FromJson, S: JsonSource + ?Sized>(source: &S) -> FlowResult<T> {
+    source.read()
 }
 
 /// `str(json)`: string lấy nguyên nội dung, còn lại in JSON compact.
@@ -340,5 +614,60 @@ mod set_tests {
             set(&original, &deep, Value::from(1)).unwrap_err().code,
             "E4003"
         );
+    }
+}
+
+#[cfg(test)]
+mod decode_tests {
+    use super::*;
+
+    type Rows = Vec<BTreeMap<FlowString, i64>>;
+
+    fn message<T: FromJson + std::fmt::Debug>(text: &str) -> String {
+        decode::<T, str>(text).expect_err("phải lỗi").message
+    }
+
+    #[test]
+    fn error_names_the_path() {
+        assert_eq!(
+            message::<Rows>("[{\"a\":1},{\"b\":\"x\"}]"),
+            "json.decode: [1].b: cần int, thấy string"
+        );
+        assert_eq!(
+            message::<BTreeMap<FlowString, Vec<bool>>>("{\"k\":[true,0]}"),
+            "json.decode: k[1]: cần bool, thấy number"
+        );
+    }
+
+    #[test]
+    fn numbers_are_strict() {
+        assert_eq!(decode::<f64, str>("2").expect("float"), 2.0);
+        assert_eq!(decode::<i64, str>("-7").expect("int"), -7);
+        assert!(message::<i64>("1.5").contains("phần lẻ"));
+        assert!(message::<i64>("9223372036854775808").contains("64 bit"));
+        assert!(message::<i64>("\"5\"").contains("thấy string"));
+    }
+
+    #[test]
+    fn option_accepts_null_and_missing() {
+        let source: JsonValue = parse("{\"a\":null}").expect("parse");
+        let entries = fields(&source).expect("object");
+        assert_eq!(entries.get::<Option<i64>>("a"), Ok(None));
+        assert_eq!(entries.get::<Option<i64>>("b"), Ok(None));
+        assert_eq!(
+            entries.get::<i64>("b").unwrap_err().to_string(),
+            "b: thiếu trường bắt buộc"
+        );
+    }
+
+    #[test]
+    fn text_escapes_like_serde() {
+        for text in ["", "abc", "Nguyễn", "a\"b", "a\\b", "a\nb\u{1}", "\u{7f}"] {
+            assert_eq!(
+                stringify(text),
+                serde_json::to_string(text).expect("serde"),
+                "{text:?}"
+            );
+        }
     }
 }

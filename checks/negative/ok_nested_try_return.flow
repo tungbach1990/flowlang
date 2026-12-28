@@ -1,8 +1,7 @@
-// expect: E2015
-// flowc: E2015
+// expect: ok
+// flowc: ok
 //
-// `return` trong `try` lồng nhau — codegen bọc thân try trong closure trả `FlowResult<()>`. `check` sạch mà `build` hỏng là phá bất biến check ⇒ build
-// (docs/review20261213.md §2.1) — đo bằng lô 18 ca dò ngày 2026-12-14.
+// `return` trong `try` lồng nhau rời hàm qua cả hai tầng (từ 0.10.0; trước đó `E2015`).
 
 fn g() -> result<int, error> {
     return ok(1)

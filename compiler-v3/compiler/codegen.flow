@@ -10,6 +10,7 @@
 use compiler.api_table
 use compiler.ast
 use compiler.contract
+use compiler.json_types
 use compiler.load
 use compiler.registry_data
 
@@ -41,6 +42,23 @@ record G {
     api_specs: map<string, ApiSpec>,
     /// Bảng kiểu opaque -> đường dẫn Rust (dựng một lần trong `emit_project`).
     opaque_rust: map<string, string>,
+    /// Kiểu cần `impl ToJson`/`FromJson`, dạng của `json_types.impls`.
+    json_need: list<string>,
+    /// Kiểu đích của `json.decode` sắp phát.
+    decode_to: string,
+    /// Đang phát câu lệnh top-level của file entry (không trong hàm hay job).
+    top_level: bool,
+    /// Đang ở trong thân `try` mà `return`/`break`/`continue` phải trả `TryExit` ra ngoài closure.
+    try_exit: bool,
+    /// Số vòng lặp bao quanh tính từ thân `try` đó (hoặc từ đầu hàm).
+    loops: int,
+    /// Biến khai ngoài thân `try` đó.
+    try_outer: map<string, bool>,
+    /// Khối đang phát rời khỏi thân `try`: đọc giá trị của biến trong `try_outer` là chép, vì move sẽ kéo
+    /// biến vào closure dù nhánh này không chạy (rustc E0382 ở `catch` và sau khối).
+    keep_outer: bool,
+    /// Câu `let` sắp phát chỉ đọc phần tử tại chỗ: mượn thay vì chép (`borrows_element`).
+    borrow_let: bool,
 }
 
 record EE {
@@ -977,7 +995,7 @@ fn emit_path(g: G, parts: list<string>) -> result<EE, error> {
             // Tham số `inout`: đọc giá trị qua deref (`(*a)`), rồi clone theo kiểu như thường.
             text = "(*" + parts[0] + ")"
         }
-        if type_clone(g.enum_names, ty) {
+        if type_clone(g.enum_names, ty) || keeps(g, parts[0], ty) {
             text = text + ".clone()"
         }
         return ok(EE { text: text, ty: ty, g: g })
@@ -1010,14 +1028,20 @@ fn emit_path(g: G, parts: list<string>) -> result<EE, error> {
         ty = next_ty
         i += 1
     }
+    let kept = keeps(g, parts[0], ty)
     var text = path_text(parts, base_ty)
     if wrap_flow {
         text = text + ".clone().to_flow()"
     }
-    if type_clone(g.enum_names, ty) {
+    if type_clone(g.enum_names, ty) || kept {
         text = text + ".clone()"
     }
     return ok(EE { text: text, ty: ty, g: g })
+}
+
+/// Đọc giá trị của biến ngoài trong khối rời khỏi thân `try` thì chép thay vì move (`G.keep_outer`).
+fn keeps(borrow g: G, root: string, ty: string) -> bool {
+    return g.keep_outer && map.has(g.try_outer, root) && !as_copy_ty(ty) && ty != "WsConn" && ty != "PgTx"
 }
 
 // Ngữ cảnh mượn: không clone string/enum khi đọc place. `PartialEq`, `format!`,
@@ -1132,28 +1156,48 @@ fn add_atom_safe(borrow g: G, id: int) -> bool {
     }
 }
 
-fn emit_add_atom(g: G, id: int) -> result<ConcatPiece, error> {
+/// Toán hạng `id` là place mà một biểu thức tính sau nó (`later`) sửa hoặc move: `f.name + str(take(f))`.
+fn changed_later(borrow g: G, id: int, borrow later: list<int>) -> bool {
+    let key = place_key(g, id)
+    if key == "" {
+        return false
+    }
+    for other in later {
+        if expr_touches(g, other, key, "ref") {
+            return true
+        }
+    }
+    return false
+}
+
+fn emit_add_atom(g: G, id: int, later: list<int>) -> result<ConcatPiece, error> {
     let safe = add_atom_safe(g, id)
-    let value = unwrap_value(emit_ref(g, id)?)?
+    let hold = changed_later(g, id, later)
+    var value = unwrap_value(emit_ref(g, id)?)?
+    if hold {
+        value.text = value.text + ".clone()"
+    }
     var parts: list<string> = []
     list.push(parts, clone(value.text))
     return ok(ConcatPiece { text: value.text, ty: value.ty, parts: parts, safe: safe, g: value.g })
 }
 
-fn emit_add_piece(g: G, id: int) -> result<ConcatPiece, error> {
+fn emit_add_piece(g: G, id: int, later: list<int>) -> result<ConcatPiece, error> {
     let kind = clone(g.exprs[id].kind)
     return match kind {
-        ExprKind.Binary(op, left, right) => emit_add_if_plus(g, id, op, left, right),
-        _ => emit_add_atom(g, id),
+        ExprKind.Binary(op, left, right) => emit_add_if_plus(g, id, op, left, right, later),
+        _ => emit_add_atom(g, id, later),
     }
 }
 
-fn emit_add_if_plus(g: G, id: int, op: string, left: int, right: int) -> result<ConcatPiece, error> {
+fn emit_add_if_plus(g: G, id: int, op: string, left: int, right: int, later: list<int>) -> result<ConcatPiece, error> {
     if op != "+" {
-        return emit_add_atom(g, id)
+        return emit_add_atom(g, id, later)
     }
-    let lp = emit_add_piece(g, left)?
-    let rp = emit_add_piece(lp.g, right)?
+    var after = clone(later)
+    list.push(after, right)
+    let lp = emit_add_piece(g, left, after)?
+    let rp = emit_add_piece(lp.g, right, later)?
     let ty = binary_ty("+", lp.ty, rp.ty)
     if ty != "string" {
         let text = "(" + lp.text + " + " + rp.text + ")"
@@ -1187,10 +1231,11 @@ fn emit_add_if_plus(g: G, id: int, op: string, left: int, right: int) -> result<
 
 fn emit_binary(g: G, op: string, left: int, right: int) -> result<EE, error> {
     if op == "+" {
-        let piece = emit_add_if_plus(g, left, "+", left, right)?
+        let piece = emit_add_if_plus(g, left, "+", left, right, [])?
         return ok(EE { text: piece.text, ty: piece.ty, g: piece.g })
     }
     // Toán hạng cần **giá trị**: nếu là `result` thì chèn `?` (seed desugar ở mọi vị trí).
+    let hold = changed_later(g, left, [right])
     let lhs = unwrap_value(emit_ref(g, left)?)?
     var lhs_text = lhs.text
     let lhs_ty = lhs.ty
@@ -1200,7 +1245,9 @@ fn emit_binary(g: G, op: string, left: int, right: int) -> result<EE, error> {
     let rhs_ref = is_borrow_param(rhs.g, right)
     // Rust không so được `&T` với `T`: một vế là tham số `borrow` thì lấy giá trị sau con trỏ.
     let logic = op == "&&" || op == "||"
-    if lhs_ref && (logic || (is_compare(op) && !rhs_ref)) {
+    if hold {
+        lhs_text = lhs_text + ".clone()"
+    } else if lhs_ref && (logic || (is_compare(op) && !rhs_ref)) {
         lhs_text = "*" + lhs_text
     }
     if rhs_ref && (logic || (is_compare(op) && !lhs_ref)) {
@@ -1258,16 +1305,30 @@ fn bind_local(g: G, name: string, ty: string) -> G {
     if map.has(out.inouts, clone(name)) {
         map.remove(out.inouts, clone(name))
     }
+    if map.has(out.try_outer, clone(name)) {
+        map.remove(out.try_outer, clone(name))
+    }
     map.insert(out.env, name, ty)
     return out
 }
 
+/// Tên cục bộ kiểu `&ty`: chỉ đọc, giống tham số `borrow`.
+fn bind_ref(g: G, name: string, ty: string) -> G {
+    var out = bind_local(g, name, ty)
+    map.insert(out.borrows, name, true)
+    return out
+}
+
 /// Biểu thức có thêm tên `name` (tham số lambda), chỉ sống trong biểu thức để không rò ra `env`.
-fn emit_expr_bound(g: G, name: string, ty: string, id: int) -> result<EE, error> {
+fn emit_expr_bound(g: G, name: string, ty: string, by_ref: bool, id: int) -> result<EE, error> {
     let outer = clone(g.env)
     let outer_borrows = clone(g.borrows)
     let outer_inouts = clone(g.inouts)
-    let body_g = bind_local(g, name, ty)
+    let outer_try = clone(g.try_outer)
+    var body_g = bind_local(g, name, ty)
+    if by_ref {
+        map.insert(body_g.borrows, name, true)
+    }
     let body = emit_expr(body_g, id)?
     let text = body.text
     let ty_out = body.ty
@@ -1275,6 +1336,7 @@ fn emit_expr_bound(g: G, name: string, ty: string, id: int) -> result<EE, error>
     out_g.env = outer
     out_g.borrows = outer_borrows
     out_g.inouts = outer_inouts
+    out_g.try_outer = outer_try
     return ok(EE { text: text, ty: ty_out, g: out_g })
 }
 
@@ -1282,7 +1344,7 @@ fn emit_expr_bound(g: G, name: string, ty: string, id: int) -> result<EE, error>
 /// Rust suy kiểu tham số từ ngữ cảnh (`let f: fn(int)->int = x => x + 1` hoặc tham số kiểu
 /// `fn(int)->int`), nên **phải có ngữ cảnh kiểu** — không có thì rustc báo không suy được.
 fn emit_lambda_value(g: G, param: string, body_id: int) -> result<EE, error> {
-    let body = emit_expr_bound(g, clone(param), "unknown", body_id)?
+    let body = emit_expr_bound(g, clone(param), "unknown", false, body_id)?
     return ok(EE { text: "|" + param + "| { " + body.text + " }", ty: "fn(unknown)->unknown", g: body.g })
 }
 
@@ -1755,6 +1817,7 @@ fn reads_args(name: string) -> bool {
         "map.len" => true,
         "json.parse" => true,
         "json.stringify" => true,
+        "json.decode" => true,
         "json.get_at" => true,
         _ => false,
     }
@@ -2149,9 +2212,25 @@ fn plan_args(borrow g: G, name: string, borrow args: list<Arg>, borrow modes: li
                 }
             }
         }
+        // `f(g, h(g))`: Rust move `g` trước khi tính đối số sau, nên các đối số khác tính ra biến tạm trước.
+        if moves_arg(g, args[i].value, mode) {
+            let key = place_key(g, args[i].value)
+            for k in list.range(i + 1, len(args)) {
+                plan.hoist = plan.hoist || expr_mentions(g, args[k].value, key)
+            }
+        }
         list.push(plan.snapshot, snapshot)
     }
     return plan
+}
+
+/// Đối số là place bị move thẳng vào lời gọi.
+fn moves_arg(borrow g: G, id: int, mode: string) -> bool {
+    if mode != "value" && mode != "res" {
+        return false
+    }
+    let key = place_key(g, id)
+    return key != "" && place_moves(g, id, key)
 }
 
 /// Biểu thức không cần biến tạm: hằng, lambda (cần ngữ cảnh kiểu), tên hàm, variant không field.
@@ -2178,7 +2257,7 @@ fn emit_args(g: G, name: string, args: list<Arg>) -> result<ArgSet, error> {
         let mode = modes[index]
         let key = place_key(out.g, arg.value)
         let is_ref = is_borrow_param(out.g, arg.value)
-        let inline = inline_arg(out.g, arg.value)
+        let inline = inline_arg(out.g, arg.value) || moves_arg(out.g, arg.value, mode)
         // Giá trị move ra khỏi tham số `borrow` là không được: chép (builtin nhận theo giá trị).
         let copy_out = key != "" && map.get(out.g.borrows, key_root(key)) == some(true) && place_moves(out.g, arg.value, key)
         var value = ArgText { lets: "", text: "", ty: "", place: false, g: out.g }
@@ -2525,7 +2604,8 @@ fn split_top_call(code: string) -> result<TopCall, error> {
 /// Bọc lời gọi API trong wrapper obs, hoist đối số khi cần (xem đầu mục).
 fn obs_wrap_hoisted(id: string, wrapper: string, call: string) -> string {
     let plain = "flow_core::obs::" + wrapper + "(\"" + id + "\", || " + clone(call) + ")"
-    if !str.contains(clone(call), "?") {
+    // `.await` không vào được closure thường; `?` thì closure trả `result` nhận được.
+    if !str.contains(call, ".await") && (wrapper == "call_result" || !str.contains(call, "?")) {
         return plain
     }
     var split = TopCall { head: clone(call), args: [], suffix: "" }
@@ -2619,7 +2699,7 @@ fn emit_registry_call(borrow set: ArgSet, borrow spec: ApiSpec) -> string {
     if spec.returns == "unit" {
         result = obs_wrap_hoisted(clone(spec.id), "call_unit", call)
     } else if str.contains(spec.returns, "result<") {
-        result = "flow_core::obs::call_result(\"" + spec.id + "\", || " + call + ")"
+        result = obs_wrap_hoisted(spec.id, "call_result", call)
     } else {
         result = obs_wrap_hoisted(clone(spec.id), "call_value", call)
     }
@@ -2631,9 +2711,22 @@ fn emit_registry_call(borrow set: ArgSet, borrow spec: ApiSpec) -> string {
 
 /// `json.*`: đối số chỉ đọc, `stringify` nhận kiểu bất kỳ nên không được thừa một tầng tham chiếu.
 fn emit_json_call(g: G, name: string, args: list<Arg>) -> result<EE, error> {
-    let set = emit_args(g, name, args)?
+    var set = emit_args(g, name, args)?
     var text = "flow_std::json::parse(" + pick(set.passed, set.names, "text", 0) + ")"
+    if name == "json.decode" {
+        // Rust suy `T` từ chỗ nhận; checker đã chắc chỗ đó khai kiểu.
+        let want = clone(set.g.decode_to)
+        set.g.decode_to = ""
+        list.push(set.g.json_need, "from:" + want)
+        let code = obs_wrap(name, "flow_std::json::decode(" + pick(set.passed, set.names, "source", 0) + ")")
+        return ok(EE { text: with_lets(set.lets, code), ty: "result<" + want + ",error>", g: set.g })
+    }
     if name == "json.stringify" {
+        var written = "*"
+        if len(set.tys) > 0 && set.tys[0] != "" && !str.contains(set.tys[0], "unknown") {
+            written = set.tys[0]
+        }
+        list.push(set.g.json_need, "to:" + written)
         text = "flow_std::json::stringify(" + pick(set.passed, set.names, "value", 0) + ")"
     } else if name == "json.get_at" {
         text = "flow_std::json::get_at(" + pick(set.passed, set.names, "value", 0) + ", " + pick(set.passed, set.names, "path", 1) + ")"
@@ -2647,7 +2740,7 @@ fn emit_json_call(g: G, name: string, args: list<Arg>) -> result<EE, error> {
 }
 
 fn emit_module_call(g: G, name: string, args: list<Arg>) -> result<EE, error> {
-    if name == "json.parse" || name == "json.stringify" || name == "json.get_at" {
+    if name == "json.parse" || name == "json.stringify" || name == "json.get_at" || name == "json.decode" {
         return emit_json_call(g, name, args)
     }
     if let spec = map.get(g.api_specs, name) {
@@ -2824,7 +2917,7 @@ fn obs_wrap(name: string, code: string) -> string {
     if name == "json.stringify" || name == "json.get_at" || name == "os.args" || name == "os.platform" || name == "process.which" {
         return obs_wrap_hoisted(clone(name), "call_value", code)
     }
-    return "flow_core::obs::call_result(\"" + name + "\", || " + code + ")"
+    return obs_wrap_hoisted(name, "call_result", code)
 }
 
 /// `region` optional: có thì `Some(&x)`, không thì `None` (khớp seed).
@@ -3400,9 +3493,7 @@ fn emit_call(g: G, callee: list<string>, args: list<Arg>) -> result<EE, error> {
     if name == "map.get" {
         var elem = "unknown"
         if starts(first_ty, "map<") {
-            let inner = str.substring(first_ty, 4, len(first_ty) - 1)?
-            let parts = str.split(inner, ",")
-            elem = parts[len(parts) - 1]
+            elem = json_types.map_value(first_ty)
         }
         return ok(EE { text: rendered[0] + ".get(" + passed[1] + ").cloned()", ty: "option<" + elem + ">", g: current })
     }
@@ -3473,6 +3564,14 @@ fn lambda_parts(borrow g: G, id: int) -> LambdaParts {
     }
 }
 
+fn lambda_reads(inout g: G, param: string, ty: string, body: int) -> bool {
+    let outer = map.get(g.env, param)
+    map.insert(g.env, param, ty)
+    let touched = expr_touches(g, body, param, "value")
+    restore_name(inout g, param, outer)
+    return !touched
+}
+
 fn emit_list_hof(g: G, name: string, args: list<Arg>) -> result<EE, error> {
     var first_id = -1
     var lambda_id = -1
@@ -3486,7 +3585,7 @@ fn emit_list_hof(g: G, name: string, args: list<Arg>) -> result<EE, error> {
     if len(args) > 2 {
         desc_id = args[2].value
     }
-    let list_value = emit_operand(g, first_id)?
+    var list_value = emit_operand(g, first_id)?
     var list_text = list_value.text
     var items = list_text + ".into_iter()"
     if list_value.place {
@@ -3502,14 +3601,26 @@ fn emit_list_hof(g: G, name: string, args: list<Arg>) -> result<EE, error> {
     if starts(clone(list_ty), "list<") {
         elem_ty = inner_of(clone(list_ty), "list")?
     }
-    let body = emit_expr_bound(list_value.g, clone(lambda.param), elem_ty, lambda.body)?
+    // Lambda chỉ đọc phần tử thì nhận `&T`, không chép từng phần tử.
+    let by_ref = heavy_ty(list_value.g, elem_ty) && lambda_reads(inout list_value.g, lambda.param, elem_ty, lambda.body)
+    let body = emit_expr_bound(list_value.g, clone(lambda.param), elem_ty, by_ref && (list_value.place || name != "list.map"), lambda.body)?
     let body_text = body.text
+    if by_ref && list_value.place && name == "list.map" {
+        items = str.replace(items, ".iter().cloned()", ".iter()")
+    }
     if name == "list.map" {
         return ok(EE {
                 text: items + ".map(|" + lambda.param + "| " + body_text + ").collect::<Vec<_>>()",
                 ty: "list<" + body.ty + ">",
                 g: body.g,
             })
+    }
+    if name == "list.filter" && by_ref {
+        var kept = list_value.text + ".into_iter().filter(|" + lambda.param + "| { " + body_text + " }).collect::<Vec<_>>()"
+        if list_value.place {
+            kept = list_value.text + ".iter().filter(|" + lambda.param + "| { let " + lambda.param + " = *" + lambda.param + "; " + body_text + " }).cloned().collect::<Vec<_>>()"
+        }
+        return ok(EE { text: kept, ty: list_text_ty(list_ty), g: body.g })
     }
     if name == "list.filter" {
         return ok(EE {
@@ -3524,6 +3635,14 @@ fn emit_list_hof(g: G, name: string, args: list<Arg>) -> result<EE, error> {
         let desc_value = unwrap_value(emit_expr(desc_g, desc_id)?)?
         desc = desc_value.text
         desc_g = desc_value.g
+    }
+    if by_ref {
+        let param = lambda.param
+        return ok(EE {
+                text: "{ let mut __v = " + list_text + "; if " + desc + " { __v.sort_by_key(|" + param + "| std::cmp::Reverse(" + body_text + ")) } else { __v.sort_by_key(|" + param + "| " + body_text + ") } __v }",
+                ty: list_text_ty(list_ty),
+                g: desc_g,
+            })
     }
     return ok(EE {
             text: "{ let mut __v = " + list_text + "; if " + desc + " { __v.sort_by_key(|" + lambda.param + "| { let " + lambda.param + " = " + lambda.param + ".clone(); std::cmp::Reverse(" + body_text + ") }) } else { __v.sort_by_key(|" + lambda.param + "| { let " + lambda.param + " = " + lambda.param + ".clone(); " + body_text + " }) } __v }",
@@ -3601,26 +3720,125 @@ fn emit_stmts(g: G, ids: list<int>, level: int) -> result<G, error> {
     let outer = clone(g.env)
     let outer_borrows = clone(g.borrows)
     let outer_inouts = clone(g.inouts)
+    let outer_try = clone(g.try_outer)
+    let outer_keep = g.keep_outer
     var current = g
-    for id in ids {
-        current = emit_stmt(current, id, level)?
-    }
+    current.keep_outer = outer_keep || (current.try_exit && block_leaves(current, ids))
+    current = emit_each(current, ids, level)?
     current.env = outer
     current.borrows = outer_borrows
     current.inouts = outer_inouts
+    current.try_outer = outer_try
+    current.keep_outer = outer_keep
     return ok(current)
+}
+
+fn emit_each(g: G, ids: list<int>, level: int) -> result<G, error> {
+    var current = g
+    var index = 0
+    for id in ids {
+        index += 1
+        current.borrow_let = borrows_element(inout current, id, ids, index)
+        current = emit_stmt(current, id, level)?
+    }
+    return ok(current)
+}
+
+/// Kiểu mà một bản chép tốn theo kích thước dữ liệu: record, list, map.
+fn heavy_ty(borrow g: G, ty: string) -> bool {
+    return starts(clone(ty), "list<") || starts(clone(ty), "map<") || map.has(g.record_order, ty)
+}
+
+/// Khối `rest` chỉ đọc `name` (kiểu `ty`): không sửa, không lấy hẳn giá trị, nên `name` là `&T` được.
+fn only_reads(inout g: G, name: string, ty: string, borrow rest: list<int>) -> bool {
+    // Thêm `name` vào `env` rồi trả lại như cũ: chép cả `G` cho mỗi câu là bậc hai.
+    let outer = map.get(g.env, name)
+    map.insert(g.env, name, ty)
+    let touched = body_touches(g, rest, name, true)
+    restore_name(inout g, name, outer)
+    return !touched
+}
+
+fn restore_name(inout g: G, name: string, outer: option<string>) {
+    if let ty = outer {
+        map.insert(g.env, name, ty)
+    } else {
+        map.remove(g.env, name)
+    }
+}
+
+/// `let row = rows[i]` mà phần còn lại của khối (`ids` từ `from`) chỉ đọc `row` và không sửa `rows`.
+fn borrows_element(inout g: G, id: int, borrow ids: list<int>, from: int) -> bool {
+    let name = match g.stmt_nodes[id].kind {
+        StmtKind.Let(mutable, bound, _, _) => fixed_name(mutable, bound),
+        _ => "",
+    }
+    if name == "" {
+        return false
+    }
+    let value = match g.stmt_nodes[id].kind {
+        StmtKind.Let(_, _, _, bound) => bound,
+        _ => -1,
+    }
+    let key = place_key(g, value)
+    if !ends(key, "[") || root_is_result(g, key) || key_root(key) == name {
+        return false
+    }
+    let ty = place_elem_ty(g, value)
+    if !heavy_ty(g, ty) {
+        return false
+    }
+    var rest: list<int> = []
+    for i in list.range(from, len(ids)) {
+        list.push(rest, ids[i])
+    }
+    return !body_touches(g, rest, key, true) && only_reads(inout g, name, ty, rest)
+}
+
+fn fixed_name(mutable: bool, name: string) -> string {
+    if mutable {
+        return ""
+    }
+    return name
+}
+
+/// Kiểu của place, đi qua cả chỉ số; "unknown" khi không biết.
+fn place_elem_ty(borrow g: G, id: int) -> string {
+    return match g.exprs[id].kind {
+        ExprKind.Path(parts) => plain_path_ty(g, parts),
+        ExprKind.Field(base, name) => plain_field_ty(g, place_elem_ty(g, base), name),
+        ExprKind.Index(base, _) => elem_of(place_elem_ty(g, base)),
+        _ => "unknown",
+    }
+}
+
+fn elem_of(ty: string) -> string {
+    if starts(clone(ty), "list<") {
+        return json_types.inner(ty)
+    }
+    return "unknown"
 }
 
 /// Khối có thêm tên `name` (biến `for`, `if let`, `catch`, `parallel`), chỉ sống trong khối.
 fn emit_bound(g: G, name: string, ty: string, ids: list<int>, level: int) -> result<G, error> {
+    return emit_scope(g, name, ty, false, ids, level)
+}
+
+/// Như `emit_bound`; `by_ref` thì `name` là `&ty`.
+fn emit_scope(g: G, name: string, ty: string, by_ref: bool, ids: list<int>, level: int) -> result<G, error> {
     let outer = clone(g.env)
     let outer_borrows = clone(g.borrows)
     let outer_inouts = clone(g.inouts)
+    let outer_try = clone(g.try_outer)
     var current = bind_local(g, name, ty)
+    if by_ref {
+        map.insert(current.borrows, name, true)
+    }
     current = emit_stmts(current, ids, level)?
     current.env = outer
     current.borrows = outer_borrows
     current.inouts = outer_inouts
+    current.try_outer = outer_try
     return ok(current)
 }
 
@@ -3754,8 +3972,8 @@ fn emit_stmt_inner(g: G, id: int, level: int) -> result<G, error> {
         StmtKind.For(var_name, iter, body) => emit_for(g, var_name, iter, body, level),
         StmtKind.Return(value) => emit_return(g, value, level),
         StmtKind.ExprStmt(value) => emit_expr_stmt(g, value, level),
-        StmtKind.Break => ok(append(g, indent(level) + "break;\n")),
-        StmtKind.Continue => ok(append(g, indent(level) + "continue;\n")),
+        StmtKind.Break => ok(emit_jump(g, "Break", level)),
+        StmtKind.Continue => ok(emit_jump(g, "Continue", level)),
         _ => err("B3 chưa hỗ trợ statement này (dòng " + str(node.line) + ")"),
     }
 }
@@ -3813,7 +4031,13 @@ fn unwrap_value(ee: EE) -> result<EE, error> {
     return ok(EE { text: ee.text + "?", ty: inner, g: ee.g })
 }
 fn emit_let(g: G, mutable: bool, name: string, declared: string, value: int, level: int) -> result<G, error> {
-    let emitted = emit_expr(g, value)?
+    if g.borrow_let {
+        let place = emit_place_expr(g, value)?
+        let ref_ty = rust_ty_with(place.g.opaque_rust, clone(place.ty))?
+        let line = indent(level) + "let " + name + ": &" + ref_ty + " = &" + place.text + ";\n"
+        return ok(bind_ref(append(place.g, line), name, place.ty))
+    }
+    let emitted = emit_into(g, value, declared)?
     var ty = declared
     var code = emitted.text
     if ty == "" {
@@ -3984,7 +4208,7 @@ fn emit_assign(g: G, place: Place, op: string, value: int, level: int) -> result
         let rhs = emit_operand(target.g, target_id)?
         return ok(append(rhs.g, indent(level) + target.text + ".push_str(&" + rhs.text + ");\n"))
     }
-    var emitted = emit_expr(g, value)?
+    var emitted = emit_into(g, value, target_ty)?
     // Đích khai `result<…>` nhận nguyên giá trị; đích khác thì chèn `?` như mọi chỗ cần `T`.
     if op != "=" || !starts(target_ty, "result<") {
         emitted = unwrap_value(emitted)?
@@ -4056,14 +4280,36 @@ fn emit_if(g: G, cond: int, then: list<int>, otherwise: list<int>, level: int) -
     return ok(current)
 }
 
+/// Khoá của map trong `map.get(m, k)`; "" nếu không phải lời gọi đó hoặc `m` là giá trị tạm.
+fn map_get_source(borrow g: G, id: int) -> string {
+    return match g.exprs[id].kind {
+        ExprKind.Call(callee, args) => first_place(g, join_path(callee), args),
+        _ => "",
+    }
+}
+
+fn first_place(borrow g: G, name: string, borrow args: list<Arg>) -> string {
+    if name != "map.get" || len(args) != 2 || args[0].name != "" {
+        return ""
+    }
+    return place_key(g, args[0].value)
+}
+
 fn emit_if_let(g: G, name: string, scrutinee: int, then: list<int>, otherwise: list<int>, level: int) -> result<G, error> {
-    let value = unwrap_value(emit_expr(g, scrutinee)?)?
+    var value = unwrap_value(emit_expr(g, scrutinee)?)?
     var inner = "unknown"
     if starts(value.ty, "option<") {
         inner = str.substring(value.ty, 7, len(value.ty) - 1)?
     }
-    var current = append(value.g, indent(level) + "if let Some(" + name + ") = " + value.text + " {\n")
-    current = emit_bound(current, name, inner, then, level + 1)?
+    var text = value.text
+    // `map.get` chỉ để đọc: mượn value trong map, không chép.
+    let source = map_get_source(value.g, scrutinee)
+    let by_ref = source != "" && ends(text, ").cloned()") && heavy_ty(value.g, inner) && key_root(source) != name && !body_touches(value.g, then, source, true) && only_reads(inout value.g, name, inner, then)
+    if by_ref {
+        text = str.substring(text, 0, len(text) - len(".cloned()"))?
+    }
+    var current = append(value.g, indent(level) + "if let Some(" + name + ") = " + text + " {\n")
+    current = emit_scope(current, name, inner, by_ref, then, level + 1)?
     if len(otherwise) > 0 {
         current = append(current, indent(level) + "} else {\n")
         current = emit_stmts(current, otherwise, level + 1)?
@@ -4083,7 +4329,7 @@ fn emit_while(g: G, cond: int, body: list<int>, level: int) -> result<G, error> 
     }
     var current = append(cond_value.g, indent(level) + "while " + cond_text + " {\n")
     current = append(current, indent(level) + "    flow_core::runtime::checkpoint();\n")
-    current = emit_stmts(current, body, level + 1)?
+    current = emit_loop_body(current, body, level + 1)?
     current = append(current, indent(level) + "}\n")
     return ok(current)
 }
@@ -4114,6 +4360,7 @@ fn emit_for(g: G, name: string, iter: int, body: list<int>, level: int) -> resul
     var current = g
     var elem = "unknown"
     var source = ""
+    var by_ref = false
     if let range = range_call_args(clone(current.exprs[iter].kind)) {
         let start_val = unwrap_value(emit_expr(current, range.start)?)?
         let end_val = unwrap_value(emit_expr(start_val.g, range.end)?)?
@@ -4133,6 +4380,11 @@ fn emit_for(g: G, name: string, iter: int, body: list<int>, level: int) -> resul
         }
         if touched && value.place {
             source = value.text + ".clone().into_iter()"
+        } else if !value.place {
+            source = value.text + ".into_iter()"
+        } else if heavy_ty(current, elem) && only_reads(inout current, name, elem, body) {
+            by_ref = true
+            source = value.text + ".iter()"
         }
         // `map` lặp theo **key** (string) — `.iter()` của BTreeMap trả cặp (k, v) nên Rust báo E0271.
         if starts(value.ty, "map<") {
@@ -4150,17 +4402,76 @@ fn emit_for(g: G, name: string, iter: int, body: list<int>, level: int) -> resul
     }
     current = append(current, indent(level) + "for " + name + " in " + source + " {\n")
     current = append(current, indent(level) + "    flow_core::runtime::checkpoint();\n")
-    current = emit_bound(current, name, elem, body, level + 1)?
+    current.loops += 1
+    current = emit_scope(current, name, elem, by_ref, body, level + 1)?
+    current.loops -= 1
     current = append(current, indent(level) + "}\n")
     return ok(current)
 }
 
+/// Biểu thức gán vào chỗ có kiểu `target`: `json.decode` lấy kiểu đích từ đó.
+fn emit_into(g: G, value: int, target: string) -> result<EE, error> {
+    var current = g
+    current.decode_to = target
+    if starts(clone(target), "result<") {
+        current.decode_to = result_payload(target)?
+    }
+    return emit_expr(current, value)
+}
+
 fn emit_return(g: G, value: int, level: int) -> result<G, error> {
     if value < 0 {
-        return ok(append(g, indent(level) + "return;\n"))
+        let bare = leave_text(g, "")
+        return ok(append(g, indent(level) + bare + "\n"))
     }
-    let emitted = emit_expr(g, value)?
-    return ok(append(emitted.g, indent(level) + "return " + emitted.text + ";\n"))
+    let target = clone(g.ret)
+    let emitted = emit_into(g, value, target)?
+    let text = leave_text(emitted.g, emitted.text)
+    return ok(append(emitted.g, indent(level) + text + "\n"))
+}
+
+/// Câu Rust rời hàm với giá trị `value` ("" = `return` trống), đúng cho chỗ đang phát.
+fn leave_text(borrow g: G, value: string) -> string {
+    if g.try_exit {
+        var inner = value
+        if inner == "" {
+            inner = "()"
+        }
+        return "return flow_core::ok(flow_core::TryExit::Return(" + inner + "));"
+    }
+    if value == "" {
+        if g.top_level {
+            // Thân top-level là closure trả `FlowResult<()>`.
+            return "return flow_core::ok(());"
+        }
+        return "return;"
+    }
+    return "return " + value + ";"
+}
+
+/// `break`/`continue` ở vòng lặp nằm ngoài thân `try` thì phải ra khỏi closure trước.
+fn jump_text(borrow g: G, kind: string) -> string {
+    if g.try_exit && g.loops == 0 {
+        return "return flow_core::ok(flow_core::TryExit::" + kind + "(()));"
+    }
+    if kind == "Break" {
+        return "break;"
+    }
+    return "continue;"
+}
+
+fn emit_jump(g: G, kind: string, level: int) -> G {
+    let text = jump_text(g, kind)
+    return append(g, indent(level) + text + "\n")
+}
+
+/// Thân vòng lặp: `break`/`continue` bên trong là của vòng này.
+fn emit_loop_body(g: G, ids: list<int>, level: int) -> result<G, error> {
+    var current = g
+    current.loops += 1
+    current = emit_stmts(current, ids, level)?
+    current.loops -= 1
+    return ok(current)
 }
 
 fn is_fail_kind(kind: ExprKind) -> bool {
@@ -4170,10 +4481,20 @@ fn is_fail_kind(kind: ExprKind) -> bool {
     }
 }
 
+/// `fail(...)` thay cho `return` trong hàm trả giá trị.
+fn fail_leaves(borrow g: G, value: int) -> bool {
+    return g.ret != "" && g.ret != "unit" && is_fail_kind(clone(g.exprs[value].kind))
+}
+
 fn emit_expr_stmt(g: G, value: int, level: int) -> result<G, error> {
     var prefix = ""
-    if g.ret != "" && g.ret != "unit" && is_fail_kind(clone(g.exprs[value].kind)) {
+    if fail_leaves(g, value) {
         prefix = "return "
+        if g.try_exit {
+            let failing = emit_expr(g, value)?
+            let text = leave_text(failing.g, failing.text)
+            return ok(append(failing.g, indent(level) + text + "\n"))
+        }
     }
     let emitted = emit_expr(g, value)?
     // `result` tự propagate (specs/language.md §5): câu lệnh `boom()` phát `boom()?;`.
@@ -4212,7 +4533,87 @@ fn record_decl_text(borrow opaque_rust: map<string, string>, decl: RecordDecl) -
     return ok(out)
 }
 
+/// Thân `try` rời closure bằng những câu nào.
+record Exits {
+    leaves: bool,
+    breaks: bool,
+    continues: bool,
+}
+
+fn no_exits() -> Exits {
+    return Exits { leaves: false, breaks: false, continues: false }
+}
+
+fn both_exits(left: Exits, right: Exits) -> Exits {
+    return Exits { leaves: left.leaves || right.leaves, breaks: left.breaks || right.breaks, continues: left.continues || right.continues }
+}
+
+/// `break`/`continue` trong vòng lặp là của vòng đó, chỉ `return` đi xuyên ra.
+fn loop_exits(inner: Exits) -> Exits {
+    return Exits { leaves: inner.leaves, breaks: false, continues: false }
+}
+
+fn block_exits(borrow g: G, borrow ids: list<int>) -> Exits {
+    var out = no_exits()
+    for id in ids {
+        let found = match g.stmt_nodes[id].kind {
+            StmtKind.Return(_) => Exits { leaves: true, breaks: false, continues: false },
+            StmtKind.Break => Exits { leaves: false, breaks: true, continues: false },
+            StmtKind.Continue => Exits { leaves: false, breaks: false, continues: true },
+            StmtKind.ExprStmt(value) => Exits { leaves: fail_leaves(g, value), breaks: false, continues: false },
+            StmtKind.If(_, then, otherwise) => both_exits(block_exits(g, then), block_exits(g, otherwise)),
+            StmtKind.IfLet(_, _, then, otherwise) => both_exits(block_exits(g, then), block_exits(g, otherwise)),
+            StmtKind.Try(body, _, catch_body) => both_exits(block_exits(g, body), block_exits(g, catch_body)),
+            StmtKind.While(_, body) => loop_exits(block_exits(g, body)),
+            StmtKind.For(_, _, body) => loop_exits(block_exits(g, body)),
+            StmtKind.Every(_, body) => loop_exits(block_exits(g, body)),
+            _ => no_exits(),
+        }
+        out = both_exits(out, found)
+    }
+    return out
+}
+
+/// Mọi đường của khối đều `return` (cùng luật với `checker.block_returns`).
+fn block_always_returns(borrow g: G, borrow ids: list<int>) -> bool {
+    for id in ids {
+        let returns = match g.stmt_nodes[id].kind {
+            StmtKind.Return(_) => true,
+            StmtKind.ExprStmt(value) => is_fail_kind(clone(g.exprs[value].kind)),
+            StmtKind.If(_, then, otherwise) => block_always_returns(g, then) && block_always_returns(g, otherwise),
+            StmtKind.IfLet(_, _, then, otherwise) => block_always_returns(g, then) && block_always_returns(g, otherwise),
+            StmtKind.Try(body, catch_name, catch_body) => block_always_returns(g, body) && (catch_name == "" || block_always_returns(g, catch_body)),
+            _ => false,
+        }
+        if returns {
+            return true
+        }
+    }
+    return false
+}
+
+/// Câu cuối của khối rời khỏi khối (cùng luật với `checker.block_diverges`): checker không tính move trong
+/// khối như vậy, nên codegen không được để closure giữ biến vì nó.
+fn block_leaves(borrow g: G, borrow ids: list<int>) -> bool {
+    if len(ids) == 0 {
+        return false
+    }
+    return match g.stmt_nodes[ids[len(ids) - 1]].kind {
+        StmtKind.Return(_) => true,
+        StmtKind.Break => true,
+        StmtKind.Continue => true,
+        StmtKind.If(_, then, otherwise) => block_leaves(g, then) && block_leaves(g, otherwise),
+        StmtKind.IfLet(_, _, then, otherwise) => block_leaves(g, then) && block_leaves(g, otherwise),
+        StmtKind.Try(body, catch_name, catch_body) => block_leaves(g, body) && (catch_name == "" || block_leaves(g, catch_body)),
+        _ => false,
+    }
+}
+
 fn emit_try_stmt(g: G, body: list<int>, catch_name: string, catch_body: list<int>, level: int) -> result<G, error> {
+    let exits = block_exits(g, body)
+    if exits.leaves || exits.breaks || exits.continues {
+        return emit_try_exits(g, body, catch_name, catch_body, exits, level)
+    }
     var current = g
     if current.in_async {
         current = append(current, indent(level) + "let __flow_try: FlowResult<()> = async {\n")
@@ -4236,12 +4637,108 @@ fn emit_try_stmt(g: G, body: list<int>, catch_name: string, catch_body: list<int
     return ok(current)
 }
 
+/// `try` có `return`/`break`/`continue` trong thân: closure trả `TryExit`, nhánh `match` phía sau làm tiếp.
+fn emit_try_exits(g: G, body: list<int>, catch_name: string, catch_body: list<int>, exits: Exits, level: int) -> result<G, error> {
+    let pad = indent(level)
+    let always = block_always_returns(g, body)
+    let jumps = exits.breaks || exits.continues
+    var ret = "()"
+    if g.ret != "" && g.ret != "unit" {
+        ret = rust_ty_with(g.opaque_rust, clone(g.ret))?
+    }
+    var next = "()"
+    if always {
+        next = "std::convert::Infallible"
+    }
+    var jump = "()"
+    if !jumps {
+        jump = "std::convert::Infallible"
+    }
+    let exit_ty = "FlowResult<flow_core::TryExit<" + ret + ", " + next + ", " + jump + ">>"
+    let outer_exit = g.try_exit
+    let outer_loops = g.loops
+    let outer_names = clone(g.try_outer)
+    var current = g
+    if current.in_async {
+        current = append(current, pad + "let __flow_try: " + exit_ty + " = async {\n")
+    } else {
+        current = append(current, pad + "let __flow_try: " + exit_ty + " = (|| -> " + exit_ty + " {\n")
+    }
+    current.try_exit = true
+    current.loops = 0
+    for name in current.env {
+        map.insert(current.try_outer, name, true)
+    }
+    // Thân `try` ở mức ngoài cùng: checker tính move ở đây là move thật, nên không chép (`emit_stmts` chép).
+    current = emit_try_body(current, body, level + 2)?
+    current.try_exit = outer_exit
+    current.loops = outer_loops
+    current.try_outer = outer_names
+    if !always {
+        current = append(current, pad + "    flow_core::ok(flow_core::TryExit::Next(()))\n")
+    }
+    if current.in_async {
+        current = append(current, pad + "}.await;\n")
+    } else {
+        current = append(current, pad + "})();\n")
+    }
+    current = append(current, pad + "match __flow_try {\n")
+    if exits.leaves {
+        var value = "__flow_ret"
+        if ret == "()" {
+            value = ""
+        }
+        let text = leave_text(current, value)
+        current = append(current, pad + "    Ok(flow_core::TryExit::Return(__flow_ret)) => { " + text + " }\n")
+    }
+    if exits.breaks {
+        let text = jump_text(current, "Break")
+        current = append(current, pad + "    Ok(flow_core::TryExit::Break(())) => { " + text + " }\n")
+    }
+    if exits.continues {
+        let text = jump_text(current, "Continue")
+        current = append(current, pad + "    Ok(flow_core::TryExit::Continue(())) => { " + text + " }\n")
+    }
+    if !always {
+        current = append(current, pad + "    Ok(_) => {}\n")
+    } else if exits.breaks != exits.continues {
+        // Nhánh còn lại không bao giờ được dựng; ở đây chắc chắn đang trong vòng lặp nên câu này hợp lệ.
+        var other = "Break"
+        if exits.breaks {
+            other = "Continue"
+        }
+        let text = jump_text(current, other)
+        current = append(current, pad + "    Ok(flow_core::TryExit::" + other + "(())) => { " + text + " }\n")
+    }
+    if catch_name != "" {
+        current = append(current, pad + "    Err(__flow_err) => {\n")
+        current = append(current, pad + "        let " + catch_name + ": FlowError = __flow_err;\n")
+        current = emit_bound(current, catch_name, "error", catch_body, level + 2)?
+        current = append(current, pad + "    }\n")
+    } else {
+        current = append(current, pad + "    Err(__flow_err) => return Err(__flow_err),\n")
+    }
+    return ok(append(current, pad + "}\n"))
+}
+
+/// Như `emit_stmts` nhưng không coi cả thân là khối rời đi.
+fn emit_try_body(g: G, ids: list<int>, level: int) -> result<G, error> {
+    let outer = clone(g.env)
+    let outer_borrows = clone(g.borrows)
+    let outer_inouts = clone(g.inouts)
+    var current = emit_each(g, ids, level)?
+    current.env = outer
+    current.borrows = outer_borrows
+    current.inouts = outer_inouts
+    return ok(current)
+}
+
 fn emit_every(g: G, interval: int, body: list<int>, level: int) -> result<G, error> {
     let value = emit_expr(g, interval)?
     let interval_text = value.text
     var current = append(value.g, indent(level) + "loop {\n")
     current = append(current, indent(level) + "    flow_core::runtime::checkpoint();\n")
-    current = emit_stmts(current, body, level + 1)?
+    current = emit_loop_body(current, body, level + 1)?
     current = append(current, indent(level) + "    flow_core::runtime::sleep_interruptible(" + interval_text + ");\n" + indent(level) + "}\n")
     return ok(current)
 }
@@ -4652,7 +5149,60 @@ fn setting_value(settings: list<Setting>, key: string) -> string {
     return ""
 }
 
-fn emit_api_config(g: G, program: Program) -> result<G, error> {
+/// Kiểu trong `result<T, error>` của handler; "" nếu không phải result (checker đã chặn).
+fn handler_payload(ret: string) -> result<string, error> {
+    return result_payload(ret)
+}
+
+fn record_name_set(borrow records: list<RecordDecl>) -> map<string, bool> {
+    var out: map<string, bool> = {}
+    for decl in records {
+        map.insert(out, decl.name, true)
+    }
+    return out
+}
+
+/// Nguồn của từng tham số handler (`json_types.param_source`).
+fn handler_sources(borrow decl: FnDecl, path: string, borrow record_names: map<string, bool>) -> result<list<string>, error> {
+    var out: list<string> = []
+    for param in decl.params {
+        let source = json_types.param_source(param.ty, path_index(path, param.name)? >= 0, record_names)
+        if source == "" {
+            return err("E6004: tham số '" + param.name + "' của handler '" + decl.name + "' dùng kiểu chưa hỗ trợ")
+        }
+        list.push(out, source)
+    }
+    return ok(out)
+}
+
+fn emit_api_config(g: G, program: Program, borrow records: list<RecordDecl>, borrow enums: list<EnumDecl>) -> result<G, error> {
+    let record_names = record_name_set(records)
+    var roots: map<string, list<string>> = {}
+    var routes = ""
+    for decl in program.fns {
+        for annotation in decl.annotations {
+            var target = annotation.target
+            if target == "" && len(program.services) == 1 {
+                target = program.services[0].name
+            }
+            var operation = ""
+            if annotation.method != "ws" && annotation.method != "grpc" {
+                let sources = handler_sources(decl, annotation.path, record_names)?
+                let payload = handler_payload(decl.ret)?
+                operation = json_types.operation(decl, sources, payload)
+                var used: list<string> = []
+                if let known = map.get(roots, target) {
+                    used = known
+                }
+                list.push(used, payload)
+                for param in decl.params {
+                    list.push(used, param.ty)
+                }
+                map.insert(roots, target, used)
+            }
+            routes = routes + "        flow_std::api::Route { service: \"" + escape_str(target) + "\".to_string(), method: \"" + escape_str(annotation.method) + "\".to_string(), path: \"" + escape_str(annotation.path) + "\".to_string(), operation: \"" + escape_str(operation) + "\" },\n"
+        }
+    }
     var out = "\nfn __flow_api_services() -> Vec<flow_std::api::ServiceConfig> {\n    vec![\n"
     for svc in program.services {
         let address = setting_value(clone(svc.settings), "address")
@@ -4679,23 +5229,19 @@ fn emit_api_config(g: G, program: Program) -> result<G, error> {
                 list.push(origins, "\"" + escape_str(trimmed) + "\".to_string()")
             }
         }
+        var used: list<string> = []
+        if let known = map.get(roots, svc.name) {
+            used = known
+        }
         var max_ws = setting_value(clone(svc.settings), "max_ws_connections")
         if max_ws == "" {
             max_ws = "1024"
         }
-        out = out + "        flow_std::api::ServiceConfig { name: \"" + escape_str(svc.name) + "\".to_string(), address: \"" + escape_str(address) + "\".to_string(), docs: " + str(docs) + ", threads: " + str(threads) + "i64, max_body: \"" + escape_str(max_body) + "\".to_string(), ws_origins: vec![" + str.join(origins, ", ") + "], max_ws_connections: " + max_ws + "i64 },\n"
+        out = out + "        flow_std::api::ServiceConfig { name: \"" + escape_str(svc.name) + "\".to_string(), address: \"" + escape_str(address) + "\".to_string(), docs: " + str(docs) + ", threads: " + str(threads) + "i64, max_body: \"" + escape_str(max_body) + "\".to_string(), ws_origins: vec![" + str.join(origins, ", ") + "], max_ws_connections: " + max_ws + "i64, schemas: \"" + escape_str(json_types.schemas(records, enums, used)) + "\" },\n"
     }
     out = out + "    ]\n}\n"
     out = out + "\nfn __flow_api_routes() -> Vec<flow_std::api::Route> {\n    vec![\n"
-    for decl in program.fns {
-        for annotation in decl.annotations {
-            var target = annotation.target
-            if target == "" && len(program.services) == 1 {
-                target = program.services[0].name
-            }
-            out = out + "        flow_std::api::Route { service: \"" + escape_str(target) + "\".to_string(), method: \"" + escape_str(annotation.method) + "\".to_string(), path: \"" + escape_str(annotation.path) + "\".to_string() },\n"
-        }
-    }
+    out = out + routes
     out = out + "    ]\n}\n"
     return ok(append(g, out))
 }
@@ -4716,64 +5262,50 @@ fn path_index(path: string, name: string) -> result<int, error> {
 }
 
 
-fn record_fields(program: Program, name: string) -> option<list<Field>> {
-    for record in program.records {
-        if record.name == name {
-            return some(record.fields)
+/// `let` lấy tham số handler từ path hoặc query.
+fn handler_scalar(name: string, ty: string, source: string, index: int) -> string {
+    let bad = "return Ok(flow_std::api::bad_request(\"" + name + "\"))"
+    if source == "path" {
+        if ty == "string" {
+            return "__flow_segments.get(" + str(index) + ").map(|s| flow_core::FlowString::from(flow_std::api::percent_decode(s))).unwrap_or_default()"
         }
-    }
-    return none()
-}
-
-fn json_getter(field: Field) -> string {
-    if field.ty == "int" {
-        return "match flow_std::json::get_at(&__flow_body, \"" + field.name + "\") { Some(value) => match flow_std::json::to_int(&value) { Ok(value) => value, Err(_) => return Ok(flow_std::api::bad_request(\"" + field.name + "\")) }, None => return Ok(flow_std::api::bad_request(\"" + field.name + "\")) }"
-    }
-    if field.ty == "float" {
-        return "match flow_std::json::get_at(&__flow_body, \"" + field.name + "\") { Some(value) => match flow_std::json::to_float(&value) { Ok(value) => value, Err(_) => return Ok(flow_std::api::bad_request(\"" + field.name + "\")) }, None => return Ok(flow_std::api::bad_request(\"" + field.name + "\")) }"
-    }
-    if field.ty == "bool" {
-        return "match flow_std::json::get_at(&__flow_body, \"" + field.name + "\") { Some(value) => match flow_std::json::to_bool(&value) { Ok(value) => value, Err(_) => return Ok(flow_std::api::bad_request(\"" + field.name + "\")) }, None => return Ok(flow_std::api::bad_request(\"" + field.name + "\")) }"
-    }
-    return "match flow_std::json::get_at(&__flow_body, \"" + field.name + "\") { Some(value) => flow_core::FlowString::from(flow_std::json::to_str(&value)), None => return Ok(flow_std::api::bad_request(\"" + field.name + "\")) }"
-}
-
-fn body_record_code(program: Program, param: Param) -> string {
-    if let fields = record_fields(clone(program), param.ty) {
-        var literal = param.ty + " {\n"
-        for field in fields {
-            literal = literal + "        " + field.name + ": " + json_getter(field) + ",\n"
+        var rust = ty
+        if ty == "int" {
+            rust = "i64"
+        } else if ty == "float" {
+            rust = "f64"
         }
-        literal = literal + "    }"
-        return "match flow_std::json::parse(&request.body) { Ok(__flow_body) => " + literal + ", Err(_) => return Ok(flow_std::api::bad_request(\"body\")) }"
+        return "match __flow_segments.get(" + str(index) + ").and_then(|s| flow_std::api::percent_decode(s).parse::<" + rust + ">().ok()) { Some(value) => value, None => " + bad + " }"
     }
-    return ""
+    let read = match json_types.value_part(ty) {
+        "int" => "flow_std::api::query_i64",
+        "float" => "flow_std::api::query_f64",
+        "bool" => "flow_std::api::query_bool",
+        _ => "flow_std::api::query_text",
+    }
+    if starts(clone(ty), "option<") {
+        return "match flow_std::api::query_option(&__flow_request.query, \"" + name + "\", " + read + ") { Ok(value) => value, Err(reply) => return Ok(reply) }"
+    }
+    return "match " + read + "(&__flow_request.query, \"" + name + "\") { Some(value) => value, None => " + bad + " }"
 }
 
-
-fn response_record_code(program: Program, inner: string) -> string {
-    if let fields = record_fields(clone(program), inner) {
-        var code = "Ok(flow_std::api::json_ok({ let mut __flow_out = String::from(\"{\");"
-        var index = 0
-        for field in fields {
-            if index > 0 {
-                code = code + " __flow_out.push(',');"
-            }
-            code = code + " __flow_out.push_str(\"\\\"" + escape_str(field.name) + "\\\":\");"
-            if field.ty == "string" {
-                code = code + " __flow_out.push_str(&flow_std::json::stringify(&value." + field.name + "));"
-            } else if field.ty == "int" || field.ty == "float" || field.ty == "bool" {
-                code = code + " __flow_out.push_str(&format!(\"{}\", value." + field.name + "));"
-            } else {
-                return "Ok(flow_std::api::unsupported(\"response field kiểu chưa hỗ trợ\"))"
-            }
-            index = index + 1
-        }
-        return code + " __flow_out.push('}'); __flow_out }))"
+/// Biểu thức `FlowResult<HttpResponse>` từ `value` kiểu `ty` mà handler trả.
+fn handler_reply(ty: string) -> string {
+    return match ty {
+        "string" => "Ok(flow_std::api::ok_text(value.to_rust()))",
+        "int" => "Ok(flow_std::api::ok_text(format!(\"{}\", value)))",
+        "float" => "Ok(flow_std::api::ok_text(format!(\"{}\", value)))",
+        "bool" => "Ok(flow_std::api::ok_text(format!(\"{}\", value)))",
+        "unit" => "Ok(flow_std::api::ok_text(String::new()))",
+        "bytes" => "Ok(flow_std::api::ok_bytes(value))",
+        "HttpResponse" => "Ok(value)",
+        _ => "Ok(flow_std::api::json_ok(flow_std::json::stringify(&value)))",
     }
-    return ""
 }
-fn emit_api_bindings(g: G, program: Program) -> result<G, error> {
+
+fn emit_api_bindings(g: G, program: Program, borrow records: list<RecordDecl>) -> result<G, error> {
+    let record_names = record_name_set(records)
+    var need = clone(g.json_need)
     var wrappers = ""
     var bindings = ""
     var ws_wrappers = ""
@@ -4803,92 +5335,53 @@ fn emit_api_bindings(g: G, program: Program) -> result<G, error> {
                 ws_wrappers = ws_wrappers + "\nfn __flow_ws_" + str(ws_index) + "(mut conn: flow_std::ws::WsConn) -> flow_std::ws::WsFuture {\n    Box::pin(async move { " + call + " })\n}\n"
                 ws_entries = ws_entries + "        flow_std::api::WsRoute { service: \"" + escape_str(target) + "\".to_string(), path: \"" + escape_str(annotation.path) + "\".to_string(), handler: __flow_ws_" + str(ws_index) + " },\n"
                 ws_index = ws_index + 1
+                route_index = route_index + 1
                 continue
             }
-            wrappers = wrappers + "\nfn __flow_route_" + str(route_index) + "(request: flow_std::http::HttpRequest) -> flow_std::api::HandlerFuture {\n    Box::pin(async move {\n"
-            wrappers = wrappers + "    let __flow_segments: Vec<&str> = request.path.trim_matches('/').split('/').collect();\n"
-            var args = ""
-            var supported = true
+            if annotation.method == "grpc" {
+                route_index = route_index + 1
+                continue
+            }
+            wrappers = wrappers + "\nfn __flow_route_" + str(route_index) + "(__flow_request: flow_std::http::HttpRequest) -> flow_std::api::HandlerFuture {\n    Box::pin(async move {\n"
+            let sources = handler_sources(decl, annotation.path, record_names)?
+            var lets = ""
+            var last = ""
             var binary = false
+            var args: list<string> = []
+            var position = 0
             for param in decl.params {
-                let index = path_index(annotation.path, param.name)?
-                if index < 0 {
-                    if record_fields(clone(program), param.ty) != none() {
-                        wrappers = wrappers + "    let " + param.name + ": " + rust_ty_with(g.opaque_rust, param.ty)? + " = " + body_record_code(clone(program), clone(param)) + ";\n"
-                    } else if param.ty == "bytes" {
-                        binary = true
-                        wrappers = wrappers + "    let " + param.name + ": Vec<u8> = flow_std::http::request_bytes(&request);\n"
-                    } else if param.ty == "int" {
-                        wrappers = wrappers + "    let " + param.name + ": i64 = match flow_std::api::query_i64(&request.query, \"" + param.name + "\") { Some(value) => value, None => return Ok(flow_std::api::bad_request(\"" + param.name + "\")), };\n"
-                    } else if param.ty == "string" {
-                        wrappers = wrappers + "    let " + param.name + ": flow_core::FlowString = match flow_std::api::query_str(&request.query, \"" + param.name + "\") { Some(value) => flow_core::FlowString::from(value), None => return Ok(flow_std::api::bad_request(\"" + param.name + "\")), };\n"
-                    } else if param.ty == "float" {
-                        wrappers = wrappers + "    let " + param.name + ": f64 = match flow_std::api::query_f64(&request.query, \"" + param.name + "\") { Some(value) => value, None => return Ok(flow_std::api::bad_request(\"" + param.name + "\")), };\n"
-                    } else if param.ty == "bool" {
-                        wrappers = wrappers + "    let " + param.name + ": bool = match flow_std::api::query_bool(&request.query, \"" + param.name + "\") { Some(value) => value, None => return Ok(flow_std::api::bad_request(\"" + param.name + "\")), };\n"
-                    } else {
-                        supported = false
+                let source = sources[position]
+                position += 1
+                let head = "    let " + param.name + ": " + rust_ty_with(g.opaque_rust, param.ty)? + " = "
+                if source == "path" || source == "query" {
+                    if source == "path" && !str.contains(lets, "__flow_segments: ") {
+                        lets = "    let __flow_segments: Vec<&str> = __flow_request.path.trim_matches('/').split('/').collect();\n" + lets
                     }
+                    lets = lets + head + handler_scalar(param.name, param.ty, source, path_index(annotation.path, param.name)?) + ";\n"
+                } else if source == "body" {
+                    list.push(need, "from:" + param.ty)
+                    lets = lets + head + "match flow_std::api::body_json(&__flow_request) { Ok(value) => value, Err(reply) => return Ok(reply) };\n"
+                } else if source == "bytes" {
+                    binary = true
+                    lets = lets + head + "flow_std::http::request_bytes(&__flow_request);\n"
                 } else {
-                    if param.ty == "int" {
-                        wrappers = wrappers + "    let " + param.name + ": i64 = match __flow_segments.get(" + str(index) + ").and_then(|s| flow_std::api::percent_decode(s).parse::<i64>().ok()) { Some(value) => value, None => return Ok(flow_std::api::bad_request(\"" + param.name + "\")), };\n"
-                    } else if param.ty == "string" {
-                        wrappers = wrappers + "    let " + param.name + ": flow_core::FlowString = __flow_segments.get(" + str(index) + ").map(|s| flow_core::FlowString::from(flow_std::api::percent_decode(s))).unwrap_or_default();\n"
-                    } else if param.ty == "float" || param.ty == "bool" {
-                        let rust = rust_ty_with(g.opaque_rust, param.ty)?
-                        wrappers = wrappers + "    let " + param.name + ": " + rust + " = match __flow_segments.get(" + str(index) + ").and_then(|s| flow_std::api::percent_decode(s).parse::<" + rust + ">().ok()) { Some(value) => value, None => return Ok(flow_std::api::bad_request(\"" + param.name + "\")), };\n"
-                    } else {
-                        supported = false
-                    }
+                    // Cả request: lấy sau cùng vì các tham số khác đọc từ nó.
+                    binary = true
+                    last = head + "__flow_request;\n"
                 }
-                if args == "" {
-                    if param.borrow {
-                        args = "&" + param.name
-                    } else {
-                        args = param.name
-                    }
+                if param.borrow {
+                    list.push(args, "&" + param.name)
                 } else {
-                    if param.borrow {
-                        args = args + ", &" + param.name
-                    } else {
-                        args = args + ", " + param.name
-                    }
+                    list.push(args, param.name)
                 }
             }
-            if !supported {
-                wrappers = wrappers + "    Ok(flow_std::api::unsupported(\"handler cần body/kiểu chưa hỗ trợ\"))\n    })\n}\n"
-            } else {
-                var inner = ""
-                if starts(clone(decl.ret), "result<") {
-                    let raw_inner = str.substring(decl.ret, 7, len(decl.ret) - 1)?
-                    let parts = str.split(raw_inner, ",")
-                    inner = str.trim(parts[0])
-                }
-                var response = "Ok(flow_std::api::unsupported(\"response kiểu chưa hỗ trợ\"))"
-                if inner == "string" {
-                    response = "Ok(flow_std::api::ok_text(value.to_rust()))"
-                }
-                if inner == "bytes" {
-                    response = "Ok(flow_std::api::ok_bytes(value))"
-                }
-                if inner == "HttpResponse" {
-                    response = "Ok(value)"
-                }
-                if inner == "unit" {
-                    response = "Ok(flow_std::api::ok_text(String::new()))"
-                }
-                if inner == "int" || inner == "float" || inner == "bool" {
-                    response = "Ok(flow_std::api::ok_text(format!(\"{}\", value)))"
-                }
-                if record_fields(clone(program), clone(inner)) != none() {
-                    response = response_record_code(clone(program), clone(inner))
-                }
-                var call = decl.name + "(" + args + ")"
-                if list_has(g.async_fns, decl.name) {
-                    call = call + ".await"
-                }
-                wrappers = wrappers + "    match " + call + " {\n        Ok(value) => " + response + ",\n        Err(err) => Ok(flow_std::api::error_response(err)),\n    }\n    })\n}\n"
+            let payload = handler_payload(decl.ret)?
+            list.push(need, "to:" + payload)
+            var call = decl.name + "(" + join_text(args, ", ") + ")"
+            if list_has(g.async_fns, decl.name) {
+                call = call + ".await"
             }
+            wrappers = wrappers + lets + last + "    match " + call + " {\n        Ok(value) => " + handler_reply(payload) + ",\n        Err(err) => Ok(flow_std::api::error_response(err)),\n    }\n    })\n}\n"
             bindings = bindings + "        flow_std::api::BoundRoute { route_index: " + str(route_index) + ", handler: __flow_route_" + str(route_index) + ", binary: " + str(binary) + " },\n"
             route_index = route_index + 1
         }
@@ -4897,7 +5390,9 @@ fn emit_api_bindings(g: G, program: Program) -> result<G, error> {
     out = out + ws_wrappers
     out = out + "\nfn __flow_api_ws_routes() -> Vec<flow_std::api::WsRoute> {\n    vec![\n" + ws_entries + "    ]\n}\n"
     out = out + "\nfn __flow_api_bindings() -> Vec<flow_std::api::BoundRoute> {\n    vec![\n" + bindings + "    ]\n}\n"
-    return ok(append(g, out))
+    var current = append(g, out)
+    current.json_need = need
+    return ok(current)
 }
 
 fn emit_project(project: Project, wasm: bool) -> result<string, error> {
@@ -4965,6 +5460,14 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
         ret: "unit",
         api_specs: clone(specs_map),
         opaque_rust: clone(opaque_rust),
+        json_need: [],
+        decode_to: "",
+        top_level: false,
+        try_exit: false,
+        loops: 0,
+        try_outer: {},
+        keep_outer: false,
+        borrow_let: false,
     }
     var targets = ""
     for decl in entry.fns {
@@ -4999,6 +5502,14 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
             ret: "unit",
             api_specs: clone(specs_map),
             opaque_rust: clone(opaque_rust),
+            json_need: g.json_need,
+            decode_to: "",
+            top_level: false,
+            try_exit: false,
+            loops: 0,
+            try_outer: {},
+            keep_outer: false,
+            borrow_let: false,
         }
         for decl in unit.program.fns {
             unit_g = emit_fn(unit_g, clone(decl))?
@@ -5014,6 +5525,7 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
         }
         unit_g = emit_pb_helpers(unit_g, unit.program, pb_suffix)?
         g.out = unit_g.out
+        g.json_need = unit_g.json_need
     }
     for decl in entry.jobs {
         g = emit_job_fn(g, decl)?
@@ -5039,13 +5551,13 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
         top_async = walk_stmts(top_arena, clone(entry.stmts)).found
     }
     if len(entry.services) > 0 {
-        g = emit_api_config(g, clone(entry))?
-        g = emit_api_bindings(g, clone(entry))?
+        g = emit_api_config(g, entry, all_records, all_enums)?
+        g = emit_api_bindings(g, clone(entry), all_records)?
         // Bảng route gRPC (rỗng nếu không có annotation `grpc`).
         g = emit_grpc_routes(g, clone(entry))?
     }
     g = append(g, "fn main() {\n")
-    g = append(g, "    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 5);\n")
+    g = append(g, "    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 6);\n")
     g = append(g, "    flow_core::runtime::init(env!(\"CARGO_PKG_NAME\"));\n")
     // Luôn nhúng grants, kể cả rỗng: rỗng = **deny-all** lúc chạy. Phát literal đã parse
     // (capability + scope), không để runtime parse lại TOML của manifest.
@@ -5122,8 +5634,10 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
             body = emit_job_register(body, entry.jobs)?
         }
         body.env = {}
+        body.top_level = true
         body = emit_stmts(body, entry.stmts, 3)?
         async_body = body.out
+        g.json_need = body.json_need
     } else {
         // Thân chương trình sync chạy trên thread 32 MiB như bản async: cùng trần stack,
         // đệ quy quá sâu ra `E4005` (runtime::checkpoint) thay vì chết vì tràn stack.
@@ -5135,7 +5649,9 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
             g = emit_job_register(g, entry.jobs)?
         }
         g.env = {}
+        g.top_level = true
         g = emit_stmts(g, entry.stmts, 3)?
+        g.top_level = false
         if len(targets) > 0 {
             g = append(g, "            flow_core::property::run_all(&[\n" + targets + "            ])?;\n")
         }
@@ -5174,6 +5690,10 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
         g = append(g, "\n#[wasm_bindgen]\npub fn __flow_last_panic() -> String {\n    flow_core::runtime::last_panic()\n}\n")
         g = append(g, "\n#[wasm_bindgen]\npub fn __flow_render_flush() {\n    flow_std::web::flush();\n}\n")
         g = append(g, "\n#[wasm_bindgen]\npub fn __flow_loop_frame(dt: f64) -> String {\n    match flow_std::web::frame(dt) {\n        Ok(()) => String::new(),\n        Err(error) => error.message,\n    }\n}\n")
+    }
+    let json_code = json_types.impls(all_records, all_enums, g.json_need)
+    if json_code != "" {
+        g = append(g, "\n" + json_code)
     }
     // Database cần socket TCP: không có trong trình duyệt (specs/wasm.md §2).
     if wasm && str.contains(clone(g.out), "flow_std::redis::") {

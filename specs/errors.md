@@ -38,7 +38,7 @@ Khoảng mã:
 | E2009 | Field/variant không tồn tại (kể cả variant enum lạ trong path hoặc nhánh `match`) | Liệt kê field/variant hợp lệ |
 | E2010 | Lambda dùng ngoài API higher-order | Chỉ API được phép |
 | E2012 | `?` dùng ngoài ngữ cảnh `result` | Đề xuất `if let`/`match` |
-| E2015 | Cấu trúc hợp lệ nhưng **chưa được compiler hiện tại hỗ trợ** (M1) — gồm chu trình kiểu record/enum, enum tự trỏ qua `option`/`result`, `return` trong `try`, và API/nền chưa hỗ trợ | Chỉ ra mốc sẽ có trong `PLAN.md` hoặc cách viết gián tiếp (`list<Self>`, arena) |
+| E2015 | Cấu trúc hợp lệ nhưng **chưa được compiler hiện tại hỗ trợ** (M1) — gồm chu trình kiểu record/enum, enum tự trỏ qua `option`/`result`, và API/nền chưa hỗ trợ (`return`/`break`/`continue` trong `try` hợp lệ từ 0.10.0) | Chỉ ra mốc sẽ có trong `PLAN.md` hoặc cách viết gián tiếp (`list<Self>`, arena) |
 | E2016 | Sửa/chuyển quyền giá trị đang bị vòng lặp `for` mượn | Chỉ dòng của vòng lặp `for` |
 | E2017 | Khai báo/lời gọi `inout` sai: tham số ghi cùng lúc `inout` và `borrow` (cả `inout borrow` lẫn `borrow inout`), thiếu/thừa `inout` ở lời gọi, đối số không phải place, hai `inout` vào cùng một list (`f(inout xs[i], inout xs[j])`), `inout` vào field của kiểu dựng sẵn, hoặc place của đối số `inout` **chồng** place của đối số khác trong cùng lời gọi (`f(inout a, a)`, `f(inout a, inout a)`, `f(inout r.f, r)`); hai field khác nhau (`f(inout r.a, r.b)`) thì hợp lệ | In tên hàm / vị trí lỗi và hai place chồng nhau |
 | E2020 | SDF `sql.literal-query`: tham số `literal` (câu SQL của `pg.query`/`pg.execute`) không phải string literal — `specs/rules.md` | Nêu tên API + tham số; không in giá trị |
@@ -103,7 +103,7 @@ Lỗi index ngoài biên (`E4001`) và tràn số/chia 0/đệ quy quá sâu (`E
 | E6001 | Route trùng (cùng service, method + path) — xem `specs/api-server.md` |
 | E6002 | Path pattern không hợp lệ (`{` không đóng, tên rỗng/trùng) |
 | E6003 | Handler signature không khớp path/kiểu |
-| E6004 | Kiểu không hỗ trợ cho body/response, kể cả `record` có field không phải `int`/`string`/`float`/`bool` |
+| E6004 | Kiểu không đổi được với JSON trong body/response (bảng ở `specs/language.md` §5.1); nêu đường dẫn tới field, ví dụ `Cha.con.cho: duration` |
 | E6005 | Decorator sai vị trí hoặc sai cú pháp |
 | E6006 | Decorator trỏ service không tồn tại |
 | E6007 | HTTP method không hỗ trợ |
@@ -143,6 +143,9 @@ Lỗi index ngoài biên (`E4001`) và tràn số/chia 0/đệ quy quá sâu (`E
 - `line`/`column` lấy từ chính chẩn đoán. Hợp đồng nội bộ: message của compiler **mở đầu bằng
   `<mã>: `** và **kết thúc bằng ` tại dòng L:C`**; `flowc` tách lại hai phần đó cho JSON. Lỗi không
   có vị trí (ví dụ `E2007` không tìm thấy module) trả `line: 0, column: 0`.
+- **Lỗi cú pháp** (từ 0.10.0): `flow check` báo tới 10 lỗi trong file hỏng, mỗi dòng một lỗi (`compiler-v3/compiler/recover.flow`).
+  Nó sửa tạm dòng vừa báo rồi đọc tiếp, và dừng khi không chắc: chuỗi chưa đóng, hết file giữa chừng, hoặc lỗi có thể do chính bước sửa
+  tạm. Vì vậy có thể báo thiếu, sửa xong nên chạy lại. Kiểu và tên chưa được kiểm khi còn lỗi cú pháp.
 - **Gom nhiều lỗi**: một lần `check` trả tới **10** chẩn đoán. File sạch đi **một lượt nhanh**
   (không clone state). File có lỗi: sau lỗi đầu, checker chạy lượt `check_project_collect` — clone
   state ngay trước **mỗi statement** (cả thân hàm/job) để lỗi không làm mất state câu trước và gom
@@ -154,5 +157,5 @@ Lỗi index ngoài biên (`E4001`) và tràn số/chia 0/đệ quy quá sâu (`E
 - Text mode (`flow check`, `flow build`, `flow run`, `flow emit`, `flow inspect`) in dòng đầu
   `E2003: file:line:col: <nội dung>`; mã dẫn đầu được `fail()` giữ nguyên (không bọc trong `E4001`).
   Khi có số dòng, đọc được file nguồn và dòng nguồn không dài quá 200 ký tự thì in thêm hai dòng:
-  trích đoạn nguồn và mũi tên `^` (cột tính theo ký tự, `\t` thành khoảng trắng; cột hiện là đầu
-  câu lệnh, chưa phải đúng biểu thức).
+  trích đoạn nguồn và mũi tên `^` (cột tính theo ký tự, `\t` thành khoảng trắng; cột chỉ vào
+  biểu thức sai từ 0.10.0: đối số, field, vế phải, toán tử; lỗi của cả câu lệnh thì chỉ đầu câu lệnh).

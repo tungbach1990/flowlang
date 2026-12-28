@@ -16,7 +16,7 @@ fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 5);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 6);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
@@ -25,7 +25,7 @@ fn main() {
         std::panic::AssertUnwindSafe(|| -> FlowResult<()> {
             let job: flow_core::FlowString = flow_core::FlowString::from_static("cleanup");
             let mut processed: i64 = 0i64;
-            for i in vec![1i64, 2i64, 3i64].iter().cloned() {
+            for i in vec![1i64, 2i64, 3i64].into_iter() {
                 flow_core::runtime::checkpoint();
                 __FLOW_LINE.with(|c| c.set(9));
                 processed += i;

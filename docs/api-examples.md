@@ -562,6 +562,15 @@ map.insert(m, "a", 1)
 print(json.stringify(m))
 ```
 
+## json.decode
+
+```flow
+record Diem { x: int, y: option<int> }
+
+let d: Diem = json.decode("{\"x\":1}")
+print(json.stringify(d))    // {"x":1,"y":null}
+```
+
 ## json.get_at
 
 ```flow

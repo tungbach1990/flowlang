@@ -40,17 +40,20 @@ fn start(port: u16) {
                 max_body: "1KiB".to_string(),
                 ws_origins: Vec::new(),
                 max_ws_connections: 1024,
+                schemas: "{}",
             }],
             vec![
                 Route {
                     service: "app1".to_string(),
                     method: "get".to_string(),
                     path: "/ok".to_string(),
+                    operation: "{}",
                 },
                 Route {
                     service: "app1".to_string(),
                     method: "get".to_string(),
                     path: "/big".to_string(),
+                    operation: "{}",
                 },
             ],
             vec![

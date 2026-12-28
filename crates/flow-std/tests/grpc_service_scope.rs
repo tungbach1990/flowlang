@@ -43,6 +43,7 @@ fn start() {
                     max_body: "8MiB".to_string(),
                     ws_origins: Vec::new(),
                     max_ws_connections: 1024,
+                    schemas: "{}",
                 },
                 ServiceConfig {
                     name: "admin".to_string(),
@@ -52,12 +53,14 @@ fn start() {
                     max_body: "8MiB".to_string(),
                     ws_origins: Vec::new(),
                     max_ws_connections: 1024,
+                    schemas: "{}",
                 },
             ],
             vec![Route {
                 service: "public".to_string(),
                 method: "get".to_string(),
                 path: "/a".to_string(),
+                operation: "{}",
             }],
             vec![BoundRoute {
                 route_index: 0,

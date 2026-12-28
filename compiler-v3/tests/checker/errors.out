@@ -1,2 +1,2 @@
-E2001: tên chưa khai báo: y tại dòng 2:1
-E2003: biến 'x' khai báo int nhưng giá trị là string tại dòng 1:1
+E2001: tên chưa khai báo: y tại dòng 2:11
+E2003: biến 'x' khai báo int nhưng giá trị là string tại dòng 1:14

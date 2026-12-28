@@ -88,8 +88,12 @@ Phần trên giữ nguyên làm mốc. Đã đóng từ đó (bằng chứng ở
 | 2026-12-26 | Tiêu chí 6: gate registry ↔ kiểm quyền lúc chạy (`check-m0`); symlink ghi rõ là giới hạn (`specs/capabilities.md`). Chưa chạy lại audit | bản 0.5.0 |
 | 2026-12-26 | Tiêu chí 5, một phần: gate đầy đủ xanh trên Linux trong container (`docs/platform-matrix.md`). CI thật vẫn chờ remote | bản 0.5.0 |
 | 2026-12-27 | Test trong ngôn ngữ: `requires`/`ensures` và property test trong `flow test` (`docs/formal.md`). `assert`/khối `test`: chưa | bản 0.7.0 |
+| 2026-12-26 | Tiêu chí 2, nửa sau: ranh giới package (`pub`, `mod.Type`, `Flow.lock`) | bản 0.6.0 |
+| 2026-12-27 | Tiêu chí 5: CI thật chạy Windows và Linux trên GitHub; gói Linux lấy từ CI. macOS không có gói, đã bỏ khỏi CI | bản 0.8.1 |
+| 2026-12-29 | Tiêu chí 3: xong. Nhiều lỗi cú pháp một lần, cột chỉ vào biểu thức | bản 0.10.0 |
+| 2026-12-29 | `service`/`@app.*` vào cam kết ổn định, JSON ↔ record | bản 0.10.0 |
 
-Còn mở: nửa sau của tiêu chí 2; tiêu chí 5, 7; phần còn lại của 3 và 6 (`docs/pony.md` "Còn hoãn" ở Đợt 7).
+Còn mở cho 1.0: chạy lại audit bảo mật (tiêu chí 6), viết chính sách ổn định cho nhánh 1.x (tiêu chí 2), quyết định M5 (tiêu chí 7).
 
 ## Tiêu chí ra 1.0 (đề xuất, mỗi mục kiểm được)
 

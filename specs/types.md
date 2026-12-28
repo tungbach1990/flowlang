@@ -39,6 +39,7 @@ Field đọc được (chỉ đọc, không gán):
 | Kiểu | Field |
 |---|---|
 | `HttpResponse` | `status: int`, `body: string`, `headers: map<string,string>` |
+| `HttpRequest` | `method: string`, `path: string`, `query: string`, `body: string`, `headers: map<string,string>` (khoá chữ thường) |
 | `ProcessResult` | `exit_code: int`, `stdout: string`, `stderr: string` |
 | `DeleteReport` | `paths: list<string>`, `count: int`, `dry_run: bool` |
 | `Window` | `title: string`, `pid: int`, `x: int`, `y: int`, `width: int`, `height: int` |
@@ -50,7 +51,7 @@ Field đọc được (chỉ đọc, không gán):
 
 `JsonValue` là cây JSON: `json.parse` trả về nó, `json.get_at` lấy nhánh con,
 `json.stringify` in lại. Đọc scalar từ `JsonValue` bằng `str/int/float/bool`
-(với coerce `json`); sai kiểu → E4005 lúc chạy.
+(với coerce `json`); sai kiểu → E4005 lúc chạy. Đọc cả cây vào `record`: `json.decode` (`specs/language.md` §5.1).
 
 `Frame`/`Match`/`Point` (module `vision`, chỉ Windows): `Frame` là ảnh RGBA8 của
 window rect; `vision.find`/`vision.pixel_search` nhận `region` dạng

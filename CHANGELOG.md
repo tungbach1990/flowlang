@@ -46,6 +46,40 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 - 2026-12-25 — §5: `result` ở `for`/`if let`/`parallel`/`match`, gốc của `x[i]` và đối số generic bắt viết `?` (`E2003`) → nay tự unwrap như mọi chỗ khác.
 - 2026-12-25 — §5: `process.run("x").stdout` (field trên lời gọi trả `result`) qua `check` sạch rồi build hỏng (`E5003`) → nay tự unwrap, chạy được.
 
+## 0.10.0 — 2026-12-29
+
+### Thêm
+
+- **JSON đọc và ghi thẳng `record`**: `let don: Don = json.decode(text)` và `json.stringify(don)`, gồm record lồng, list, map, option và
+  enum không dữ liệu. Sai kiểu thì lỗi nêu đường dẫn: `items[2].gia: cần int, thấy string` (`specs/language.md` §5.1).
+- **`service` nhận và trả JSON lồng nhau**: body là record/list/map/`JsonValue`, trả list, map, option; tham số query `option<T>`; tham số
+  `HttpRequest` để đọc header. OpenAPI mô tả đủ tham số, body, response và kiểu.
+- **`service` và `@app.*` thành ổn định** (`specs/language.md` §12). `@grpc` vẫn thử nghiệm.
+- **`return`, `break`, `continue` trong `try`**: trước đây là `E2015`.
+
+### Đổi hành vi
+
+- Response của `service` có `content-type`: `text/plain; charset=utf-8` cho text, `application/json` cho JSON và lỗi. Trước đây thiếu.
+- Query/path kiểu `bool` chỉ nhận `true`, `1`, `false`, `0`; giá trị khác trả 422 thay vì thành `false`.
+- Body JSON đọc nghiêm: field `string` nhận số, hay field `int` nhận chuỗi số, thì trả 422 thay vì tự đổi. Lỗi có dạng
+  `{"detail":"body: <đường dẫn>: …"}`.
+- `json.stringify` với map khoá không phải `string`, và số/chuỗi trần truyền vào tham số kiểu `JsonValue` (như `json.set`) → `E2003`.
+
+### Cải thiện
+
+- **Biến chỉ đọc không chép nữa**: `let row = rows[i]`, `if let row = map.get(m, k)`, `for`, lambda của `list.map`/`filter`/`sort_by`
+  (`docs/perf.md`).
+- `flow check` báo tới 10 lỗi cú pháp một lần thay vì dừng ở lỗi đầu; cột lỗi chỉ vào biểu thức sai thay vì đầu câu lệnh; gợi ý riêng
+  cho `let mut`, `;` và nháy đơn.
+- Bản `--release` bỏ bảng ký hiệu nên file nhỏ hơn (`docs/perf.md`).
+
+### Sửa lỗi
+
+- `check` sạch mà build hỏng (`E5003`): `g = f(g, h(g))`; `p.name + str(take(p))` và mọi phép tính mà vế phải
+  sửa hoặc move thứ vế trái đang đọc; `json.parse(http.get(url).body)` và mọi API khác nhận thẳng kết quả một lời
+  gọi chờ mạng; `fail(...)` trong `try` của hàm trả giá trị; `return` ở top-level.
+- Route HTTP khai sau một route WebSocket gọi nhầm handler.
+
 ## 0.9.9 — 2026-12-28
 
 Không có bản 0.9.3 tới 0.9.8.

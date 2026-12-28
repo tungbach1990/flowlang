@@ -23,6 +23,7 @@ use compiler.contract
 use compiler.fmt
 use compiler.ir
 use compiler.load
+use compiler.recover
 use compiler.registry_data
 // Alias phải khác `parser` của `compiler.parser`: mỗi alias ứng với một module.
 use cli.toolchain
@@ -490,7 +491,7 @@ fn cargo_manifest(stem: string, bin: string, crates: string, features: string, c
     if large {
         incremental = "true"
     }
-    return "[package]\nname = \"" + stem + "\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[[bin]]\nname = \"" + bin + "\"\npath = \"src/main.rs\"\n\n[workspace]\n\n[dependencies]\n" + core_line + "\n" + std_line + "\n\n[profile.dev]\ndebug = false\nincremental = " + incremental + "\n\n[profile.dev.package.\"*\"]\ndebug = false\n\n[profile.release]\noverflow-checks = true\n\n[profile.min-size]\ninherits = \"release\"\nopt-level = \"z\"\nlto = true\ncodegen-units = 1\npanic = \"abort\"\nstrip = true\noverflow-checks = true\n"
+    return "[package]\nname = \"" + stem + "\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[[bin]]\nname = \"" + bin + "\"\npath = \"src/main.rs\"\n\n[workspace]\n\n[dependencies]\n" + core_line + "\n" + std_line + "\n\n[profile.dev]\ndebug = false\nincremental = " + incremental + "\n\n[profile.dev.package.\"*\"]\ndebug = false\n\n[profile.release]\nstrip = \"symbols\"\noverflow-checks = true\n\n[profile.min-size]\ninherits = \"release\"\nopt-level = \"z\"\nlto = true\ncodegen-units = 1\npanic = \"abort\"\nstrip = true\noverflow-checks = true\n"
 }
 
 /// Băm đường dẫn thành số (đa thức, modulo số nguyên tố). Flow chưa có API lấy giá trị một byte nên dò
@@ -752,6 +753,31 @@ fn max_check_errors() -> int {
     return 10
 }
 
+/// Lỗi nạp project; là lỗi cú pháp thì kèm mọi lỗi cú pháp khác của cùng file.
+fn syntax_errors(file: string, first: string) -> list<string> {
+    if !str.starts_with(error_code(clone(first)), "E1") {
+        return [first]
+    }
+    let source_file = diag_file(clone(file), clone(first))
+    var found: list<string> = []
+    try {
+        for message in recover.errors(fs.read_text(clone(source_file))?)? {
+            if source_file == file {
+                list.push(found, message)
+            } else {
+                list.push(found, message + " (trong " + source_file + ")")
+            }
+        }
+    } catch e {
+        // Không đọc lại được file thì vẫn còn lỗi đầu.
+        return [first]
+    }
+    if len(found) == 0 {
+        return [first]
+    }
+    return found
+}
+
 /// Chạy `check` lặp, mỗi vòng **bỏ qua** statement ở dòng vừa báo lỗi để tìm lỗi kế tiếp.
 ///
 /// Không catch được bên trong checker (`St` chuyền theo giá trị), nên gom ở đây —
@@ -766,8 +792,7 @@ fn collect_check_errors(file: string) -> result<list<string>, error> {
         load_failure = e.message
     }
     if len(clone(load_failure)) > 0 {
-        list.push(failures, load_failure)
-        return ok(failures)
+        return ok(syntax_errors(file, load_failure))
     }
     if let raw = loaded {
         let base = project_to_check(raw, clone(file))?

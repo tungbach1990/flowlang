@@ -1,0 +1,53 @@
+// json.stringify/json.decode với record lồng, enum, option, map; lỗi nêu đường dẫn tới chỗ sai.
+use json
+
+enum Muc { Thap, Cao }
+
+record Mon {
+    ten: string,
+    gia: float,
+    so_luong: int,
+    ghi_chu: option<string>,
+}
+
+record Don {
+    id: int,
+    type_: string,
+    muc: Muc,
+    mon: list<Mon>,
+    nhan: map<string, int>,
+    them: JsonValue,
+}
+
+fn doc(text: string) -> result<Don, error> {
+    return json.decode(text)
+}
+
+let don = Don {
+    id: 7,
+    type_: "ban le",
+    muc: Muc.Cao,
+    mon: [Mon { ten: "But \"bi\"", gia: 5.5, so_luong: 2, ghi_chu: none() }, Mon { ten: "Vo", gia: 12.0, so_luong: 1, ghi_chu: some("ke ngang") }],
+    nhan: { "a": 1 },
+    them: json.parse("[1,null]")?,
+}
+let text = json.stringify(don)
+print(text)
+let lai = doc(text)?
+print(str(lai == don))
+var mon: list<Mon> = []
+mon = json.decode("[{\"ten\":\"x\",\"gia\":1,\"so_luong\":3,\"thua\":true}]")
+print(json.stringify(mon))
+let cay = json.parse(text)?
+if let nhanh = json.get_at(cay, "mon[1]") {
+    let m: Mon = json.decode(nhanh)?
+    print(m.ten)
+}
+for sai in ["{", "[]", "{\"id\":1}", str.replace(text, "\"so_luong\":2", "\"so_luong\":\"2\""), str.replace(text, "Cao", "cao")] {
+    try {
+        let d: Don = json.decode(sai)
+        print("sai: " + d.type_)
+    } catch e {
+        print(e.code + " " + e.message)
+    }
+}

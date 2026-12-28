@@ -4,7 +4,7 @@
 > Sinh lại: `cargo run -q -p flow-tools -- api-doc`
 > Kiểm lệch: `check-m0`.
 
-Tổng: **256 API** trong **21 module**.
+Tổng: **257 API** trong **21 module**.
 
 ## Lưu ý khi viết code (đọc trước)
 
@@ -811,7 +811,7 @@ Tạo response có body nhị phân; không có header content-type thì đặt 
 
 - capability: không cần · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-## `json` (4 API)
+## `json` (5 API)
 
 ### `json.parse(text: string) -> result<JsonValue, error>`
 
@@ -819,11 +819,17 @@ Parse string JSON thành JsonValue
 
 - capability: không cần · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-### `json.stringify(value: JsonValue | string | int | float | bool | list<T> | map<string, T>) -> string`
+### `json.stringify(value: JsonValue | T) -> string`
 
-Serialize giá trị thành JSON compact, key theo thứ tự tăng dần
+Ghi giá trị (kể cả record, option, enum không dữ liệu) thành JSON compact; khoá map xếp tăng dần, khoá record theo khai báo
 
 - capability: không cần
+
+### `json.decode(source: string | JsonValue) -> result<T, error>`
+
+Đọc JSON vào kiểu của chỗ nhận (record, list, map, option…); sai kiểu hoặc thiếu trường thì lỗi nêu đường dẫn
+
+- capability: không cần · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
 ### `json.get_at(value: JsonValue, path: string) -> option<JsonValue>`
 

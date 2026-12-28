@@ -1,0 +1,381 @@
+// JSON ↔ kiểu Flow: kiểu nào đổi được (checker), `impl ToJson`/`FromJson` cho record và enum không dữ liệu
+// (codegen), và schema OpenAPI của `service` (specs/api-server.md §4).
+//
+// Một chỗ giữ cả ba để luật không lệch nhau; phần scalar/list/map/option là `impl` viết tay ở
+// `crates/flow-std/src/json.rs`.
+
+use compiler.ast
+
+/// `option<T>` → `T`; kiểu khác giữ nguyên.
+fn value_part(ty: string) -> string {
+    if str.starts_with(ty, "option<") {
+        return inner(ty)
+    }
+    return ty
+}
+
+/// Phần trong cặp `<…>` ngoài cùng: `list<map<string, int>>` → `map<string, int>`.
+fn inner(ty: string) -> string {
+    let chars = str.chars(ty)
+    var out = ""
+    var depth = 0
+    for ch in chars {
+        if ch == ">" {
+            depth -= 1
+        }
+        if depth > 0 {
+            out = out + ch
+        }
+        if ch == "<" {
+            depth += 1
+        }
+    }
+    return str.trim(out)
+}
+
+/// Kiểu giá trị của `map<string, V>`; "" nếu khoá không phải `string` (JSON chỉ có khoá chuỗi).
+fn map_value(ty: string) -> string {
+    let body = inner(ty)
+    let parts = str.split(body, ",")
+    if len(parts) < 2 || str.trim(parts[0]) != "string" {
+        return ""
+    }
+    var out = parts[1]
+    var i = 2
+    while i < len(parts) {
+        out = out + "," + parts[i]
+        i += 1
+    }
+    return str.trim(out)
+}
+
+fn is_scalar(ty: string) -> bool {
+    return ty == "string" || ty == "int" || ty == "float" || ty == "bool"
+}
+
+/// Chỗ khiến `ty` không đổi được với JSON: "" nếu đổi được, `: kiểu` nếu chính nó, `.field: kiểu` nếu nằm
+/// trong record. `known` là bảng của `issues`.
+fn issue(raw: string, borrow known: map<string, string>) -> string {
+    let ty = str.trim(raw)
+    if is_scalar(ty) || ty == "JsonValue" || ty == "unknown" {
+        return ""
+    }
+    if str.starts_with(ty, "list<") || str.starts_with(ty, "option<") {
+        return issue(inner(ty), known)
+    }
+    if str.starts_with(ty, "map<") {
+        let value = map_value(ty)
+        if value == "" {
+            return ": " + ty + " (khoá phải là string)"
+        }
+        return issue(value, known)
+    }
+    if let found = map.get(known, ty) {
+        return found
+    }
+    return ": " + ty
+}
+
+/// Bảng tên record/enum → `issue` của nó. Record tự tham chiếu qua list/option/map vẫn hội tụ vì mỗi vòng chỉ
+/// đổi "" thành có lỗi.
+fn issues(borrow records: list<RecordDecl>, borrow enums: list<EnumDecl>) -> map<string, string> {
+    var known: map<string, string> = {}
+    for decl in enums {
+        var text = ""
+        for variant in decl.variants {
+            if len(variant.fields) > 0 {
+                text = ": enum " + decl.name + " có variant mang dữ liệu"
+            }
+        }
+        if len(decl.variants) == 0 {
+            text = ": enum " + decl.name + " không có variant"
+        }
+        map.insert(known, decl.name, text)
+    }
+    for decl in records {
+        map.insert(known, decl.name, "")
+    }
+    var changed = true
+    while changed {
+        changed = false
+        for decl in records {
+            if map.get(known, decl.name) == some("") {
+                for field in decl.fields {
+                    let found = issue(field.ty, known)
+                    if found != "" && map.get(known, decl.name) == some("") {
+                        map.insert(known, decl.name, "." + field.name + found)
+                        changed = true
+                    }
+                }
+            }
+        }
+    }
+    return known
+}
+
+/// `issue` viết cho người đọc: `kiểu duration`, hoặc `Don.con.tao: duration`.
+fn describe(ty: string, found: string) -> string {
+    if str.starts_with(found, ": ") {
+        return str.replace(found, ": ", "")
+    }
+    return ty + found
+}
+
+/// Khoá JSON của field: bỏ một dấu `_` cuối, để nhận được khoá trùng từ khoá (`type_` ↔ `"type"`).
+fn key_of(name: string) -> string {
+    let count = len(name)
+    if count > 1 && str.ends_with(name, "_") {
+        var out = ""
+        var i = 0
+        for ch in str.chars(name) {
+            if i + 1 < count {
+                out = out + ch
+            }
+            i += 1
+        }
+        return out
+    }
+    return name
+}
+
+/// Mọi tên kiểu nằm trong `ty`: `list<option<Item>>` → `list`, `option`, `Item`.
+fn names_in(ty: string) -> list<string> {
+    let flat = str.replace(str.replace(ty, "<", ","), ">", ",")
+    var out: list<string> = []
+    for part in str.split(flat, ",") {
+        list.push(out, str.trim(part))
+    }
+    return out
+}
+
+/// Record/enum đi tới được từ các kiểu `roots` (gồm chính chúng).
+fn reach(borrow records: list<RecordDecl>, borrow enums: list<EnumDecl>, borrow roots: list<string>) -> map<string, bool> {
+    var fields: map<string, list<string>> = {}
+    for decl in enums {
+        map.insert(fields, decl.name, [])
+    }
+    for decl in records {
+        var tys: list<string> = []
+        for field in decl.fields {
+            list.push(tys, field.ty)
+        }
+        map.insert(fields, decl.name, tys)
+    }
+    var seen: map<string, bool> = {}
+    var queue: list<string> = []
+    for root in roots {
+        list.push(queue, root)
+    }
+    var at = 0
+    while at < len(queue) {
+        for name in names_in(queue[at]) {
+            if !map.has(seen, name) {
+                if let tys = map.get(fields, name) {
+                    map.insert(seen, name, true)
+                    for ty in tys {
+                        list.push(queue, ty)
+                    }
+                }
+            }
+        }
+        at += 1
+    }
+    return seen
+}
+
+/// Kiểu cần `impl` theo một chiều: `need` là các dòng `to:<kiểu>`/`from:<kiểu>`; kiểu `*` là mọi kiểu đổi được
+/// (codegen không suy ra được kiểu của đối số).
+fn wanted(borrow records: list<RecordDecl>, borrow enums: list<EnumDecl>, borrow need: list<string>, side: string) -> map<string, bool> {
+    var roots: list<string> = []
+    var all = false
+    for line in need {
+        if str.starts_with(line, side) {
+            let ty = str.replace(line, side, "")
+            all = all || ty == "*"
+            list.push(roots, ty)
+        }
+    }
+    if !all {
+        return reach(records, enums, roots)
+    }
+    let known = issues(records, enums)
+    var out: map<string, bool> = {}
+    for name in map.keys(known) {
+        if map.get(known, name) == some("") {
+            map.insert(out, name, true)
+        }
+    }
+    return out
+}
+
+/// `impl` Rust cho mọi kiểu trong `need`, theo thứ tự khai báo (enum trước, record sau).
+fn impls(borrow records: list<RecordDecl>, borrow enums: list<EnumDecl>, borrow need: list<string>) -> string {
+    if len(need) == 0 {
+        return ""
+    }
+    let writes = wanted(records, enums, need, "to:")
+    let reads = wanted(records, enums, need, "from:")
+    var out = ""
+    for decl in enums {
+        if map.has(writes, decl.name) {
+            var arms = ""
+            for variant in decl.variants {
+                arms = arms + " " + decl.name + "::" + variant.name + " => \"" + variant.name + "\","
+            }
+            out = out + "impl flow_std::json::ToJson for " + decl.name + " {\n    fn write_json(&self, out: &mut String) {\n        flow_std::json::write_text(out, match self {" + arms + " });\n    }\n}\n\n"
+        }
+        if map.has(reads, decl.name) {
+            var names: list<string> = []
+            var arms = ""
+            var index = 0
+            for variant in decl.variants {
+                list.push(names, "\"" + variant.name + "\"")
+                var pattern = str(index)
+                if index + 1 == len(decl.variants) {
+                    pattern = "_"
+                }
+                arms = arms + "            " + pattern + " => " + decl.name + "::" + variant.name + ",\n"
+                index += 1
+            }
+            out = out + "impl flow_std::json::FromJson for " + decl.name + " {\n    fn from_json(value: &flow_std::json::JsonValue) -> Result<Self, flow_std::json::DecodeError> {\n        Ok(match flow_std::json::variant(value, &[" + str.join(names, ", ") + "])? {\n" + arms + "        })\n    }\n}\n\n"
+        }
+    }
+    for decl in records {
+        if map.has(writes, decl.name) {
+            var pairs: list<string> = []
+            for field in decl.fields {
+                list.push(pairs, "(\"" + key_of(field.name) + "\", &self." + field.name + ")")
+            }
+            out = out + "impl flow_std::json::ToJson for " + decl.name + " {\n    fn write_json(&self, out: &mut String) {\n        flow_std::json::write_record(out, &[" + str.join(pairs, ", ") + "]);\n    }\n}\n\n"
+        }
+        if map.has(reads, decl.name) {
+            var lines = ""
+            for field in decl.fields {
+                lines = lines + "            " + field.name + ": fields.get(\"" + key_of(field.name) + "\")?,\n"
+            }
+            var head = "let fields"
+            if len(decl.fields) == 0 {
+                head = "let _"
+            }
+            out = out + "impl flow_std::json::FromJson for " + decl.name + " {\n    fn from_json(value: &flow_std::json::JsonValue) -> Result<Self, flow_std::json::DecodeError> {\n        " + head + " = flow_std::json::fields(value)?;\n        Ok(" + decl.name + " {\n" + lines + "        })\n    }\n}\n\n"
+        }
+    }
+    return out
+}
+
+// ---------------------------------------------------------------- OpenAPI
+
+/// Schema JSON của một kiểu; record và enum trỏ tới `components.schemas`.
+fn schema(raw: string) -> string {
+    let ty = str.trim(raw)
+    if str.starts_with(ty, "list<") {
+        return "{\"type\":\"array\",\"items\":" + schema(inner(ty)) + "}"
+    }
+    if str.starts_with(ty, "option<") {
+        return "{\"anyOf\":[" + schema(inner(ty)) + ",{\"type\":\"null\"}]}"
+    }
+    if str.starts_with(ty, "map<") {
+        return "{\"type\":\"object\",\"additionalProperties\":" + schema(map_value(ty)) + "}"
+    }
+    return match ty {
+        "string" => "{\"type\":\"string\"}",
+        "int" => "{\"type\":\"integer\",\"format\":\"int64\"}",
+        "float" => "{\"type\":\"number\",\"format\":\"double\"}",
+        "bool" => "{\"type\":\"boolean\"}",
+        "JsonValue" => "{}",
+        _ => "{\"$ref\":\"#/components/schemas/" + ty + "\"}",
+    }
+}
+
+/// `components.schemas`: mọi record/enum đi tới được từ `roots`.
+fn schemas(borrow records: list<RecordDecl>, borrow enums: list<EnumDecl>, borrow roots: list<string>) -> string {
+    let used = reach(records, enums, roots)
+    var parts: list<string> = []
+    for decl in enums {
+        if map.has(used, decl.name) {
+            var names: list<string> = []
+            for variant in decl.variants {
+                list.push(names, "\"" + variant.name + "\"")
+            }
+            list.push(parts, "\"" + decl.name + "\":{\"type\":\"string\",\"enum\":[" + str.join(names, ",") + "]}")
+        }
+    }
+    for decl in records {
+        if map.has(used, decl.name) {
+            var props: list<string> = []
+            var required: list<string> = []
+            for field in decl.fields {
+                let key = "\"" + key_of(field.name) + "\""
+                list.push(props, key + ":" + schema(field.ty))
+                if !str.starts_with(field.ty, "option<") {
+                    list.push(required, key)
+                }
+            }
+            list.push(parts, "\"" + decl.name + "\":{\"type\":\"object\",\"properties\":{" + str.join(props, ",") + "},\"required\":[" + str.join(required, ",") + "]}")
+        }
+    }
+    return "{" + str.join(parts, ",") + "}"
+}
+
+/// Tham số handler nhận từ đâu: "path", "query" (scalar hoặc `option` của scalar), "bytes", "request"
+/// (`HttpRequest`), "body" (JSON), hoặc "" nếu không kiểu nào ở trên.
+fn param_source(ty: string, in_path: bool, borrow record_names: map<string, bool>) -> string {
+    if in_path {
+        return "path"
+    }
+    if is_scalar(ty) || (str.starts_with(ty, "option<") && is_scalar(inner(ty))) {
+        return "query"
+    }
+    if ty == "bytes" {
+        return "bytes"
+    }
+    if ty == "HttpRequest" {
+        return "request"
+    }
+    if ty == "JsonValue" || str.starts_with(ty, "list<") || str.starts_with(ty, "map<") || map.has(record_names, ty) {
+        return "body"
+    }
+    return ""
+}
+
+fn content(mime: string, body: string) -> string {
+    return "\"content\":{\"" + mime + "\":{\"schema\":" + body + "}}"
+}
+
+/// Operation OpenAPI của một route. `sources` là `param_source` của từng tham số.
+fn operation(borrow decl: FnDecl, borrow sources: list<string>, payload: string) -> string {
+    var params: list<string> = []
+    var body = ""
+    var index = 0
+    for param in decl.params {
+        let source = sources[index]
+        index += 1
+        if source == "path" || source == "query" {
+            var ty = param.ty
+            var required = "true"
+            if str.starts_with(ty, "option<") {
+                ty = inner(ty)
+                required = "false"
+            }
+            list.push(params, "{\"name\":\"" + param.name + "\",\"in\":\"" + source + "\",\"required\":" + required + ",\"schema\":" + schema(ty) + "}")
+        } else if source == "body" {
+            body = ",\"requestBody\":{\"required\":true," + content("application/json", schema(param.ty)) + "}"
+        } else if source == "bytes" {
+            body = ",\"requestBody\":{\"required\":true," + content("application/octet-stream", "{\"type\":\"string\",\"format\":\"binary\"}") + "}"
+        }
+    }
+    var reply = "{\"description\":\"OK\""
+    if is_scalar(payload) {
+        reply = reply + "," + content("text/plain", schema(payload))
+    } else if payload == "bytes" {
+        reply = reply + "," + content("application/octet-stream", "{\"type\":\"string\",\"format\":\"binary\"}")
+    } else if payload != "unit" && payload != "HttpResponse" {
+        reply = reply + "," + content("application/json", schema(payload))
+    }
+    reply = reply + "}"
+    var responses = "\"200\":" + reply
+    if len(params) > 0 || body != "" {
+        responses = responses + ",\"422\":{\"description\":\"tham số hoặc body sai kiểu\"}"
+    }
+    return "{\"operationId\":\"" + decl.name + "\",\"parameters\":[" + str.join(params, ",") + "]" + body + ",\"responses\":{" + responses + "}}"
+}

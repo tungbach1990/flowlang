@@ -3,7 +3,7 @@
 
 module = "json"
 crate = "flow_std"
-version = "1.1.0"
+version = "1.2.0"
 # API của module này thuần (dùng được trong `requires`/`ensures`, docs/formal.md §2) trừ khi ghi `pure = false`.
 pure = true
 
@@ -19,10 +19,19 @@ errors = ["E4005"]
 [[api]]
 id = "json.stringify"
 rust = "flow_std::json::stringify"
-description = "Serialize giá trị thành JSON compact, key theo thứ tự tăng dần"
+description = "Ghi giá trị (kể cả record, option, enum không dữ liệu) thành JSON compact; khoá map xếp tăng dần, khoá record theo khai báo"
 capabilities = []
-params = [{ name = "value", type = "JsonValue | string | int | float | bool | list<T> | map<string, T>" }]
+params = [{ name = "value", type = "JsonValue | T" }]
 returns = "string"
+
+[[api]]
+id = "json.decode"
+rust = "flow_std::json::decode"
+description = "Đọc JSON vào kiểu của chỗ nhận (record, list, map, option…); sai kiểu hoặc thiếu trường thì lỗi nêu đường dẫn"
+capabilities = []
+params = [{ name = "source", type = "string | JsonValue" }]
+returns = "result<T, error>"
+errors = ["E4005"]
 
 [[api]]
 id = "json.get_at"

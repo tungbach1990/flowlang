@@ -1,0 +1,146 @@
+// Biến lấy từ list/map mà sau đó gốc bị sửa, biến bị lấy hẳn, trả về hay vào `parallel`: vẫn là bản chép.
+use json
+enum Shape { Dot, Box(w: int, h: int), Many(items: list<int>) }
+record In { v: list<int>, name: string, opt: option<string> }
+record Out { a: In, m: map<string, In>, s: Shape, xs: list<In> }
+fn mk(n: int) -> Out {
+    return Out { a: In { v: [n, n + 1], name: "a" + str(n), opt: some("o") }, m: { "k": In { v: [n], name: "k", opt: none() } }, s: Shape.Many([n, n]), xs: [In { v: [n], name: "x", opt: none() }] }
+}
+fn edit(inout o: Out) {
+    o.a.v[0] = 99
+}
+fn take(o: In) -> list<int> {
+    return o.v
+}
+fn first(borrow os: list<Out>, i: int) -> string {
+    let o = os[i]
+    if o.a.name == "a1" {
+        return o.a.name
+    }
+    return o.a.name + "!"
+}
+fn whole(borrow os: list<Out>, i: int) -> Out {
+    let o = os[i]
+    return o
+}
+fn part(borrow os: list<Out>, i: int) -> list<int> {
+    let o = os[i]
+    return o.a.v
+}
+fn find(borrow os: list<Out>, name: string) -> option<In> {
+    for o in os {
+        if o.a.name == name {
+            return some(o.a)
+        }
+    }
+    return none()
+}
+fn nested(borrow os: list<Out>) -> int {
+    var t = 0
+    for o in os {
+        for i in o.xs {
+            let v = i.v
+            t += v[0]
+        }
+        let deep = o.m
+        for k in deep {
+            if let g = map.get(deep, k) {
+                t += len(g.v)
+            }
+        }
+        match o.s {
+            Shape.Dot => print("dot"),
+            Shape.Box(w, h) => print(str(w * h)),
+            Shape.Many(items) => print("many " + str(len(items))),
+        }
+    }
+    return t
+}
+var os = [mk(1), mk(2), mk(3)]
+var j = 1
+var h = 2
+var z = 0
+// sửa gốc khi còn dùng biến
+let before = os[0].a.v[0]
+if len(os) > 0 {
+    let o = os[j]
+    edit(inout os[j])
+    print(str(o.a.v[0]) + " " + str(os[j].a.v[0]))
+}
+if true {
+    let o = os[h]
+    let keep = [o]
+    print(str(len(keep)) + str(len(os)))
+}
+if true {
+    let o = os[h]
+    os = []
+    print(o.a.name + str(len(os)))
+}
+os = [mk(1), mk(2)]
+print(first(os, 0) + first(os, 1) + whole(os, 1).a.name + str(part(os, 0)[1]))
+if let f = find(os, "a2") {
+    print(f.name + str(take(f)[0]))
+}
+print(str(nested(os)))
+if true {
+    let o = os[z]
+    let w = Out { a: o.a, m: {}, s: o.s, xs: [] }
+    print(w.a.name)
+}
+if true {
+    let o = os[z]
+    let f = list.map([1], x => x + len(o.a.v))
+    print(str(f[0]))
+    parallel k in [1] limit 1 {
+        print(o.a.name + str(k))
+    }
+}
+while len(os) > 0 {
+    let o = os[len(os) - 1]
+    print("pop " + o.a.name)
+    list.pop(os)
+}
+var grid = [[1, 2], [3, 4]]
+for i in list.range(0, 2) {
+    let row = grid[i]
+    let next = grid[(i + 1) % 2]
+    grid[i][0] = row[1] + next[0]
+}
+print(json.stringify(grid))
+for row in grid {
+    let twin = clone(row)
+    print(str(twin[0] + row[1]))
+}
+var cur = grid[z]
+for n in [1, 2] {
+    let r = cur
+    cur = [r[0] + n]
+}
+print(str(cur[0]))
+let words = [["b", "a"], ["d"]]
+let flat = list.map(words, w => str.join(w, "-"))
+print(str.join(flat, ","))
+let picked = list.filter(words, w => list.contains(w, "a"))
+print(str(len(picked)))
+let same = list.map(words, w => w)
+print(str(same == words))
+var cache: map<string, list<int>> = { "a": [1] }
+for k in ["a", "b", "a"] {
+    if let hit = map.get(cache, k) {
+        print("hit " + str(len(hit)))
+    } else {
+        map.insert(cache, k, [1, 2])
+    }
+}
+if let c = map.get(cache, "a") {
+    map.insert(cache, "z", clone(c))
+    print(str(map.len(cache)) + str(c[0]))
+}
+fn ids(borrow m: map<string, list<int>>) -> list<int> {
+    if let c = map.get(m, "a") {
+        return c
+    }
+    return []
+}
+print(str(len(ids(cache))))

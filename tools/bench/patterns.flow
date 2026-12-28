@@ -122,24 +122,31 @@ fn edit_in_place(n: int) -> int {
     return rows[0][1]
 }
 
-fn cell_of(borrow m: map<string, list<int>>, n: int) -> int {
-    var total = 0
+fn map_edit_copy(n: int) -> int {
+    var m = {"a": list.range(0, 10000)}
     for i in list.range(0, n) {
-        if let row = map.get(m, "a") {
-            total += row[i % 10000]
+        if let found = map.get(m, "a") {
+            var row = found
+            row[i % 10000] = i
+            map.insert(m, "a", row)
         }
     }
-    return total
+    var out = 0
+    if let row = map.get(m, "a") {
+        out = row[1]
+    }
+    return out
 }
 
-fn cell_at(borrow rows: list<list<int>>, borrow at: map<string, int>, n: int) -> int {
-    var total = 0
+fn map_edit_at(n: int) -> int {
+    var rows = [list.range(0, 10000)]
+    let at = {"a": 0}
     for i in list.range(0, n) {
         if let r = map.get(at, "a") {
-            total += rows[r][i % 10000]
+            rows[r][i % 10000] = i
         }
     }
-    return total
+    return rows[0][1]
 }
 
 fn make_items(n: int) -> list<Item> {
@@ -258,15 +265,12 @@ t = now_ms()
 r = edit_in_place(20000)
 print("sửa ô, sửa tại chỗ: " + str(now_ms() - t) + " ms " + str(r))
 
-let big = {"a": list.range(0, 10000)}
 t = now_ms()
-r = cell_of(big, 20000)
-print("map.get lấy cả list 10.000 ô (20.000 lần): " + str(now_ms() - t) + " ms " + str(r))
-let rows = [list.range(0, 10000)]
-let at = {"a": 0}
+r = map_edit_copy(20000)
+print("map.get lấy list 10.000 ô, sửa, map.insert lại (20.000 lần): " + str(now_ms() - t) + " ms " + str(r))
 t = now_ms()
-r = cell_at(rows, at, 20000)
-print("map giữ vị trí, đọc rows[r][i]: " + str(now_ms() - t) + " ms " + str(r))
+r = map_edit_at(20000)
+print("map giữ vị trí, sửa rows[r][i]: " + str(now_ms() - t) + " ms " + str(r))
 
 let items = make_items(5000)
 t = now_ms()

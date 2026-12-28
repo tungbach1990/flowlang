@@ -749,6 +749,9 @@ fn parse_stmt(ctx: Ctx) -> result<StmtRef, error> {
         var current = bump(ctx)
         let ident = ident_text(current)?
         current = ident.ctx
+        if ident.text == "mut" && current.tokens[current.pos].kind == TokenKind.Ident {
+            return err(tok.diag("E1003", "biến sửa được khai bằng `var " + current.tokens[current.pos].text + "`, không phải `let mut`", tok.line, tok.column))
+        }
         var ty = ""
         if current.tokens[current.pos].kind == TokenKind.Colon {
             let after_colon = bump(current)

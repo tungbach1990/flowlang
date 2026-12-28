@@ -49,11 +49,13 @@ fn blocking_handler_does_not_starve_workers() {
                 max_body: "8MiB".to_string(),
                 ws_origins: Vec::new(),
                 max_ws_connections: 1024,
+                schemas: "{}",
             }],
             vec![Route {
                 service: "app1".to_string(),
                 method: "get".to_string(),
                 path: "/slow".to_string(),
+                operation: "{}",
             }],
             vec![BoundRoute {
                 route_index: 0,

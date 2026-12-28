@@ -1055,3 +1055,31 @@ Máy: i7-14700K, Windows x64. `tools/bench/borrow.flow`, `--release`, gói 0.9.2
 
 `tools/bench/patterns.flow` chạy từng cặp cách viết cho cùng một việc; bảng kết quả và lời khuyên ở `docs/ai-guide.md` §5.21. Máy:
 i7-14700K, Windows x64, 3 lần chạy. Lặp lại: `flow build tools/bench/patterns.flow --release --out patterns.exe` bằng gói phát hành.
+
+Bảng ở §5.21 đo lại bằng gói 0.10.0. So với lần đo ở 0.9.9: quét list theo id 99–142 → 13–14 ms và `list.filter` + `list.map` 20–21 →
+6–7 ms, vì hai cách viết đó không còn chép phần tử. Cặp `map.get` đổi từ "chỉ đọc" sang "sửa rồi ghi lại", vì chỉ đọc thì không còn chậm.
+
+## Biến chỉ đọc không chép, file `--release` nhỏ hơn (2026-12-29, bản 0.10.0)
+
+Máy: i7-14700K, Windows x64, gói 0.9.9 và gói 0.10.0 chạy xen kẽ, 3 lần mỗi bản. `flow build tools/bench/read-borrow.flow --release`:
+200 record, mỗi record một list 2.000 số, đọc 100 lượt.
+
+| Việc | 0.9.9 | 0.10.0 |
+|---|---:|---:|
+| `let row = rows[i]` rồi đọc `row` | 8–11 ms | 0–1 ms |
+| `if let row = map.get(m, k)` rồi đọc `row` | 11–12 ms | 3–4 ms |
+| `list.filter` + `list.map` chỉ đọc | 18–19 ms | 0 ms |
+| `list.sort_by` (kết quả vẫn là list mới, phải chép) | 105–122 ms | 93–100 ms |
+
+Kích thước file `--release` (cùng gói; 0.10.0 bỏ bảng ký hiệu bằng `strip = "symbols"`):
+
+| Chương trình | 0.9.9 | 0.10.0 |
+|---|---:|---:|
+| `examples/hello.flow` | 1.744.191 B | 1.219.584 B |
+| `demos/game-server` | 9.992.724 B | 6.884.864 B |
+
+- `(dòng N)` trong lỗi runtime không dựa vào bảng ký hiệu nên vẫn đủ. Bản `--min-size` đã bỏ bảng ký hiệu từ trước.
+- Compiler: `check compiler-v3/cli/main.flow` 1.294–1.304 ms (0.9.9) và 1.216–1.512 ms (0.10.0), 2 lần mỗi bản: không thấy khác biệt.
+- `.clone()` trong mã Rust của chính compiler: cùng mã nguồn 0.10.0, codegen 0.9.9 sinh 5.729, codegen 0.10.0 sinh 5.712. Compiler đã
+  viết theo kiểu đọc qua chỉ số nên gần như không được lợi. Số ghim trong `clones.txt` tăng 5.508 → 5.719 là do compiler có thêm mã.
+- Linux và wasm: **chưa đo**.

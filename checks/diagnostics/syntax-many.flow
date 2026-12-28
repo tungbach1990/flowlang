@@ -1,0 +1,11 @@
+// Nhiều lỗi cú pháp trong một file: `flow check` báo cả bốn (gate `e2e`), không báo lỗi giả ở chỗ đúng.
+let mut a = 1
+let b = 2;
+fn f(x: int) -> int {
+    let y = = 4
+    return x
+}
+if a = 1 {
+    print("x")
+}
+print(str(f(b)))

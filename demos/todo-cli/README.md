@@ -13,12 +13,13 @@ cargo run -p flow-cli -- run demos/todo-cli/main.flow -- done 1
 
 ## API dùng
 
-`fs.exists`, `fs.read_text`, `fs.write_text`, `fs.mkdir`, `json.parse`, `json.stringify`,
-`json.get_at`, `os.args`, `log.info`, `str.join`, `str.trim`, `str.contains`, `list.push`,
-`map.insert`, `map.get`, `int`, `match`, `while`.
+`fs.exists`, `fs.read_text`, `fs.write_text`, `fs.mkdir`, `json.decode`, `json.stringify`,
+`os.args`, `log.info`, `str.join`, `str.trim`, `list.push`,
+`int`, `match`, `while`.
 
 ## Nó dạy gì
 
-- Đọc/ghi dữ liệu có cấu trúc bằng `json` + `fs`, không cần database.
+- Đọc/ghi dữ liệu có cấu trúc bằng `json` + `fs`, không cần database: `json.stringify(items)` và
+  `return json.decode(text)` là đủ, không đọc từng field bằng tay.
 - `record` + `list<record>` làm model; `save`/`load` là hai hàm thuần nhận/trả list.
 - Manifest chỉ cấp đúng thư mục dữ liệu — chạy ra ngoài là `E3002`.

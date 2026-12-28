@@ -10,6 +10,7 @@
 use compiler.ast
 use compiler.contract
 use compiler.codegen
+use compiler.json_types
 use compiler.load
 use compiler.registry_data
 use compiler.manifest
@@ -56,9 +57,10 @@ record St {
     /// Độ sâu vòng lặp đang check: `break`/`continue` chỉ hợp lệ khi > 0 (ngoài vòng lặp thì Rust
     /// báo E0267 vì codegen bọc thân hàm trong closure).
     loops: int,
-    /// Đang ở trong thân `try`? Codegen bọc thân try trong closure trả `FlowResult<()>`, nên
-    /// `return <giá trị>` ở trong đó sinh Rust sai (E0308) — chặn, xem `specs/bootstrap-gaps.md`.
+    /// Độ sâu thân `try` đang check: trong đó `?` được bắt tại chỗ nên hàm không cần trả `result`.
     tries: int,
+    /// Kiểu đích của `json.decode` sắp check ("" = chỗ dùng không cho biết kiểu).
+    decode_to: string,
 }
 
 record ExprResult {
@@ -1060,6 +1062,9 @@ fn suggest_from(borrow candidates: list<string>, name: string) -> string {
 
 /// Gợi ý tên gần đúng trong scope (biến `env` rồi hàm top-level `fns`) cho lỗi E2001.
 fn suggest_name(borrow st: St, name: string) -> string {
+    if is_builtin_module(clone(name)) {
+        return " — " + name + " là module, không phải giá trị: gọi hàm của nó dạng `" + name + ".tên_hàm(...)`"
+    }
     var candidates = map.keys(st.env)
     for cand in map.keys(st.fns) {
         // Bỏ tên đã mangle của hàm module (`text__shout`): người dùng viết `text.shout`.
@@ -1522,8 +1527,17 @@ fn block_diverges(st: St, ids: list<int>) -> DivProbe {
         StmtKind.Break => DivProbe { diverges: true, st: st },
         StmtKind.Continue => DivProbe { diverges: true, st: st },
         StmtKind.If(cond, then_ids, otherwise_ids) => diverges_both(st, then_ids, otherwise_ids),
+        StmtKind.IfLet(_, _, then_ids, otherwise_ids) => diverges_both(st, then_ids, otherwise_ids),
+        StmtKind.Try(body, catch_name, catch_body) => diverges_try(st, body, catch_name, catch_body),
         _ => DivProbe { diverges: false, st: st },
     }
+}
+
+fn diverges_try(st: St, body: list<int>, catch_name: string, catch_body: list<int>) -> DivProbe {
+    if catch_name == "" {
+        return block_diverges(st, body)
+    }
+    return diverges_both(st, body, catch_body)
 }
 
 fn diverges_both(st: St, then_ids: list<int>, otherwise_ids: list<int>) -> DivProbe {
@@ -1543,6 +1557,8 @@ fn block_returns(borrow st: St, ids: list<int>) -> bool {
             StmtKind.Return(_) => true,
             StmtKind.ExprStmt(value) => expr_is_fail(clone(st.exprs[value].kind)),
             StmtKind.If(_cond, then_ids, else_ids) => block_returns(st, clone(then_ids)) && block_returns(st, clone(else_ids)),
+            StmtKind.IfLet(_, _, then_ids, else_ids) => block_returns(st, clone(then_ids)) && block_returns(st, clone(else_ids)),
+            StmtKind.Try(body, catch_name, catch_body) => block_returns(st, clone(body)) && (catch_name == "" || block_returns(st, clone(catch_body))),
             _ => false,
         }
         if exits {
@@ -1659,7 +1675,7 @@ fn build(program: Program) -> St {
         moved: {},
         borrowed: [],
         sig_cache: {},
-        globals: Globals { enums: {}, records: {}, fns: {}, apis: {}, caps: {}, record_names: {}, enum_names: {}, eq_types: {}, clone_types: {}, api_params: {}, api_specs: {}, opaque: {}, purity: contract.empty_purity() },
+        globals: Globals { enums: {}, records: {}, fns: {}, apis: {}, caps: {}, record_names: {}, enum_names: {}, eq_types: {}, clone_types: {}, api_params: {}, api_specs: {}, opaque: {}, json_issues: {}, purity: contract.empty_purity() },
         enums: enums,
         records: records,
         fns: fns,
@@ -1676,6 +1692,7 @@ fn build(program: Program) -> St {
         collect: false,
         loops: 0,
         tries: 0,
+        decode_to: "",
     }
 }
 
@@ -1867,7 +1884,29 @@ fn duration_literal_result(text: string, st: St) -> result<ExprResult, error> {
     return ok(ExprResult { ty: "duration", st: st })
 }
 
+/// Bọc `check_expr_inner` để chẩn đoán mang vị trí của biểu thức sai trong cùng, không phải đầu câu lệnh.
 fn check_expr(st: St, id: int) -> result<ExprResult, error> {
+    let line = st.exprs[id].line
+    let column = st.exprs[id].column
+    var failure = ""
+    var out: option<ExprResult> = none()
+    try {
+        out = some(check_expr_inner(st, id)?)
+    } catch e {
+        failure = e.message
+    }
+    if let value = out {
+        return ok(value)
+    }
+    return err(with_pos(failure, line, column))
+}
+
+/// Chẩn đoán gắn vào biểu thức `id` (đối số, giá trị gán…) thay vì biểu thức hay câu lệnh chứa nó.
+fn at_expr(borrow exprs: list<Expr>, id: int, message: string) -> string {
+    return with_pos(message, exprs[id].line, exprs[id].column)
+}
+
+fn check_expr_inner(st: St, id: int) -> result<ExprResult, error> {
     return match st.exprs[id].kind {
         ExprKind.IntLit(text) => int_literal_result(clone(text), st),
         ExprKind.FloatLit(_) => ok(ExprResult { ty: "float", st: st }),
@@ -2181,7 +2220,7 @@ fn check_record_lit(st: St, name: string, fields: list<Init>) -> result<ExprResu
             return err("E2009: record '" + name + "' không có field '" + field.name + "'")
         }
         if !elem_compat(clone(expected), clone(value.ty)) {
-            return err("E2003: field '" + field.name + "' của '" + name + "' cần " + expected + ", thấy " + value.ty)
+            return err(at_expr(current.exprs, field.value, "E2003: field '" + field.name + "' của '" + name + "' cần " + expected + ", thấy " + value.ty))
         }
         if starts(clone(expected), "fn(") {
             let ft = fn_type_parts(clone(expected))?
@@ -2826,6 +2865,43 @@ fn fn_ret_ty(ty: string) -> option<string> {
     return some(str.trim(clone(parts[len(parts) - 1])))
 }
 
+/// `json.decode(...)`, có thể kèm `?`.
+fn is_decode_call(borrow exprs: list<Expr>, id: int) -> bool {
+    if id < 0 {
+        return false
+    }
+    return match exprs[id].kind {
+        ExprKind.Call(callee, _) => join(callee, ".") == "json.decode",
+        ExprKind.TryExpr(inner) => is_decode_call(exprs, inner),
+        _ => false,
+    }
+}
+
+/// `json.decode(nguồn)`: kiểu trả lấy từ chỗ nhận giá trị (`St.decode_to`).
+fn check_decode(st: St, args: list<Arg>) -> result<ExprResult, error> {
+    var current = st
+    let want = clone(current.decode_to)
+    current.decode_to = ""
+    if want == "" || want == "unknown" {
+        return err("E2003: 'json.decode' cần biết kiểu đích — viết `let x: Kieu = json.decode(...)`, `x = json.decode(...)` hoặc `return json.decode(...)`")
+    }
+    let found = json_types.issue(want, current.globals.json_issues)
+    if found != "" {
+        return err("E2003: 'json.decode' không đọc được JSON vào " + json_types.describe(want, found) + " — đọc được: string/int/float/bool, JsonValue, list, map<string, T>, option, record và enum không dữ liệu gồm các kiểu đó")
+    }
+    var arg_types: list<string> = []
+    for arg in args {
+        let value = check_expr(current, arg.value)?
+        let ready = auto_unwrap(value, arg.value, "đối số của 'json.decode'")?
+        current = ready.st
+        list.push(arg_types, ready.ty)
+    }
+    if let params = map.get(current.globals.api_params, "json.decode") {
+        check_registry_args("json.decode", params, args, arg_types, current.globals.json_issues, current.exprs)?
+    }
+    return ok(ExprResult { ty: "result<" + want + ",error>", st: current })
+}
+
 fn check_call(st: St, callee: list<string>, args: list<Arg>) -> result<ExprResult, error> {
     let callee_len = len(callee)
     var callee_first = ""
@@ -2838,6 +2914,9 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>) -> result<ExprResul
         return ok(ExprResult { ty: "unit", st: st })
     }
     let name = join(callee, ".")
+    if name == "json.decode" {
+        return check_decode(st, args)
+    }
     if callee_len == 2 {
         if let base_ty = map.get(st.env, clone(callee_first)) {
             if base_ty == "WsConn" {
@@ -3194,10 +3273,10 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>) -> result<ExprResul
             }
             let want_res = starts(clone(param_ty), "result<") || starts(clone(param_ty), "&result<")
             if want_inout && starts(clone(arg_types[i]), "result<") != want_res {
-                return err("E2003: tham số " + str(i + 1) + " của '" + name + "' cần " + param_ty + ", thấy " + arg_types[i])
+                return err(at_expr(current.exprs, arg.value, "E2003: tham số " + str(i + 1) + " của '" + name + "' cần " + param_ty + ", thấy " + arg_types[i]))
             }
             if !elem_compat(clone(param_ty), clone(arg_types[i])) {
-                return err("E2003: tham số " + str(i + 1) + " của '" + name + "' cần " + param_ty + ", thấy " + arg_types[i])
+                return err(at_expr(current.exprs, arg.value, "E2003: tham số " + str(i + 1) + " của '" + name + "' cần " + param_ty + ", thấy " + arg_types[i]))
             }
             if !want_inout && !want_res && starts(clone(arg_types[i]), "result<") {
                 let unwrapped = auto_unwrap(ExprResult { ty: clone(arg_types[i]), st: current }, arg.value, "đối số " + str(i + 1) + " của '" + clone(name) + "'")?
@@ -3220,7 +3299,7 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>) -> result<ExprResul
     // Kiểm theo toàn bộ registry trước (kể cả API không có `api_spec`): thiếu tham số, tên lạ,
     // trùng tên, quá nhiều đối số, kiểu tham số không generic.
     if let params = map.get(current.globals.api_params, name) {
-        check_registry_args(clone(name), params, args, arg_types)?
+        check_registry_args(clone(name), params, args, arg_types, current.globals.json_issues, current.exprs)?
     }
     // Tham số bắt buộc (registry không có `default`) mà lời gọi bỏ sót → E2023, thay vì để rustc báo
     // "thiếu đối số" (ví dụ `redis.set` không có `ttl`).
@@ -3406,7 +3485,7 @@ fn check_ws_method(st: St, conn: string, method: string, args: list<Arg>) -> res
         current = value.st
         list.push(arg_types, value.ty)
     }
-    check_registry_args(shown, params, args, arg_types)?
+    check_registry_args(shown, params, args, arg_types, {}, current.exprs)?
     var ty = "unknown"
     if let signature = map.get(current.apis, api) {
         ty = signature_ret(signature)
@@ -3441,7 +3520,7 @@ fn shared_fn_name(borrow st: St, api: string, borrow args: list<Arg>, param: str
 fn check_shared_call(st: St, name: string, args: list<Arg>) -> result<ExprResult, error> {
     var no_types: list<string> = []
     if let params = map.get(st.globals.api_params, clone(name)) {
-        check_registry_args(clone(name), params, args, no_types)?
+        check_registry_args(clone(name), params, args, no_types, {}, st.exprs)?
     } else {
         return err("E2001: hàm không tồn tại: " + name + suggest_name(st, clone(name)))
     }
@@ -3633,21 +3712,6 @@ fn api_type_compat(want: string, got: string) -> bool {
     return api_assignable(parse_ty(clone(want)), parse_ty(clone(got)))
 }
 
-/// Kiểu đổi được sang JSON: đúng tập `impl ToJson` ở `crates/flow-std/src/json.rs`. Record, enum, option,
-/// duration… không có, để qua thì rustc mới báo (E5003).
-fn json_ready(ty: string) -> bool {
-    if ty == "unknown" || ty == "JsonValue" || ty == "int" || ty == "float" || ty == "bool" || ty == "string" {
-        return true
-    }
-    if starts(clone(ty), "list<") {
-        return json_ready(inner_of(ty))
-    }
-    if starts(clone(ty), "map<") {
-        return json_ready(map_value_ty(inner_of(ty)))
-    }
-    return false
-}
-
 fn api_param_index(borrow params: list<ApiParamInfo>, name: string) -> int {
     var i = 0
     for param in params {
@@ -3661,7 +3725,7 @@ fn api_param_index(borrow params: list<ApiParamInfo>, name: string) -> int {
 
 /// Kiểm đối số theo **toàn bộ** registry (kể cả API không có `api_spec`): thiếu tham số bắt
 /// buộc, tên lạ/trùng tên, quá nhiều đối số, và kiểu của tham số không generic.
-fn check_registry_args(name: string, borrow params: list<ApiParamInfo>, borrow args: list<Arg>, borrow arg_types: list<string>) -> result<unit, error> {
+fn check_registry_args(name: string, borrow params: list<ApiParamInfo>, borrow args: list<Arg>, borrow arg_types: list<string>, borrow json_issues: map<string, string>, borrow exprs: list<Expr>) -> result<unit, error> {
     var positional_count = 0
     for arg in args {
         if arg.name == "" {
@@ -3711,10 +3775,16 @@ fn check_registry_args(name: string, borrow params: list<ApiParamInfo>, borrow a
                 got = value_ty(clone(got))
             }
             if api_type_checkable(clone(param.ty)) && got != "unknown" && !api_type_compat(clone(param.ty), clone(got)) {
-                return err("E2003: tham số '" + param.name + "' của '" + name + "' cần " + param.ty + ", thấy " + got)
+                return err(at_expr(exprs, arg.value, "E2003: tham số '" + param.name + "' của '" + name + "' cần " + param.ty + ", thấy " + got))
             }
-            if starts(clone(param.ty), "JsonValue") && !json_ready(clone(got)) {
-                return err("E2003: tham số '" + param.name + "' của '" + name + "' cần giá trị JSON (scalar, JsonValue, list/map của chúng), thấy " + got + " — record thì dựng map<string, …> trước")
+            if param.ty == "JsonValue" && got != "JsonValue" && got != "unknown" {
+                return err(at_expr(exprs, arg.value, "E2003: tham số '" + param.name + "' của '" + name + "' cần JsonValue, thấy " + got + " — đổi bằng `json.parse(json.stringify(x))?`"))
+            }
+            if starts(clone(param.ty), "JsonValue |") {
+                let found = json_types.issue(got, json_issues)
+                if found != "" || got == "option<unknown>" {
+                    return err(at_expr(exprs, arg.value, "E2003: '" + name + "' không ghi được " + json_types.describe(got, found) + " thành JSON — ghi được: string/int/float/bool, JsonValue, list, map<string, T>, option, record và enum không dữ liệu gồm các kiểu đó"))
+                }
             }
         }
         arg_index += 1
@@ -3871,7 +3941,7 @@ fn empty_st() -> St {
         moved: {},
         borrowed: [],
         sig_cache: {},
-        globals: Globals { enums: {}, records: {}, fns: {}, apis: {}, caps: {}, record_names: {}, enum_names: {}, eq_types: {}, clone_types: {}, api_params: {}, api_specs: {}, opaque: {}, purity: contract.empty_purity() },
+        globals: Globals { enums: {}, records: {}, fns: {}, apis: {}, caps: {}, record_names: {}, enum_names: {}, eq_types: {}, clone_types: {}, api_params: {}, api_specs: {}, opaque: {}, json_issues: {}, purity: contract.empty_purity() },
         enums: {},
         records: {},
         fns: {},
@@ -3888,6 +3958,7 @@ fn empty_st() -> St {
         collect: false,
         loops: 0,
         tries: 0,
+        decode_to: "",
     }
 }
 
@@ -3903,10 +3974,6 @@ fn check_loop_jump(st: St, what: string) -> result<St, error> {
     }
     if st.loops == 0 {
         return err("E1003: '" + what + "' ngoài vòng lặp — chỉ dùng trong while/for")
-    }
-    // Thân `try` là closure nên `break`/`continue` hướng ra ngoài closure ⇒ Rust báo E0267.
-    if st.tries > 0 {
-        return err("E2015: chưa hỗ trợ '" + what + "' trong thân 'try' — thoát vòng lặp bằng cờ rồi kiểm sau khối try")
     }
     return ok(st)
 }
@@ -4103,7 +4170,11 @@ fn check_let(st: St, mutable: bool, name: string, declared: string, value_id: in
     if declared != "" {
         check_map_key(clone(declared), "let " + clone(name))?
     }
-    let value = check_expr(st, value_id)?
+    var before = st
+    if is_decode_call(before.exprs, value_id) {
+        before.decode_to = value_ty(clone(declared))
+    }
+    let value = check_expr(before, value_id)?
     if declared == "" && expr_is_lambda(value.st, value_id) {
         return err("E2003: lambda gán vào biến cần annotation kiểu `fn(T) -> U` — không suy luận được")
     }
@@ -4119,7 +4190,7 @@ fn check_let(st: St, mutable: bool, name: string, declared: string, value_id: in
             }
         }
     } else if !elem_compat(clone(final_ty), clone(value.ty)) {
-        return err("E2003: biến '" + name + "' khai báo " + final_ty + " nhưng giá trị là " + value.ty)
+        return err(at_expr(value.st.exprs, value_id, "E2003: biến '" + name + "' khai báo " + final_ty + " nhưng giá trị là " + value.ty))
     }
     if starts(clone(value.ty), "result<") && !starts(clone(final_ty), "result<") && !result_path_ok(value.st) {
         return err("E2003: unwrap result qua let cần top-level/try/hàm trả result — dùng `try` hoặc đổi kiểu trả về")
@@ -4184,6 +4255,9 @@ fn check_assign(st: St, place: Place, op: string, value_id: int) -> result<St, e
             }
         }
     }
+    if is_decode_call(index_st.exprs, value_id) {
+        index_st.decode_to = value_ty(clone(place_ty))
+    }
     var value = check_expr(index_st, value_id)?
     // Biến đích khai `result<…>` giữ nguyên giá trị; mọi đích khác cần `T` nên tự unwrap (specs/language.md §5).
     let keeps_result = op == "=" && starts(clone(place_ty), "result<")
@@ -4193,7 +4267,7 @@ fn check_assign(st: St, place: Place, op: string, value_id: int) -> result<St, e
     }
     if op == "=" {
         if !elem_compat(clone(place_ty), clone(value.ty)) {
-            return err("E2003: gán " + value.ty + " vào '" + place.base + "' kiểu " + place_ty)
+            return err(at_expr(value.st.exprs, value_id, "E2003: gán " + value.ty + " vào '" + place.base + "' kiểu " + place_ty))
         }
     } else if op == "+=" {
         let place_core = value_ty(clone(place_ty))
@@ -4415,7 +4489,6 @@ fn check_parallel(st: St, name: string, iter: int, limit: int, body: list<int>) 
 }
 
 fn check_try(st: St, body: list<int>, catch_name: string, catch_body: list<int>) -> result<St, error> {
-    // Thân try chạy trong closure `-> FlowResult<()>`: `return <giá trị>` ở trong sinh Rust sai.
     let outer_tries = st.tries
     let scope_env = clone(st.env)
     let scope_muts = clone(st.muts)
@@ -4468,11 +4541,6 @@ fn check_return(st: St, value_id: int) -> result<St, error> {
     if st.parallel > 0 {
         return err("E2003: không 'return' trong thân 'parallel' — mỗi item là closure")
     }
-    // Codegen bọc **thân try** trong closure trả `FlowResult<()>` nên `return` bên trong sinh Rust
-    // sai (E0308); thân `catch` thì không (chạy ở match arm) nên `tries` đã trả lại trước catch.
-    if st.tries > 0 {
-        return err("E2015: chưa hỗ trợ 'return' trong thân 'try' — gán kết quả vào biến rồi return sau khối try")
-    }
     let ret_ty = st.ret
     if value_id < 0 {
         if st.ret != "unit" && st.ret != "unknown" {
@@ -4482,7 +4550,11 @@ fn check_return(st: St, value_id: int) -> result<St, error> {
     }
     let is_fail = expr_is_fail(clone(st.exprs[value_id].kind))
     let is_lambda_return = starts(clone(ret_ty), "fn(") && expr_is_lambda(st, value_id)
-    let value = check_expr(st, value_id)?
+    var before = st
+    if is_decode_call(before.exprs, value_id) {
+        before.decode_to = value_ty(clone(ret_ty))
+    }
+    let value = check_expr(before, value_id)?
     if is_fail {
         return ok(value.st)
     }
@@ -4499,9 +4571,9 @@ fn check_return(st: St, value_id: int) -> result<St, error> {
     }
     if !elem_compat(clone(ret_ty), clone(value.ty)) {
         if starts(clone(ret_ty), "result<") && !starts(clone(value.ty), "result") {
-            return err("E2003: return " + value.ty + " nhưng hàm trả " + ret_ty + " — viết `return ok(...)`")
+            return err(at_expr(value.st.exprs, value_id, "E2003: return " + value.ty + " nhưng hàm trả " + ret_ty + " — viết `return ok(...)`"))
         }
-        return err("E2003: return " + value.ty + " nhưng hàm trả " + ret_ty)
+        return err(at_expr(value.st.exprs, value_id, "E2003: return " + value.ty + " nhưng hàm trả " + ret_ty))
     }
     return apply_move(value.st, value_id, clone(value.ty))
 }
@@ -4534,6 +4606,8 @@ record Globals {
     api_specs: map<string, ApiSpec>,
     /// Bảng kiểu opaque dựng một lần từ `registry_data.types()`.
     opaque: map<string, ApiType>,
+    /// Record/enum -> chỗ không đổi được với JSON ("" = đổi được), xem `json_types.issues`.
+    json_issues: map<string, string>,
     /// Hàm/API nào thuần, để kiểm `requires`/`ensures` (docs/formal.md §2).
     purity: Purity,
 }
@@ -4685,7 +4759,7 @@ fn build_globals(entry: Program, units: list<Unit>) -> Globals {
             }
         }
     }
-    return Globals { enums: enums, records: records, fns: fns, apis: api_map(), caps: cap_map(), record_names: record_names, enum_names: enum_names, eq_types: eq_types, clone_types: clone_types, api_params: api_params_map(), api_specs: codegen.api_specs_map(), opaque: opaque, purity: contract.build_purity(entry, units) }
+    return Globals { enums: enums, records: records, fns: fns, apis: api_map(), caps: cap_map(), record_names: record_names, enum_names: enum_names, eq_types: eq_types, clone_types: clone_types, api_params: api_params_map(), api_specs: codegen.api_specs_map(), opaque: opaque, json_issues: json_types.issues(load.merge_records(entry, units), load.merge_enums(entry, units)), purity: contract.build_purity(entry, units) }
 }
 
 /// Khoá chữ ký dạng text: `ty;ty;ty|ret`. Tham số `inout` mang hậu tố `*`
@@ -4739,6 +4813,7 @@ fn unit_state(program: Program, globals: Globals, grant_caps: list<string>) -> S
         collect: false,
         loops: 0,
         tries: 0,
+        decode_to: "",
     }
 }
 
@@ -4913,36 +4988,11 @@ fn api_record_exists(program: Program, name: string) -> bool {
     return false
 }
 
-fn api_inner_result(ret: string) -> result<string, error> {
+fn api_inner_result(ret: string) -> string {
     if !starts(clone(ret), "result<") {
-        return ok("")
+        return ""
     }
-    let raw = str.substring(ret, 7, len(ret) - 1)?
-    let parts = str.split(raw, ",")
-    return ok(str.trim(parts[0]))
-}
-
-fn api_supported_ty(program: Program, ty: string) -> bool {
-    if ty == "int" || ty == "string" || ty == "float" || ty == "bool" || ty == "unit" {
-        return true
-    }
-    return api_record_exists(clone(program), ty)
-}
-
-/// Field của `record` mà body/response JSON của route chưa đọc/ghi được, dạng `tên: kiểu`; "" nếu mọi field ổn.
-/// Codegen chỉ có nhánh cho bốn kiểu đơn: thiếu bước này thì `check` sạch rồi build hỏng (body) hay trả 501 (response).
-fn api_nested_field(borrow program: Program, ty: string) -> string {
-    for record in program.records {
-        if record.name != ty {
-            continue
-        }
-        for field in record.fields {
-            if !(field.ty == "int" || field.ty == "string" || field.ty == "float" || field.ty == "bool") {
-                return field.name + ": " + field.ty
-            }
-        }
-    }
-    return ""
+    return value_ty(ret)
 }
 
 /// Số nguyên dương của một khoá service; 0 nếu không đọc được.
@@ -5053,6 +5103,15 @@ fn check_api_surface(project: Project) -> result<unit, error> {
         }
     }
     var routes: map<string, string> = {}
+    var record_names: map<string, bool> = {}
+    var json_issues: map<string, string> = {}
+    if len(entry.services) > 0 {
+        let records = load.merge_records(entry, project.units)
+        for decl in records {
+            map.insert(record_names, decl.name, true)
+        }
+        json_issues = json_types.issues(records, load.merge_enums(entry, project.units))
+    }
     for decl in entry.fns {
         for annotation in decl.annotations {
             var target = annotation.target
@@ -5088,7 +5147,7 @@ fn check_api_surface(project: Project) -> result<unit, error> {
             }
             if annotation.method == "grpc" {
                 // gRPC unary (P4.7c): đúng một tham số là record, trả result<record, error>.
-                let grpc_inner = api_inner_result(decl.ret)?
+                let grpc_inner = api_inner_result(clone(decl.ret))
                 if len(decl.params) != 1 {
                     return err("E6012: handler gRPC '" + decl.name + "' phải có đúng một tham số (message request)")
                 }
@@ -5106,43 +5165,13 @@ fn check_api_surface(project: Project) -> result<unit, error> {
                 }
             }
             if annotation.method == "ws" {
-                let ws_inner = api_inner_result(decl.ret)?
+                let ws_inner = api_inner_result(clone(decl.ret))
                 if len(decl.params) != 1 || decl.params[0].ty != "WsConn" || ws_inner != "unit" {
                     return err("E6011: handler ws '" + decl.name + "' phải có đúng một tham số WsConn và trả result<unit, error>")
                 }
             }
             if annotation.method != "ws" && annotation.method != "grpc" {
-                for param in decl.params {
-                    if api_path_index(annotation.path, param.name)? < 0 {
-                        if param.ty != "bytes" && !api_supported_ty(clone(entry), param.ty) {
-                            return err("E6004: tham số '" + param.name + "' của handler '" + decl.name + "' dùng kiểu chưa hỗ trợ")
-                        }
-                        let nested = api_nested_field(entry, param.ty)
-                        if nested != "" {
-                            return err("E6004: body '" + param.ty + "' của handler '" + decl.name + "' có field chưa hỗ trợ (" + nested + "); field phải là int/string/float/bool, dữ liệu lồng nhau thì dùng http.serve + json.parse")
-                        }
-                    }
-                }
-                var bodies = 0
-                for param in decl.params {
-                    if param.ty == "bytes" || api_record_exists(clone(entry), param.ty) {
-                        bodies += 1
-                    }
-                }
-                if bodies > 1 {
-                    return err("E6003: handler '" + decl.name + "' có " + str(bodies) + " tham số body (`bytes`/record); một request chỉ có một body")
-                }
-                let inner = api_inner_result(decl.ret)?
-                if inner == "" {
-                    return err("E6004: handler '" + decl.name + "' phải trả result<T, error>")
-                }
-                if inner != "bytes" && inner != "HttpResponse" && !api_supported_ty(clone(entry), clone(inner)) {
-                    return err("E6004: handler '" + decl.name + "' trả kiểu response chưa hỗ trợ: " + inner)
-                }
-                let nested_out = api_nested_field(entry, inner)
-                if nested_out != "" {
-                    return err("E6004: handler '" + decl.name + "' trả '" + inner + "' có field chưa hỗ trợ (" + nested_out + "); field phải là int/string/float/bool, JSON lồng nhau thì dùng http.serve + json.stringify")
-                }
+                check_api_handler(decl, annotation.path, record_names, json_issues)?
             }
             let key = target + " " + annotation.method + " " + annotation.path
             if map.get(routes, key) != none() {
@@ -5150,6 +5179,49 @@ fn check_api_surface(project: Project) -> result<unit, error> {
             }
             map.insert(routes, key, "1")
         }
+    }
+    return ok(())
+}
+
+/// Chữ ký handler HTTP: mỗi tham số lấy từ path, query, body hoặc cả request (specs/api-server.md §2).
+fn check_api_handler(borrow decl: FnDecl, path: string, borrow record_names: map<string, bool>, borrow json_issues: map<string, string>) -> result<unit, error> {
+    var bodies = 0
+    var requests = 0
+    for param in decl.params {
+        if param.ref_mut {
+            return err(with_pos("E6003: tham số '" + param.name + "' của handler '" + decl.name + "' không được là inout", decl.line, decl.column))
+        }
+        let source = json_types.param_source(param.ty, api_path_index(path, param.name)? >= 0, record_names)
+        if source == "" {
+            return err(with_pos("E6004: tham số '" + param.name + "' của handler '" + decl.name + "' dùng kiểu chưa hỗ trợ: " + param.ty + " — query là int/string/float/bool hoặc option của chúng, body là record/list/map/JsonValue/bytes, cả request là HttpRequest", decl.line, decl.column))
+        }
+        if source == "body" || source == "bytes" {
+            bodies += 1
+        }
+        if source == "request" {
+            requests += 1
+        }
+        let found = json_types.issue(param.ty, json_issues)
+        if source == "body" && found != "" {
+            return err(with_pos("E6004: body '" + param.name + "' của handler '" + decl.name + "' không đọc được từ JSON: " + json_types.describe(param.ty, found), decl.line, decl.column))
+        }
+    }
+    if bodies > 1 {
+        return err(with_pos("E6003: handler '" + decl.name + "' có " + str(bodies) + " tham số body (`bytes`/record/list/map/JsonValue); một request chỉ có một body", decl.line, decl.column))
+    }
+    if requests > 1 {
+        return err(with_pos("E6003: handler '" + decl.name + "' có " + str(requests) + " tham số HttpRequest; một là đủ", decl.line, decl.column))
+    }
+    let payload = api_inner_result(clone(decl.ret))
+    if payload == "" {
+        return err(with_pos("E6004: handler '" + decl.name + "' phải trả result<T, error>", decl.line, decl.column))
+    }
+    if payload == "bytes" || payload == "HttpResponse" || payload == "unit" {
+        return ok(())
+    }
+    let found = json_types.issue(payload, json_issues)
+    if found != "" {
+        return err(with_pos("E6004: handler '" + decl.name + "' trả kiểu không ghi được thành JSON: " + json_types.describe(payload, found), decl.line, decl.column))
     }
     return ok(())
 }
