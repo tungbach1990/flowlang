@@ -31,10 +31,9 @@ Log: `target/matrix/<môi-trường>-<bước>.log`.
 | Git Bash (`C:\Program Files\Git\bin\bash.exe`) | ✅ | ✅ | ✅ | 4/4 |
 | Docker `rust:1-bookworm` (Ubuntu, glibc) | ✅ | ✅ | ✅ | 4/4 |
 | Docker `rust:1-alpine` (musl) | ✅ | ✅ | ✅ | 4/4 — musl chạy được |
-| macOS (GitHub Actions) | ⏳ | ⏳ | ⏳ | **chưa kiểm** — repo chưa có remote |
+| macOS | — | — | — | không hỗ trợ, không kiểm |
 
-macOS: `cargo check -p flow-std --target x86_64-apple-darwin` đã xanh (cross-check trên máy
-dev), tức là biên dịch được; chạy thật phải chờ CI có remote.
+macOS: bỏ khỏi CI ngày 2026-12-28. Flow không có gói cho macOS, và máy macOS của GitHub thường không cấp được nên job bị huỷ.
 
 ## Bộ gate đầy đủ trên Linux (2026-12-26, bản 0.5.0)
 
@@ -109,4 +108,4 @@ Lỗi chỉ lộ trên Linux, đã sửa: `flow` không tự cài được bộ 
 
 - Smoke X11 thật (`Xvfb` + `xterm` + `wmctrl`/`xdotool`) cho backend `desktop` trên Linux —
   bước tiếp theo; hiện backend Linux mới chỉ `cargo check`, **chưa chạy lần nào**.
-- macOS chỉ cross-check biên dịch.
+- macOS không được kiểm ở đâu nữa.

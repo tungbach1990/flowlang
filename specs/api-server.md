@@ -69,7 +69,7 @@ Quy tắc:
   đường dẫn/payload; lỗi thật nằm ở log JSON phía server. Mọi chuỗi trong body lỗi (422/500/501) được escape JSON hợp lệ.
 - Handler panic (tràn số, contract sai…) → 500 `{"error":{"code":"<mã>"}}` và một dòng log `error` (`specs/runtime.md` §5).
 - **Chưa có**: đọc header của request, trả `list<...>`. Cần những thứ đó thì dùng `http.serve`.
-- `GET /health` có sẵn ở mọi service. Khoá lạ trong khối `service` hiện bị bỏ qua, không báo lỗi.
+- `GET /health` có sẵn ở mọi service.
 
 ## 3. Ánh xạ runtime
 

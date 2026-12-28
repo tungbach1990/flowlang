@@ -16,9 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS: kiểm phần đa nền (core/fs/process/json/http/jobs). desktop/gui/vision
-        # trên macOS dùng stub trả E2015 (specs/platform.md) nên chỉ build, không chạy.
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -45,7 +43,7 @@ jobs:
       - name: selfhost-cli (Flow tự build CLI)
         if: matrix.os == 'ubuntu-latest'
         run: cargo run -q -p flow-tools -- selfhost-cli
-      # Windows/macOS cần flowc3 cho các bước test/build phía sau; dùng --quick (3 stage +
+      # Windows cần flowc3 cho các bước test/build phía sau; dùng --quick (3 stage +
       # check demo) để không nhân đôi thời gian CI.
       - name: selfhost-cli --quick (cung cấp flowc3)
         if: matrix.os != 'ubuntu-latest'
@@ -90,7 +88,7 @@ jobs:
       - name: check ⇒ emit + build (ubuntu)
         if: matrix.os == 'ubuntu-latest'
         run: cargo run -q -p flow-tools -- check-build-parity
-      - name: check ⇒ emit (windows/macos)
+      - name: check ⇒ emit (windows)
         if: matrix.os != 'ubuntu-latest'
         run: cargo run -q -p flow-tools -- check-build-parity --no-build
 
@@ -122,17 +120,13 @@ jobs:
         if: matrix.os == 'windows-latest'
         run: powershell -File bench/borrow/compare.ps1
 
-      # macOS: desktop/gui/vision là stub trả E2015 ⇒ build được nhưng không chạy ví dụ GUI.
       - name: e2e examples (build thật bằng cargo)
-        if: matrix.os != 'macos-latest'
         run: cargo run -q -p flow-tools -- e2e
 
   selfhost:
     strategy:
       fail-fast: false
       matrix:
-        # macOS: kiểm phần đa nền (core/fs/process/json/http/jobs). desktop/gui/vision
-        # trên macOS dùng stub trả E2015 (specs/platform.md) nên chỉ build, không chạy.
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
