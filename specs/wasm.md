@@ -406,7 +406,7 @@ mốc thời gian; §10.4 đã đo CPU-frame = 0,44 ms. Muốn số chính xác 
 đọc `EXT_disjoint_timer_query` (ngoài phạm vi gate).
 
 **Chơi thật (gate):** `cargo run -p flow-tools -- game-check` — build demo web min-size rồi chơi
-bằng CDP (`tools/wasm/play.mjs`): space → play, bắn quanh tâm → `hit`, hết máu → `over`,
+bằng CDP (`tools/wasm/play.mjs`): script ra lệnh từng khung hình 1/60 giây; space → play, ba phát vào một con quái → `hit`, hết máu → `over`,
 space → `restart`. Chỉ PASS khi cả chuỗi marker xuất hiện và không có lỗi console.
 ### 10.7 Vòng phát triển (dev loop)
 

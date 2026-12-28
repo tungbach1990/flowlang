@@ -1025,3 +1025,15 @@ Máy: i7-14700K, Windows x64. Chương trình `tools/bench/borrow.flow`, `--rele
   `build --emit-rust` 2.884–2.966 ms → 2.240–2.280 ms.
 - Mã Rust của chính compiler: `.clone()` 8.198 → 5.497, chỗ ghi số dòng 8.459 → 5.425, chỗ chép hai lần liền 2.732 → 0.
 - Linux và wasm: **chưa đo**.
+
+## `parallel` mượn biến ngoài (2026-12-28, bản 0.9.2)
+
+Máy: i7-14700K, Windows x64. Chương trình `tools/bench/parallel.flow`, `--release`, bộ dịch của gói phát hành, 5 lần chạy: 200 nhánh
+(`limit 8`), mỗi nhánh đọc một ô của list 1.000.000 phần tử và tra một map 20.000 khoá; trong scope còn một list 1.000.000 phần tử không
+dùng tới.
+
+| | 0.9.1 | 0.9.2 |
+|---|---:|---:|
+| thời gian | 447–479 ms | 4–6 ms |
+
+Phần giảm là các bản chép: trước đây mỗi nhánh chép cả ba biến. RAM lúc cao nhất: **chưa đo**.

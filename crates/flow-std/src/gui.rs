@@ -481,7 +481,14 @@ pub struct GuiWindow {
 #[derive(Debug, Clone)]
 pub struct GuiControl {
     window: u64,
-    hwnd: HWND,
+    /// Giá trị của HWND, để `GuiControl` đi qua thread được; dùng sai thread thì lời gọi trả E4008.
+    hwnd: isize,
+}
+
+impl GuiControl {
+    fn hwnd(&self) -> HWND {
+        HWND(self.hwnd as *mut core::ffi::c_void)
+    }
 }
 
 /// Sự kiện từ `gui.next_event`: `kind` = click | change | close | timeout.
@@ -751,7 +758,7 @@ fn create_control(
     })?;
     Ok(GuiControl {
         window: window.id,
-        hwnd,
+        hwnd: hwnd.0 as isize,
     })
 }
 
@@ -881,7 +888,7 @@ fn with_control<R>(
         if !state
             .controls
             .iter()
-            .any(|(_, hwnd, _)| hwnd.0 == control.hwnd.0)
+            .any(|(_, hwnd, _)| *hwnd == control.hwnd())
         {
             return Err(FlowError::new(
                 "E4008",
@@ -897,7 +904,7 @@ fn with_control<R>(
 /// Quy tắc: **không** giữ borrow `WINDOWS` qua lời gọi Win32 — set_text phát
 /// EN_CHANGE đồng bộ về WndProc, mà WndProc cần borrow lại.
 fn control_hwnd(control: &GuiControl) -> FlowResult<HWND> {
-    with_control(control, |_| Ok(control.hwnd))
+    with_control(control, |_| Ok(control.hwnd()))
 }
 
 /// Nội dung hiện tại (ô nhập, nút, nhãn).
@@ -1075,7 +1082,7 @@ mod tests {
                 hwnd,
                 WM_COMMAND,
                 WPARAM(first_id as usize),
-                LPARAM(button.hwnd.0 as isize),
+                LPARAM(button.hwnd),
             )
             .expect("post click");
         }
@@ -1089,7 +1096,7 @@ mod tests {
                 hwnd,
                 WM_COMMAND,
                 WPARAM(second_id as usize | (0x0300usize << 16)),
-                LPARAM(input.hwnd.0 as isize),
+                LPARAM(input.hwnd),
             )
             .expect("post change");
         }

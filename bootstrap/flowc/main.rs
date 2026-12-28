@@ -897,6 +897,13 @@ struct RangeArgs {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+struct Captures {
+    names: Vec<flow_core::FlowString>,
+    values: Vec<flow_core::FlowString>,
+    borrowed: std::collections::BTreeMap<flow_core::FlowString, bool>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 struct St {
     env: std::collections::BTreeMap<flow_core::FlowString, flow_core::FlowString>,
     muts: std::collections::BTreeMap<flow_core::FlowString, bool>,
@@ -4841,7 +4848,7 @@ fn registry_data__all() -> Vec<ApiInfo> {
 
 fn manifest__flow_version() -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    return flow_core::FlowString::from_static("0.9.1");
+    return flow_core::FlowString::from_static("0.9.2");
 }
 
 fn manifest__version_parts(text: flow_core::FlowString) -> Vec<i64> {
@@ -13753,11 +13760,16 @@ fn codegen__emit_match(g: G, scrutinee: i64, arms: Vec<Arm>) -> flow_core::FlowR
             body.g.borrows = outer_borrows;
             body.g.inouts = outer_inouts;
         }
+        __FLOW_LINE.with(|c| c.set(1554));
+        if codegen__is_map_insert(&body.g, arm.body) {
+            __FLOW_LINE.with(|c| c.set(1555));
+            body.text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("{ "), body.text)), flow_core::FlowString::from_static("; }")));
+        }
         if ((unwrap.chars().count() as i64) > 0i64) {
-            __FLOW_LINE.with(|c| c.set(1554));
+            __FLOW_LINE.with(|c| c.set(1558));
             out = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", out, flow_core::FlowString::from_static("        "))), pattern)), flow_core::FlowString::from_static(" => { "))), unwrap)), body.text)), flow_core::FlowString::from_static(" },\n")));
         } else {
-            __FLOW_LINE.with(|c| c.set(1556));
+            __FLOW_LINE.with(|c| c.set(1560));
             out = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", out, flow_core::FlowString::from_static("        "))), pattern)), flow_core::FlowString::from_static(" => "))), body.text)), flow_core::FlowString::from_static(",\n")));
         }
         if first {
@@ -13766,14 +13778,23 @@ fn codegen__emit_match(g: G, scrutinee: i64, arms: Vec<Arm>) -> flow_core::FlowR
         }
         current = body.g;
     }
-    __FLOW_LINE.with(|c| c.set(1564));
+    __FLOW_LINE.with(|c| c.set(1568));
     out.push_str(&flow_core::FlowString::from_static("    }"));
     return flow_core::ok(EE { text: out.clone(), ty: result_ty.clone(), g: current });
 }
 
+fn codegen__is_map_insert(g: &G, id: i64) -> bool {
+    flow_core::runtime::checkpoint();
+    __FLOW_LINE.with(|c| c.set(1573));
+    return match g.exprs[id as usize].kind.clone() {
+        ExprKind::Call { callee: callee, args: _ } => (codegen__join_path(&callee) == flow_core::FlowString::from_static("map.insert")),
+        _ => false,
+    };
+}
+
 fn codegen__pattern_text(enums: &std::collections::BTreeMap<flow_core::FlowString, flow_core::FlowString>, pattern: Pattern) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(1569));
+    __FLOW_LINE.with(|c| c.set(1580));
     return match pattern.clone() {
         Pattern::Wild => flow_core::FlowString::from_static("_"),
         Pattern::Bind { name: name } => name.clone(),
@@ -13787,11 +13808,11 @@ fn codegen__pattern_text(enums: &std::collections::BTreeMap<flow_core::FlowStrin
 fn codegen__variant_pattern(enums: &std::collections::BTreeMap<flow_core::FlowString, flow_core::FlowString>, enum_name: flow_core::FlowString, variant: flow_core::FlowString, bindings: &Vec<flow_core::FlowString>) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
     if ((bindings.len() as i64) == 0i64) {
-        __FLOW_LINE.with(|c| c.set(1581));
+        __FLOW_LINE.with(|c| c.set(1592));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", enum_name, flow_core::FlowString::from_static("::"))), variant));
     }
     let mut names: Vec<flow_core::FlowString> = vec![];
-    __FLOW_LINE.with(|c| c.set(1584));
+    __FLOW_LINE.with(|c| c.set(1595));
     if let Some(raw) = enums.get(&flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", enum_name, flow_core::FlowString::from_static("."))), variant))).cloned() {
         names = raw.split(flow_core::FlowString::from_static(",").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>();
     }
@@ -13799,24 +13820,24 @@ fn codegen__variant_pattern(enums: &std::collections::BTreeMap<flow_core::FlowSt
     let mut index: i64 = 0i64;
     for binding in bindings.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(1590));
+        __FLOW_LINE.with(|c| c.set(1601));
         let mut field: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("f"), flow_core::FlowString::from(format!("{}", index))));
         if (index < (names.len() as i64)) {
-            __FLOW_LINE.with(|c| c.set(1592));
+            __FLOW_LINE.with(|c| c.set(1603));
             field = names[index as usize].clone();
         }
-        __FLOW_LINE.with(|c| c.set(1594));
+        __FLOW_LINE.with(|c| c.set(1605));
         parts.push(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", field, flow_core::FlowString::from_static(": "))), binding)));
-        __FLOW_LINE.with(|c| c.set(1595));
+        __FLOW_LINE.with(|c| c.set(1606));
         index += 1i64;
     }
-    __FLOW_LINE.with(|c| c.set(1597));
+    __FLOW_LINE.with(|c| c.set(1608));
     return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", enum_name, flow_core::FlowString::from_static("::"))), variant)), flow_core::FlowString::from_static(" { "))), codegen__join_text(&parts, flow_core::FlowString::from_static(", ")))), flow_core::FlowString::from_static(" }")));
 }
 
 fn codegen__place_key(g: &G, id: i64) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(1623));
+    __FLOW_LINE.with(|c| c.set(1634));
     return match g.exprs[id as usize].kind.clone() {
         ExprKind::Path { parts: parts } => codegen__path_key(g, parts),
         ExprKind::Field { base: base, name: name } => codegen__field_key(codegen__place_key(g, base), name.clone()),
@@ -13827,43 +13848,43 @@ fn codegen__place_key(g: &G, id: i64) -> flow_core::FlowString {
 
 fn codegen__path_key(g: &G, parts: Vec<flow_core::FlowString>) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(1632));
+    __FLOW_LINE.with(|c| c.set(1643));
     if flow_core::obs::call_value("core.map.has", || flow_core::core::map_has(&g.env, &parts[0i64 as usize])) {
-        __FLOW_LINE.with(|c| c.set(1633));
+        __FLOW_LINE.with(|c| c.set(1644));
         return codegen__join_path(&parts);
     }
-    __FLOW_LINE.with(|c| c.set(1636));
+    __FLOW_LINE.with(|c| c.set(1647));
     if (flow_core::obs::call_value("core.map.has", || flow_core::core::map_has(&g.fns, &parts[0i64 as usize])) || flow_core::obs::call_value("core.map.has", || flow_core::core::map_has(&g.enum_names, &parts[0i64 as usize]))) {
         return flow_core::FlowString::from_static("");
     }
-    __FLOW_LINE.with(|c| c.set(1639));
+    __FLOW_LINE.with(|c| c.set(1650));
     return codegen__join_path(&parts);
 }
 
 fn codegen__field_key(base: flow_core::FlowString, name: flow_core::FlowString) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(1643));
+    __FLOW_LINE.with(|c| c.set(1654));
     if ((base == flow_core::FlowString::from_static("")) || codegen__ends(base.clone(), flow_core::FlowString::from_static("["))) {
         return base.clone();
     }
-    __FLOW_LINE.with(|c| c.set(1646));
+    __FLOW_LINE.with(|c| c.set(1657));
     return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", base, flow_core::FlowString::from_static("."))), name));
 }
 
 fn codegen__index_key(base: flow_core::FlowString) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(1650));
+    __FLOW_LINE.with(|c| c.set(1661));
     if ((base == flow_core::FlowString::from_static("")) || codegen__ends(base.clone(), flow_core::FlowString::from_static("["))) {
         return base.clone();
     }
-    __FLOW_LINE.with(|c| c.set(1653));
+    __FLOW_LINE.with(|c| c.set(1664));
     return flow_core::FlowString::from(format!("{}{}", base, flow_core::FlowString::from_static("[")));
 }
 
 fn codegen__key_root(key: flow_core::FlowString) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
     let parts: Vec<flow_core::FlowString> = flow_core::FlowString::from(key.replace(flow_core::FlowString::from_static("[").as_str(), flow_core::FlowString::from_static("").as_str())).split(flow_core::FlowString::from_static(".").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>();
-    __FLOW_LINE.with(|c| c.set(1658));
+    __FLOW_LINE.with(|c| c.set(1669));
     return parts[0i64 as usize].clone();
 }
 
@@ -13874,13 +13895,13 @@ fn codegen__keys_overlap(left: flow_core::FlowString, right: flow_core::FlowStri
     }
     let a: flow_core::FlowString = flow_core::FlowString::from(left.replace(flow_core::FlowString::from_static("[").as_str(), flow_core::FlowString::from_static("").as_str()));
     let b: flow_core::FlowString = flow_core::FlowString::from(right.replace(flow_core::FlowString::from_static("[").as_str(), flow_core::FlowString::from_static("").as_str()));
-    __FLOW_LINE.with(|c| c.set(1668));
+    __FLOW_LINE.with(|c| c.set(1679));
     return (((a == b) || flow_core::obs::call_value("core.str.starts_with", || flow_core::core::str_starts_with(&a, &flow_core::FlowString::from(format!("{}{}", b, flow_core::FlowString::from_static(".")))))) || flow_core::obs::call_value("core.str.starts_with", || flow_core::core::str_starts_with(&b, &flow_core::FlowString::from(format!("{}{}", a, flow_core::FlowString::from_static("."))))));
 }
 
 fn codegen__plain_place_ty(g: &G, id: i64) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(1673));
+    __FLOW_LINE.with(|c| c.set(1684));
     return match g.exprs[id as usize].kind.clone() {
         ExprKind::Path { parts: parts } => codegen__plain_path_ty(g, &parts),
         ExprKind::Field { base: base, name: name } => codegen__plain_field_ty(g, codegen__plain_place_ty(g, base), name.clone()),
@@ -13891,16 +13912,16 @@ fn codegen__plain_place_ty(g: &G, id: i64) -> flow_core::FlowString {
 fn codegen__plain_path_ty(g: &G, parts: &Vec<flow_core::FlowString>) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
     let mut ty: flow_core::FlowString = flow_core::FlowString::from_static("unknown");
-    __FLOW_LINE.with(|c| c.set(1682));
+    __FLOW_LINE.with(|c| c.set(1693));
     if let Some(known) = g.env.get(&parts[0i64 as usize]).cloned() {
         ty = known.clone();
     }
     let mut i: i64 = 1i64;
     while (i < (parts.len() as i64)) {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(1687));
+        __FLOW_LINE.with(|c| c.set(1698));
         ty = codegen__plain_field_ty(g, ty.clone(), parts[i as usize].clone());
-        __FLOW_LINE.with(|c| c.set(1688));
+        __FLOW_LINE.with(|c| c.set(1699));
         i += 1i64;
     }
     return ty.clone();
@@ -13908,7 +13929,7 @@ fn codegen__plain_path_ty(g: &G, parts: &Vec<flow_core::FlowString>) -> flow_cor
 
 fn codegen__plain_field_ty(g: &G, base_ty: flow_core::FlowString, name: flow_core::FlowString) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(1694));
+    __FLOW_LINE.with(|c| c.set(1705));
     if let Some(known) = g.records.get(&flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", base_ty, flow_core::FlowString::from_static("."))), name))).cloned() {
         return known.clone();
     }
@@ -13917,21 +13938,21 @@ fn codegen__plain_field_ty(g: &G, base_ty: flow_core::FlowString, name: flow_cor
 
 fn codegen__place_moves(g: &G, id: i64, key: flow_core::FlowString) -> bool {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(1702));
+    __FLOW_LINE.with(|c| c.set(1713));
     if codegen__ends(key.clone(), flow_core::FlowString::from_static("[")) {
         return false;
     }
-    __FLOW_LINE.with(|c| c.set(1705));
+    __FLOW_LINE.with(|c| c.set(1716));
     let ty: flow_core::FlowString = codegen__plain_place_ty(g, id);
-    __FLOW_LINE.with(|c| c.set(1706));
+    __FLOW_LINE.with(|c| c.set(1717));
     return ((!codegen__as_copy_ty(ty.clone())) && (!codegen__type_clone(&g.enum_names, ty.clone())));
 }
 
 fn codegen__root_is_result(g: &G, key: flow_core::FlowString) -> bool {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(1711));
+    __FLOW_LINE.with(|c| c.set(1722));
     if let Some(ty) = g.env.get(&codegen__key_root(key.clone())).cloned() {
-        __FLOW_LINE.with(|c| c.set(1712));
+        __FLOW_LINE.with(|c| c.set(1723));
         return codegen__starts(ty.clone(), flow_core::FlowString::from_static("result<"));
     }
     return false;
@@ -13940,7 +13961,7 @@ fn codegen__root_is_result(g: &G, key: flow_core::FlowString) -> bool {
 fn codegen__same_modes(mode: flow_core::FlowString, count: i64) -> Vec<flow_core::FlowString> {
     flow_core::runtime::checkpoint();
     let mut out: Vec<flow_core::FlowString> = vec![];
-    __FLOW_LINE.with(|c| c.set(1719));
+    __FLOW_LINE.with(|c| c.set(1730));
     for _i in (0i64)..(count) {
         flow_core::runtime::checkpoint();
         out.push(mode.clone());
@@ -13978,15 +13999,15 @@ fn codegen__reads_args(name: flow_core::FlowString) -> bool {
 fn codegen__api_param_index(spec: &ApiSpec, args: &Vec<Arg>, index: i64) -> i64 {
     flow_core::runtime::checkpoint();
     let mut position: i64 = 0i64;
-    __FLOW_LINE.with(|c| c.set(1755));
+    __FLOW_LINE.with(|c| c.set(1766));
     if (args[index as usize].name != flow_core::FlowString::from_static("")) {
         for param in spec.params.iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(1757));
+            __FLOW_LINE.with(|c| c.set(1768));
             if (param.name == args[index as usize].name) {
                 return position;
             }
-            __FLOW_LINE.with(|c| c.set(1760));
+            __FLOW_LINE.with(|c| c.set(1771));
             position += 1i64;
         }
         return (-1i64);
@@ -13994,12 +14015,12 @@ fn codegen__api_param_index(spec: &ApiSpec, args: &Vec<Arg>, index: i64) -> i64 
     let mut i: i64 = 0i64;
     while (i < index) {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(1766));
+        __FLOW_LINE.with(|c| c.set(1777));
         if (args[i as usize].name == flow_core::FlowString::from_static("")) {
-            __FLOW_LINE.with(|c| c.set(1767));
+            __FLOW_LINE.with(|c| c.set(1778));
             position += 1i64;
         }
-        __FLOW_LINE.with(|c| c.set(1769));
+        __FLOW_LINE.with(|c| c.set(1780));
         i += 1i64;
     }
     return position;
@@ -14009,23 +14030,23 @@ fn codegen__arg_modes(g: &G, name: flow_core::FlowString, args: &Vec<Arg>) -> Ve
     flow_core::runtime::checkpoint();
     let mut out: Vec<flow_core::FlowString> = vec![];
     if let Some(bound) = g.env.get(&name).cloned() {
-        __FLOW_LINE.with(|c| c.set(1778));
+        __FLOW_LINE.with(|c| c.set(1789));
         if codegen__starts(bound.clone(), flow_core::FlowString::from_static("fn(")) {
-            __FLOW_LINE.with(|c| c.set(1779));
+            __FLOW_LINE.with(|c| c.set(1790));
             return codegen__same_modes(flow_core::FlowString::from_static("value"), (args.len() as i64));
         }
     }
     if let Some(spec) = g.api_specs.get(&name).cloned() {
-        __FLOW_LINE.with(|c| c.set(1783));
+        __FLOW_LINE.with(|c| c.set(1794));
         for index in (0i64)..((args.len() as i64)) {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(1784));
+            __FLOW_LINE.with(|c| c.set(1795));
             let position: i64 = codegen__api_param_index(&spec, args, index);
             let mut mode: flow_core::FlowString = flow_core::FlowString::from_static("value");
             if ((position >= 0i64) && (position < (spec.params.len() as i64))) {
-                __FLOW_LINE.with(|c| c.set(1787));
+                __FLOW_LINE.with(|c| c.set(1798));
                 if ((spec.params[position as usize].pass == flow_core::FlowString::from_static("ref")) || (spec.params[position as usize].pass == flow_core::FlowString::from_static("mut"))) {
-                    __FLOW_LINE.with(|c| c.set(1788));
+                    __FLOW_LINE.with(|c| c.set(1799));
                     mode = spec.params[position as usize].pass.clone();
                 }
             }
@@ -14034,30 +14055,30 @@ fn codegen__arg_modes(g: &G, name: flow_core::FlowString, args: &Vec<Arg>) -> Ve
         return out;
     }
     if let Some(sig) = g.fns.get(&name).cloned() {
-        __FLOW_LINE.with(|c| c.set(1796));
+        __FLOW_LINE.with(|c| c.set(1807));
         let params: Vec<flow_core::FlowString> = codegen__sig_params(sig.clone());
-        __FLOW_LINE.with(|c| c.set(1797));
+        __FLOW_LINE.with(|c| c.set(1808));
         for index in (0i64)..((args.len() as i64)) {
             flow_core::runtime::checkpoint();
             let mut want: flow_core::FlowString = flow_core::FlowString::from_static("");
             if (index < (params.len() as i64)) {
-                __FLOW_LINE.with(|c| c.set(1800));
+                __FLOW_LINE.with(|c| c.set(1811));
                 want = params[index as usize].clone();
             }
             let mut mode: flow_core::FlowString = flow_core::FlowString::from_static("value");
-            __FLOW_LINE.with(|c| c.set(1803));
+            __FLOW_LINE.with(|c| c.set(1814));
             if args[index as usize].ref_mut {
                 mode = flow_core::FlowString::from_static("mut");
             } else {
-                __FLOW_LINE.with(|c| c.set(1805));
+                __FLOW_LINE.with(|c| c.set(1816));
                 if codegen__starts(want.clone(), flow_core::FlowString::from_static("&result<")) {
                     mode = flow_core::FlowString::from_static("refres");
                 } else {
-                    __FLOW_LINE.with(|c| c.set(1807));
+                    __FLOW_LINE.with(|c| c.set(1818));
                     if codegen__starts(want.clone(), flow_core::FlowString::from_static("&")) {
                         mode = flow_core::FlowString::from_static("ref");
                     } else {
-                        __FLOW_LINE.with(|c| c.set(1809));
+                        __FLOW_LINE.with(|c| c.set(1820));
                         if codegen__starts(want.clone(), flow_core::FlowString::from_static("result<")) {
                             mode = flow_core::FlowString::from_static("res");
                         }
@@ -14068,31 +14089,31 @@ fn codegen__arg_modes(g: &G, name: flow_core::FlowString, args: &Vec<Arg>) -> Ve
         }
         return out;
     }
-    __FLOW_LINE.with(|c| c.set(1816));
+    __FLOW_LINE.with(|c| c.set(1827));
     if codegen__reads_args(name.clone()) {
-        __FLOW_LINE.with(|c| c.set(1817));
+        __FLOW_LINE.with(|c| c.set(1828));
         return codegen__same_modes(flow_core::FlowString::from_static("ref"), (args.len() as i64));
     }
     if (((((name == flow_core::FlowString::from_static("list.push")) || (name == flow_core::FlowString::from_static("map.insert"))) || (name == flow_core::FlowString::from_static("list.map"))) || (name == flow_core::FlowString::from_static("list.filter"))) || (name == flow_core::FlowString::from_static("list.sort_by"))) {
-        __FLOW_LINE.with(|c| c.set(1820));
+        __FLOW_LINE.with(|c| c.set(1831));
         out = codegen__same_modes(flow_core::FlowString::from_static("value"), (args.len() as i64));
         if ((out.len() as i64) > 0i64) {
-            __FLOW_LINE.with(|c| c.set(1822));
+            __FLOW_LINE.with(|c| c.set(1833));
             out[0i64 as usize] = flow_core::FlowString::from_static("ref");
             if ((name == flow_core::FlowString::from_static("list.push")) || (name == flow_core::FlowString::from_static("map.insert"))) {
-                __FLOW_LINE.with(|c| c.set(1824));
+                __FLOW_LINE.with(|c| c.set(1835));
                 out[0i64 as usize] = flow_core::FlowString::from_static("mut");
             }
         }
         return out;
     }
-    __FLOW_LINE.with(|c| c.set(1829));
+    __FLOW_LINE.with(|c| c.set(1840));
     return codegen__same_modes(flow_core::FlowString::from_static("value"), (args.len() as i64));
 }
 
 fn codegen__expr_kids(g: &G, id: i64) -> Vec<Kid> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(1834));
+    __FLOW_LINE.with(|c| c.set(1845));
     return match g.exprs[id as usize].kind.clone() {
         ExprKind::Binary { op: _, left: left, right: right } => vec![Kid { id: left, mode: flow_core::FlowString::from_static("ref") }, Kid { id: right, mode: flow_core::FlowString::from_static("ref") }],
         ExprKind::Unary { op: _, expr: inner } => vec![Kid { id: inner, mode: flow_core::FlowString::from_static("ref") }],
@@ -14141,15 +14162,15 @@ fn codegen__match_kids(scrutinee: i64, arms: &Vec<Arm>) -> Vec<Kid> {
 
 fn codegen__call_kids(g: &G, name: flow_core::FlowString, args: Vec<Arg>) -> Vec<Kid> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(1875));
+    __FLOW_LINE.with(|c| c.set(1886));
     let modes: Vec<flow_core::FlowString> = codegen__arg_modes(g, name.clone(), &args);
     let mut out: Vec<Kid> = vec![];
     let mut index: i64 = 0i64;
     for arg in args.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(1879));
+        __FLOW_LINE.with(|c| c.set(1890));
         out.push(Kid { id: arg.value, mode: modes[index as usize].clone() });
-        __FLOW_LINE.with(|c| c.set(1880));
+        __FLOW_LINE.with(|c| c.set(1891));
         index += 1i64;
     }
     return out;
@@ -14157,17 +14178,17 @@ fn codegen__call_kids(g: &G, name: flow_core::FlowString, args: Vec<Arg>) -> Vec
 
 fn codegen__base_kids(g: &G, base: i64) -> Vec<Kid> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(1886));
+    __FLOW_LINE.with(|c| c.set(1897));
     if (codegen__place_key(g, base) == flow_core::FlowString::from_static("")) {
         return vec![Kid { id: base, mode: flow_core::FlowString::from_static("ref") }];
     }
-    __FLOW_LINE.with(|c| c.set(1889));
+    __FLOW_LINE.with(|c| c.set(1900));
     return codegen__expr_kids(g, base);
 }
 
 fn codegen__index_kids(g: &G, base: i64, index: i64) -> Vec<Kid> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(1893));
+    __FLOW_LINE.with(|c| c.set(1904));
     let mut out: Vec<Kid> = codegen__base_kids(g, base);
     out.push(Kid { id: index, mode: flow_core::FlowString::from_static("ref") });
     return out;
@@ -14178,14 +14199,14 @@ fn codegen__expr_mentions(g: &G, id: i64, key: flow_core::FlowString) -> bool {
     if (id < 0i64) {
         return false;
     }
-    __FLOW_LINE.with(|c| c.set(1903));
+    __FLOW_LINE.with(|c| c.set(1914));
     if codegen__keys_overlap(codegen__place_key(g, id), key.clone()) {
         return true;
     }
-    __FLOW_LINE.with(|c| c.set(1906));
+    __FLOW_LINE.with(|c| c.set(1917));
     for kid in codegen__expr_kids(g, id).iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(1907));
+        __FLOW_LINE.with(|c| c.set(1918));
         if codegen__expr_mentions(g, kid.id, key.clone()) {
             return true;
         }
@@ -14198,23 +14219,23 @@ fn codegen__expr_touches(g: &G, id: i64, key: flow_core::FlowString, mode: flow_
     if (id < 0i64) {
         return false;
     }
-    __FLOW_LINE.with(|c| c.set(1920));
+    __FLOW_LINE.with(|c| c.set(1931));
     let own: flow_core::FlowString = codegen__place_key(g, id);
-    __FLOW_LINE.with(|c| c.set(1921));
+    __FLOW_LINE.with(|c| c.set(1932));
     if codegen__keys_overlap(own.clone(), key.clone()) {
-        __FLOW_LINE.with(|c| c.set(1922));
+        __FLOW_LINE.with(|c| c.set(1933));
         if ((mode == flow_core::FlowString::from_static("mut")) || codegen__root_is_result(g, own.clone())) {
             return true;
         }
-        __FLOW_LINE.with(|c| c.set(1925));
+        __FLOW_LINE.with(|c| c.set(1936));
         if ((mode != flow_core::FlowString::from_static("ref")) && codegen__place_moves(g, id, own.clone())) {
             return true;
         }
     }
-    __FLOW_LINE.with(|c| c.set(1929));
+    __FLOW_LINE.with(|c| c.set(1940));
     for kid in codegen__expr_kids(g, id).iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(1930));
+        __FLOW_LINE.with(|c| c.set(1941));
         if codegen__expr_touches(g, kid.id, key.clone(), kid.mode.clone()) {
             return true;
         }
@@ -14226,7 +14247,7 @@ fn codegen__body_touches(g: &G, ids: &Vec<i64>, key: flow_core::FlowString, in_t
     flow_core::runtime::checkpoint();
     for id in ids.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(1939));
+        __FLOW_LINE.with(|c| c.set(1950));
         if codegen__stmt_touches(g, id, key.clone(), in_try) {
             return true;
         }
@@ -14236,7 +14257,7 @@ fn codegen__body_touches(g: &G, ids: &Vec<i64>, key: flow_core::FlowString, in_t
 
 fn codegen__stmt_touches(g: &G, id: i64, key: flow_core::FlowString, in_try: bool) -> bool {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(1947));
+    __FLOW_LINE.with(|c| c.set(1958));
     return match g.stmt_nodes[id as usize].kind.clone() {
         StmtKind::Let { mutable: _, name: _, ty: _, value: value } => codegen__expr_touches(g, value, key.clone(), flow_core::FlowString::from_static("value")),
         StmtKind::Assign { place: place, op: _, value: value } => codegen__assign_touches(g, &place, value, key.clone()),
@@ -14256,10 +14277,10 @@ fn codegen__stmt_touches(g: &G, id: i64, key: flow_core::FlowString, in_try: boo
 fn codegen__return_touches(g: &G, value: i64, key: flow_core::FlowString, in_try: bool) -> bool {
     flow_core::runtime::checkpoint();
     if in_try {
-        __FLOW_LINE.with(|c| c.set(1966));
+        __FLOW_LINE.with(|c| c.set(1977));
         return codegen__expr_touches(g, value, key.clone(), flow_core::FlowString::from_static("value"));
     }
-    __FLOW_LINE.with(|c| c.set(1968));
+    __FLOW_LINE.with(|c| c.set(1979));
     return codegen__expr_touches(g, value, key.clone(), flow_core::FlowString::from_static("ref"));
 }
 
@@ -14268,12 +14289,12 @@ fn codegen__assign_key(place: &Place) -> flow_core::FlowString {
     let mut key: flow_core::FlowString = place.base.clone();
     for step in place.steps.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(1974));
+        __FLOW_LINE.with(|c| c.set(1985));
         let field: flow_core::FlowString = codegen__step_field((step).clone());
         if (field == flow_core::FlowString::from_static("")) {
             return key.clone();
         }
-        __FLOW_LINE.with(|c| c.set(1978));
+        __FLOW_LINE.with(|c| c.set(1989));
         key = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", key, flow_core::FlowString::from_static("."))), field));
     }
     return key.clone();
@@ -14281,15 +14302,15 @@ fn codegen__assign_key(place: &Place) -> flow_core::FlowString {
 
 fn codegen__assign_touches(g: &G, place: &Place, value: i64, key: flow_core::FlowString) -> bool {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(1984));
+    __FLOW_LINE.with(|c| c.set(1995));
     if (codegen__keys_overlap(codegen__assign_key(&(place).clone()), key.clone()) || codegen__expr_touches(g, value, key.clone(), flow_core::FlowString::from_static("value"))) {
         return true;
     }
     for step in place.steps.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(1988));
+        __FLOW_LINE.with(|c| c.set(1999));
         if let Some(index) = codegen__step_index((step).clone()) {
-            __FLOW_LINE.with(|c| c.set(1989));
+            __FLOW_LINE.with(|c| c.set(2000));
             if codegen__expr_touches(g, index, key.clone(), flow_core::FlowString::from_static("ref")) {
                 return true;
             }
@@ -14300,7 +14321,7 @@ fn codegen__assign_touches(g: &G, place: &Place, value: i64, key: flow_core::Flo
 
 fn codegen__has_call(g: &G, id: i64) -> bool {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(1998));
+    __FLOW_LINE.with(|c| c.set(2009));
     let called: bool = match g.exprs[id as usize].kind.clone() {
         ExprKind::Call { callee: _, args: _ } => true,
         _ => false,
@@ -14308,10 +14329,10 @@ fn codegen__has_call(g: &G, id: i64) -> bool {
     if called {
         return true;
     }
-    __FLOW_LINE.with(|c| c.set(2005));
+    __FLOW_LINE.with(|c| c.set(2016));
     for kid in codegen__expr_kids(g, id).iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(2006));
+        __FLOW_LINE.with(|c| c.set(2017));
         if codegen__has_call(g, kid.id) {
             return true;
         }
@@ -14321,18 +14342,18 @@ fn codegen__has_call(g: &G, id: i64) -> bool {
 
 fn codegen__index_needs_let(g: &G, index: i64, root: flow_core::FlowString) -> bool {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(2015));
+    __FLOW_LINE.with(|c| c.set(2026));
     return (codegen__has_call(g, index) || codegen__expr_mentions(g, index, root.clone()));
 }
 
 fn codegen__place_needs_let(g: &G, id: i64, key: flow_core::FlowString) -> bool {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(2019));
+    __FLOW_LINE.with(|c| c.set(2030));
     let root: flow_core::FlowString = codegen__key_root(key.clone());
-    __FLOW_LINE.with(|c| c.set(2020));
+    __FLOW_LINE.with(|c| c.set(2031));
     for kid in codegen__expr_kids(g, id).iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(2021));
+        __FLOW_LINE.with(|c| c.set(2032));
         if codegen__index_needs_let(g, kid.id, root.clone()) {
             return true;
         }
@@ -14342,29 +14363,29 @@ fn codegen__place_needs_let(g: &G, id: i64, key: flow_core::FlowString) -> bool 
 
 fn codegen__emit_operand(g: G, id: i64) -> flow_core::FlowResult<ArgText> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(2040));
+    __FLOW_LINE.with(|c| c.set(2051));
     let key: flow_core::FlowString = codegen__place_key(&g, id);
     let mut current: G = g;
-    __FLOW_LINE.with(|c| c.set(2042));
+    __FLOW_LINE.with(|c| c.set(2053));
     if ((key != flow_core::FlowString::from_static("")) && (!codegen__root_is_result(&current, key.clone()))) {
-        __FLOW_LINE.with(|c| c.set(2043));
+        __FLOW_LINE.with(|c| c.set(2054));
         let value: EE = codegen__emit_place_expr(current, id)?;
-        __FLOW_LINE.with(|c| c.set(2044));
+        __FLOW_LINE.with(|c| c.set(2055));
         if ((!codegen__starts(value.ty.clone(), flow_core::FlowString::from_static("result<"))) && (!codegen__ends(value.text.clone(), flow_core::FlowString::from_static(".clone().to_flow()")))) {
             return flow_core::ok(ArgText { lets: flow_core::FlowString::from_static(""), text: value.text.clone(), ty: value.ty.clone(), place: true, g: value.g });
         }
         current = value.g;
     }
-    __FLOW_LINE.with(|c| c.set(2049));
+    __FLOW_LINE.with(|c| c.set(2060));
     let value: EE = codegen__unwrap_value(codegen__emit_expr(current, id)?)?;
     return flow_core::ok(ArgText { lets: flow_core::FlowString::from_static(""), text: value.text.clone(), ty: value.ty.clone(), place: false, g: value.g });
 }
 
 fn codegen__emit_mut_place(g: G, id: i64) -> flow_core::FlowResult<ArgText> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(2055));
+    __FLOW_LINE.with(|c| c.set(2066));
     let root: flow_core::FlowString = codegen__key_root(codegen__place_key(&g, id));
-    __FLOW_LINE.with(|c| c.set(2056));
+    __FLOW_LINE.with(|c| c.set(2067));
     return match g.exprs[id as usize].kind.clone() {
         ExprKind::Path { parts: parts } => codegen__mut_path(g, parts),
         ExprKind::Field { base: base, name: name } => codegen__mut_field(g, base, name.clone()),
@@ -14375,11 +14396,11 @@ fn codegen__emit_mut_place(g: G, id: i64) -> flow_core::FlowResult<ArgText> {
 
 fn codegen__mut_path(g: G, parts: Vec<flow_core::FlowString>) -> flow_core::FlowResult<ArgText> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(2065));
+    __FLOW_LINE.with(|c| c.set(2076));
     let value: EE = codegen__emit_path_ref(g, &parts)?;
-    __FLOW_LINE.with(|c| c.set(2066));
+    __FLOW_LINE.with(|c| c.set(2077));
     if codegen__ends(value.text.clone(), flow_core::FlowString::from_static(".clone().to_flow()")) {
-        __FLOW_LINE.with(|c| c.set(2067));
+        __FLOW_LINE.with(|c| c.set(2078));
         return flow_core::err(flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("E2017: '"), codegen__join_path(&parts), flow_core::FlowString::from_static("' là field của kiểu dựng sẵn — không sửa tại chỗ được; chép ra biến var trước"))));
     }
     return flow_core::ok(ArgText { lets: flow_core::FlowString::from_static(""), text: value.text.clone(), ty: value.ty.clone(), place: true, g: value.g });
@@ -14387,41 +14408,41 @@ fn codegen__mut_path(g: G, parts: Vec<flow_core::FlowString>) -> flow_core::Flow
 
 fn codegen__mut_field(g: G, base: i64, name: flow_core::FlowString) -> flow_core::FlowResult<ArgText> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(2073));
+    __FLOW_LINE.with(|c| c.set(2084));
     let value: ArgText = codegen__emit_mut_place(g, base)?;
     let mut ty: flow_core::FlowString = flow_core::FlowString::from_static("unknown");
-    __FLOW_LINE.with(|c| c.set(2075));
+    __FLOW_LINE.with(|c| c.set(2086));
     if let Some(known) = value.g.records.get(&flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", value.ty, flow_core::FlowString::from_static("."))), name))).cloned() {
         ty = known.clone();
     }
-    __FLOW_LINE.with(|c| c.set(2078));
+    __FLOW_LINE.with(|c| c.set(2089));
     return flow_core::ok(ArgText { lets: value.lets.clone(), text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", value.text, flow_core::FlowString::from_static("."))), name)), ty: ty.clone(), place: true, g: value.g });
 }
 
 fn codegen__mut_index(g: G, base: i64, index: i64, root: flow_core::FlowString) -> flow_core::FlowResult<ArgText> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(2082));
+    __FLOW_LINE.with(|c| c.set(2093));
     let hoist: bool = codegen__index_needs_let(&g, index, root.clone());
-    __FLOW_LINE.with(|c| c.set(2083));
+    __FLOW_LINE.with(|c| c.set(2094));
     let value: ArgText = codegen__emit_mut_place(g, base)?;
-    __FLOW_LINE.with(|c| c.set(2084));
+    __FLOW_LINE.with(|c| c.set(2095));
     let index_value: EE = codegen__unwrap_value(codegen__emit_expr(value.g, index)?)?;
     let mut lets: flow_core::FlowString = value.lets.clone();
     let mut index_text: flow_core::FlowString = index_value.text.clone();
     if hoist {
-        __FLOW_LINE.with(|c| c.set(2088));
+        __FLOW_LINE.with(|c| c.set(2099));
         let name: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("__flow_i"), flow_core::FlowString::from(format!("{}", index))));
-        __FLOW_LINE.with(|c| c.set(2089));
+        __FLOW_LINE.with(|c| c.set(2100));
         lets = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", lets, flow_core::FlowString::from_static("let "))), name)), flow_core::FlowString::from_static(" = "))), index_text)), flow_core::FlowString::from_static("; ")));
         index_text = name.clone();
     }
     let mut elem: flow_core::FlowString = flow_core::FlowString::from_static("unknown");
-    __FLOW_LINE.with(|c| c.set(2093));
+    __FLOW_LINE.with(|c| c.set(2104));
     if codegen__starts(value.ty.clone(), flow_core::FlowString::from_static("list<")) {
-        __FLOW_LINE.with(|c| c.set(2094));
+        __FLOW_LINE.with(|c| c.set(2105));
         elem = codegen__inner_of(value.ty.clone(), flow_core::FlowString::from_static("list"))?;
     }
-    __FLOW_LINE.with(|c| c.set(2096));
+    __FLOW_LINE.with(|c| c.set(2107));
     return flow_core::ok(ArgText { lets: lets.clone(), text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", value.text, flow_core::FlowString::from_static("["))), index_text)), flow_core::FlowString::from_static(" as usize]"))), ty: elem.clone(), place: true, g: index_value.g });
 }
 
@@ -14429,30 +14450,30 @@ fn codegen__plan_args(g: &G, name: flow_core::FlowString, args: &Vec<Arg>, modes
     flow_core::runtime::checkpoint();
     let mut plan: ArgPlan = ArgPlan { hoist: false, snapshot: vec![] };
     let method: bool = ((name == flow_core::FlowString::from_static("list.push")) || (name == flow_core::FlowString::from_static("map.insert")));
-    __FLOW_LINE.with(|c| c.set(2122));
+    __FLOW_LINE.with(|c| c.set(2133));
     for i in (0i64)..((args.len() as i64)) {
         flow_core::runtime::checkpoint();
         let mut snapshot: bool = false;
-        __FLOW_LINE.with(|c| c.set(2124));
+        __FLOW_LINE.with(|c| c.set(2135));
         let mode: flow_core::FlowString = modes[i as usize].clone();
         if ((mode == flow_core::FlowString::from_static("mut")) || ((mode == flow_core::FlowString::from_static("ref")) && ((args.len() as i64) > 1i64))) {
-            __FLOW_LINE.with(|c| c.set(2126));
+            __FLOW_LINE.with(|c| c.set(2137));
             let key: flow_core::FlowString = codegen__place_key(g, args[i as usize].value);
-            __FLOW_LINE.with(|c| c.set(2127));
+            __FLOW_LINE.with(|c| c.set(2138));
             if ((mode == flow_core::FlowString::from_static("mut")) && codegen__place_needs_let(g, args[i as usize].value, key.clone())) {
                 plan.hoist = true;
             }
             if (key != flow_core::FlowString::from_static("")) {
-                __FLOW_LINE.with(|c| c.set(2131));
+                __FLOW_LINE.with(|c| c.set(2142));
                 for k in (0i64)..((args.len() as i64)) {
                     flow_core::runtime::checkpoint();
                     if ((k != i) && (mode == flow_core::FlowString::from_static("ref"))) {
-                        __FLOW_LINE.with(|c| c.set(2133));
+                        __FLOW_LINE.with(|c| c.set(2144));
                         snapshot = (snapshot || codegen__expr_touches(g, args[k as usize].value, key.clone(), modes[k as usize].clone()));
                     }
-                    __FLOW_LINE.with(|c| c.set(2135));
+                    __FLOW_LINE.with(|c| c.set(2146));
                     if ((((k != i) && (mode == flow_core::FlowString::from_static("mut"))) && (!plan.hoist)) && codegen__expr_mentions(g, args[k as usize].value, key.clone())) {
-                        __FLOW_LINE.with(|c| c.set(2136));
+                        __FLOW_LINE.with(|c| c.set(2147));
                         plan.hoist = (((!method) || codegen__ends(key.clone(), flow_core::FlowString::from_static("["))) || codegen__expr_touches(g, args[k as usize].value, key.clone(), modes[k as usize].clone()));
                     }
                 }
@@ -14465,7 +14486,7 @@ fn codegen__plan_args(g: &G, name: flow_core::FlowString, args: &Vec<Arg>, modes
 
 fn codegen__inline_arg(g: &G, id: i64) -> bool {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(2148));
+    __FLOW_LINE.with(|c| c.set(2159));
     return match g.exprs[id as usize].kind.clone() {
         ExprKind::IntLit { text: _ } => true,
         ExprKind::FloatLit { text: _ } => true,
@@ -14481,37 +14502,37 @@ fn codegen__inline_arg(g: &G, id: i64) -> bool {
 
 fn codegen__emit_args(g: G, name: flow_core::FlowString, args: Vec<Arg>) -> flow_core::FlowResult<ArgSet> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(2162));
+    __FLOW_LINE.with(|c| c.set(2173));
     let modes: Vec<flow_core::FlowString> = codegen__arg_modes(&g, name.clone(), &args);
-    __FLOW_LINE.with(|c| c.set(2163));
+    __FLOW_LINE.with(|c| c.set(2174));
     let plan: ArgPlan = codegen__plan_args(&g, name.clone(), &args, &modes);
     let mut out: ArgSet = ArgSet { lets: flow_core::FlowString::from_static(""), texts: vec![], passed: vec![], places: vec![], tys: vec![], names: vec![], g: g };
     let mut index: i64 = 0i64;
     for arg in args.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(2167));
+        __FLOW_LINE.with(|c| c.set(2178));
         let mode: flow_core::FlowString = modes[index as usize].clone();
-        __FLOW_LINE.with(|c| c.set(2168));
+        __FLOW_LINE.with(|c| c.set(2179));
         let key: flow_core::FlowString = codegen__place_key(&out.g, arg.value);
-        __FLOW_LINE.with(|c| c.set(2169));
+        __FLOW_LINE.with(|c| c.set(2180));
         let is_ref: bool = codegen__is_borrow_param(&out.g, arg.value);
-        __FLOW_LINE.with(|c| c.set(2170));
+        __FLOW_LINE.with(|c| c.set(2181));
         let inline: bool = codegen__inline_arg(&out.g, arg.value);
-        __FLOW_LINE.with(|c| c.set(2172));
+        __FLOW_LINE.with(|c| c.set(2183));
         let copy_out: bool = (((key != flow_core::FlowString::from_static("")) && (out.g.borrows.get(&codegen__key_root(key.clone())).cloned() == flow_core::some(true))) && codegen__place_moves(&out.g, arg.value, key.clone()));
         let mut value: ArgText = ArgText { lets: flow_core::FlowString::from_static(""), text: flow_core::FlowString::from_static(""), ty: flow_core::FlowString::from_static(""), place: false, g: out.g };
         if (mode == flow_core::FlowString::from_static("mut")) {
-            __FLOW_LINE.with(|c| c.set(2175));
+            __FLOW_LINE.with(|c| c.set(2186));
             value = codegen__emit_mut_place(value.g, arg.value)?;
         } else {
             if (mode == flow_core::FlowString::from_static("ref")) {
-                __FLOW_LINE.with(|c| c.set(2177));
+                __FLOW_LINE.with(|c| c.set(2188));
                 value = codegen__emit_operand(value.g, arg.value)?;
             } else {
-                __FLOW_LINE.with(|c| c.set(2179));
+                __FLOW_LINE.with(|c| c.set(2190));
                 let mut plain: EE = codegen__emit_expr(value.g, arg.value)?;
                 if (mode == flow_core::FlowString::from_static("value")) {
-                    __FLOW_LINE.with(|c| c.set(2181));
+                    __FLOW_LINE.with(|c| c.set(2192));
                     plain = codegen__unwrap_value(plain)?;
                 }
                 value = ArgText { lets: flow_core::FlowString::from_static(""), text: plain.text.clone(), ty: plain.ty.clone(), place: false, g: plain.g };
@@ -14519,28 +14540,28 @@ fn codegen__emit_args(g: G, name: flow_core::FlowString, args: Vec<Arg>) -> flow
         }
         let mut text: flow_core::FlowString = value.text.clone();
         let mut place: bool = value.place;
-        __FLOW_LINE.with(|c| c.set(2187));
+        __FLOW_LINE.with(|c| c.set(2198));
         out.lets.push_str(&value.lets);
-        __FLOW_LINE.with(|c| c.set(2188));
+        __FLOW_LINE.with(|c| c.set(2199));
         if ((plan.snapshot[index as usize] && place) || (copy_out && (!place))) {
-            __FLOW_LINE.with(|c| c.set(2189));
+            __FLOW_LINE.with(|c| c.set(2200));
             text.push_str(&flow_core::FlowString::from_static(".clone()"));
             place = false;
         }
         if ((plan.hoist && (!place)) && (!inline)) {
-            __FLOW_LINE.with(|c| c.set(2193));
+            __FLOW_LINE.with(|c| c.set(2204));
             let temp: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("__flow_v"), flow_core::FlowString::from(format!("{}", index))));
-            __FLOW_LINE.with(|c| c.set(2194));
+            __FLOW_LINE.with(|c| c.set(2205));
             out.lets = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", out.lets, flow_core::FlowString::from_static("let "))), temp)), flow_core::FlowString::from_static(" = "))), text)), flow_core::FlowString::from_static("; ")));
             text = temp.clone();
         }
         let mut passed: flow_core::FlowString = (text).clone();
         if (mode == flow_core::FlowString::from_static("mut")) {
-            __FLOW_LINE.with(|c| c.set(2199));
+            __FLOW_LINE.with(|c| c.set(2210));
             passed = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("&mut "), text));
         } else {
             if ((mode == flow_core::FlowString::from_static("refres")) || ((mode == flow_core::FlowString::from_static("ref")) && (!(is_ref && place)))) {
-                __FLOW_LINE.with(|c| c.set(2201));
+                __FLOW_LINE.with(|c| c.set(2212));
                 passed = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("&"), text));
             }
         }
@@ -14550,7 +14571,7 @@ fn codegen__emit_args(g: G, name: flow_core::FlowString, args: Vec<Arg>) -> flow
         out.tys.push(value.ty.clone());
         out.names.push(arg.name.clone());
         out.g = value.g;
-        __FLOW_LINE.with(|c| c.set(2209));
+        __FLOW_LINE.with(|c| c.set(2220));
         index += 1i64;
     }
     return flow_core::ok(out);
@@ -14561,7 +14582,7 @@ fn codegen__with_lets(lets: flow_core::FlowString, call: flow_core::FlowString) 
     if (lets == flow_core::FlowString::from_static("")) {
         return call.clone();
     }
-    __FLOW_LINE.with(|c| c.set(2219));
+    __FLOW_LINE.with(|c| c.set(2230));
     return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("({ "), lets)), call)), flow_core::FlowString::from_static(" })")));
 }
 
@@ -14573,7 +14594,7 @@ fn codegen__render_args(g: G, args: &Vec<Arg>) -> flow_core::FlowResult<Rendered
     let mut current: G = g;
     for arg in args.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(2228));
+        __FLOW_LINE.with(|c| c.set(2239));
         let value: EE = codegen__unwrap_value(codegen__emit_expr(current, arg.value)?)?;
         texts.push(value.text.clone());
         tys.push(value.ty.clone());
@@ -14588,28 +14609,28 @@ fn codegen__pick(texts: &Vec<flow_core::FlowString>, names: &Vec<flow_core::Flow
     let mut i: i64 = 0i64;
     while (i < (names.len() as i64)) {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(2240));
+        __FLOW_LINE.with(|c| c.set(2251));
         if (names[i as usize] == target) {
-            __FLOW_LINE.with(|c| c.set(2241));
+            __FLOW_LINE.with(|c| c.set(2252));
             return texts[i as usize].clone();
         }
-        __FLOW_LINE.with(|c| c.set(2243));
+        __FLOW_LINE.with(|c| c.set(2254));
         i += 1i64;
     }
     let mut seen: i64 = 0i64;
     i = 0i64;
     while (i < (names.len() as i64)) {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(2248));
+        __FLOW_LINE.with(|c| c.set(2259));
         if (names[i as usize] == flow_core::FlowString::from_static("")) {
             if (seen == pos) {
-                __FLOW_LINE.with(|c| c.set(2250));
+                __FLOW_LINE.with(|c| c.set(2261));
                 return texts[i as usize].clone();
             }
-            __FLOW_LINE.with(|c| c.set(2252));
+            __FLOW_LINE.with(|c| c.set(2263));
             seen += 1i64;
         }
-        __FLOW_LINE.with(|c| c.set(2254));
+        __FLOW_LINE.with(|c| c.set(2265));
         i += 1i64;
     }
     return flow_core::FlowString::from_static("");
@@ -14620,28 +14641,28 @@ fn codegen__pick_ty(tys: &Vec<flow_core::FlowString>, names: &Vec<flow_core::Flo
     let mut i: i64 = 0i64;
     while (i < (names.len() as i64)) {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(2262));
+        __FLOW_LINE.with(|c| c.set(2273));
         if (names[i as usize] == target) {
-            __FLOW_LINE.with(|c| c.set(2263));
+            __FLOW_LINE.with(|c| c.set(2274));
             return tys[i as usize].clone();
         }
-        __FLOW_LINE.with(|c| c.set(2265));
+        __FLOW_LINE.with(|c| c.set(2276));
         i += 1i64;
     }
     let mut seen: i64 = 0i64;
     i = 0i64;
     while (i < (names.len() as i64)) {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(2270));
+        __FLOW_LINE.with(|c| c.set(2281));
         if (names[i as usize] == flow_core::FlowString::from_static("")) {
             if (seen == pos) {
-                __FLOW_LINE.with(|c| c.set(2272));
+                __FLOW_LINE.with(|c| c.set(2283));
                 return tys[i as usize].clone();
             }
-            __FLOW_LINE.with(|c| c.set(2274));
+            __FLOW_LINE.with(|c| c.set(2285));
             seen += 1i64;
         }
-        __FLOW_LINE.with(|c| c.set(2276));
+        __FLOW_LINE.with(|c| c.set(2287));
         i += 1i64;
     }
     return flow_core::FlowString::from_static("unknown");
@@ -14658,7 +14679,7 @@ fn codegen__or_default(value: flow_core::FlowString, fallback: flow_core::FlowSt
 fn codegen__module_prefix(name: flow_core::FlowString) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
     let parts: Vec<flow_core::FlowString> = name.split(flow_core::FlowString::from_static(".").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>();
-    __FLOW_LINE.with(|c| c.set(2290));
+    __FLOW_LINE.with(|c| c.set(2301));
     return parts[0i64 as usize].clone();
 }
 
@@ -14735,13 +14756,13 @@ fn codegen__empty_headers() -> flow_core::FlowString {
 fn codegen__api_specs_map() -> std::collections::BTreeMap<flow_core::FlowString, ApiSpec> {
     flow_core::runtime::checkpoint();
     let mut out: std::collections::BTreeMap<flow_core::FlowString, ApiSpec> = std::collections::BTreeMap::new();
-    __FLOW_LINE.with(|c| c.set(2365));
+    __FLOW_LINE.with(|c| c.set(2376));
     for spec in api_table__api_specs().iter().cloned() {
         flow_core::runtime::checkpoint();
         if (out.get(&spec.id).cloned() == flow_core::none()) {
             out.insert((spec.id).clone(), (spec).clone());
         }
-        __FLOW_LINE.with(|c| c.set(2369));
+        __FLOW_LINE.with(|c| c.set(2380));
         if codegen__starts((spec.id).clone(), flow_core::FlowString::from_static("core.")) {
             let parts: Vec<flow_core::FlowString> = (spec.id).clone().split(flow_core::FlowString::from_static(".").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>();
             let mut short: flow_core::FlowString = flow_core::FlowString::from_static("");
@@ -14750,13 +14771,13 @@ fn codegen__api_specs_map() -> std::collections::BTreeMap<flow_core::FlowString,
                 flow_core::runtime::checkpoint();
                 if (seen > 0i64) {
                     if ((short.chars().count() as i64) > 0i64) {
-                        __FLOW_LINE.with(|c| c.set(2376));
+                        __FLOW_LINE.with(|c| c.set(2387));
                         short = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", short, flow_core::FlowString::from_static("."))), part));
                     } else {
                         short = (part).clone();
                     }
                 }
-                __FLOW_LINE.with(|c| c.set(2381));
+                __FLOW_LINE.with(|c| c.set(2392));
                 seen += 1i64;
             }
             if (((short.chars().count() as i64) > 0i64) && (out.get(&short).cloned() == flow_core::none())) {
@@ -14769,9 +14790,9 @@ fn codegen__api_specs_map() -> std::collections::BTreeMap<flow_core::FlowString,
 
 fn codegen__api_spec(name: flow_core::FlowString) -> Option<ApiSpec> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(2394));
+    __FLOW_LINE.with(|c| c.set(2405));
     let prefixed: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("core."), name));
-    __FLOW_LINE.with(|c| c.set(2395));
+    __FLOW_LINE.with(|c| c.set(2406));
     for spec in api_table__api_specs().iter().cloned() {
         flow_core::runtime::checkpoint();
         if ((spec.id == name) || (spec.id == prefixed)) {
@@ -14793,7 +14814,7 @@ fn codegen__split_top_call(code: flow_core::FlowString) -> flow_core::FlowResult
     let mut close: i64 = (-1i64);
     while (index < total) {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(2431));
+        __FLOW_LINE.with(|c| c.set(2442));
         let c: flow_core::FlowString = chars[index as usize].clone();
         if in_str {
             if escape {
@@ -14807,27 +14828,27 @@ fn codegen__split_top_call(code: flow_core::FlowString) -> flow_core::FlowResult
                     }
                 }
             }
-            __FLOW_LINE.with(|c| c.set(2440));
+            __FLOW_LINE.with(|c| c.set(2451));
             index += 1i64;
             continue;
         }
         if (c == flow_core::FlowString::from_static("\"")) {
             in_str = true;
-            __FLOW_LINE.with(|c| c.set(2445));
+            __FLOW_LINE.with(|c| c.set(2456));
             index += 1i64;
             continue;
         }
         let opens: bool = (((c == flow_core::FlowString::from_static("(")) || (c == flow_core::FlowString::from_static("["))) || (c == flow_core::FlowString::from_static("{")));
         let closes: bool = (((c == flow_core::FlowString::from_static(")")) || (c == flow_core::FlowString::from_static("]"))) || (c == flow_core::FlowString::from_static("}")));
         if opens {
-            __FLOW_LINE.with(|c| c.set(2451));
+            __FLOW_LINE.with(|c| c.set(2462));
             depth += 1i64;
             if ((c == flow_core::FlowString::from_static("(")) && (open < 0i64)) {
                 open = index;
             }
         }
         if closes {
-            __FLOW_LINE.with(|c| c.set(2457));
+            __FLOW_LINE.with(|c| c.set(2468));
             depth -= 1i64;
             if (((c == flow_core::FlowString::from_static(")")) && (depth == 0i64)) && (open >= 0i64)) {
                 close = index;
@@ -14835,17 +14856,17 @@ fn codegen__split_top_call(code: flow_core::FlowString) -> flow_core::FlowResult
                 continue;
             }
         }
-        __FLOW_LINE.with(|c| c.set(2464));
+        __FLOW_LINE.with(|c| c.set(2475));
         index += 1i64;
     }
     if ((open < 0i64) || (close < 0i64)) {
         return flow_core::ok(TopCall { head: (code).clone(), args: vec![], suffix: flow_core::FlowString::from_static("") });
     }
-    __FLOW_LINE.with(|c| c.set(2469));
+    __FLOW_LINE.with(|c| c.set(2480));
     let head: flow_core::FlowString = flow_core::substring(&(code).clone(), 0i64 as usize, open as usize).to_flow()?;
-    __FLOW_LINE.with(|c| c.set(2470));
+    __FLOW_LINE.with(|c| c.set(2481));
     let body: flow_core::FlowString = flow_core::substring(&(code).clone(), (open + 1i64) as usize, close as usize).to_flow()?;
-    __FLOW_LINE.with(|c| c.set(2471));
+    __FLOW_LINE.with(|c| c.set(2482));
     let suffix: flow_core::FlowString = flow_core::substring(&(code).clone(), (close + 1i64) as usize, (code.chars().count() as i64) as usize).to_flow()?;
     let mut args: Vec<flow_core::FlowString> = vec![];
     let mut current: flow_core::FlowString = flow_core::FlowString::from_static("");
@@ -14855,7 +14876,7 @@ fn codegen__split_top_call(code: flow_core::FlowString) -> flow_core::FlowResult
     for c in flow_core::core::str_chars(&(body).clone()).to_flow().iter().cloned() {
         flow_core::runtime::checkpoint();
         if arg_str {
-            __FLOW_LINE.with(|c| c.set(2479));
+            __FLOW_LINE.with(|c| c.set(2490));
             current.push_str(&c);
             if arg_escape {
                 arg_escape = false;
@@ -14872,16 +14893,16 @@ fn codegen__split_top_call(code: flow_core::FlowString) -> flow_core::FlowResult
         }
         if (c == flow_core::FlowString::from_static("\"")) {
             arg_str = true;
-            __FLOW_LINE.with(|c| c.set(2491));
+            __FLOW_LINE.with(|c| c.set(2502));
             current.push_str(&c);
             continue;
         }
         if (((c == flow_core::FlowString::from_static("(")) || (c == flow_core::FlowString::from_static("["))) || (c == flow_core::FlowString::from_static("{"))) {
-            __FLOW_LINE.with(|c| c.set(2495));
+            __FLOW_LINE.with(|c| c.set(2506));
             arg_depth += 1i64;
         }
         if (((c == flow_core::FlowString::from_static(")")) || (c == flow_core::FlowString::from_static("]"))) || (c == flow_core::FlowString::from_static("}"))) {
-            __FLOW_LINE.with(|c| c.set(2498));
+            __FLOW_LINE.with(|c| c.set(2509));
             arg_depth -= 1i64;
         }
         if ((c == flow_core::FlowString::from_static(",")) && (arg_depth == 0i64)) {
@@ -14889,7 +14910,7 @@ fn codegen__split_top_call(code: flow_core::FlowString) -> flow_core::FlowResult
             current = flow_core::FlowString::from_static("");
             continue;
         }
-        __FLOW_LINE.with(|c| c.set(2505));
+        __FLOW_LINE.with(|c| c.set(2516));
         current.push_str(&c);
     }
     let tail: flow_core::FlowString = flow_core::FlowString::from((current).clone().trim());
@@ -14901,7 +14922,7 @@ fn codegen__split_top_call(code: flow_core::FlowString) -> flow_core::FlowResult
 
 fn codegen__obs_wrap_hoisted(id: flow_core::FlowString, wrapper: flow_core::FlowString, call: flow_core::FlowString) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(2516));
+    __FLOW_LINE.with(|c| c.set(2527));
     let plain: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::obs::"), wrapper)), flow_core::FlowString::from_static("(\""))), id)), flow_core::FlowString::from_static("\", || "))), (call).clone())), flow_core::FlowString::from_static(")")));
     if (!(call).clone().contains(flow_core::FlowString::from_static("?").as_str())) {
         return plain.clone();
@@ -14909,7 +14930,7 @@ fn codegen__obs_wrap_hoisted(id: flow_core::FlowString, wrapper: flow_core::Flow
     let mut split: TopCall = TopCall { head: (call).clone(), args: vec![], suffix: flow_core::FlowString::from_static("") };
     let mut parsed: bool = false;
     let __flow_try: FlowResult<()> = (|| -> FlowResult<()> {
-            __FLOW_LINE.with(|c| c.set(2523));
+            __FLOW_LINE.with(|c| c.set(2534));
             split = codegen__split_top_call((call).clone())?;
             parsed = true;
         flow_core::ok(())
@@ -14926,17 +14947,17 @@ fn codegen__obs_wrap_hoisted(id: flow_core::FlowString, wrapper: flow_core::Flow
     let mut index: i64 = 0i64;
     for arg in split.args.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(2535));
+        __FLOW_LINE.with(|c| c.set(2546));
         let name: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("__flow_a"), flow_core::FlowString::from(format!("{}", index))));
-        __FLOW_LINE.with(|c| c.set(2536));
+        __FLOW_LINE.with(|c| c.set(2547));
         lets = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", lets, flow_core::FlowString::from_static("let "))), name)), flow_core::FlowString::from_static(" = "))), arg)), flow_core::FlowString::from_static("; ")));
         pieces.push(name.clone());
-        __FLOW_LINE.with(|c| c.set(2538));
+        __FLOW_LINE.with(|c| c.set(2549));
         index += 1i64;
     }
-    __FLOW_LINE.with(|c| c.set(2540));
+    __FLOW_LINE.with(|c| c.set(2551));
     let joined: flow_core::FlowString = flow_core::obs::call_value("core.str.join", || flow_core::core::str_join(&(pieces).clone().to_rust(), &flow_core::FlowString::from_static(", "))).to_flow();
-    __FLOW_LINE.with(|c| c.set(2541));
+    __FLOW_LINE.with(|c| c.set(2552));
     return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("{ "), lets)), flow_core::FlowString::from_static("flow_core::obs::"))), wrapper)), flow_core::FlowString::from_static("(\""))), id)), flow_core::FlowString::from_static("\", || "))), split.head)), flow_core::FlowString::from_static("("))), joined)), flow_core::FlowString::from_static(")"))), split.suffix)), flow_core::FlowString::from_static(") }")));
 }
 
@@ -14952,7 +14973,7 @@ fn codegen__pick_place(set: &ArgSet, target: flow_core::FlowString, pos: i64) ->
         flow_core::runtime::checkpoint();
         flags.push(flow_core::FlowString::from(format!("{}", place)));
     }
-    __FLOW_LINE.with(|c| c.set(2554));
+    __FLOW_LINE.with(|c| c.set(2565));
     return (codegen__pick(&flags, &set.names, target.clone(), pos) == flow_core::FlowString::from_static("true"));
 }
 
@@ -14962,15 +14983,15 @@ fn codegen__boundary_ref(ty: flow_core::FlowString, text: flow_core::FlowString,
         return passed.clone();
     }
     if (!place) {
-        __FLOW_LINE.with(|c| c.set(2563));
+        __FLOW_LINE.with(|c| c.set(2574));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("&"), text)), flow_core::FlowString::from_static(".to_rust()")));
     }
-    __FLOW_LINE.with(|c| c.set(2565));
+    __FLOW_LINE.with(|c| c.set(2576));
     if (codegen__starts(ty.clone(), flow_core::FlowString::from_static("list<")) || codegen__starts(ty.clone(), flow_core::FlowString::from_static("map<"))) {
-        __FLOW_LINE.with(|c| c.set(2567));
+        __FLOW_LINE.with(|c| c.set(2578));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("&(&"), text)), flow_core::FlowString::from_static(").to_rust()")));
     }
-    __FLOW_LINE.with(|c| c.set(2569));
+    __FLOW_LINE.with(|c| c.set(2580));
     return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("&"), text)), flow_core::FlowString::from_static(".clone().to_rust()")));
 }
 
@@ -14980,35 +15001,35 @@ fn codegen__emit_registry_call(set: &ArgSet, spec: &ApiSpec) -> flow_core::FlowS
     let mut index: i64 = 0i64;
     for param in spec.params.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(2576));
+        __FLOW_LINE.with(|c| c.set(2587));
         let text: flow_core::FlowString = codegen__pick(&set.texts, &set.names, param.name.clone(), index);
-        __FLOW_LINE.with(|c| c.set(2577));
+        __FLOW_LINE.with(|c| c.set(2588));
         let mut piece: flow_core::FlowString = codegen__pick(&set.passed, &set.names, param.name.clone(), index);
-        __FLOW_LINE.with(|c| c.set(2578));
+        __FLOW_LINE.with(|c| c.set(2589));
         let boundary: bool = (((codegen__string_boundary_ty((param.ty).clone()) && (!((spec.id == flow_core::FlowString::from_static("pg.transaction")) && (param.name == flow_core::FlowString::from_static("handler"))))) && (!((spec.id == flow_core::FlowString::from_static("web.loop")) && (param.name == flow_core::FlowString::from_static("update"))))) && (!((spec.id == flow_core::FlowString::from_static("thread.submit")) && (param.name == flow_core::FlowString::from_static("worker")))));
         if (text == flow_core::FlowString::from_static("")) {
             piece = param.default.clone();
             if boundary {
-                __FLOW_LINE.with(|c| c.set(2583));
+                __FLOW_LINE.with(|c| c.set(2594));
                 piece.push_str(&flow_core::FlowString::from_static(".to_rust()"));
             }
             if (param.pass == flow_core::FlowString::from_static("ref")) {
-                __FLOW_LINE.with(|c| c.set(2586));
+                __FLOW_LINE.with(|c| c.set(2597));
                 piece = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("&"), piece));
             }
         } else {
             if (boundary && (param.pass == flow_core::FlowString::from_static("ref"))) {
-                __FLOW_LINE.with(|c| c.set(2589));
+                __FLOW_LINE.with(|c| c.set(2600));
                 piece = codegen__boundary_ref(param.ty.clone(), text.clone(), piece.clone(), codegen__pick_place(set, param.name.clone(), index));
             } else {
                 if boundary {
-                    __FLOW_LINE.with(|c| c.set(2591));
+                    __FLOW_LINE.with(|c| c.set(2602));
                     piece.push_str(&flow_core::FlowString::from_static(".to_rust()"));
                 }
             }
         }
         pieces.push(piece.clone());
-        __FLOW_LINE.with(|c| c.set(2594));
+        __FLOW_LINE.with(|c| c.set(2605));
         index += 1i64;
     }
     let mut joined: flow_core::FlowString = flow_core::FlowString::from_static("");
@@ -15019,181 +15040,181 @@ fn codegen__emit_registry_call(set: &ArgSet, spec: &ApiSpec) -> flow_core::FlowS
             joined = piece.clone();
             first = false;
         } else {
-            __FLOW_LINE.with(|c| c.set(2603));
+            __FLOW_LINE.with(|c| c.set(2614));
             joined = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", joined, flow_core::FlowString::from_static(", "))), piece));
         }
     }
-    __FLOW_LINE.with(|c| c.set(2606));
+    __FLOW_LINE.with(|c| c.set(2617));
     let call: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", spec.rust, flow_core::FlowString::from_static("("))), joined)), flow_core::FlowString::from_static(")")));
     let mut result: flow_core::FlowString = flow_core::FlowString::from_static("");
     if (spec.returns == flow_core::FlowString::from_static("unit")) {
-        __FLOW_LINE.with(|c| c.set(2609));
+        __FLOW_LINE.with(|c| c.set(2620));
         result = codegen__obs_wrap_hoisted((spec.id).clone(), flow_core::FlowString::from_static("call_unit"), call.clone());
     } else {
         if spec.returns.contains(flow_core::FlowString::from_static("result<").as_str()) {
-            __FLOW_LINE.with(|c| c.set(2611));
+            __FLOW_LINE.with(|c| c.set(2622));
             result = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::obs::call_result(\""), spec.id)), flow_core::FlowString::from_static("\", || "))), call)), flow_core::FlowString::from_static(")")));
         } else {
-            __FLOW_LINE.with(|c| c.set(2613));
+            __FLOW_LINE.with(|c| c.set(2624));
             result = codegen__obs_wrap_hoisted((spec.id).clone(), flow_core::FlowString::from_static("call_value"), call.clone());
         }
     }
     if (spec.returns).clone().contains(flow_core::FlowString::from_static("string").as_str()) {
-        __FLOW_LINE.with(|c| c.set(2616));
+        __FLOW_LINE.with(|c| c.set(2627));
         result.push_str(&flow_core::FlowString::from_static(".to_flow()"));
     }
-    __FLOW_LINE.with(|c| c.set(2618));
+    __FLOW_LINE.with(|c| c.set(2629));
     return codegen__with_lets(set.lets.clone(), result.clone());
 }
 
 fn codegen__emit_json_call(g: G, name: flow_core::FlowString, args: Vec<Arg>) -> flow_core::FlowResult<EE> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(2623));
+    __FLOW_LINE.with(|c| c.set(2634));
     let set: ArgSet = codegen__emit_args(g, name.clone(), args)?;
-    __FLOW_LINE.with(|c| c.set(2624));
+    __FLOW_LINE.with(|c| c.set(2635));
     let mut text: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("flow_std::json::parse("), codegen__pick(&set.passed, &set.names, flow_core::FlowString::from_static("text"), 0i64), flow_core::FlowString::from_static(")")));
     if (name == flow_core::FlowString::from_static("json.stringify")) {
-        __FLOW_LINE.with(|c| c.set(2626));
+        __FLOW_LINE.with(|c| c.set(2637));
         text = flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("flow_std::json::stringify("), codegen__pick(&set.passed, &set.names, flow_core::FlowString::from_static("value"), 0i64), flow_core::FlowString::from_static(")")));
     } else {
         if (name == flow_core::FlowString::from_static("json.get_at")) {
-            __FLOW_LINE.with(|c| c.set(2628));
+            __FLOW_LINE.with(|c| c.set(2639));
             text = flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::json::get_at("), codegen__pick(&set.passed, &set.names, flow_core::FlowString::from_static("value"), 0i64), flow_core::FlowString::from_static(", "), codegen__pick(&set.passed, &set.names, flow_core::FlowString::from_static("path"), 1i64), flow_core::FlowString::from_static(")")));
         }
     }
-    __FLOW_LINE.with(|c| c.set(2630));
+    __FLOW_LINE.with(|c| c.set(2641));
     let ty: flow_core::FlowString = codegen__module_ret((name).clone());
-    __FLOW_LINE.with(|c| c.set(2631));
+    __FLOW_LINE.with(|c| c.set(2642));
     let mut result: flow_core::FlowString = codegen__obs_wrap(name.clone(), text.clone());
     if (ty).clone().contains(flow_core::FlowString::from_static("string").as_str()) {
-        __FLOW_LINE.with(|c| c.set(2633));
+        __FLOW_LINE.with(|c| c.set(2644));
         result.push_str(&flow_core::FlowString::from_static(".to_flow()"));
     }
-    __FLOW_LINE.with(|c| c.set(2635));
+    __FLOW_LINE.with(|c| c.set(2646));
     return flow_core::ok(EE { text: codegen__with_lets(set.lets.clone(), result.clone()), ty: ty.clone(), g: set.g });
 }
 
 fn codegen__emit_module_call(g: G, name: flow_core::FlowString, args: Vec<Arg>) -> flow_core::FlowResult<EE> {
     flow_core::runtime::checkpoint();
     if (((name == flow_core::FlowString::from_static("json.parse")) || (name == flow_core::FlowString::from_static("json.stringify"))) || (name == flow_core::FlowString::from_static("json.get_at"))) {
-        __FLOW_LINE.with(|c| c.set(2640));
+        __FLOW_LINE.with(|c| c.set(2651));
         return codegen__emit_json_call(g, name.clone(), args);
     }
     if let Some(spec) = g.api_specs.get(&name).cloned() {
-        __FLOW_LINE.with(|c| c.set(2644));
+        __FLOW_LINE.with(|c| c.set(2655));
         let set: ArgSet = codegen__emit_args(g, name.clone(), args)?;
-        __FLOW_LINE.with(|c| c.set(2645));
+        __FLOW_LINE.with(|c| c.set(2656));
         let code: flow_core::FlowString = codegen__emit_registry_call(&set, &spec);
         return flow_core::ok(EE { text: code.clone(), ty: flow_core::FlowString::from_static("unknown"), g: set.g });
     }
-    __FLOW_LINE.with(|c| c.set(2648));
+    __FLOW_LINE.with(|c| c.set(2659));
     let rendered: Rendered = codegen__render_args(g, &args)?;
     let texts: Vec<flow_core::FlowString> = rendered.texts;
     let tys: Vec<flow_core::FlowString> = rendered.tys;
     let names: Vec<flow_core::FlowString> = rendered.names;
     let mut text: flow_core::FlowString = flow_core::FlowString::from_static("");
     if (name == flow_core::FlowString::from_static("fs.read_text_async")) {
-        __FLOW_LINE.with(|c| c.set(2654));
+        __FLOW_LINE.with(|c| c.set(2665));
         text = flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("flow_std::fs::read_text_async(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("path"), 0i64), flow_core::FlowString::from_static(")")));
     } else {
         if (name == flow_core::FlowString::from_static("fs.write_text_async")) {
-            __FLOW_LINE.with(|c| c.set(2656));
+            __FLOW_LINE.with(|c| c.set(2667));
             text = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::fs::write_text_async(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("path"), 0i64), flow_core::FlowString::from_static(", &"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("content"), 1i64), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("overwrite"), 2i64), flow_core::FlowString::from_static("false")), flow_core::FlowString::from_static(")")));
         } else {
             if (name == flow_core::FlowString::from_static("fs.append_text_async")) {
-                __FLOW_LINE.with(|c| c.set(2658));
+                __FLOW_LINE.with(|c| c.set(2669));
                 text = flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::fs::append_text_async(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("path"), 0i64), flow_core::FlowString::from_static(", &"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("content"), 1i64), flow_core::FlowString::from_static(")")));
             } else {
                 if (name == flow_core::FlowString::from_static("fs.read_text")) {
-                    __FLOW_LINE.with(|c| c.set(2660));
+                    __FLOW_LINE.with(|c| c.set(2671));
                     text = flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("flow_std::fs::read_text(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("path"), 0i64), flow_core::FlowString::from_static(")")));
                 } else {
                     if (name == flow_core::FlowString::from_static("fs.write_text")) {
-                        __FLOW_LINE.with(|c| c.set(2662));
+                        __FLOW_LINE.with(|c| c.set(2673));
                         text = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::fs::write_text(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("path"), 0i64), flow_core::FlowString::from_static(", &"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("content"), 1i64), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("overwrite"), 2i64), flow_core::FlowString::from_static("false")), flow_core::FlowString::from_static(")")));
                     } else {
                         if (name == flow_core::FlowString::from_static("fs.append_text")) {
-                            __FLOW_LINE.with(|c| c.set(2664));
+                            __FLOW_LINE.with(|c| c.set(2675));
                             text = flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::fs::append_text(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("path"), 0i64), flow_core::FlowString::from_static(", &"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("content"), 1i64), flow_core::FlowString::from_static(")")));
                         } else {
                             if (name == flow_core::FlowString::from_static("fs.exists")) {
-                                __FLOW_LINE.with(|c| c.set(2666));
+                                __FLOW_LINE.with(|c| c.set(2677));
                                 text = flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("flow_std::fs::exists(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("path"), 0i64), flow_core::FlowString::from_static(")")));
                             } else {
                                 if (name == flow_core::FlowString::from_static("fs.list")) {
-                                    __FLOW_LINE.with(|c| c.set(2668));
+                                    __FLOW_LINE.with(|c| c.set(2679));
                                     text = flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("flow_std::fs::list(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("dir"), 0i64), flow_core::FlowString::from_static(")")));
                                 } else {
                                     if (name == flow_core::FlowString::from_static("fs.find")) {
-                                        __FLOW_LINE.with(|c| c.set(2670));
+                                        __FLOW_LINE.with(|c| c.set(2681));
                                         text = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::fs::find(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("root"), 0i64), flow_core::FlowString::from_static(", &"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("glob"), 1i64), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("older_than"), 2i64), flow_core::FlowString::from_static("std::time::Duration::ZERO")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("limit"), 3i64), flow_core::FlowString::from_static("10000i64")), flow_core::FlowString::from_static(")")));
                                     } else {
                                         if (name == flow_core::FlowString::from_static("fs.delete")) {
-                                            __FLOW_LINE.with(|c| c.set(2672));
+                                            __FLOW_LINE.with(|c| c.set(2683));
                                             let path_text: flow_core::FlowString = codegen__pick(&texts, &names, flow_core::FlowString::from_static("paths"), 0i64);
-                                            __FLOW_LINE.with(|c| c.set(2673));
+                                            __FLOW_LINE.with(|c| c.set(2684));
                                             let path_ty: flow_core::FlowString = codegen__pick_ty(&tys, &names, flow_core::FlowString::from_static("paths"), 0i64);
-                                            __FLOW_LINE.with(|c| c.set(2674));
+                                            __FLOW_LINE.with(|c| c.set(2685));
                                             let mut paths: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("&("), path_text)), flow_core::FlowString::from_static(").to_rust()")));
                                             if (path_ty == flow_core::FlowString::from_static("string")) {
-                                                __FLOW_LINE.with(|c| c.set(2676));
+                                                __FLOW_LINE.with(|c| c.set(2687));
                                                 paths = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("std::slice::from_ref(&("), path_text)), flow_core::FlowString::from_static(").to_rust())")));
                                             }
-                                            __FLOW_LINE.with(|c| c.set(2678));
+                                            __FLOW_LINE.with(|c| c.set(2689));
                                             text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_std::fs::delete("), paths)), flow_core::FlowString::from_static(", "))), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("limit"), 1i64), flow_core::FlowString::from_static("1000i64")))), flow_core::FlowString::from_static(", "))), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("dry_run"), 2i64), flow_core::FlowString::from_static("true")))), flow_core::FlowString::from_static(")")));
                                         } else {
                                             if (name == flow_core::FlowString::from_static("fs.copy")) {
-                                                __FLOW_LINE.with(|c| c.set(2680));
+                                                __FLOW_LINE.with(|c| c.set(2691));
                                                 text = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::fs::copy(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("from"), 0i64), flow_core::FlowString::from_static(", &"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("to"), 1i64), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("overwrite"), 2i64), flow_core::FlowString::from_static("false")), flow_core::FlowString::from_static(")")));
                                             } else {
                                                 if (name == flow_core::FlowString::from_static("process.run_async")) {
-                                                    __FLOW_LINE.with(|c| c.set(2682));
+                                                    __FLOW_LINE.with(|c| c.set(2693));
                                                     let cmd: flow_core::FlowString = codegen__pick(&texts, &names, flow_core::FlowString::from_static("cmd"), 0i64);
-                                                    __FLOW_LINE.with(|c| c.set(2683));
+                                                    __FLOW_LINE.with(|c| c.set(2694));
                                                     let call_args: flow_core::FlowString = codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("args"), 1i64), flow_core::FlowString::from_static("Vec::<String>::new()"));
-                                                    __FLOW_LINE.with(|c| c.set(2684));
+                                                    __FLOW_LINE.with(|c| c.set(2695));
                                                     let cwd: flow_core::FlowString = codegen__pick(&texts, &names, flow_core::FlowString::from_static("cwd"), 2i64);
                                                     let mut cwd_code: flow_core::FlowString = flow_core::FlowString::from_static("None");
                                                     if (cwd != flow_core::FlowString::from_static("")) {
-                                                        __FLOW_LINE.with(|c| c.set(2687));
+                                                        __FLOW_LINE.with(|c| c.set(2698));
                                                         cwd_code = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("Some("), cwd)), flow_core::FlowString::from_static(".as_str())")));
                                                     }
-                                                    __FLOW_LINE.with(|c| c.set(2689));
+                                                    __FLOW_LINE.with(|c| c.set(2700));
                                                     let timeout: flow_core::FlowString = codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("timeout"), 3i64), flow_core::FlowString::from_static("std::time::Duration::ZERO"));
-                                                    __FLOW_LINE.with(|c| c.set(2690));
+                                                    __FLOW_LINE.with(|c| c.set(2701));
                                                     let env_map: flow_core::FlowString = codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("env"), 4i64), flow_core::FlowString::from_static("std::collections::BTreeMap::<String, String>::new()"));
-                                                    __FLOW_LINE.with(|c| c.set(2691));
+                                                    __FLOW_LINE.with(|c| c.set(2702));
                                                     let stream: flow_core::FlowString = codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("stream"), 5i64), flow_core::FlowString::from_static("false"));
-                                                    __FLOW_LINE.with(|c| c.set(2692));
+                                                    __FLOW_LINE.with(|c| c.set(2703));
                                                     text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_std::process::run_async(&"), cmd)), flow_core::FlowString::from_static(", &"))), call_args)), flow_core::FlowString::from_static(".to_rust(), "))), cwd_code)), flow_core::FlowString::from_static(", "))), timeout)), flow_core::FlowString::from_static(", &"))), env_map)), flow_core::FlowString::from_static(".to_rust(), "))), stream)), flow_core::FlowString::from_static(")")));
                                                 } else {
                                                     if (name == flow_core::FlowString::from_static("process.run")) {
-                                                        __FLOW_LINE.with(|c| c.set(2694));
+                                                        __FLOW_LINE.with(|c| c.set(2705));
                                                         let cmd: flow_core::FlowString = codegen__pick(&texts, &names, flow_core::FlowString::from_static("cmd"), 0i64);
-                                                        __FLOW_LINE.with(|c| c.set(2695));
+                                                        __FLOW_LINE.with(|c| c.set(2706));
                                                         let call_args: flow_core::FlowString = codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("args"), 1i64), flow_core::FlowString::from_static("Vec::<String>::new()"));
-                                                        __FLOW_LINE.with(|c| c.set(2696));
+                                                        __FLOW_LINE.with(|c| c.set(2707));
                                                         let cwd: flow_core::FlowString = codegen__pick(&texts, &names, flow_core::FlowString::from_static("cwd"), 2i64);
                                                         let mut cwd_code: flow_core::FlowString = flow_core::FlowString::from_static("None");
                                                         if (cwd != flow_core::FlowString::from_static("")) {
-                                                            __FLOW_LINE.with(|c| c.set(2699));
+                                                            __FLOW_LINE.with(|c| c.set(2710));
                                                             cwd_code = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("Some("), cwd)), flow_core::FlowString::from_static(".as_str())")));
                                                         }
-                                                        __FLOW_LINE.with(|c| c.set(2701));
+                                                        __FLOW_LINE.with(|c| c.set(2712));
                                                         let timeout: flow_core::FlowString = codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("timeout"), 3i64), flow_core::FlowString::from_static("std::time::Duration::ZERO"));
-                                                        __FLOW_LINE.with(|c| c.set(2702));
+                                                        __FLOW_LINE.with(|c| c.set(2713));
                                                         let env_map: flow_core::FlowString = codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("env"), 4i64), flow_core::FlowString::from_static("std::collections::BTreeMap::<String, String>::new()"));
-                                                        __FLOW_LINE.with(|c| c.set(2703));
+                                                        __FLOW_LINE.with(|c| c.set(2714));
                                                         let stream: flow_core::FlowString = codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("stream"), 5i64), flow_core::FlowString::from_static("false"));
-                                                        __FLOW_LINE.with(|c| c.set(2704));
+                                                        __FLOW_LINE.with(|c| c.set(2715));
                                                         text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_std::process::run(&"), cmd)), flow_core::FlowString::from_static(", &"))), call_args)), flow_core::FlowString::from_static(".to_rust(), "))), cwd_code)), flow_core::FlowString::from_static(", "))), timeout)), flow_core::FlowString::from_static(", &"))), env_map)), flow_core::FlowString::from_static(".to_rust(), "))), stream)), flow_core::FlowString::from_static(")")));
                                                     } else {
                                                         if (name == flow_core::FlowString::from_static("process.which")) {
-                                                            __FLOW_LINE.with(|c| c.set(2706));
+                                                            __FLOW_LINE.with(|c| c.set(2717));
                                                             text = flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("flow_std::process::which(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("cmd"), 0i64), flow_core::FlowString::from_static(")")));
                                                         } else {
                                                             if (name == flow_core::FlowString::from_static("os.env.get")) {
-                                                                __FLOW_LINE.with(|c| c.set(2708));
+                                                                __FLOW_LINE.with(|c| c.set(2719));
                                                                 text = flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("flow_std::os::env_get(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("name"), 0i64), flow_core::FlowString::from_static(")")));
                                                             } else {
                                                                 if (name == flow_core::FlowString::from_static("os.args")) {
@@ -15222,55 +15243,55 @@ fn codegen__emit_module_call(g: G, name: flow_core::FlowString, args: Vec<Arg>) 
                                                                                         if (name == flow_core::FlowString::from_static("log.error")) {
                                                                                             level = flow_core::FlowString::from_static("error");
                                                                                         }
-                                                                                        __FLOW_LINE.with(|c| c.set(2730));
+                                                                                        __FLOW_LINE.with(|c| c.set(2741));
                                                                                         let fields: flow_core::FlowString = codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("fields"), 1i64), flow_core::FlowString::from_static("std::collections::BTreeMap::<String, String>::new()"));
-                                                                                        __FLOW_LINE.with(|c| c.set(2731));
+                                                                                        __FLOW_LINE.with(|c| c.set(2742));
                                                                                         text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::log_event(\""), level)), flow_core::FlowString::from_static("\", &"))), codegen__pick(&texts, &names, flow_core::FlowString::from_static("message"), 0i64))), flow_core::FlowString::from_static(", &("))), fields)), flow_core::FlowString::from_static(").to_rust())")));
                                                                                     } else {
                                                                                         if (name == flow_core::FlowString::from_static("http.get_async")) {
-                                                                                            __FLOW_LINE.with(|c| c.set(2733));
+                                                                                            __FLOW_LINE.with(|c| c.set(2744));
                                                                                             text = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::http::get_async(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("url"), 0i64), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("timeout"), 1i64), flow_core::FlowString::from_static("std::time::Duration::from_millis(5000u64)")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("retries"), 2i64), flow_core::FlowString::from_static("0i64")), flow_core::FlowString::from_static(", &("), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("headers"), 3i64), codegen__empty_headers()), flow_core::FlowString::from_static(").to_rust())")));
                                                                                         } else {
                                                                                             if (name == flow_core::FlowString::from_static("http.post_async")) {
-                                                                                                __FLOW_LINE.with(|c| c.set(2735));
+                                                                                                __FLOW_LINE.with(|c| c.set(2746));
                                                                                                 text = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::http::post_async(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("url"), 0i64), flow_core::FlowString::from_static(", &"), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("body"), 1i64), flow_core::FlowString::from_static("String::new()")), flow_core::FlowString::from_static(", &"), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("content_type"), 2i64), flow_core::FlowString::from_static("String::from(\"application/json\")")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("timeout"), 3i64), flow_core::FlowString::from_static("std::time::Duration::from_millis(5000u64)")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("retries"), 4i64), flow_core::FlowString::from_static("0i64")), flow_core::FlowString::from_static(", &("), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("headers"), 5i64), codegen__empty_headers()), flow_core::FlowString::from_static(").to_rust())")));
                                                                                             } else {
                                                                                                 if (name == flow_core::FlowString::from_static("http.post_bytes_async")) {
-                                                                                                    __FLOW_LINE.with(|c| c.set(2737));
+                                                                                                    __FLOW_LINE.with(|c| c.set(2748));
                                                                                                     text = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::http::post_bytes_async(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("url"), 0i64), flow_core::FlowString::from_static(", &"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("body"), 1i64), flow_core::FlowString::from_static(", &"), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("content_type"), 2i64), flow_core::FlowString::from_static("String::from(\"application/octet-stream\")")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("timeout"), 3i64), flow_core::FlowString::from_static("std::time::Duration::from_millis(5000u64)")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("retries"), 4i64), flow_core::FlowString::from_static("0i64")), flow_core::FlowString::from_static(", &("), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("headers"), 5i64), codegen__empty_headers()), flow_core::FlowString::from_static(").to_rust())")));
                                                                                                 } else {
                                                                                                     if (name == flow_core::FlowString::from_static("http.get")) {
-                                                                                                        __FLOW_LINE.with(|c| c.set(2739));
+                                                                                                        __FLOW_LINE.with(|c| c.set(2750));
                                                                                                         text = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::http::get(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("url"), 0i64), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("timeout"), 1i64), flow_core::FlowString::from_static("std::time::Duration::from_millis(5000u64)")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("retries"), 2i64), flow_core::FlowString::from_static("0i64")), flow_core::FlowString::from_static(", &("), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("headers"), 3i64), codegen__empty_headers()), flow_core::FlowString::from_static(").to_rust())")));
                                                                                                     } else {
                                                                                                         if (name == flow_core::FlowString::from_static("http.post")) {
-                                                                                                            __FLOW_LINE.with(|c| c.set(2741));
+                                                                                                            __FLOW_LINE.with(|c| c.set(2752));
                                                                                                             text = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::http::post(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("url"), 0i64), flow_core::FlowString::from_static(", &"), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("body"), 1i64), flow_core::FlowString::from_static("String::new()")), flow_core::FlowString::from_static(", &"), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("content_type"), 2i64), flow_core::FlowString::from_static("String::from(\"application/json\")")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("timeout"), 3i64), flow_core::FlowString::from_static("std::time::Duration::from_millis(5000u64)")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("retries"), 4i64), flow_core::FlowString::from_static("0i64")), flow_core::FlowString::from_static(", &("), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("headers"), 5i64), codegen__empty_headers()), flow_core::FlowString::from_static(").to_rust())")));
                                                                                                         } else {
                                                                                                             if (name == flow_core::FlowString::from_static("http.post_bytes")) {
-                                                                                                                __FLOW_LINE.with(|c| c.set(2743));
+                                                                                                                __FLOW_LINE.with(|c| c.set(2754));
                                                                                                                 text = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::http::post_bytes(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("url"), 0i64), flow_core::FlowString::from_static(", &"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("body"), 1i64), flow_core::FlowString::from_static(", &"), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("content_type"), 2i64), flow_core::FlowString::from_static("String::from(\"application/octet-stream\")")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("timeout"), 3i64), flow_core::FlowString::from_static("std::time::Duration::from_millis(5000u64)")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("retries"), 4i64), flow_core::FlowString::from_static("0i64")), flow_core::FlowString::from_static(", &("), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("headers"), 5i64), codegen__empty_headers()), flow_core::FlowString::from_static(").to_rust())")));
                                                                                                             } else {
                                                                                                                 if (name == flow_core::FlowString::from_static("http.download")) {
-                                                                                                                    __FLOW_LINE.with(|c| c.set(2745));
+                                                                                                                    __FLOW_LINE.with(|c| c.set(2756));
                                                                                                                     text = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::http::download(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("url"), 0i64), flow_core::FlowString::from_static(", &"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("dest"), 1i64), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("timeout"), 2i64), flow_core::FlowString::from_static("std::time::Duration::from_millis(30000u64)")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("overwrite"), 3i64), flow_core::FlowString::from_static("false")), flow_core::FlowString::from_static(")")));
                                                                                                                 } else {
                                                                                                                     if (name == flow_core::FlowString::from_static("http.serve")) {
-                                                                                                                        __FLOW_LINE.with(|c| c.set(2747));
+                                                                                                                        __FLOW_LINE.with(|c| c.set(2758));
                                                                                                                         text = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::http::serve(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("address"), 0i64), flow_core::FlowString::from_static(", "), codegen__pick(&texts, &names, flow_core::FlowString::from_static("handler"), 1i64), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("threads"), 2i64), flow_core::FlowString::from_static("1i64")), flow_core::FlowString::from_static(", &"), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("name"), 3i64), flow_core::FlowString::from_static("String::from(\"default\")")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("binary"), 4i64), flow_core::FlowString::from_static("false")), flow_core::FlowString::from_static(")")));
                                                                                                                     } else {
                                                                                                                         if (name == flow_core::FlowString::from_static("http.response")) {
-                                                                                                                            __FLOW_LINE.with(|c| c.set(2749));
+                                                                                                                            __FLOW_LINE.with(|c| c.set(2760));
                                                                                                                             text = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::http::response("), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("status"), 0i64), flow_core::FlowString::from_static("200i64")), flow_core::FlowString::from_static(", &"), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("body"), 1i64), flow_core::FlowString::from_static("String::new()")), flow_core::FlowString::from_static(", &("), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("headers"), 2i64), codegen__empty_headers()), flow_core::FlowString::from_static(").to_rust())")));
                                                                                                                         } else {
                                                                                                                             if (name == flow_core::FlowString::from_static("http.response_bytes")) {
-                                                                                                                                __FLOW_LINE.with(|c| c.set(2751));
+                                                                                                                                __FLOW_LINE.with(|c| c.set(2762));
                                                                                                                                 text = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::http::response_bytes("), codegen__pick(&texts, &names, flow_core::FlowString::from_static("status"), 0i64), flow_core::FlowString::from_static(", &"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("body"), 1i64), flow_core::FlowString::from_static(", &("), codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("headers"), 2i64), codegen__empty_headers()), flow_core::FlowString::from_static(").to_rust())")));
                                                                                                                             } else {
                                                                                                                                 if (name == flow_core::FlowString::from_static("lifecycle.ready")) {
                                                                                                                                     text = flow_core::FlowString::from_static("flow_core::runtime::ready()");
                                                                                                                                 } else {
-                                                                                                                                    __FLOW_LINE.with(|c| c.set(2755));
+                                                                                                                                    __FLOW_LINE.with(|c| c.set(2766));
                                                                                                                                     return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("B3 chưa hỗ trợ module API '"), name)), flow_core::FlowString::from_static("'"))));
                                                                                                                                 }
                                                                                                                             }
@@ -15326,12 +15347,12 @@ fn codegen__emit_module_call(g: G, name: flow_core::FlowString, args: Vec<Arg>) 
     if (name == flow_core::FlowString::from_static("fs.append_text_async")) {
         ret_name = flow_core::FlowString::from_static("fs.append_text");
     }
-    __FLOW_LINE.with(|c| c.set(2779));
+    __FLOW_LINE.with(|c| c.set(2790));
     let result_ty: flow_core::FlowString = codegen__module_ret(ret_name.clone());
-    __FLOW_LINE.with(|c| c.set(2780));
+    __FLOW_LINE.with(|c| c.set(2791));
     let mut result: flow_core::FlowString = codegen__obs_wrap(name.clone(), text.clone());
     if (result_ty).clone().contains(flow_core::FlowString::from_static("string").as_str()) {
-        __FLOW_LINE.with(|c| c.set(2782));
+        __FLOW_LINE.with(|c| c.set(2793));
         result.push_str(&flow_core::FlowString::from_static(".to_flow()"));
     }
     return flow_core::ok(EE { text: result.clone(), ty: result_ty.clone(), g: rendered.g });
@@ -15340,42 +15361,42 @@ fn codegen__emit_module_call(g: G, name: flow_core::FlowString, args: Vec<Arg>) 
 fn codegen__obs_wrap(name: flow_core::FlowString, code: flow_core::FlowString) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
     if (name == flow_core::FlowString::from_static("http.get_async")) {
-        __FLOW_LINE.with(|c| c.set(2790));
+        __FLOW_LINE.with(|c| c.set(2801));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::obs::call_result_async(\"http.get\", async { flow_core::runtime::cancellable(async { "), code)), flow_core::FlowString::from_static(".await }).await }).await")));
     }
     if (name == flow_core::FlowString::from_static("http.post_async")) {
-        __FLOW_LINE.with(|c| c.set(2793));
+        __FLOW_LINE.with(|c| c.set(2804));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::obs::call_result_async(\"http.post\", async { flow_core::runtime::cancellable(async { "), code)), flow_core::FlowString::from_static(".await }).await }).await")));
     }
     if (name == flow_core::FlowString::from_static("http.post_bytes_async")) {
-        __FLOW_LINE.with(|c| c.set(2796));
+        __FLOW_LINE.with(|c| c.set(2807));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::obs::call_result_async(\"http.post_bytes\", async { flow_core::runtime::cancellable(async { "), code)), flow_core::FlowString::from_static(".await }).await }).await")));
     }
     if (name == flow_core::FlowString::from_static("process.run_async")) {
-        __FLOW_LINE.with(|c| c.set(2799));
+        __FLOW_LINE.with(|c| c.set(2810));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::obs::call_result_async(\"process.run\", async { flow_core::runtime::cancellable(async { "), code)), flow_core::FlowString::from_static(".await }).await }).await")));
     }
     if (name == flow_core::FlowString::from_static("fs.read_text_async")) {
-        __FLOW_LINE.with(|c| c.set(2802));
+        __FLOW_LINE.with(|c| c.set(2813));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::obs::call_result_async(\"fs.read_text\", async { flow_core::runtime::cancellable(async { "), code)), flow_core::FlowString::from_static(".await }).await }).await")));
     }
     if (name == flow_core::FlowString::from_static("fs.write_text_async")) {
-        __FLOW_LINE.with(|c| c.set(2805));
+        __FLOW_LINE.with(|c| c.set(2816));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::obs::call_result_async(\"fs.write_text\", async { flow_core::runtime::cancellable(async { "), code)), flow_core::FlowString::from_static(".await }).await }).await")));
     }
     if (name == flow_core::FlowString::from_static("fs.append_text_async")) {
-        __FLOW_LINE.with(|c| c.set(2808));
+        __FLOW_LINE.with(|c| c.set(2819));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::obs::call_result_async(\"fs.append_text\", async { flow_core::runtime::cancellable(async { "), code)), flow_core::FlowString::from_static(".await }).await }).await")));
     }
     if ((((name == flow_core::FlowString::from_static("log.debug")) || (name == flow_core::FlowString::from_static("log.info"))) || (name == flow_core::FlowString::from_static("log.warn"))) || (name == flow_core::FlowString::from_static("log.error"))) {
-        __FLOW_LINE.with(|c| c.set(2811));
+        __FLOW_LINE.with(|c| c.set(2822));
         return codegen__obs_wrap_hoisted((name).clone(), flow_core::FlowString::from_static("call_unit"), code.clone());
     }
     if (((((name == flow_core::FlowString::from_static("json.stringify")) || (name == flow_core::FlowString::from_static("json.get_at"))) || (name == flow_core::FlowString::from_static("os.args"))) || (name == flow_core::FlowString::from_static("os.platform"))) || (name == flow_core::FlowString::from_static("process.which"))) {
-        __FLOW_LINE.with(|c| c.set(2814));
+        __FLOW_LINE.with(|c| c.set(2825));
         return codegen__obs_wrap_hoisted((name).clone(), flow_core::FlowString::from_static("call_value"), code.clone());
     }
-    __FLOW_LINE.with(|c| c.set(2816));
+    __FLOW_LINE.with(|c| c.set(2827));
     return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::obs::call_result(\""), name)), flow_core::FlowString::from_static("\", || "))), code)), flow_core::FlowString::from_static(")")));
 }
 
@@ -15384,7 +15405,7 @@ fn codegen__optional_some(text: flow_core::FlowString) -> flow_core::FlowString 
     if (text == flow_core::FlowString::from_static("")) {
         return flow_core::FlowString::from_static("None");
     }
-    __FLOW_LINE.with(|c| c.set(2824));
+    __FLOW_LINE.with(|c| c.set(2835));
     return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("Some(("), text)), flow_core::FlowString::from_static(").as_str())")));
 }
 
@@ -15394,7 +15415,7 @@ fn codegen__fn_ret_of(ty: flow_core::FlowString) -> flow_core::FlowString {
     if ((parts.len() as i64) < 2i64) {
         return flow_core::FlowString::from_static("unknown");
     }
-    __FLOW_LINE.with(|c| c.set(2833));
+    __FLOW_LINE.with(|c| c.set(2844));
     return flow_core::FlowString::from((parts[((parts.len() as i64) - 1i64) as usize]).clone().trim());
 }
 
@@ -15404,66 +15425,66 @@ fn codegen__fn_value_ty(sig: flow_core::FlowString) -> flow_core::FlowString {
     if ((parts.len() as i64) < 2i64) {
         return flow_core::FlowString::from_static("unknown");
     }
-    __FLOW_LINE.with(|c| c.set(2842));
+    __FLOW_LINE.with(|c| c.set(2853));
     let params: Vec<flow_core::FlowString> = (parts[0i64 as usize]).clone().split(flow_core::FlowString::from_static(";").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>();
     if ((params.len() as i64) != 1i64) {
         return flow_core::FlowString::from_static("unknown");
     }
-    __FLOW_LINE.with(|c| c.set(2846));
+    __FLOW_LINE.with(|c| c.set(2857));
     let param: flow_core::FlowString = flow_core::FlowString::from((params[0i64 as usize]).clone().trim());
-    __FLOW_LINE.with(|c| c.set(2847));
+    __FLOW_LINE.with(|c| c.set(2858));
     if (codegen__starts((param).clone(), flow_core::FlowString::from_static("&")) || codegen__starts((param).clone(), flow_core::FlowString::from_static("*"))) {
         return flow_core::FlowString::from_static("unknown");
     }
-    __FLOW_LINE.with(|c| c.set(2850));
+    __FLOW_LINE.with(|c| c.set(2861));
     return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("fn("), param)), flow_core::FlowString::from_static(")->"))), flow_core::FlowString::from((parts[1i64 as usize]).clone().trim())));
 }
 
 fn codegen__subst_registry_ret(name: flow_core::FlowString, spec_ret: flow_core::FlowString, arg_tys: &Vec<flow_core::FlowString>) -> flow_core::FlowResult<flow_core::FlowString> {
     flow_core::runtime::checkpoint();
     if ((((name == flow_core::FlowString::from_static("list.sort")) || (name == flow_core::FlowString::from_static("list.concat"))) || (name == flow_core::FlowString::from_static("list.reverse"))) && ((arg_tys.len() as i64) > 0i64)) {
-        __FLOW_LINE.with(|c| c.set(2856));
+        __FLOW_LINE.with(|c| c.set(2867));
         if (codegen__starts((arg_tys[0i64 as usize]).clone(), flow_core::FlowString::from_static("list<")) && (!(arg_tys[0i64 as usize]).clone().contains(flow_core::FlowString::from_static("unknown").as_str()))) {
-            __FLOW_LINE.with(|c| c.set(2857));
+            __FLOW_LINE.with(|c| c.set(2868));
             return flow_core::ok((arg_tys[0i64 as usize]).clone());
         }
-        __FLOW_LINE.with(|c| c.set(2859));
+        __FLOW_LINE.with(|c| c.set(2870));
         if ((((name == flow_core::FlowString::from_static("list.concat")) && ((arg_tys.len() as i64) > 1i64)) && codegen__starts((arg_tys[1i64 as usize]).clone(), flow_core::FlowString::from_static("list<"))) && (!(arg_tys[1i64 as usize]).clone().contains(flow_core::FlowString::from_static("unknown").as_str()))) {
-            __FLOW_LINE.with(|c| c.set(2860));
+            __FLOW_LINE.with(|c| c.set(2871));
             return flow_core::ok((arg_tys[1i64 as usize]).clone());
         }
     }
     if ((name == flow_core::FlowString::from_static("list.slice")) && ((arg_tys.len() as i64) > 0i64)) {
-        __FLOW_LINE.with(|c| c.set(2864));
+        __FLOW_LINE.with(|c| c.set(2875));
         if (codegen__starts((arg_tys[0i64 as usize]).clone(), flow_core::FlowString::from_static("list<")) && (!(arg_tys[0i64 as usize]).clone().contains(flow_core::FlowString::from_static("unknown").as_str()))) {
-            __FLOW_LINE.with(|c| c.set(2865));
+            __FLOW_LINE.with(|c| c.set(2876));
             return flow_core::ok(flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("result<"), (arg_tys[0i64 as usize]).clone(), flow_core::FlowString::from_static(",error>"))));
         }
     }
-    __FLOW_LINE.with(|c| c.set(2868));
+    __FLOW_LINE.with(|c| c.set(2879));
     if ((((name == flow_core::FlowString::from_static("list.pop")) && ((arg_tys.len() as i64) > 0i64)) && codegen__starts((arg_tys[0i64 as usize]).clone(), flow_core::FlowString::from_static("list<"))) && (!(arg_tys[0i64 as usize]).clone().contains(flow_core::FlowString::from_static("unknown").as_str()))) {
-        __FLOW_LINE.with(|c| c.set(2869));
+        __FLOW_LINE.with(|c| c.set(2880));
         return flow_core::ok(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("option<"), codegen__inner_of((arg_tys[0i64 as usize]).clone(), flow_core::FlowString::from_static("list"))?)), flow_core::FlowString::from_static(">"))));
     }
-    __FLOW_LINE.with(|c| c.set(2871));
+    __FLOW_LINE.with(|c| c.set(2882));
     if (((name == flow_core::FlowString::from_static("map.remove")) && ((arg_tys.len() as i64) > 0i64)) && codegen__starts((arg_tys[0i64 as usize]).clone(), flow_core::FlowString::from_static("map<"))) {
-        __FLOW_LINE.with(|c| c.set(2872));
+        __FLOW_LINE.with(|c| c.set(2883));
         let inner: flow_core::FlowString = codegen__inner_of((arg_tys[0i64 as usize]).clone(), flow_core::FlowString::from_static("map"))?;
         let mut val_ty: flow_core::FlowString = inner.clone();
-        __FLOW_LINE.with(|c| c.set(2874));
+        __FLOW_LINE.with(|c| c.set(2885));
         if codegen__starts((val_ty).clone(), flow_core::FlowString::from_static("string,")) {
-            __FLOW_LINE.with(|c| c.set(2875));
+            __FLOW_LINE.with(|c| c.set(2886));
             val_ty = flow_core::substring(&(val_ty).clone(), 7i64 as usize, ((val_ty).clone().chars().count() as i64) as usize).to_flow()?;
         }
         val_ty = flow_core::FlowString::from(val_ty.trim());
         if ((val_ty != flow_core::FlowString::from_static("")) && (!(val_ty).clone().contains(flow_core::FlowString::from_static("unknown").as_str()))) {
-            __FLOW_LINE.with(|c| c.set(2879));
+            __FLOW_LINE.with(|c| c.set(2890));
             return flow_core::ok(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("option<"), val_ty)), flow_core::FlowString::from_static(">"))));
         }
     }
-    __FLOW_LINE.with(|c| c.set(2882));
+    __FLOW_LINE.with(|c| c.set(2893));
     if ((((name == flow_core::FlowString::from_static("pg.transaction")) && ((arg_tys.len() as i64) > 0i64)) && (arg_tys[0i64 as usize] != flow_core::FlowString::from_static(""))) && (!(arg_tys[0i64 as usize]).clone().contains(flow_core::FlowString::from_static("unknown").as_str()))) {
-        __FLOW_LINE.with(|c| c.set(2883));
+        __FLOW_LINE.with(|c| c.set(2894));
         return flow_core::ok(flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("result<"), (arg_tys[0i64 as usize]).clone(), flow_core::FlowString::from_static(",error>"))));
     }
     return flow_core::ok(spec_ret.clone());
@@ -15471,34 +15492,34 @@ fn codegen__subst_registry_ret(name: flow_core::FlowString, spec_ret: flow_core:
 
 fn codegen__contract_panic(callee: &Vec<flow_core::FlowString>) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(2891));
+    __FLOW_LINE.with(|c| c.set(2902));
     let text: flow_core::FlowString = codegen__escape_str(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E4020: vi phạm "), callee[1i64 as usize])), flow_core::FlowString::from_static(" của "))), callee[2i64 as usize])), flow_core::FlowString::from_static(" (dòng "))), callee[3i64 as usize])), flow_core::FlowString::from_static("): "))), callee[4i64 as usize])));
-    __FLOW_LINE.with(|c| c.set(2892));
+    __FLOW_LINE.with(|c| c.set(2903));
     if (callee[1i64 as usize] != flow_core::FlowString::from_static("requires")) {
-        __FLOW_LINE.with(|c| c.set(2893));
+        __FLOW_LINE.with(|c| c.set(2904));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("panic!(\"{}\", \""), text)), flow_core::FlowString::from_static("\")")));
     }
-    __FLOW_LINE.with(|c| c.set(2895));
+    __FLOW_LINE.with(|c| c.set(2906));
     return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("panic!(\"{}{}\", \""), text)), flow_core::FlowString::from_static("\", match __FLOW_LINE.with(|c| c.get()) { 0 => String::new(), __flow_line => format!(\" — gọi từ dòng {}\", __flow_line) })")));
 }
 
 fn codegen__emit_ws_connect(g: G, args: Vec<Arg>) -> flow_core::FlowResult<EE> {
     flow_core::runtime::checkpoint();
     let in_async: bool = g.in_async;
-    __FLOW_LINE.with(|c| c.set(2901));
+    __FLOW_LINE.with(|c| c.set(2912));
     let rendered: Rendered = codegen__render_args(g, &args)?;
     let texts: Vec<flow_core::FlowString> = rendered.texts;
     let names: Vec<flow_core::FlowString> = rendered.names;
-    __FLOW_LINE.with(|c| c.set(2904));
+    __FLOW_LINE.with(|c| c.set(2915));
     let timeout: flow_core::FlowString = codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("timeout"), 1i64), flow_core::FlowString::from_static("std::time::Duration::from_millis(10000u64)"));
-    __FLOW_LINE.with(|c| c.set(2905));
+    __FLOW_LINE.with(|c| c.set(2916));
     let headers: flow_core::FlowString = codegen__or_default(codegen__pick(&texts, &names, flow_core::FlowString::from_static("headers"), 2i64), codegen__empty_headers());
-    __FLOW_LINE.with(|c| c.set(2906));
+    __FLOW_LINE.with(|c| c.set(2917));
     let call_args: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("(&"), codegen__pick(&texts, &names, flow_core::FlowString::from_static("url"), 0i64), flow_core::FlowString::from_static(", "))), timeout)), flow_core::FlowString::from_static(", &("))), headers)), flow_core::FlowString::from_static(").to_rust())")));
-    __FLOW_LINE.with(|c| c.set(2907));
+    __FLOW_LINE.with(|c| c.set(2918));
     let mut text: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::obs::call_result(\"ws.connect\", || flow_std::ws::connect_blocking"), call_args)), flow_core::FlowString::from_static(")")));
     if in_async {
-        __FLOW_LINE.with(|c| c.set(2909));
+        __FLOW_LINE.with(|c| c.set(2920));
         text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::obs::call_result_async(\"ws.connect\", async { flow_core::runtime::cancellable(async { flow_std::ws::connect"), call_args)), flow_core::FlowString::from_static(".await }).await }).await")));
     }
     return flow_core::ok(EE { text: text.clone(), ty: flow_core::FlowString::from_static("result<WsConn,error>"), g: rendered.g });
@@ -15507,9 +15528,9 @@ fn codegen__emit_ws_connect(g: G, args: Vec<Arg>) -> flow_core::FlowResult<EE> {
 fn codegen__emit_ws_method(g: G, conn: flow_core::FlowString, method: flow_core::FlowString, args: Vec<Arg>) -> flow_core::FlowResult<EE> {
     flow_core::runtime::checkpoint();
     let in_async: bool = g.in_async;
-    __FLOW_LINE.with(|c| c.set(2918));
+    __FLOW_LINE.with(|c| c.set(2929));
     let rendered: Rendered = codegen__render_args(g, &args)?;
-    __FLOW_LINE.with(|c| c.set(2919));
+    __FLOW_LINE.with(|c| c.set(2930));
     if codegen__ws_waits((method).clone()) {
         let mut ty: flow_core::FlowString = flow_core::FlowString::from_static("result<option<string>,error>");
         if (method == flow_core::FlowString::from_static("recv")) {
@@ -15519,30 +15540,30 @@ fn codegen__emit_ws_method(g: G, conn: flow_core::FlowString, method: flow_core:
                 ty = flow_core::FlowString::from_static("result<option<bytes>,error>");
             }
         }
-        __FLOW_LINE.with(|c| c.set(2926));
+        __FLOW_LINE.with(|c| c.set(2937));
         let mut text: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", conn, flow_core::FlowString::from_static("."))), method)), flow_core::FlowString::from_static("().await")));
         if (!in_async) {
-            __FLOW_LINE.with(|c| c.set(2928));
+            __FLOW_LINE.with(|c| c.set(2939));
             text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_std::ws::"), method)), flow_core::FlowString::from_static("_blocking(&"))), conn)), flow_core::FlowString::from_static(")")));
         }
         if (method != flow_core::FlowString::from_static("next_bytes")) {
-            __FLOW_LINE.with(|c| c.set(2931));
+            __FLOW_LINE.with(|c| c.set(2942));
             text.push_str(&flow_core::FlowString::from_static(".to_flow()"));
         }
         return flow_core::ok(EE { text: text.clone(), ty: ty.clone(), g: rendered.g });
     }
     if (method == flow_core::FlowString::from_static("id")) {
-        __FLOW_LINE.with(|c| c.set(2936));
+        __FLOW_LINE.with(|c| c.set(2947));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", conn, flow_core::FlowString::from_static(".id()"))), ty: flow_core::FlowString::from_static("int"), g: rendered.g });
     }
     if (method == flow_core::FlowString::from_static("request")) {
-        __FLOW_LINE.with(|c| c.set(2939));
+        __FLOW_LINE.with(|c| c.set(2950));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", conn, flow_core::FlowString::from_static(".request()"))), ty: flow_core::FlowString::from_static("HttpRequest"), g: rendered.g });
     }
     if (method == flow_core::FlowString::from_static("close")) {
-        __FLOW_LINE.with(|c| c.set(2942));
+        __FLOW_LINE.with(|c| c.set(2953));
         let code: flow_core::FlowString = codegen__or_default(codegen__pick(&rendered.texts, &rendered.names, flow_core::FlowString::from_static("code"), 0i64), flow_core::FlowString::from_static("1000i64"));
-        __FLOW_LINE.with(|c| c.set(2943));
+        __FLOW_LINE.with(|c| c.set(2954));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", conn, flow_core::FlowString::from_static(".close("))), code)), flow_core::FlowString::from_static(")"))), ty: flow_core::FlowString::from_static("result<unit,error>"), g: rendered.g });
     }
     let mut param: flow_core::FlowString = flow_core::FlowString::from_static("message");
@@ -15555,46 +15576,46 @@ fn codegen__emit_ws_method(g: G, conn: flow_core::FlowString, method: flow_core:
             ty = flow_core::FlowString::from_static("unit");
         }
     }
-    __FLOW_LINE.with(|c| c.set(2953));
+    __FLOW_LINE.with(|c| c.set(2964));
     let value: flow_core::FlowString = codegen__pick(&rendered.texts, &rendered.names, param.clone(), 0i64);
-    __FLOW_LINE.with(|c| c.set(2954));
+    __FLOW_LINE.with(|c| c.set(2965));
     return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", conn, flow_core::FlowString::from_static("."))), method)), flow_core::FlowString::from_static("(&"))), value)), flow_core::FlowString::from_static(")"))), ty: ty.clone(), g: rendered.g });
 }
 
 fn codegen__shared_static(cell: flow_core::FlowString) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(2959));
+    __FLOW_LINE.with(|c| c.set(2970));
     return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("__flow_shared_"), cell));
 }
 
 fn codegen__shared_statics(opaque_rust: &std::collections::BTreeMap<flow_core::FlowString, flow_core::FlowString>, entry: &Program, units: &Vec<Unit>, fns: &std::collections::BTreeMap<flow_core::FlowString, flow_core::FlowString>) -> flow_core::FlowResult<flow_core::FlowString> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(2964));
+    __FLOW_LINE.with(|c| c.set(2975));
     let mut cells: Vec<flow_core::FlowString> = contract__shared_cells(entry);
     for unit in units.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(2966));
+        __FLOW_LINE.with(|c| c.set(2977));
         for cell in contract__shared_cells(&unit.program).iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(2967));
+            __FLOW_LINE.with(|c| c.set(2978));
             if (!codegen__list_has(&cells, (cell).clone())) {
                 cells.push(cell.clone());
             }
         }
     }
     let mut out: flow_core::FlowString = flow_core::FlowString::from_static("");
-    __FLOW_LINE.with(|c| c.set(2973));
+    __FLOW_LINE.with(|c| c.set(2984));
     for cell in flow_core::obs::call_value("core.list.sort", || flow_core::core::list_sort(&cells)).iter().cloned() {
         flow_core::runtime::checkpoint();
         if let Some(sig) = fns.get(&(cell).clone()).cloned() {
-            __FLOW_LINE.with(|c| c.set(2975));
+            __FLOW_LINE.with(|c| c.set(2986));
             let ty: flow_core::FlowString = codegen__rust_ty_with(opaque_rust, codegen__sig_ret(sig.clone()))?;
-            __FLOW_LINE.with(|c| c.set(2976));
+            __FLOW_LINE.with(|c| c.set(2987));
             out = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", out, flow_core::FlowString::from_static("#[allow(non_upper_case_globals)]\nstatic "))), codegen__shared_static(cell.clone()))), flow_core::FlowString::from_static(": flow_core::shared::Cell<"))), ty)), flow_core::FlowString::from_static("> = flow_core::shared::Cell::new();\n")));
         }
     }
     if (out != flow_core::FlowString::from_static("")) {
-        __FLOW_LINE.with(|c| c.set(2980));
+        __FLOW_LINE.with(|c| c.set(2991));
         out.push_str(&flow_core::FlowString::from_static("\n"));
     }
     return flow_core::ok(out.clone());
@@ -15603,32 +15624,32 @@ fn codegen__shared_statics(opaque_rust: &std::collections::BTreeMap<flow_core::F
 fn codegen__emit_shared_call(g: G, name: flow_core::FlowString, args: Vec<Arg>) -> flow_core::FlowResult<EE> {
     flow_core::runtime::checkpoint();
     let fns: std::collections::BTreeMap<flow_core::FlowString, flow_core::FlowString> = (g.fns).clone();
-    __FLOW_LINE.with(|c| c.set(2988));
+    __FLOW_LINE.with(|c| c.set(2999));
     let rendered: Rendered = codegen__render_args(g, &args)?;
     let texts: Vec<flow_core::FlowString> = rendered.texts;
     let names: Vec<flow_core::FlowString> = rendered.names;
-    __FLOW_LINE.with(|c| c.set(2991));
+    __FLOW_LINE.with(|c| c.set(3002));
     let cell: flow_core::FlowString = codegen__pick(&texts, &names, flow_core::FlowString::from_static("cell"), 0i64);
-    __FLOW_LINE.with(|c| c.set(2992));
+    __FLOW_LINE.with(|c| c.set(3003));
     let place: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("&"), codegen__shared_static((cell).clone())));
     let mut cell_ty: flow_core::FlowString = flow_core::FlowString::from_static("unknown");
     if let Some(sig) = fns.get(&(cell).clone()).cloned() {
-        __FLOW_LINE.with(|c| c.set(2995));
+        __FLOW_LINE.with(|c| c.set(3006));
         cell_ty = codegen__sig_ret(sig.clone());
     }
     if (name == flow_core::FlowString::from_static("shared.get")) {
-        __FLOW_LINE.with(|c| c.set(2998));
+        __FLOW_LINE.with(|c| c.set(3009));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::obs::call_value(\"shared.get\", || flow_core::shared::get("), place)), flow_core::FlowString::from_static(", "))), cell)), flow_core::FlowString::from_static("))"))), ty: cell_ty.clone(), g: rendered.g });
     }
     if (name == flow_core::FlowString::from_static("shared.set")) {
-        __FLOW_LINE.with(|c| c.set(3002));
+        __FLOW_LINE.with(|c| c.set(3013));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("{ let __flow_value = "), codegen__pick(&texts, &names, flow_core::FlowString::from_static("value"), 1i64), flow_core::FlowString::from_static("; flow_core::obs::call_unit(\"shared.set\", || flow_core::shared::set("))), place)), flow_core::FlowString::from_static(", __flow_value)) }"))), ty: flow_core::FlowString::from_static("unit"), g: rendered.g });
     }
-    __FLOW_LINE.with(|c| c.set(3004));
+    __FLOW_LINE.with(|c| c.set(3015));
     let mut callback: flow_core::FlowString = codegen__pick(&texts, &names, flow_core::FlowString::from_static("change"), 1i64);
     let mut op: flow_core::FlowString = flow_core::FlowString::from_static("update");
     if (name == flow_core::FlowString::from_static("shared.read")) {
-        __FLOW_LINE.with(|c| c.set(3007));
+        __FLOW_LINE.with(|c| c.set(3018));
         callback = codegen__pick(&texts, &names, flow_core::FlowString::from_static("view"), 1i64);
         op = flow_core::FlowString::from_static("read");
     }
@@ -15636,31 +15657,31 @@ fn codegen__emit_shared_call(g: G, name: flow_core::FlowString, args: Vec<Arg>) 
     let mut arg_ref: flow_core::FlowString = flow_core::FlowString::from_static("");
     let mut cell_value: flow_core::FlowString = flow_core::FlowString::from_static("__flow_cell");
     if let Some(sig) = fns.get(&(callback).clone()).cloned() {
-        __FLOW_LINE.with(|c| c.set(3014));
+        __FLOW_LINE.with(|c| c.set(3025));
         ret = codegen__sig_ret((sig).clone());
-        __FLOW_LINE.with(|c| c.set(3015));
+        __FLOW_LINE.with(|c| c.set(3026));
         let params: Vec<flow_core::FlowString> = codegen__sig_params(sig.clone());
-        __FLOW_LINE.with(|c| c.set(3016));
+        __FLOW_LINE.with(|c| c.set(3027));
         if (((op == flow_core::FlowString::from_static("read")) && ((params.len() as i64) > 0i64)) && (!codegen__starts((params[0i64 as usize]).clone(), flow_core::FlowString::from_static("&")))) {
             cell_value = flow_core::FlowString::from_static("*__flow_cell");
         }
-        __FLOW_LINE.with(|c| c.set(3020));
+        __FLOW_LINE.with(|c| c.set(3031));
         if (((params.len() as i64) > 1i64) && codegen__starts((params[1i64 as usize]).clone(), flow_core::FlowString::from_static("&"))) {
             arg_ref = flow_core::FlowString::from_static("&");
         }
     }
-    __FLOW_LINE.with(|c| c.set(3024));
+    __FLOW_LINE.with(|c| c.set(3035));
     let arg: flow_core::FlowString = codegen__pick(&texts, &names, flow_core::FlowString::from_static("arg"), 2i64);
     let mut head: flow_core::FlowString = flow_core::FlowString::from_static("");
     let mut tail: flow_core::FlowString = flow_core::FlowString::from_static("");
     if (arg != flow_core::FlowString::from_static("")) {
-        __FLOW_LINE.with(|c| c.set(3028));
+        __FLOW_LINE.with(|c| c.set(3039));
         head = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("let __flow_arg = "), arg)), flow_core::FlowString::from_static("; ")));
-        __FLOW_LINE.with(|c| c.set(3029));
+        __FLOW_LINE.with(|c| c.set(3040));
         tail = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static(", "), arg_ref)), flow_core::FlowString::from_static("__flow_arg")));
     }
     let mut wrapper: flow_core::FlowString = flow_core::FlowString::from_static("call_value");
-    __FLOW_LINE.with(|c| c.set(3032));
+    __FLOW_LINE.with(|c| c.set(3043));
     if codegen__starts((ret).clone(), flow_core::FlowString::from_static("result<")) {
         wrapper = flow_core::FlowString::from_static("call_result");
     } else {
@@ -15668,7 +15689,7 @@ fn codegen__emit_shared_call(g: G, name: flow_core::FlowString, args: Vec<Arg>) 
             wrapper = flow_core::FlowString::from_static("call_unit");
         }
     }
-    __FLOW_LINE.with(|c| c.set(3037));
+    __FLOW_LINE.with(|c| c.set(3048));
     return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("{ "), head)), flow_core::FlowString::from_static("flow_core::obs::"))), wrapper)), flow_core::FlowString::from_static("(\""))), name)), flow_core::FlowString::from_static("\", || flow_core::shared::"))), op)), flow_core::FlowString::from_static("("))), place)), flow_core::FlowString::from_static(", "))), cell)), flow_core::FlowString::from_static(", |__flow_cell| "))), callback)), flow_core::FlowString::from_static("("))), cell_value)), tail)), flow_core::FlowString::from_static("))) }"))), ty: ret.clone(), g: rendered.g });
 }
 
@@ -15678,54 +15699,54 @@ fn codegen__emit_call(g: G, callee: Vec<flow_core::FlowString>, args: Vec<Arg>) 
     let callee_len: i64 = (callee.len() as i64);
     let mut callee_first: flow_core::FlowString = flow_core::FlowString::from_static("");
     if (callee_len > 0i64) {
-        __FLOW_LINE.with(|c| c.set(3045));
+        __FLOW_LINE.with(|c| c.set(3056));
         callee_first = callee[0i64 as usize].clone();
     }
     let mut callee_variant: flow_core::FlowString = flow_core::FlowString::from_static("");
     if (callee_len > 1i64) {
-        __FLOW_LINE.with(|c| c.set(3049));
+        __FLOW_LINE.with(|c| c.set(3060));
         callee_variant = callee[1i64 as usize].clone();
     }
     if (callee_first == flow_core::FlowString::from_static("contract fail")) {
-        __FLOW_LINE.with(|c| c.set(3052));
+        __FLOW_LINE.with(|c| c.set(3063));
         return flow_core::ok(EE { text: codegen__contract_panic(&callee), ty: flow_core::FlowString::from_static("unit"), g: cur });
     }
     if (callee_len == 1i64) {
-        __FLOW_LINE.with(|c| c.set(3056));
+        __FLOW_LINE.with(|c| c.set(3067));
         if let Some(bound) = cur.env.get(&callee[0i64 as usize]).cloned() {
-            __FLOW_LINE.with(|c| c.set(3057));
+            __FLOW_LINE.with(|c| c.set(3068));
             if codegen__starts((bound).clone(), flow_core::FlowString::from_static("fn(")) {
-                __FLOW_LINE.with(|c| c.set(3058));
+                __FLOW_LINE.with(|c| c.set(3069));
                 let rendered: Rendered = codegen__render_args(cur, &args)?;
-                __FLOW_LINE.with(|c| c.set(3059));
+                __FLOW_LINE.with(|c| c.set(3070));
                 return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", callee[0i64 as usize], flow_core::FlowString::from_static("("))), codegen__join_text(&rendered.texts, flow_core::FlowString::from_static(", ")))), flow_core::FlowString::from_static(")"))), ty: codegen__fn_ret_of((bound).clone()), g: rendered.g });
             }
         }
     }
     if (callee_len == 2i64) {
-        __FLOW_LINE.with(|c| c.set(3068));
+        __FLOW_LINE.with(|c| c.set(3079));
         if let Some(base_ty) = cur.env.get(&callee[0i64 as usize]).cloned() {
             if (base_ty == flow_core::FlowString::from_static("WsConn")) {
-                __FLOW_LINE.with(|c| c.set(3070));
+                __FLOW_LINE.with(|c| c.set(3081));
                 return codegen__emit_ws_method(cur, (callee[0i64 as usize]).clone(), (callee[1i64 as usize]).clone(), args);
             }
         }
     }
-    __FLOW_LINE.with(|c| c.set(3074));
+    __FLOW_LINE.with(|c| c.set(3085));
     let name: flow_core::FlowString = codegen__join_path(&callee);
     if (name == flow_core::FlowString::from_static("lifecycle.ready")) {
-        __FLOW_LINE.with(|c| c.set(3077));
+        __FLOW_LINE.with(|c| c.set(3088));
         return flow_core::ok(EE { text: flow_core::FlowString::from_static("flow_core::obs::call_result(\"lifecycle.ready\", || flow_core::runtime::ready())"), ty: codegen__module_ret((name).clone()), g: cur });
     }
-    __FLOW_LINE.with(|c| c.set(3083));
+    __FLOW_LINE.with(|c| c.set(3094));
     if (codegen__starts((name).clone(), flow_core::FlowString::from_static("desktop.")) || codegen__starts((name).clone(), flow_core::FlowString::from_static("vision."))) {
-        __FLOW_LINE.with(|c| c.set(3084));
+        __FLOW_LINE.with(|c| c.set(3095));
         let sys: Rendered = codegen__render_args(cur, &(args).clone())?;
         let st: Vec<flow_core::FlowString> = sys.texts;
         let sn: Vec<flow_core::FlowString> = sys.names;
         let mut body: flow_core::FlowString = flow_core::FlowString::from_static("");
         if (name == flow_core::FlowString::from_static("desktop.window")) {
-            __FLOW_LINE.with(|c| c.set(3089));
+            __FLOW_LINE.with(|c| c.set(3100));
             body = flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("flow_std::desktop::window(&"), codegen__pick(&st, &sn, flow_core::FlowString::from_static("title"), 0i64), flow_core::FlowString::from_static(")")));
         } else {
             if (name == flow_core::FlowString::from_static("desktop.windows")) {
@@ -15735,39 +15756,39 @@ fn codegen__emit_call(g: G, callee: Vec<flow_core::FlowString>, args: Vec<Arg>) 
                     body = flow_core::FlowString::from_static("flow_std::desktop::foreground()");
                 } else {
                     if (name == flow_core::FlowString::from_static("desktop.focus")) {
-                        __FLOW_LINE.with(|c| c.set(3095));
+                        __FLOW_LINE.with(|c| c.set(3106));
                         body = flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("flow_std::desktop::focus(&"), codegen__pick(&st, &sn, flow_core::FlowString::from_static("window"), 0i64), flow_core::FlowString::from_static(")")));
                     } else {
                         if (name == flow_core::FlowString::from_static("desktop.click")) {
-                            __FLOW_LINE.with(|c| c.set(3097));
+                            __FLOW_LINE.with(|c| c.set(3108));
                             body = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::desktop::click(&"), codegen__pick(&st, &sn, flow_core::FlowString::from_static("window"), 0i64), flow_core::FlowString::from_static(", "), codegen__pick(&st, &sn, flow_core::FlowString::from_static("x"), 1i64), flow_core::FlowString::from_static(", "), codegen__pick(&st, &sn, flow_core::FlowString::from_static("y"), 2i64), flow_core::FlowString::from_static(", &"), codegen__or_default(codegen__pick(&st, &sn, flow_core::FlowString::from_static("button"), 3i64), flow_core::FlowString::from_static("String::from(\"left\")")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&st, &sn, flow_core::FlowString::from_static("clicks"), 4i64), flow_core::FlowString::from_static("1i64")), flow_core::FlowString::from_static(")")));
                         } else {
                             if (name == flow_core::FlowString::from_static("desktop.move")) {
-                                __FLOW_LINE.with(|c| c.set(3099));
+                                __FLOW_LINE.with(|c| c.set(3110));
                                 body = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::desktop::r#move(&"), codegen__pick(&st, &sn, flow_core::FlowString::from_static("window"), 0i64), flow_core::FlowString::from_static(", "), codegen__pick(&st, &sn, flow_core::FlowString::from_static("x"), 1i64), flow_core::FlowString::from_static(", "), codegen__pick(&st, &sn, flow_core::FlowString::from_static("y"), 2i64), flow_core::FlowString::from_static(")")));
                             } else {
                                 if (name == flow_core::FlowString::from_static("desktop.key_press")) {
-                                    __FLOW_LINE.with(|c| c.set(3101));
+                                    __FLOW_LINE.with(|c| c.set(3112));
                                     body = flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::desktop::key_press(&"), codegen__pick(&st, &sn, flow_core::FlowString::from_static("window"), 0i64), flow_core::FlowString::from_static(", &("), codegen__pick(&st, &sn, flow_core::FlowString::from_static("keys"), 1i64), flow_core::FlowString::from_static(").to_rust())")));
                                 } else {
                                     if (name == flow_core::FlowString::from_static("desktop.type_text")) {
-                                        __FLOW_LINE.with(|c| c.set(3103));
+                                        __FLOW_LINE.with(|c| c.set(3114));
                                         body = flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::desktop::type_text(&"), codegen__pick(&st, &sn, flow_core::FlowString::from_static("window"), 0i64), flow_core::FlowString::from_static(", &"), codegen__pick(&st, &sn, flow_core::FlowString::from_static("text"), 1i64), flow_core::FlowString::from_static(")")));
                                     } else {
                                         if (name == flow_core::FlowString::from_static("vision.capture")) {
-                                            __FLOW_LINE.with(|c| c.set(3105));
+                                            __FLOW_LINE.with(|c| c.set(3116));
                                             body = flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("flow_std::vision::capture(&"), codegen__pick(&st, &sn, flow_core::FlowString::from_static("window"), 0i64), flow_core::FlowString::from_static(")")));
                                         } else {
                                             if (name == flow_core::FlowString::from_static("vision.find")) {
-                                                __FLOW_LINE.with(|c| c.set(3107));
+                                                __FLOW_LINE.with(|c| c.set(3118));
                                                 body = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::vision::find(&"), codegen__pick(&st, &sn, flow_core::FlowString::from_static("frame"), 0i64), flow_core::FlowString::from_static(", &"), codegen__pick(&st, &sn, flow_core::FlowString::from_static("image"), 1i64), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&st, &sn, flow_core::FlowString::from_static("confidence"), 2i64), flow_core::FlowString::from_static("0.95f64")), flow_core::FlowString::from_static(", "), codegen__optional_some(codegen__pick(&st, &sn, flow_core::FlowString::from_static("region"), 3i64)), flow_core::FlowString::from_static(")")));
                                             } else {
                                                 if (name == flow_core::FlowString::from_static("vision.pixel_search")) {
-                                                    __FLOW_LINE.with(|c| c.set(3109));
+                                                    __FLOW_LINE.with(|c| c.set(3120));
                                                     body = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::vision::pixel_search(&"), codegen__pick(&st, &sn, flow_core::FlowString::from_static("frame"), 0i64), flow_core::FlowString::from_static(", &"), codegen__pick(&st, &sn, flow_core::FlowString::from_static("color"), 1i64), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&st, &sn, flow_core::FlowString::from_static("tolerance"), 2i64), flow_core::FlowString::from_static("0i64")), flow_core::FlowString::from_static(", "), codegen__optional_some(codegen__pick(&st, &sn, flow_core::FlowString::from_static("region"), 3i64)), flow_core::FlowString::from_static(")")));
                                                 } else {
                                                     if (name == flow_core::FlowString::from_static("vision.save")) {
-                                                        __FLOW_LINE.with(|c| c.set(3111));
+                                                        __FLOW_LINE.with(|c| c.set(3122));
                                                         body = flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::vision::save(&"), codegen__pick(&st, &sn, flow_core::FlowString::from_static("frame"), 0i64), flow_core::FlowString::from_static(", &"), codegen__pick(&st, &sn, flow_core::FlowString::from_static("path"), 1i64), flow_core::FlowString::from_static(")")));
                                                     }
                                                 }
@@ -15782,76 +15803,76 @@ fn codegen__emit_call(g: G, callee: Vec<flow_core::FlowString>, args: Vec<Arg>) 
             }
         }
         if (body != flow_core::FlowString::from_static("")) {
-            __FLOW_LINE.with(|c| c.set(3114));
+            __FLOW_LINE.with(|c| c.set(3125));
             return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::obs::call_result(\""), name)), flow_core::FlowString::from_static("\", || "))), body)), flow_core::FlowString::from_static(")"))), ty: codegen__module_ret((name).clone()), g: sys.g });
         }
         cur = sys.g;
     }
-    __FLOW_LINE.with(|c| c.set(3125));
+    __FLOW_LINE.with(|c| c.set(3136));
     if codegen__starts((name).clone(), flow_core::FlowString::from_static("gui.")) {
-        __FLOW_LINE.with(|c| c.set(3126));
+        __FLOW_LINE.with(|c| c.set(3137));
         let gui_args: Rendered = codegen__render_args(cur, &(args).clone())?;
         let gt: Vec<flow_core::FlowString> = gui_args.texts;
         let gn: Vec<flow_core::FlowString> = gui_args.names;
         let mut body: flow_core::FlowString = flow_core::FlowString::from_static("");
         if (name == flow_core::FlowString::from_static("gui.msgbox")) {
-            __FLOW_LINE.with(|c| c.set(3131));
+            __FLOW_LINE.with(|c| c.set(3142));
             body = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::gui::msgbox(&"), codegen__pick(&gt, &gn, flow_core::FlowString::from_static("text"), 0i64), flow_core::FlowString::from_static(", &"), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("title"), 1i64), flow_core::FlowString::from_static("String::from(\"Flow\")")), flow_core::FlowString::from_static(", &"), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("buttons"), 2i64), flow_core::FlowString::from_static("String::from(\"ok\")")), flow_core::FlowString::from_static(", &"), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("icon"), 3i64), flow_core::FlowString::from_static("String::from(\"info\")")), flow_core::FlowString::from_static(")")));
         } else {
             if (name == flow_core::FlowString::from_static("gui.inputbox")) {
-                __FLOW_LINE.with(|c| c.set(3133));
+                __FLOW_LINE.with(|c| c.set(3144));
                 body = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::gui::inputbox(&"), codegen__pick(&gt, &gn, flow_core::FlowString::from_static("prompt"), 0i64), flow_core::FlowString::from_static(", &"), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("title"), 1i64), flow_core::FlowString::from_static("String::from(\"Flow\")")), flow_core::FlowString::from_static(", &"), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("value"), 2i64), flow_core::FlowString::from_static("String::new()")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("password"), 3i64), flow_core::FlowString::from_static("false")), flow_core::FlowString::from_static(")")));
             } else {
                 if (name == flow_core::FlowString::from_static("gui.open_file")) {
-                    __FLOW_LINE.with(|c| c.set(3135));
+                    __FLOW_LINE.with(|c| c.set(3146));
                     body = flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::gui::open_file(&"), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("title"), 0i64), flow_core::FlowString::from_static("String::from(\"Chọn file\")")), flow_core::FlowString::from_static(", &"), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("filter"), 1i64), flow_core::FlowString::from_static("String::from(\"*.*\")")), flow_core::FlowString::from_static(")")));
                 } else {
                     if (name == flow_core::FlowString::from_static("gui.save_file")) {
-                        __FLOW_LINE.with(|c| c.set(3137));
+                        __FLOW_LINE.with(|c| c.set(3148));
                         body = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::gui::save_file(&"), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("title"), 0i64), flow_core::FlowString::from_static("String::from(\"Lưu file\")")), flow_core::FlowString::from_static(", &"), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("name"), 1i64), flow_core::FlowString::from_static("String::new()")), flow_core::FlowString::from_static(", &"), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("filter"), 2i64), flow_core::FlowString::from_static("String::from(\"*.*\")")), flow_core::FlowString::from_static(")")));
                     } else {
                         if (name == flow_core::FlowString::from_static("gui.pick_folder")) {
-                            __FLOW_LINE.with(|c| c.set(3139));
+                            __FLOW_LINE.with(|c| c.set(3150));
                             body = flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("flow_std::gui::pick_folder(&"), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("title"), 0i64), flow_core::FlowString::from_static("String::from(\"Chọn thư mục\")")), flow_core::FlowString::from_static(")")));
                         } else {
                             if (name == flow_core::FlowString::from_static("gui.window")) {
-                                __FLOW_LINE.with(|c| c.set(3141));
+                                __FLOW_LINE.with(|c| c.set(3152));
                                 body = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::gui::window(&"), codegen__pick(&gt, &gn, flow_core::FlowString::from_static("title"), 0i64), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("width"), 1i64), flow_core::FlowString::from_static("420i64")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("height"), 2i64), flow_core::FlowString::from_static("240i64")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("resizable"), 3i64), flow_core::FlowString::from_static("false")), flow_core::FlowString::from_static(")")));
                             } else {
                                 if (name == flow_core::FlowString::from_static("gui.label")) {
-                                    __FLOW_LINE.with(|c| c.set(3143));
+                                    __FLOW_LINE.with(|c| c.set(3154));
                                     body = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::gui::label(&"), codegen__pick(&gt, &gn, flow_core::FlowString::from_static("window"), 0i64), flow_core::FlowString::from_static(", &"), codegen__pick(&gt, &gn, flow_core::FlowString::from_static("id"), 1i64), flow_core::FlowString::from_static(", &"), codegen__pick(&gt, &gn, flow_core::FlowString::from_static("text"), 2i64), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("x"), 3i64), flow_core::FlowString::from_static("-1i64")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("y"), 4i64), flow_core::FlowString::from_static("-1i64")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("width"), 5i64), flow_core::FlowString::from_static("-1i64")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("height"), 6i64), flow_core::FlowString::from_static("-1i64")), flow_core::FlowString::from_static(")")));
                                 } else {
                                     if (name == flow_core::FlowString::from_static("gui.input")) {
-                                        __FLOW_LINE.with(|c| c.set(3145));
+                                        __FLOW_LINE.with(|c| c.set(3156));
                                         body = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::gui::input(&"), codegen__pick(&gt, &gn, flow_core::FlowString::from_static("window"), 0i64), flow_core::FlowString::from_static(", &"), codegen__pick(&gt, &gn, flow_core::FlowString::from_static("id"), 1i64), flow_core::FlowString::from_static(", &"), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("value"), 2i64), flow_core::FlowString::from_static("String::new()")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("x"), 3i64), flow_core::FlowString::from_static("-1i64")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("y"), 4i64), flow_core::FlowString::from_static("-1i64")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("width"), 5i64), flow_core::FlowString::from_static("-1i64")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("height"), 6i64), flow_core::FlowString::from_static("-1i64")), flow_core::FlowString::from_static(")")));
                                     } else {
                                         if (name == flow_core::FlowString::from_static("gui.button")) {
-                                            __FLOW_LINE.with(|c| c.set(3147));
+                                            __FLOW_LINE.with(|c| c.set(3158));
                                             body = flow_core::FlowString::from(format!("{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::gui::button(&"), codegen__pick(&gt, &gn, flow_core::FlowString::from_static("window"), 0i64), flow_core::FlowString::from_static(", &"), codegen__pick(&gt, &gn, flow_core::FlowString::from_static("id"), 1i64), flow_core::FlowString::from_static(", &"), codegen__pick(&gt, &gn, flow_core::FlowString::from_static("text"), 2i64), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("x"), 3i64), flow_core::FlowString::from_static("-1i64")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("y"), 4i64), flow_core::FlowString::from_static("-1i64")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("width"), 5i64), flow_core::FlowString::from_static("-1i64")), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("height"), 6i64), flow_core::FlowString::from_static("-1i64")), flow_core::FlowString::from_static(")")));
                                         } else {
                                             if (name == flow_core::FlowString::from_static("gui.show")) {
-                                                __FLOW_LINE.with(|c| c.set(3149));
+                                                __FLOW_LINE.with(|c| c.set(3160));
                                                 body = flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("flow_std::gui::show(&"), codegen__pick(&gt, &gn, flow_core::FlowString::from_static("window"), 0i64), flow_core::FlowString::from_static(")")));
                                             } else {
                                                 if (name == flow_core::FlowString::from_static("gui.close")) {
-                                                    __FLOW_LINE.with(|c| c.set(3151));
+                                                    __FLOW_LINE.with(|c| c.set(3162));
                                                     body = flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("flow_std::gui::close(&"), codegen__pick(&gt, &gn, flow_core::FlowString::from_static("window"), 0i64), flow_core::FlowString::from_static(")")));
                                                 } else {
                                                     if (name == flow_core::FlowString::from_static("gui.text")) {
-                                                        __FLOW_LINE.with(|c| c.set(3153));
+                                                        __FLOW_LINE.with(|c| c.set(3164));
                                                         body = flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("flow_std::gui::text(&"), codegen__pick(&gt, &gn, flow_core::FlowString::from_static("control"), 0i64), flow_core::FlowString::from_static(")")));
                                                     } else {
                                                         if (name == flow_core::FlowString::from_static("gui.set_text")) {
-                                                            __FLOW_LINE.with(|c| c.set(3155));
+                                                            __FLOW_LINE.with(|c| c.set(3166));
                                                             body = flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::gui::set_text(&"), codegen__pick(&gt, &gn, flow_core::FlowString::from_static("control"), 0i64), flow_core::FlowString::from_static(", &"), codegen__pick(&gt, &gn, flow_core::FlowString::from_static("value"), 1i64), flow_core::FlowString::from_static(")")));
                                                         } else {
                                                             if (name == flow_core::FlowString::from_static("gui.set_enabled")) {
-                                                                __FLOW_LINE.with(|c| c.set(3157));
+                                                                __FLOW_LINE.with(|c| c.set(3168));
                                                                 body = flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::gui::set_enabled(&"), codegen__pick(&gt, &gn, flow_core::FlowString::from_static("control"), 0i64), flow_core::FlowString::from_static(", "), codegen__pick(&gt, &gn, flow_core::FlowString::from_static("enabled"), 1i64), flow_core::FlowString::from_static(")")));
                                                             } else {
                                                                 if (name == flow_core::FlowString::from_static("gui.next_event")) {
-                                                                    __FLOW_LINE.with(|c| c.set(3159));
+                                                                    __FLOW_LINE.with(|c| c.set(3170));
                                                                     body = flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("flow_std::gui::next_event(&"), codegen__pick(&gt, &gn, flow_core::FlowString::from_static("window"), 0i64), flow_core::FlowString::from_static(", "), codegen__or_default(codegen__pick(&gt, &gn, flow_core::FlowString::from_static("timeout_ms"), 1i64), flow_core::FlowString::from_static("-1i64")), flow_core::FlowString::from_static(")")));
                                                                 }
                                                             }
@@ -15869,12 +15890,12 @@ fn codegen__emit_call(g: G, callee: Vec<flow_core::FlowString>, args: Vec<Arg>) 
             }
         }
         if (body != flow_core::FlowString::from_static("")) {
-            __FLOW_LINE.with(|c| c.set(3162));
+            __FLOW_LINE.with(|c| c.set(3173));
             let mut gui_text: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::obs::call_result(\""), name)), flow_core::FlowString::from_static("\", || "))), body)), flow_core::FlowString::from_static(")")));
-            __FLOW_LINE.with(|c| c.set(3163));
+            __FLOW_LINE.with(|c| c.set(3174));
             let mut gui_ty: flow_core::FlowString = codegen__module_ret((name).clone());
             if (gui_ty).clone().contains(flow_core::FlowString::from_static("string").as_str()) {
-                __FLOW_LINE.with(|c| c.set(3165));
+                __FLOW_LINE.with(|c| c.set(3176));
                 gui_text.push_str(&flow_core::FlowString::from_static(".to_flow()"));
             }
             return flow_core::ok(EE { text: gui_text.clone(), ty: gui_ty.clone(), g: gui_args.g });
@@ -15884,61 +15905,61 @@ fn codegen__emit_call(g: G, callee: Vec<flow_core::FlowString>, args: Vec<Arg>) 
     let in_async: bool = cur.in_async;
     let raw_sig: Option<flow_core::FlowString> = cur.fns.get(&name).cloned();
     if let Some(spec) = cur.api_specs.get(&name).cloned() {
-        __FLOW_LINE.with(|c| c.set(3182));
+        __FLOW_LINE.with(|c| c.set(3193));
         let call_args: ArgSet = codegen__emit_args(cur, name.clone(), args)?;
-        __FLOW_LINE.with(|c| c.set(3183));
+        __FLOW_LINE.with(|c| c.set(3194));
         let code: flow_core::FlowString = codegen__emit_registry_call(&call_args, &spec);
-        __FLOW_LINE.with(|c| c.set(3186));
+        __FLOW_LINE.with(|c| c.set(3197));
         let spec_ty: flow_core::FlowString = codegen__subst_registry_ret((name).clone(), (spec.returns).clone(), &call_args.tys)?;
         return flow_core::ok(EE { text: code.clone(), ty: spec_ty.clone(), g: call_args.g });
     }
     if (raw_sig != flow_core::none()) {
-        __FLOW_LINE.with(|c| c.set(3190));
+        __FLOW_LINE.with(|c| c.set(3201));
         let set: ArgSet = codegen__emit_args(cur, name.clone(), args)?;
         let current: G = set.g;
         let mut ret: flow_core::FlowString = flow_core::FlowString::from_static("unit");
         if let Some(raw) = raw_sig.clone() {
-            __FLOW_LINE.with(|c| c.set(3194));
+            __FLOW_LINE.with(|c| c.set(3205));
             ret = codegen__sig_ret(raw.clone());
         }
-        __FLOW_LINE.with(|c| c.set(3196));
+        __FLOW_LINE.with(|c| c.set(3207));
         let mut call_text: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", name, flow_core::FlowString::from_static("("))), codegen__join_text(&set.passed, flow_core::FlowString::from_static(", ")))), flow_core::FlowString::from_static(")")));
-        __FLOW_LINE.with(|c| c.set(3197));
+        __FLOW_LINE.with(|c| c.set(3208));
         if (in_async && codegen__list_has(&current.async_fns, name.clone())) {
-            __FLOW_LINE.with(|c| c.set(3198));
+            __FLOW_LINE.with(|c| c.set(3209));
             call_text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("Box::pin("), call_text)), flow_core::FlowString::from_static(").await")));
         }
-        __FLOW_LINE.with(|c| c.set(3200));
+        __FLOW_LINE.with(|c| c.set(3211));
         call_text = codegen__with_lets(set.lets.clone(), call_text.clone());
         return flow_core::ok(EE { text: call_text.clone(), ty: ret.clone(), g: current });
     }
     if ((callee_len == 2i64) && (cur.enums.get(&name).cloned() != flow_core::none())) {
-        __FLOW_LINE.with(|c| c.set(3205));
+        __FLOW_LINE.with(|c| c.set(3216));
         return codegen__emit_enum_call(cur, callee_first.clone(), callee_variant.clone(), &args);
     }
     if (((name == flow_core::FlowString::from_static("list.map")) || (name == flow_core::FlowString::from_static("list.filter"))) || (name == flow_core::FlowString::from_static("list.sort_by"))) {
-        __FLOW_LINE.with(|c| c.set(3209));
+        __FLOW_LINE.with(|c| c.set(3220));
         return codegen__emit_list_hof(cur, name.clone(), &args);
     }
     if (in_async && (((((((name == flow_core::FlowString::from_static("http.get")) || (name == flow_core::FlowString::from_static("http.post"))) || (name == flow_core::FlowString::from_static("http.post_bytes"))) || (name == flow_core::FlowString::from_static("process.run"))) || (name == flow_core::FlowString::from_static("fs.read_text"))) || (name == flow_core::FlowString::from_static("fs.write_text"))) || (name == flow_core::FlowString::from_static("fs.append_text")))) {
-        __FLOW_LINE.with(|c| c.set(3213));
+        __FLOW_LINE.with(|c| c.set(3224));
         return codegen__emit_module_call(cur, flow_core::FlowString::from(format!("{}{}", name, flow_core::FlowString::from_static("_async"))), args);
     }
     if ((callee_len == 2i64) && (callee_first == flow_core::FlowString::from_static("shared"))) {
-        __FLOW_LINE.with(|c| c.set(3217));
+        __FLOW_LINE.with(|c| c.set(3228));
         return codegen__emit_shared_call(cur, name.clone(), args);
     }
     if (name == flow_core::FlowString::from_static("ws.connect")) {
-        __FLOW_LINE.with(|c| c.set(3221));
+        __FLOW_LINE.with(|c| c.set(3232));
         return codegen__emit_ws_connect(cur, args);
     }
-    __FLOW_LINE.with(|c| c.set(3224));
+    __FLOW_LINE.with(|c| c.set(3235));
     let prefix: flow_core::FlowString = codegen__module_prefix(name.clone());
     if ((((((prefix == flow_core::FlowString::from_static("fs")) || (prefix == flow_core::FlowString::from_static("json"))) || (prefix == flow_core::FlowString::from_static("log"))) || (prefix == flow_core::FlowString::from_static("http"))) || (prefix == flow_core::FlowString::from_static("process"))) || (prefix == flow_core::FlowString::from_static("os"))) {
-        __FLOW_LINE.with(|c| c.set(3226));
+        __FLOW_LINE.with(|c| c.set(3237));
         return codegen__emit_module_call(cur, name.clone(), args);
     }
-    __FLOW_LINE.with(|c| c.set(3230));
+    __FLOW_LINE.with(|c| c.set(3241));
     let set: ArgSet = codegen__emit_args(cur, name.clone(), args)?;
     let rendered: Vec<flow_core::FlowString> = set.texts;
     let passed: Vec<flow_core::FlowString> = set.passed;
@@ -15946,174 +15967,174 @@ fn codegen__emit_call(g: G, callee: Vec<flow_core::FlowString>, args: Vec<Arg>) 
     let mut first_ty: flow_core::FlowString = flow_core::FlowString::from_static("unknown");
     let mut first_place: bool = false;
     if ((rendered.len() as i64) > 0i64) {
-        __FLOW_LINE.with(|c| c.set(3237));
+        __FLOW_LINE.with(|c| c.set(3248));
         ref0 = rendered[0i64 as usize].clone();
-        __FLOW_LINE.with(|c| c.set(3238));
+        __FLOW_LINE.with(|c| c.set(3249));
         first_ty = (set.tys[0i64 as usize]).clone();
-        __FLOW_LINE.with(|c| c.set(3239));
+        __FLOW_LINE.with(|c| c.set(3250));
         first_place = set.places[0i64 as usize];
     }
     let current: G = set.g;
     if (name == flow_core::FlowString::from_static("print")) {
         if (first_ty == flow_core::FlowString::from_static("JsonValue")) {
-            __FLOW_LINE.with(|c| c.set(3245));
+            __FLOW_LINE.with(|c| c.set(3256));
             return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("{ let __flow_span = flow_core::obs::span(\"print\"); flow_core::io::print_line(&format!(\"{}\", flow_std::json::to_str(&"), ref0)), flow_core::FlowString::from_static("))); flow_core::obs::end(__flow_span); }"))), ty: flow_core::FlowString::from_static("unit"), g: current });
         }
         if (first_ty == flow_core::FlowString::from_static("duration")) {
-            __FLOW_LINE.with(|c| c.set(3248));
+            __FLOW_LINE.with(|c| c.set(3259));
             return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("{ let __flow_span = flow_core::obs::span(\"print\"); flow_core::io::print_line(&format!(\"{}\", format!(\"{:?}\", "), ref0)), flow_core::FlowString::from_static("))); flow_core::obs::end(__flow_span); }"))), ty: flow_core::FlowString::from_static("unit"), g: current });
         }
-        __FLOW_LINE.with(|c| c.set(3250));
+        __FLOW_LINE.with(|c| c.set(3261));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("{ let __flow_span = flow_core::obs::span(\"print\"); flow_core::io::print_line(&format!(\"{}\", "), ref0)), flow_core::FlowString::from_static(")); flow_core::obs::end(__flow_span); }"))), ty: flow_core::FlowString::from_static("unit"), g: current });
     }
     if (name == flow_core::FlowString::from_static("str")) {
         if (first_ty == flow_core::FlowString::from_static("JsonValue")) {
-            __FLOW_LINE.with(|c| c.set(3254));
+            __FLOW_LINE.with(|c| c.set(3265));
             return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::FlowString::from(flow_std::json::to_str(&"), ref0)), flow_core::FlowString::from_static("))"))), ty: flow_core::FlowString::from_static("string"), g: current });
         }
         if (first_ty == flow_core::FlowString::from_static("duration")) {
-            __FLOW_LINE.with(|c| c.set(3257));
+            __FLOW_LINE.with(|c| c.set(3268));
             return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::FlowString::from(format!(\"{:?}\", "), ref0)), flow_core::FlowString::from_static("))"))), ty: flow_core::FlowString::from_static("string"), g: current });
         }
-        __FLOW_LINE.with(|c| c.set(3259));
+        __FLOW_LINE.with(|c| c.set(3270));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::FlowString::from(format!(\"{}\", "), ref0)), flow_core::FlowString::from_static("))"))), ty: flow_core::FlowString::from_static("string"), g: current });
     }
     if (((name == flow_core::FlowString::from_static("int")) || (name == flow_core::FlowString::from_static("float"))) || (name == flow_core::FlowString::from_static("bool"))) {
-        __FLOW_LINE.with(|c| c.set(3262));
+        __FLOW_LINE.with(|c| c.set(3273));
         let mut text: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::ok("), rendered[0i64 as usize])), flow_core::FlowString::from_static(")")));
         let mut ty: flow_core::FlowString = flow_core::FlowString::from_static("result<int,error>");
         if (first_ty == flow_core::FlowString::from_static("float")) {
-            __FLOW_LINE.with(|c| c.set(3266));
+            __FLOW_LINE.with(|c| c.set(3277));
             text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::ok("), rendered[0i64 as usize])), flow_core::FlowString::from_static(" as i64)")));
         }
         if (name == flow_core::FlowString::from_static("float")) {
             ty = flow_core::FlowString::from_static("result<float,error>");
-            __FLOW_LINE.with(|c| c.set(3270));
+            __FLOW_LINE.with(|c| c.set(3281));
             text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::ok("), rendered[0i64 as usize])), flow_core::FlowString::from_static(" as f64)")));
         }
         if (name == flow_core::FlowString::from_static("bool")) {
             ty = flow_core::FlowString::from_static("result<bool,error>");
         }
         if (first_ty == flow_core::FlowString::from_static("string")) {
-            __FLOW_LINE.with(|c| c.set(3276));
+            __FLOW_LINE.with(|c| c.set(3287));
             text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::to_int(&"), rendered[0i64 as usize])), flow_core::FlowString::from_static(")")));
             if (name == flow_core::FlowString::from_static("float")) {
-                __FLOW_LINE.with(|c| c.set(3278));
+                __FLOW_LINE.with(|c| c.set(3289));
                 text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::to_float(&"), rendered[0i64 as usize])), flow_core::FlowString::from_static(")")));
             }
             if (name == flow_core::FlowString::from_static("bool")) {
-                __FLOW_LINE.with(|c| c.set(3281));
+                __FLOW_LINE.with(|c| c.set(3292));
                 text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::to_bool(&"), rendered[0i64 as usize])), flow_core::FlowString::from_static(")")));
             }
         }
         if (first_ty == flow_core::FlowString::from_static("JsonValue")) {
-            __FLOW_LINE.with(|c| c.set(3285));
+            __FLOW_LINE.with(|c| c.set(3296));
             text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_std::json::to_int(&"), rendered[0i64 as usize])), flow_core::FlowString::from_static(")")));
             if (name == flow_core::FlowString::from_static("float")) {
-                __FLOW_LINE.with(|c| c.set(3287));
+                __FLOW_LINE.with(|c| c.set(3298));
                 text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_std::json::to_float(&"), rendered[0i64 as usize])), flow_core::FlowString::from_static(")")));
             }
             if (name == flow_core::FlowString::from_static("bool")) {
-                __FLOW_LINE.with(|c| c.set(3290));
+                __FLOW_LINE.with(|c| c.set(3301));
                 text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_std::json::to_bool(&"), rendered[0i64 as usize])), flow_core::FlowString::from_static(")")));
             }
         }
         if (((first_ty == flow_core::FlowString::from_static("int")) || (first_ty == flow_core::FlowString::from_static("float"))) || (first_ty == flow_core::FlowString::from_static("bool"))) {
             if (name == flow_core::FlowString::from_static("float")) {
-                __FLOW_LINE.with(|c| c.set(3296));
+                __FLOW_LINE.with(|c| c.set(3307));
                 return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("("), rendered[0i64 as usize])), flow_core::FlowString::from_static(" as f64)"))), ty: flow_core::FlowString::from_static("float"), g: current });
             }
             if (name == flow_core::FlowString::from_static("int")) {
-                __FLOW_LINE.with(|c| c.set(3299));
+                __FLOW_LINE.with(|c| c.set(3310));
                 return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("("), rendered[0i64 as usize])), flow_core::FlowString::from_static(" as i64)"))), ty: flow_core::FlowString::from_static("int"), g: current });
             }
         }
         if (((first_ty == flow_core::FlowString::from_static("datetime")) || (first_ty == flow_core::FlowString::from_static("duration"))) && (name != flow_core::FlowString::from_static("bool"))) {
-            __FLOW_LINE.with(|c| c.set(3304));
+            __FLOW_LINE.with(|c| c.set(3315));
             let mut millis: flow_core::FlowString = rendered[0i64 as usize].clone();
             if (first_ty == flow_core::FlowString::from_static("duration")) {
-                __FLOW_LINE.with(|c| c.set(3306));
+                __FLOW_LINE.with(|c| c.set(3317));
                 millis.push_str(&flow_core::FlowString::from_static(".as_millis()"));
             }
             if (name == flow_core::FlowString::from_static("float")) {
-                __FLOW_LINE.with(|c| c.set(3309));
+                __FLOW_LINE.with(|c| c.set(3320));
                 return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("("), millis)), flow_core::FlowString::from_static(" as f64)"))), ty: flow_core::FlowString::from_static("float"), g: current });
             }
-            __FLOW_LINE.with(|c| c.set(3311));
+            __FLOW_LINE.with(|c| c.set(3322));
             return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("("), millis)), flow_core::FlowString::from_static(" as i64)"))), ty: flow_core::FlowString::from_static("int"), g: current });
         }
         return flow_core::ok(EE { text: text.clone(), ty: ty.clone(), g: current });
     }
     if (name == flow_core::FlowString::from_static("str.split")) {
-        __FLOW_LINE.with(|c| c.set(3316));
+        __FLOW_LINE.with(|c| c.set(3327));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", rendered[0i64 as usize], flow_core::FlowString::from_static(".split("))), rendered[1i64 as usize])), flow_core::FlowString::from_static(".as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>()"))), ty: flow_core::FlowString::from_static("list<string>"), g: current });
     }
     if (name == flow_core::FlowString::from_static("str.contains")) {
-        __FLOW_LINE.with(|c| c.set(3319));
+        __FLOW_LINE.with(|c| c.set(3330));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", rendered[0i64 as usize], flow_core::FlowString::from_static(".contains("))), rendered[1i64 as usize])), flow_core::FlowString::from_static(".as_str())"))), ty: flow_core::FlowString::from_static("bool"), g: current });
     }
     if (name == flow_core::FlowString::from_static("str.replace")) {
-        __FLOW_LINE.with(|c| c.set(3322));
+        __FLOW_LINE.with(|c| c.set(3333));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::FlowString::from("), rendered[0i64 as usize])), flow_core::FlowString::from_static(".replace("))), rendered[1i64 as usize])), flow_core::FlowString::from_static(".as_str(), "))), rendered[2i64 as usize])), flow_core::FlowString::from_static(".as_str()))"))), ty: flow_core::FlowString::from_static("string"), g: current });
     }
     if (name == flow_core::FlowString::from_static("str.trim")) {
-        __FLOW_LINE.with(|c| c.set(3325));
+        __FLOW_LINE.with(|c| c.set(3336));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::FlowString::from("), rendered[0i64 as usize])), flow_core::FlowString::from_static(".trim())"))), ty: flow_core::FlowString::from_static("string"), g: current });
     }
     if (name == flow_core::FlowString::from_static("str.chars")) {
-        __FLOW_LINE.with(|c| c.set(3328));
+        __FLOW_LINE.with(|c| c.set(3339));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::core::str_chars(&"), rendered[0i64 as usize])), flow_core::FlowString::from_static(").to_flow()"))), ty: flow_core::FlowString::from_static("list<string>"), g: current });
     }
     if (name == flow_core::FlowString::from_static("str.char_at")) {
-        __FLOW_LINE.with(|c| c.set(3331));
+        __FLOW_LINE.with(|c| c.set(3342));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", rendered[0i64 as usize], flow_core::FlowString::from_static(".chars().nth("))), rendered[1i64 as usize])), flow_core::FlowString::from_static(" as usize).map(flow_core::FlowString::from)"))), ty: flow_core::FlowString::from_static("option<string>"), g: current });
     }
     if (name == flow_core::FlowString::from_static("str.substring")) {
-        __FLOW_LINE.with(|c| c.set(3334));
+        __FLOW_LINE.with(|c| c.set(3345));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::substring(&"), rendered[0i64 as usize])), flow_core::FlowString::from_static(", "))), rendered[1i64 as usize])), flow_core::FlowString::from_static(" as usize, "))), rendered[2i64 as usize])), flow_core::FlowString::from_static(" as usize).to_flow()"))), ty: flow_core::FlowString::from_static("result<string,error>"), g: current });
     }
     if (name == flow_core::FlowString::from_static("len")) {
         if (first_ty == flow_core::FlowString::from_static("string")) {
-            __FLOW_LINE.with(|c| c.set(3338));
+            __FLOW_LINE.with(|c| c.set(3349));
             return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("("), ref0)), flow_core::FlowString::from_static(".chars().count() as i64)"))), ty: flow_core::FlowString::from_static("int"), g: current });
         }
-        __FLOW_LINE.with(|c| c.set(3340));
+        __FLOW_LINE.with(|c| c.set(3351));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("("), ref0)), flow_core::FlowString::from_static(".len() as i64)"))), ty: flow_core::FlowString::from_static("int"), g: current });
     }
     if (name == flow_core::FlowString::from_static("min")) {
-        __FLOW_LINE.with(|c| c.set(3343));
+        __FLOW_LINE.with(|c| c.set(3354));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("std::cmp::min("), rendered[0i64 as usize])), flow_core::FlowString::from_static(", "))), rendered[1i64 as usize])), flow_core::FlowString::from_static(")"))), ty: first_ty.clone(), g: current });
     }
     if (name == flow_core::FlowString::from_static("max")) {
-        __FLOW_LINE.with(|c| c.set(3346));
+        __FLOW_LINE.with(|c| c.set(3357));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("std::cmp::max("), rendered[0i64 as usize])), flow_core::FlowString::from_static(", "))), rendered[1i64 as usize])), flow_core::FlowString::from_static(")"))), ty: first_ty.clone(), g: current });
     }
     if (name == flow_core::FlowString::from_static("abs")) {
-        __FLOW_LINE.with(|c| c.set(3349));
+        __FLOW_LINE.with(|c| c.set(3360));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("("), rendered[0i64 as usize])), flow_core::FlowString::from_static(").abs()"))), ty: first_ty.clone(), g: current });
     }
     if (name == flow_core::FlowString::from_static("round")) {
-        __FLOW_LINE.with(|c| c.set(3352));
+        __FLOW_LINE.with(|c| c.set(3363));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("(("), rendered[0i64 as usize])), flow_core::FlowString::from_static(").round() as i64)"))), ty: flow_core::FlowString::from_static("int"), g: current });
     }
     if (name == flow_core::FlowString::from_static("clone")) {
         if (!first_place) {
-            __FLOW_LINE.with(|c| c.set(3357));
+            __FLOW_LINE.with(|c| c.set(3368));
             return flow_core::ok(EE { text: rendered[0i64 as usize].clone(), ty: first_ty.clone(), g: current });
         }
-        __FLOW_LINE.with(|c| c.set(3359));
+        __FLOW_LINE.with(|c| c.set(3370));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("("), rendered[0i64 as usize])), flow_core::FlowString::from_static(").clone()"))), ty: first_ty.clone(), g: current });
     }
     if (name == flow_core::FlowString::from_static("ok")) {
-        __FLOW_LINE.with(|c| c.set(3362));
+        __FLOW_LINE.with(|c| c.set(3373));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::ok("), rendered[0i64 as usize])), flow_core::FlowString::from_static(")"))), ty: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("result<"), first_ty)), flow_core::FlowString::from_static(",error>"))), g: current });
     }
     if (name == flow_core::FlowString::from_static("err")) {
-        __FLOW_LINE.with(|c| c.set(3365));
+        __FLOW_LINE.with(|c| c.set(3376));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::err("), rendered[0i64 as usize])), flow_core::FlowString::from_static(")"))), ty: flow_core::FlowString::from_static("result<unknown,error>"), g: current });
     }
     if (name == flow_core::FlowString::from_static("some")) {
-        __FLOW_LINE.with(|c| c.set(3368));
+        __FLOW_LINE.with(|c| c.set(3379));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::some("), rendered[0i64 as usize])), flow_core::FlowString::from_static(")"))), ty: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("option<"), first_ty)), flow_core::FlowString::from_static(">"))), g: current });
     }
     if (name == flow_core::FlowString::from_static("none")) {
@@ -16122,18 +16143,18 @@ fn codegen__emit_call(g: G, callee: Vec<flow_core::FlowString>, args: Vec<Arg>) 
     if (name == flow_core::FlowString::from_static("fail")) {
         let mut fail_ty: flow_core::FlowString = flow_core::FlowString::from_static("()");
         if ((current.ret != flow_core::FlowString::from_static("")) && (current.ret != flow_core::FlowString::from_static("unit"))) {
-            __FLOW_LINE.with(|c| c.set(3376));
+            __FLOW_LINE.with(|c| c.set(3387));
             fail_ty = codegen__rust_ty_with(&current.opaque_rust, (current.ret).clone())?;
         }
-        __FLOW_LINE.with(|c| c.set(3378));
+        __FLOW_LINE.with(|c| c.set(3389));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::fail::<"), fail_ty)), flow_core::FlowString::from_static(">("))), rendered[0i64 as usize])), flow_core::FlowString::from_static(")"))), ty: flow_core::FlowString::from_static("unknown"), g: current });
     }
     if (name == flow_core::FlowString::from_static("sleep")) {
         if in_async {
-            __FLOW_LINE.with(|c| c.set(3382));
+            __FLOW_LINE.with(|c| c.set(3393));
             return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::runtime::sleep_interruptible_async("), rendered[0i64 as usize])), flow_core::FlowString::from_static(").await"))), ty: flow_core::FlowString::from_static("unit"), g: current });
         }
-        __FLOW_LINE.with(|c| c.set(3384));
+        __FLOW_LINE.with(|c| c.set(3395));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::runtime::sleep_interruptible("), rendered[0i64 as usize])), flow_core::FlowString::from_static(")"))), ty: flow_core::FlowString::from_static("unit"), g: current });
     }
     if (name == flow_core::FlowString::from_static("now")) {
@@ -16141,34 +16162,34 @@ fn codegen__emit_call(g: G, callee: Vec<flow_core::FlowString>, args: Vec<Arg>) 
     }
     if (name == flow_core::FlowString::from_static("map.get")) {
         let mut elem: flow_core::FlowString = flow_core::FlowString::from_static("unknown");
-        __FLOW_LINE.with(|c| c.set(3391));
+        __FLOW_LINE.with(|c| c.set(3402));
         if codegen__starts(first_ty.clone(), flow_core::FlowString::from_static("map<")) {
-            __FLOW_LINE.with(|c| c.set(3392));
+            __FLOW_LINE.with(|c| c.set(3403));
             let inner: flow_core::FlowString = flow_core::substring(&first_ty, 4i64 as usize, ((first_ty.chars().count() as i64) - 1i64) as usize).to_flow()?;
             let parts: Vec<flow_core::FlowString> = inner.split(flow_core::FlowString::from_static(",").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>();
-            __FLOW_LINE.with(|c| c.set(3394));
+            __FLOW_LINE.with(|c| c.set(3405));
             elem = parts[((parts.len() as i64) - 1i64) as usize].clone();
         }
-        __FLOW_LINE.with(|c| c.set(3396));
+        __FLOW_LINE.with(|c| c.set(3407));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", rendered[0i64 as usize], flow_core::FlowString::from_static(".get("))), passed[1i64 as usize])), flow_core::FlowString::from_static(").cloned()"))), ty: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("option<"), elem)), flow_core::FlowString::from_static(">"))), g: current });
     }
     if (name == flow_core::FlowString::from_static("map.insert")) {
-        __FLOW_LINE.with(|c| c.set(3399));
+        __FLOW_LINE.with(|c| c.set(3410));
         return flow_core::ok(EE { text: codegen__with_lets(set.lets.clone(), flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", rendered[0i64 as usize], flow_core::FlowString::from_static(".insert("))), rendered[1i64 as usize])), flow_core::FlowString::from_static(", "))), rendered[2i64 as usize])), flow_core::FlowString::from_static(")")))), ty: flow_core::FlowString::from_static("unit"), g: current });
     }
     if (name == flow_core::FlowString::from_static("map.keys")) {
-        __FLOW_LINE.with(|c| c.set(3402));
+        __FLOW_LINE.with(|c| c.set(3413));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", rendered[0i64 as usize], flow_core::FlowString::from_static(".keys().cloned().collect::<Vec<flow_core::FlowString>>()"))), ty: flow_core::FlowString::from_static("list<string>"), g: current });
     }
     if (name == flow_core::FlowString::from_static("map.len")) {
-        __FLOW_LINE.with(|c| c.set(3405));
+        __FLOW_LINE.with(|c| c.set(3416));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("("), rendered[0i64 as usize])), flow_core::FlowString::from_static(").len() as i64"))), ty: flow_core::FlowString::from_static("int"), g: current });
     }
     if (name == flow_core::FlowString::from_static("list.push")) {
-        __FLOW_LINE.with(|c| c.set(3408));
+        __FLOW_LINE.with(|c| c.set(3419));
         return flow_core::ok(EE { text: codegen__with_lets(set.lets.clone(), flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", rendered[0i64 as usize], flow_core::FlowString::from_static(".push("))), rendered[1i64 as usize])), flow_core::FlowString::from_static(")")))), ty: flow_core::FlowString::from_static("unit"), g: current });
     }
-    __FLOW_LINE.with(|c| c.set(3410));
+    __FLOW_LINE.with(|c| c.set(3421));
     return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("B3 chưa hỗ trợ gọi '"), name)), flow_core::FlowString::from_static("'"))));
 }
 
@@ -16178,22 +16199,22 @@ fn codegen__emit_enum_call(g: G, enum_name: flow_core::FlowString, variant: flow
     let mut current: G = g;
     for arg in args.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(3417));
+        __FLOW_LINE.with(|c| c.set(3428));
         let value: EE = codegen__unwrap_value(codegen__emit_expr(current, arg.value)?)?;
         rendered.push(value.text.clone());
         current = value.g;
     }
     if ((rendered.len() as i64) == 0i64) {
-        __FLOW_LINE.with(|c| c.set(3422));
+        __FLOW_LINE.with(|c| c.set(3433));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", enum_name, flow_core::FlowString::from_static("::"))), variant)), ty: enum_name.clone(), g: current });
     }
     let mut names: Vec<flow_core::FlowString> = vec![];
-    __FLOW_LINE.with(|c| c.set(3425));
+    __FLOW_LINE.with(|c| c.set(3436));
     if let Some(raw) = current.enums.get(&flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", enum_name, flow_core::FlowString::from_static("."))), variant))).cloned() {
         names = raw.split(flow_core::FlowString::from_static(",").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>();
     }
     let mut boxed: Vec<flow_core::FlowString> = vec![];
-    __FLOW_LINE.with(|c| c.set(3429));
+    __FLOW_LINE.with(|c| c.set(3440));
     if let Some(raw_boxed) = current.enum_boxed.get(&flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", enum_name, flow_core::FlowString::from_static("."))), variant))).cloned() {
         boxed = raw_boxed.split(flow_core::FlowString::from_static(",").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>();
     }
@@ -16201,10 +16222,10 @@ fn codegen__emit_enum_call(g: G, enum_name: flow_core::FlowString, variant: flow
     let mut index: i64 = 0i64;
     for value in rendered.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(3435));
+        __FLOW_LINE.with(|c| c.set(3446));
         let mut field: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("f"), flow_core::FlowString::from(format!("{}", index))));
         if (index < (names.len() as i64)) {
-            __FLOW_LINE.with(|c| c.set(3437));
+            __FLOW_LINE.with(|c| c.set(3448));
             field = names[index as usize].clone();
         }
         let mut text: flow_core::FlowString = (value).clone();
@@ -16212,22 +16233,22 @@ fn codegen__emit_enum_call(g: G, enum_name: flow_core::FlowString, variant: flow
         for index_text in boxed.iter().cloned() {
             flow_core::runtime::checkpoint();
             if ((index_text).clone() == (here).clone()) {
-                __FLOW_LINE.with(|c| c.set(3444));
+                __FLOW_LINE.with(|c| c.set(3455));
                 text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("Box::new("), text)), flow_core::FlowString::from_static(")")));
             }
         }
-        __FLOW_LINE.with(|c| c.set(3447));
+        __FLOW_LINE.with(|c| c.set(3458));
         parts.push(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", field, flow_core::FlowString::from_static(": "))), text)));
-        __FLOW_LINE.with(|c| c.set(3448));
+        __FLOW_LINE.with(|c| c.set(3459));
         index += 1i64;
     }
-    __FLOW_LINE.with(|c| c.set(3450));
+    __FLOW_LINE.with(|c| c.set(3461));
     return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", enum_name, flow_core::FlowString::from_static("::"))), variant)), flow_core::FlowString::from_static(" { "))), codegen__join_text(&parts, flow_core::FlowString::from_static(", ")))), flow_core::FlowString::from_static(" }"))), ty: enum_name.clone(), g: current });
 }
 
 fn codegen__lambda_parts(g: &G, id: i64) -> LambdaParts {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(3458));
+    __FLOW_LINE.with(|c| c.set(3469));
     let node: Expr = g.exprs[id as usize].clone();
     return match node.kind.clone() {
         ExprKind::Lambda { param: param, body: body } => LambdaParts { param: param.clone(), body: body },
@@ -16241,61 +16262,61 @@ fn codegen__emit_list_hof(g: G, name: flow_core::FlowString, args: &Vec<Arg>) ->
     let mut lambda_id: i64 = (-1i64);
     let mut desc_id: i64 = (-1i64);
     if ((args.len() as i64) > 0i64) {
-        __FLOW_LINE.with(|c| c.set(3470));
+        __FLOW_LINE.with(|c| c.set(3481));
         first_id = args[0i64 as usize].value;
     }
     if ((args.len() as i64) > 1i64) {
-        __FLOW_LINE.with(|c| c.set(3473));
+        __FLOW_LINE.with(|c| c.set(3484));
         lambda_id = args[1i64 as usize].value;
     }
     if ((args.len() as i64) > 2i64) {
-        __FLOW_LINE.with(|c| c.set(3476));
+        __FLOW_LINE.with(|c| c.set(3487));
         desc_id = args[2i64 as usize].value;
     }
-    __FLOW_LINE.with(|c| c.set(3478));
+    __FLOW_LINE.with(|c| c.set(3489));
     let list_value: ArgText = codegen__emit_operand(g, first_id)?;
     let mut list_text: flow_core::FlowString = list_value.text.clone();
-    __FLOW_LINE.with(|c| c.set(3480));
+    __FLOW_LINE.with(|c| c.set(3491));
     let mut items: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", list_text, flow_core::FlowString::from_static(".into_iter()")));
     if list_value.place {
-        __FLOW_LINE.with(|c| c.set(3482));
+        __FLOW_LINE.with(|c| c.set(3493));
         items = flow_core::FlowString::from(format!("{}{}", list_text, flow_core::FlowString::from_static(".iter().cloned()")));
-        __FLOW_LINE.with(|c| c.set(3483));
+        __FLOW_LINE.with(|c| c.set(3494));
         list_text.push_str(&flow_core::FlowString::from_static(".clone()"));
     }
     let list_ty: flow_core::FlowString = list_value.ty.clone();
-    __FLOW_LINE.with(|c| c.set(3486));
+    __FLOW_LINE.with(|c| c.set(3497));
     let lambda: LambdaParts = codegen__lambda_parts(&list_value.g, lambda_id);
     if (lambda.body < 0i64) {
-        __FLOW_LINE.with(|c| c.set(3488));
+        __FLOW_LINE.with(|c| c.set(3499));
         return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("B3: "), name)), flow_core::FlowString::from_static(" cần lambda"))));
     }
     let mut elem_ty: flow_core::FlowString = flow_core::FlowString::from_static("unknown");
-    __FLOW_LINE.with(|c| c.set(3491));
+    __FLOW_LINE.with(|c| c.set(3502));
     if codegen__starts((list_ty).clone(), flow_core::FlowString::from_static("list<")) {
-        __FLOW_LINE.with(|c| c.set(3492));
+        __FLOW_LINE.with(|c| c.set(3503));
         elem_ty = codegen__inner_of((list_ty).clone(), flow_core::FlowString::from_static("list"))?;
     }
-    __FLOW_LINE.with(|c| c.set(3494));
+    __FLOW_LINE.with(|c| c.set(3505));
     let body: EE = codegen__emit_expr_bound(list_value.g, (lambda.param).clone(), elem_ty.clone(), lambda.body)?;
     let body_text: flow_core::FlowString = body.text.clone();
     if (name == flow_core::FlowString::from_static("list.map")) {
-        __FLOW_LINE.with(|c| c.set(3497));
+        __FLOW_LINE.with(|c| c.set(3508));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", items, flow_core::FlowString::from_static(".map(|"))), lambda.param)), flow_core::FlowString::from_static("| "))), body_text)), flow_core::FlowString::from_static(").collect::<Vec<_>>()"))), ty: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("list<"), body.ty)), flow_core::FlowString::from_static(">"))), g: body.g });
     }
     if (name == flow_core::FlowString::from_static("list.filter")) {
-        __FLOW_LINE.with(|c| c.set(3504));
+        __FLOW_LINE.with(|c| c.set(3515));
         return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", items, flow_core::FlowString::from_static(".filter(|"))), lambda.param)), flow_core::FlowString::from_static("| { let "))), lambda.param)), flow_core::FlowString::from_static(" = (*"))), lambda.param)), flow_core::FlowString::from_static(").clone(); "))), body_text)), flow_core::FlowString::from_static(" }).collect::<Vec<_>>()"))), ty: codegen__list_text_ty(list_ty.clone()), g: body.g });
     }
     let mut desc: flow_core::FlowString = flow_core::FlowString::from_static("false");
     let mut desc_g: G = body.g;
     if (desc_id >= 0i64) {
-        __FLOW_LINE.with(|c| c.set(3513));
+        __FLOW_LINE.with(|c| c.set(3524));
         let desc_value: EE = codegen__unwrap_value(codegen__emit_expr(desc_g, desc_id)?)?;
         desc = desc_value.text.clone();
         desc_g = desc_value.g;
     }
-    __FLOW_LINE.with(|c| c.set(3517));
+    __FLOW_LINE.with(|c| c.set(3528));
     return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("{ let mut __v = "), list_text)), flow_core::FlowString::from_static("; if "))), desc)), flow_core::FlowString::from_static(" { __v.sort_by_key(|"))), lambda.param)), flow_core::FlowString::from_static("| { let "))), lambda.param)), flow_core::FlowString::from_static(" = "))), lambda.param)), flow_core::FlowString::from_static(".clone(); std::cmp::Reverse("))), body_text)), flow_core::FlowString::from_static(") }) } else { __v.sort_by_key(|"))), lambda.param)), flow_core::FlowString::from_static("| { let "))), lambda.param)), flow_core::FlowString::from_static(" = "))), lambda.param)), flow_core::FlowString::from_static(".clone(); "))), body_text)), flow_core::FlowString::from_static(" }) } __v }"))), ty: codegen__list_text_ty(list_ty.clone()), g: desc_g });
 }
 
@@ -16317,7 +16338,7 @@ fn codegen__join_text(items: &Vec<flow_core::FlowString>, separator: flow_core::
             out = item.clone();
             first = false;
         } else {
-            __FLOW_LINE.with(|c| c.set(3539));
+            __FLOW_LINE.with(|c| c.set(3550));
             out = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", out, separator)), item));
         }
     }
@@ -16344,30 +16365,30 @@ fn codegen__place_text(g: G, place: &Place, hoist: bool) -> flow_core::FlowResul
     flow_core::runtime::checkpoint();
     let mut text: flow_core::FlowString = place.base.clone();
     if (((place.steps.len() as i64) == 0i64) && (g.inouts.get(&place.base).cloned() != flow_core::none())) {
-        __FLOW_LINE.with(|c| c.set(3565));
+        __FLOW_LINE.with(|c| c.set(3576));
         text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("(*"), place.base)), flow_core::FlowString::from_static(")")));
     }
     let mut lets: flow_core::FlowString = flow_core::FlowString::from_static("");
     let mut current: G = g;
     for step in place.steps.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(3570));
+        __FLOW_LINE.with(|c| c.set(3581));
         let index_expr: Option<i64> = codegen__step_index(step.clone());
         if let Some(idx) = index_expr.clone() {
-            __FLOW_LINE.with(|c| c.set(3572));
+            __FLOW_LINE.with(|c| c.set(3583));
             let value: EE = codegen__unwrap_value(codegen__emit_expr(current, idx)?)?;
             let mut index_text: flow_core::FlowString = value.text.clone();
             if hoist {
-                __FLOW_LINE.with(|c| c.set(3575));
+                __FLOW_LINE.with(|c| c.set(3586));
                 index_text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("__flow_i"), flow_core::FlowString::from(format!("{}", idx))));
-                __FLOW_LINE.with(|c| c.set(3576));
+                __FLOW_LINE.with(|c| c.set(3587));
                 lets = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", lets, flow_core::FlowString::from_static("let "))), index_text)), flow_core::FlowString::from_static(" = "))), value.text)), flow_core::FlowString::from_static("; ")));
             }
-            __FLOW_LINE.with(|c| c.set(3578));
+            __FLOW_LINE.with(|c| c.set(3589));
             text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", text, flow_core::FlowString::from_static("["))), index_text)), flow_core::FlowString::from_static(" as usize]")));
             current = value.g;
         } else {
-            __FLOW_LINE.with(|c| c.set(3581));
+            __FLOW_LINE.with(|c| c.set(3592));
             text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", text, flow_core::FlowString::from_static("."))), codegen__step_field(step.clone())));
         }
     }
@@ -16382,7 +16403,7 @@ fn codegen__emit_stmts(g: G, ids: &Vec<i64>, level: i64) -> flow_core::FlowResul
     let mut current: G = g;
     for id in ids.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(3595));
+        __FLOW_LINE.with(|c| c.set(3606));
         current = codegen__emit_stmt(current, id, level)?;
     }
     current.env = outer;
@@ -16396,9 +16417,9 @@ fn codegen__emit_bound(g: G, name: flow_core::FlowString, ty: flow_core::FlowStr
     let outer: std::collections::BTreeMap<flow_core::FlowString, flow_core::FlowString> = (g.env).clone();
     let outer_borrows: std::collections::BTreeMap<flow_core::FlowString, bool> = (g.borrows).clone();
     let outer_inouts: std::collections::BTreeMap<flow_core::FlowString, bool> = (g.inouts).clone();
-    __FLOW_LINE.with(|c| c.set(3608));
+    __FLOW_LINE.with(|c| c.set(3619));
     let mut current: G = codegen__bind_local(g, name.clone(), ty.clone());
-    __FLOW_LINE.with(|c| c.set(3609));
+    __FLOW_LINE.with(|c| c.set(3620));
     current = codegen__emit_stmts(current, &ids, level)?;
     current.env = outer;
     current.borrows = outer_borrows;
@@ -16408,28 +16429,28 @@ fn codegen__emit_bound(g: G, name: flow_core::FlowString, ty: flow_core::FlowStr
 
 fn codegen__emit_stmt(g: G, id: i64, level: i64) -> flow_core::FlowResult<G> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(3617));
+    __FLOW_LINE.with(|c| c.set(3628));
     let node: Stmt = g.stmt_nodes[id as usize].clone();
     let line: i64 = node.line;
     let mut next: G = g;
-    __FLOW_LINE.with(|c| c.set(3620));
+    __FLOW_LINE.with(|c| c.set(3631));
     if ((line > 0i64) && codegen__stmt_may_fail(&next, node.kind.clone())) {
-        __FLOW_LINE.with(|c| c.set(3621));
+        __FLOW_LINE.with(|c| c.set(3632));
         next = codegen__append(next, flow_core::FlowString::from(format!("{}{}{}", codegen__indent(level), codegen__set_line(line), flow_core::FlowString::from_static("\n"))));
     }
-    __FLOW_LINE.with(|c| c.set(3623));
+    __FLOW_LINE.with(|c| c.set(3634));
     return codegen__emit_stmt_inner(next, id, level);
 }
 
 fn codegen__set_line(line: i64) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(3627));
+    __FLOW_LINE.with(|c| c.set(3638));
     return flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("__FLOW_LINE.with(|c| c.set("), flow_core::FlowString::from(format!("{}", line)), flow_core::FlowString::from_static("));")));
 }
 
 fn codegen__stmt_may_fail(g: &G, kind: StmtKind) -> bool {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(3633));
+    __FLOW_LINE.with(|c| c.set(3644));
     return match kind.clone() {
         StmtKind::Let { mutable: _, name: _, ty: _, value: value } => codegen__may_fail(g, value),
         StmtKind::Assign { place: place, op: op, value: value } => codegen__assign_may_fail(g, place, op.clone(), value),
@@ -16445,7 +16466,7 @@ fn codegen__stmt_may_fail(g: &G, kind: StmtKind) -> bool {
 
 fn codegen__assign_may_fail(g: &G, place: Place, op: flow_core::FlowString, value: i64) -> bool {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(3647));
+    __FLOW_LINE.with(|c| c.set(3658));
     if (codegen__has_index_step(&(place).clone()) || codegen__may_fail(g, value)) {
         return true;
     }
@@ -16454,7 +16475,7 @@ fn codegen__assign_may_fail(g: &G, place: Place, op: flow_core::FlowString, valu
     }
     let mut ty: flow_core::FlowString = flow_core::FlowString::from_static("unknown");
     let __flow_try: FlowResult<()> = (|| -> FlowResult<()> {
-            __FLOW_LINE.with(|c| c.set(3655));
+            __FLOW_LINE.with(|c| c.set(3666));
             ty = codegen__place_ty(g, &place)?;
         flow_core::ok(())
     })();
@@ -16470,13 +16491,13 @@ fn codegen__may_fail(g: &G, id: i64) -> bool {
     if (id < 0i64) {
         return false;
     }
-    __FLOW_LINE.with(|c| c.set(3666));
+    __FLOW_LINE.with(|c| c.set(3677));
     let key: flow_core::FlowString = codegen__place_key(g, id);
-    __FLOW_LINE.with(|c| c.set(3667));
+    __FLOW_LINE.with(|c| c.set(3678));
     if ((key != flow_core::FlowString::from_static("")) && (codegen__ends(key.clone(), flow_core::FlowString::from_static("[")) || codegen__root_is_result(g, key.clone()))) {
         return true;
     }
-    __FLOW_LINE.with(|c| c.set(3670));
+    __FLOW_LINE.with(|c| c.set(3681));
     let own: bool = match g.exprs[id as usize].kind.clone() {
         ExprKind::Call { callee: callee, args: _ } => (!codegen__cannot_fail(g, codegen__join_path(&callee))),
         ExprKind::Binary { op: op, left: _, right: _ } => (((((((op == flow_core::FlowString::from_static("+")) || (op == flow_core::FlowString::from_static("-"))) || (op == flow_core::FlowString::from_static("*"))) || (op == flow_core::FlowString::from_static("/"))) || (op == flow_core::FlowString::from_static("%"))) || (op == flow_core::FlowString::from_static("<<"))) || (op == flow_core::FlowString::from_static(">>"))),
@@ -16488,10 +16509,10 @@ fn codegen__may_fail(g: &G, id: i64) -> bool {
     if own {
         return true;
     }
-    __FLOW_LINE.with(|c| c.set(3681));
+    __FLOW_LINE.with(|c| c.set(3692));
     for kid in codegen__expr_kids(g, id).iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(3682));
+        __FLOW_LINE.with(|c| c.set(3693));
         if codegen__may_fail(g, kid.id) {
             return true;
         }
@@ -16501,7 +16522,7 @@ fn codegen__may_fail(g: &G, id: i64) -> bool {
 
 fn codegen__is_number_lit(g: &G, id: i64) -> bool {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(3690));
+    __FLOW_LINE.with(|c| c.set(3701));
     return match g.exprs[id as usize].kind.clone() {
         ExprKind::IntLit { text: _ } => true,
         ExprKind::FloatLit { text: _ } => true,
@@ -16546,9 +16567,9 @@ fn codegen__cannot_fail(g: &G, name: flow_core::FlowString) -> bool {
 
 fn codegen__emit_stmt_inner(g: G, id: i64, level: i64) -> flow_core::FlowResult<G> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(3733));
+    __FLOW_LINE.with(|c| c.set(3744));
     let node: Stmt = g.stmt_nodes[id as usize].clone();
-    __FLOW_LINE.with(|c| c.set(3734));
+    __FLOW_LINE.with(|c| c.set(3745));
     return match node.kind.clone() {
         StmtKind::Let { mutable: mutable, name: name, ty: declared, value: value } => codegen__emit_let(g, mutable, name.clone(), declared.clone(), value, level),
         StmtKind::Assign { place: place, op: op, value: value } => codegen__emit_assign(g, place, op.clone(), value, level),
@@ -16572,14 +16593,14 @@ fn codegen__ends(text: flow_core::FlowString, suffix: flow_core::FlowString) -> 
     if ((text.chars().count() as i64) < (suffix.chars().count() as i64)) {
         return false;
     }
-    __FLOW_LINE.with(|c| c.set(3757));
+    __FLOW_LINE.with(|c| c.set(3768));
     let offset: i64 = ((text.chars().count() as i64) - (suffix.chars().count() as i64));
     let mut i: i64 = 0i64;
     while (i < (suffix.chars().count() as i64)) {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(3760));
+        __FLOW_LINE.with(|c| c.set(3771));
         let a: Option<flow_core::FlowString> = (text).clone().chars().nth((offset + i) as usize).map(flow_core::FlowString::from);
-        __FLOW_LINE.with(|c| c.set(3761));
+        __FLOW_LINE.with(|c| c.set(3772));
         let b: Option<flow_core::FlowString> = (suffix).clone().chars().nth(i as usize).map(flow_core::FlowString::from);
         if let Some(left) = a.clone() {
             if let Some(right) = b.clone() {
@@ -16592,7 +16613,7 @@ fn codegen__ends(text: flow_core::FlowString, suffix: flow_core::FlowString) -> 
         } else {
             return false;
         }
-        __FLOW_LINE.with(|c| c.set(3773));
+        __FLOW_LINE.with(|c| c.set(3784));
         i += 1i64;
     }
     return true;
@@ -16600,20 +16621,20 @@ fn codegen__ends(text: flow_core::FlowString, suffix: flow_core::FlowString) -> 
 
 fn codegen__result_payload(ty: flow_core::FlowString) -> flow_core::FlowResult<flow_core::FlowString> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(3780));
+    __FLOW_LINE.with(|c| c.set(3791));
     if (!codegen__starts((ty).clone(), flow_core::FlowString::from_static("result<"))) {
         return flow_core::ok(flow_core::FlowString::from_static(""));
     }
-    __FLOW_LINE.with(|c| c.set(3783));
+    __FLOW_LINE.with(|c| c.set(3794));
     let body: flow_core::FlowString = flow_core::substring(&(ty).clone(), 7i64 as usize, (ty.chars().count() as i64) as usize).to_flow()?;
-    __FLOW_LINE.with(|c| c.set(3784));
+    __FLOW_LINE.with(|c| c.set(3795));
     if codegen__ends((body).clone(), flow_core::FlowString::from_static(", error>")) {
-        __FLOW_LINE.with(|c| c.set(3785));
+        __FLOW_LINE.with(|c| c.set(3796));
         return flow_core::ok(flow_core::substring(&(body).clone(), 0i64 as usize, ((body.chars().count() as i64) - 8i64) as usize).to_flow()?);
     }
-    __FLOW_LINE.with(|c| c.set(3787));
+    __FLOW_LINE.with(|c| c.set(3798));
     if codegen__ends((body).clone(), flow_core::FlowString::from_static(",error>")) {
-        __FLOW_LINE.with(|c| c.set(3788));
+        __FLOW_LINE.with(|c| c.set(3799));
         return flow_core::ok(flow_core::substring(&(body).clone(), 0i64 as usize, ((body.chars().count() as i64) - 7i64) as usize).to_flow()?);
     }
     return flow_core::ok(body.clone());
@@ -16621,41 +16642,41 @@ fn codegen__result_payload(ty: flow_core::FlowString) -> flow_core::FlowResult<f
 
 fn codegen__unwrap_value(ee: EE) -> flow_core::FlowResult<EE> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(3795));
+    __FLOW_LINE.with(|c| c.set(3806));
     if (!codegen__starts((ee.ty).clone(), flow_core::FlowString::from_static("result<"))) {
         return flow_core::ok(ee);
     }
-    __FLOW_LINE.with(|c| c.set(3798));
+    __FLOW_LINE.with(|c| c.set(3809));
     let inner: flow_core::FlowString = codegen__result_payload((ee.ty).clone())?;
     if (inner == flow_core::FlowString::from_static("")) {
         return flow_core::ok(ee);
     }
-    __FLOW_LINE.with(|c| c.set(3802));
+    __FLOW_LINE.with(|c| c.set(3813));
     return flow_core::ok(EE { text: flow_core::FlowString::from(format!("{}{}", ee.text, flow_core::FlowString::from_static("?"))), ty: inner.clone(), g: ee.g });
 }
 
 fn codegen__emit_let(g: G, mutable: bool, name: flow_core::FlowString, declared: flow_core::FlowString, value: i64, level: i64) -> flow_core::FlowResult<G> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(3805));
+    __FLOW_LINE.with(|c| c.set(3816));
     let emitted: EE = codegen__emit_expr(g, value)?;
     let mut ty: flow_core::FlowString = declared.clone();
     let mut code: flow_core::FlowString = emitted.text.clone();
     if (ty == flow_core::FlowString::from_static("")) {
         ty = emitted.ty.clone();
-        __FLOW_LINE.with(|c| c.set(3811));
+        __FLOW_LINE.with(|c| c.set(3822));
         if codegen__starts((ty).clone(), flow_core::FlowString::from_static("result<")) {
-            __FLOW_LINE.with(|c| c.set(3812));
+            __FLOW_LINE.with(|c| c.set(3823));
             let inner: flow_core::FlowString = codegen__result_payload((ty).clone())?;
             if (inner != flow_core::FlowString::from_static("")) {
-                __FLOW_LINE.with(|c| c.set(3814));
+                __FLOW_LINE.with(|c| c.set(3825));
                 code.push_str(&flow_core::FlowString::from_static("?"));
                 ty = inner.clone();
             }
         }
     } else {
-        __FLOW_LINE.with(|c| c.set(3818));
+        __FLOW_LINE.with(|c| c.set(3829));
         if ((!codegen__starts((ty).clone(), flow_core::FlowString::from_static("result<"))) && codegen__starts((emitted.ty).clone(), flow_core::FlowString::from_static("result<"))) {
-            __FLOW_LINE.with(|c| c.set(3820));
+            __FLOW_LINE.with(|c| c.set(3831));
             code.push_str(&flow_core::FlowString::from_static("?"));
         }
     }
@@ -16663,14 +16684,14 @@ fn codegen__emit_let(g: G, mutable: bool, name: flow_core::FlowString, declared:
     if mutable {
         keyword = flow_core::FlowString::from_static("let mut ");
     }
-    __FLOW_LINE.with(|c| c.set(3827));
+    __FLOW_LINE.with(|c| c.set(3838));
     let mut suffix: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static(": "), codegen__rust_ty_with(&emitted.g.opaque_rust, (ty).clone())?));
     if (((((ty == flow_core::FlowString::from_static("unknown")) || (ty == flow_core::FlowString::from_static(""))) || (ty).clone().contains(flow_core::FlowString::from_static("<T>").as_str())) || (ty).clone().contains(flow_core::FlowString::from_static("<T,").as_str())) || (ty == flow_core::FlowString::from_static("T"))) {
         suffix = flow_core::FlowString::from_static("");
     }
-    __FLOW_LINE.with(|c| c.set(3832));
+    __FLOW_LINE.with(|c| c.set(3843));
     let line: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", codegen__indent(level), keyword)), name)), suffix)), flow_core::FlowString::from_static(" = "))), code)), flow_core::FlowString::from_static(";\n")));
-    __FLOW_LINE.with(|c| c.set(3833));
+    __FLOW_LINE.with(|c| c.set(3844));
     return flow_core::ok(codegen__bind_local(codegen__append(emitted.g, line.clone()), name.clone(), ty.clone()));
 }
 
@@ -16681,7 +16702,7 @@ fn codegen__push_str_target(g: &G, place: Place, op: flow_core::FlowString, valu
     }
     let mut field: flow_core::FlowString = flow_core::FlowString::from_static("");
     if ((place.steps.len() as i64) == 1i64) {
-        __FLOW_LINE.with(|c| c.set(3856));
+        __FLOW_LINE.with(|c| c.set(3867));
         let step: PlaceStep = place.steps[0i64 as usize].clone();
         let extracted: flow_core::FlowString = match step.clone() {
         PlaceStep::Field { name: name } => (name).clone(),
@@ -16706,7 +16727,7 @@ fn codegen__push_str_target(g: &G, place: Place, op: flow_core::FlowString, valu
     }
     let mut holder: flow_core::FlowString = base_ty.clone();
     if ((field.chars().count() as i64) > 0i64) {
-        __FLOW_LINE.with(|c| c.set(3878));
+        __FLOW_LINE.with(|c| c.set(3889));
         let field_ty: Option<flow_core::FlowString> = g.records.get(&flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", base_ty, flow_core::FlowString::from_static("."))), field))).cloned();
         let mut resolved: flow_core::FlowString = flow_core::FlowString::from_static("");
         if let Some(known) = field_ty.clone() {
@@ -16720,9 +16741,9 @@ fn codegen__push_str_target(g: &G, place: Place, op: flow_core::FlowString, valu
     if (op != flow_core::FlowString::from_static("=")) {
         return flow_core::none();
     }
-    __FLOW_LINE.with(|c| c.set(3891));
+    __FLOW_LINE.with(|c| c.set(3902));
     let node: Expr = g.exprs[value as usize].clone();
-    __FLOW_LINE.with(|c| c.set(3892));
+    __FLOW_LINE.with(|c| c.set(3903));
     return match node.kind.clone() {
         ExprKind::Binary { op: binary_op, left: left, right: right } => codegen__append_rhs(g, &place, field.clone(), binary_op.clone(), left, right),
         _ => flow_core::none(),
@@ -16734,9 +16755,9 @@ fn codegen__append_rhs(g: &G, place: &Place, field: flow_core::FlowString, binar
     if (binary_op != flow_core::FlowString::from_static("+")) {
         return flow_core::none();
     }
-    __FLOW_LINE.with(|c| c.set(3903));
+    __FLOW_LINE.with(|c| c.set(3914));
     let lhs: Expr = g.exprs[left as usize].clone();
-    __FLOW_LINE.with(|c| c.set(3904));
+    __FLOW_LINE.with(|c| c.set(3915));
     let matched: bool = match lhs.kind.clone() {
         ExprKind::Path { parts: parts } => codegen__path_matches_place(&parts, (place.base).clone(), (field).clone()),
         ExprKind::Field { base: base_id, name: name } => codegen__field_matches_place(g, base_id, name.clone(), (place.base).clone(), (field).clone()),
@@ -16751,10 +16772,10 @@ fn codegen__append_rhs(g: &G, place: &Place, field: flow_core::FlowString, binar
 fn codegen__path_matches_place(parts: &Vec<flow_core::FlowString>, base: flow_core::FlowString, field: flow_core::FlowString) -> bool {
     flow_core::runtime::checkpoint();
     if ((field.chars().count() as i64) == 0i64) {
-        __FLOW_LINE.with(|c| c.set(3917));
+        __FLOW_LINE.with(|c| c.set(3928));
         return (((parts.len() as i64) == 1i64) && (parts[0i64 as usize] == base));
     }
-    __FLOW_LINE.with(|c| c.set(3919));
+    __FLOW_LINE.with(|c| c.set(3930));
     return ((((parts.len() as i64) == 2i64) && (parts[0i64 as usize] == base)) && (parts[1i64 as usize] == field));
 }
 
@@ -16763,9 +16784,9 @@ fn codegen__field_matches_place(g: &G, base_id: i64, name: flow_core::FlowString
     if (((field.chars().count() as i64) == 0i64) || (name != field)) {
         return false;
     }
-    __FLOW_LINE.with(|c| c.set(3927));
+    __FLOW_LINE.with(|c| c.set(3938));
     let inner: Expr = g.exprs[base_id as usize].clone();
-    __FLOW_LINE.with(|c| c.set(3928));
+    __FLOW_LINE.with(|c| c.set(3939));
     return match inner.kind.clone() {
         ExprKind::Path { parts: parts } => (((parts.len() as i64) == 1i64) && (parts[0i64 as usize] == base)),
         _ => false,
@@ -16780,21 +16801,21 @@ fn codegen__place_ty(g: &G, place: &Place) -> flow_core::FlowResult<flow_core::F
     }
     for step in place.steps.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(3941));
+        __FLOW_LINE.with(|c| c.set(3952));
         ty = codegen__path_root_ty(ty.clone())?;
-        __FLOW_LINE.with(|c| c.set(3942));
+        __FLOW_LINE.with(|c| c.set(3953));
         let field: flow_core::FlowString = codegen__step_field((step).clone());
         if (field != flow_core::FlowString::from_static("")) {
             let mut next: flow_core::FlowString = flow_core::FlowString::from_static("unknown");
-            __FLOW_LINE.with(|c| c.set(3945));
+            __FLOW_LINE.with(|c| c.set(3956));
             if let Some(known) = g.records.get(&flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", ty, flow_core::FlowString::from_static("."))), field))).cloned() {
                 next = known.clone();
             }
             ty = next.clone();
         } else {
-            __FLOW_LINE.with(|c| c.set(3949));
+            __FLOW_LINE.with(|c| c.set(3960));
             if codegen__starts((ty).clone(), flow_core::FlowString::from_static("list<")) {
-                __FLOW_LINE.with(|c| c.set(3950));
+                __FLOW_LINE.with(|c| c.set(3961));
                 ty = flow_core::substring(&(ty).clone(), 5i64 as usize, (((ty).clone().chars().count() as i64) - 1i64) as usize).to_flow()?;
             } else {
                 ty = flow_core::FlowString::from_static("unknown");
@@ -16806,42 +16827,42 @@ fn codegen__place_ty(g: &G, place: &Place) -> flow_core::FlowResult<flow_core::F
 
 fn codegen__emit_assign(g: G, place: Place, op: flow_core::FlowString, value: i64, level: i64) -> flow_core::FlowResult<G> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(3959));
+    __FLOW_LINE.with(|c| c.set(3970));
     let target_ty: flow_core::FlowString = codegen__place_ty(&g, &(place).clone())?;
-    __FLOW_LINE.with(|c| c.set(3962));
+    __FLOW_LINE.with(|c| c.set(3973));
     let hoist: bool = codegen__assign_needs_let(&g, &(place).clone());
-    __FLOW_LINE.with(|c| c.set(3963));
+    __FLOW_LINE.with(|c| c.set(3974));
     if let Some(target_id) = codegen__push_str_target(&g, (place).clone(), (op).clone(), value, &target_ty) {
-        __FLOW_LINE.with(|c| c.set(3964));
+        __FLOW_LINE.with(|c| c.set(3975));
         let key: flow_core::FlowString = codegen__assign_key(&(place).clone());
-        __FLOW_LINE.with(|c| c.set(3965));
+        __FLOW_LINE.with(|c| c.set(3976));
         let through_index: bool = codegen__has_index_step(&(place).clone());
-        __FLOW_LINE.with(|c| c.set(3966));
+        __FLOW_LINE.with(|c| c.set(3977));
         let spill: bool = (((hoist || (through_index && codegen__expr_mentions(&g, target_id, key.clone()))) || codegen__expr_touches(&g, target_id, key.clone(), flow_core::FlowString::from_static("value"))) || codegen__keys_overlap(codegen__place_key(&g, target_id), key.clone()));
         if spill {
-            __FLOW_LINE.with(|c| c.set(3968));
+            __FLOW_LINE.with(|c| c.set(3979));
             let rhs: EE = codegen__unwrap_value(codegen__emit_expr(g, target_id)?)?;
-            __FLOW_LINE.with(|c| c.set(3969));
+            __FLOW_LINE.with(|c| c.set(3980));
             let target: PlaceText = codegen__place_text(rhs.g, &place, true)?;
-            __FLOW_LINE.with(|c| c.set(3970));
+            __FLOW_LINE.with(|c| c.set(3981));
             return flow_core::ok(codegen__append(target.g, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("{ let __flow_v = "))), rhs.text)), flow_core::FlowString::from_static("; "))), target.lets)), target.text)), flow_core::FlowString::from_static(".push_str(&__flow_v); }\n")))));
         }
-        __FLOW_LINE.with(|c| c.set(3972));
+        __FLOW_LINE.with(|c| c.set(3983));
         let target: PlaceText = codegen__place_text(g, &(place).clone(), false)?;
-        __FLOW_LINE.with(|c| c.set(3973));
+        __FLOW_LINE.with(|c| c.set(3984));
         let rhs: ArgText = codegen__emit_operand(target.g, target_id)?;
-        __FLOW_LINE.with(|c| c.set(3974));
+        __FLOW_LINE.with(|c| c.set(3985));
         return flow_core::ok(codegen__append(rhs.g, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", codegen__indent(level), target.text)), flow_core::FlowString::from_static(".push_str(&"))), rhs.text)), flow_core::FlowString::from_static(");\n")))));
     }
-    __FLOW_LINE.with(|c| c.set(3976));
+    __FLOW_LINE.with(|c| c.set(3987));
     let mut emitted: EE = codegen__emit_expr(g, value)?;
-    __FLOW_LINE.with(|c| c.set(3978));
+    __FLOW_LINE.with(|c| c.set(3989));
     if ((op != flow_core::FlowString::from_static("=")) || (!codegen__starts(target_ty.clone(), flow_core::FlowString::from_static("result<")))) {
-        __FLOW_LINE.with(|c| c.set(3979));
+        __FLOW_LINE.with(|c| c.set(3990));
         emitted = codegen__unwrap_value(emitted)?;
     }
     let value_text: flow_core::FlowString = emitted.text.clone();
-    __FLOW_LINE.with(|c| c.set(3982));
+    __FLOW_LINE.with(|c| c.set(3993));
     let target: PlaceText = codegen__place_text(emitted.g, &place, hoist)?;
     let mut sym: flow_core::FlowString = flow_core::FlowString::from_static("=");
     if (op == flow_core::FlowString::from_static("+=")) {
@@ -16851,10 +16872,10 @@ fn codegen__emit_assign(g: G, place: Place, op: flow_core::FlowString, value: i6
         sym = flow_core::FlowString::from_static("-=");
     }
     if hoist {
-        __FLOW_LINE.with(|c| c.set(3991));
+        __FLOW_LINE.with(|c| c.set(4002));
         return flow_core::ok(codegen__append(target.g, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("{ let __flow_v = "))), value_text)), flow_core::FlowString::from_static("; "))), target.lets)), target.text)), flow_core::FlowString::from_static(" "))), sym)), flow_core::FlowString::from_static(" __flow_v; }\n")))));
     }
-    __FLOW_LINE.with(|c| c.set(3993));
+    __FLOW_LINE.with(|c| c.set(4004));
     return flow_core::ok(codegen__append(target.g, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", codegen__indent(level), target.text)), flow_core::FlowString::from_static(" "))), sym)), flow_core::FlowString::from_static(" "))), value_text)), flow_core::FlowString::from_static(";\n")))));
 }
 
@@ -16862,7 +16883,7 @@ fn codegen__has_index_step(place: &Place) -> bool {
     flow_core::runtime::checkpoint();
     for step in place.steps.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(3998));
+        __FLOW_LINE.with(|c| c.set(4009));
         if (codegen__step_index(step.clone()) != flow_core::none()) {
             return true;
         }
@@ -16876,11 +16897,11 @@ fn codegen__assign_needs_let(g: &G, place: &Place) -> bool {
     let mut reads_root: bool = false;
     for step in place.steps.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4010));
+        __FLOW_LINE.with(|c| c.set(4021));
         if let Some(index) = codegen__step_index(step.clone()) {
-            __FLOW_LINE.with(|c| c.set(4011));
+            __FLOW_LINE.with(|c| c.set(4022));
             indexes += 1i64;
-            __FLOW_LINE.with(|c| c.set(4012));
+            __FLOW_LINE.with(|c| c.set(4023));
             reads_root = ((reads_root || codegen__expr_mentions(g, index, place.base.clone())) || codegen__has_call_to_fn(g, index));
         }
     }
@@ -16889,7 +16910,7 @@ fn codegen__assign_needs_let(g: &G, place: &Place) -> bool {
 
 fn codegen__has_call_to_fn(g: &G, id: i64) -> bool {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4020));
+    __FLOW_LINE.with(|c| c.set(4031));
     let called: bool = match g.exprs[id as usize].kind.clone() {
         ExprKind::Call { callee: callee, args: _ } => flow_core::obs::call_value("core.map.has", || flow_core::core::map_has(&g.fns, &codegen__join_path(&callee))),
         _ => false,
@@ -16897,10 +16918,10 @@ fn codegen__has_call_to_fn(g: &G, id: i64) -> bool {
     if called {
         return true;
     }
-    __FLOW_LINE.with(|c| c.set(4027));
+    __FLOW_LINE.with(|c| c.set(4038));
     for kid in codegen__expr_kids(g, id).iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4028));
+        __FLOW_LINE.with(|c| c.set(4039));
         if codegen__has_call_to_fn(g, kid.id) {
             return true;
         }
@@ -16910,75 +16931,75 @@ fn codegen__has_call_to_fn(g: &G, id: i64) -> bool {
 
 fn codegen__emit_if(g: G, cond: i64, then: Vec<i64>, otherwise: Vec<i64>, level: i64) -> flow_core::FlowResult<G> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4037));
+    __FLOW_LINE.with(|c| c.set(4048));
     let cond_value: EE = codegen__unwrap_value(codegen__emit_expr(g, cond)?)?;
-    __FLOW_LINE.with(|c| c.set(4038));
+    __FLOW_LINE.with(|c| c.set(4049));
     let mut current: G = codegen__append(cond_value.g, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("if "))), cond_value.text)), flow_core::FlowString::from_static(" {\n"))));
-    __FLOW_LINE.with(|c| c.set(4039));
+    __FLOW_LINE.with(|c| c.set(4050));
     current = codegen__emit_stmts(current, &then, (level + 1i64))?;
     if ((otherwise.len() as i64) > 0i64) {
-        __FLOW_LINE.with(|c| c.set(4041));
+        __FLOW_LINE.with(|c| c.set(4052));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("} else {\n"))));
-        __FLOW_LINE.with(|c| c.set(4042));
+        __FLOW_LINE.with(|c| c.set(4053));
         current = codegen__emit_stmts(current, &otherwise, (level + 1i64))?;
     }
-    __FLOW_LINE.with(|c| c.set(4044));
+    __FLOW_LINE.with(|c| c.set(4055));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("}\n"))));
     return flow_core::ok(current);
 }
 
 fn codegen__emit_if_let(g: G, name: flow_core::FlowString, scrutinee: i64, then: Vec<i64>, otherwise: Vec<i64>, level: i64) -> flow_core::FlowResult<G> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4049));
+    __FLOW_LINE.with(|c| c.set(4060));
     let value: EE = codegen__unwrap_value(codegen__emit_expr(g, scrutinee)?)?;
     let mut inner: flow_core::FlowString = flow_core::FlowString::from_static("unknown");
-    __FLOW_LINE.with(|c| c.set(4051));
+    __FLOW_LINE.with(|c| c.set(4062));
     if codegen__starts(value.ty.clone(), flow_core::FlowString::from_static("option<")) {
-        __FLOW_LINE.with(|c| c.set(4052));
+        __FLOW_LINE.with(|c| c.set(4063));
         inner = flow_core::substring(&value.ty, 7i64 as usize, ((value.ty.chars().count() as i64) - 1i64) as usize).to_flow()?;
     }
-    __FLOW_LINE.with(|c| c.set(4054));
+    __FLOW_LINE.with(|c| c.set(4065));
     let mut current: G = codegen__append(value.g, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("if let Some("))), name)), flow_core::FlowString::from_static(") = "))), value.text)), flow_core::FlowString::from_static(" {\n"))));
-    __FLOW_LINE.with(|c| c.set(4055));
+    __FLOW_LINE.with(|c| c.set(4066));
     current = codegen__emit_bound(current, name.clone(), inner.clone(), then, (level + 1i64))?;
     if ((otherwise.len() as i64) > 0i64) {
-        __FLOW_LINE.with(|c| c.set(4057));
+        __FLOW_LINE.with(|c| c.set(4068));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("} else {\n"))));
-        __FLOW_LINE.with(|c| c.set(4058));
+        __FLOW_LINE.with(|c| c.set(4069));
         current = codegen__emit_stmts(current, &otherwise, (level + 1i64))?;
     }
-    __FLOW_LINE.with(|c| c.set(4060));
+    __FLOW_LINE.with(|c| c.set(4071));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("}\n"))));
     return flow_core::ok(current);
 }
 
 fn codegen__emit_while(g: G, cond: i64, body: Vec<i64>, level: i64) -> flow_core::FlowResult<G> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4065));
+    __FLOW_LINE.with(|c| c.set(4076));
     let line: i64 = g.exprs[cond as usize].line;
-    __FLOW_LINE.with(|c| c.set(4066));
+    __FLOW_LINE.with(|c| c.set(4077));
     let tagged: bool = ((line > 0i64) && codegen__may_fail(&g, cond));
-    __FLOW_LINE.with(|c| c.set(4067));
+    __FLOW_LINE.with(|c| c.set(4078));
     let cond_value: EE = codegen__unwrap_value(codegen__emit_expr(g, cond)?)?;
     let mut cond_text: flow_core::FlowString = cond_value.text.clone();
     if tagged {
-        __FLOW_LINE.with(|c| c.set(4071));
+        __FLOW_LINE.with(|c| c.set(4082));
         cond_text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("{ "), codegen__set_line(line), flow_core::FlowString::from_static(" "))), cond_text)), flow_core::FlowString::from_static(" }")));
     }
-    __FLOW_LINE.with(|c| c.set(4073));
+    __FLOW_LINE.with(|c| c.set(4084));
     let mut current: G = codegen__append(cond_value.g, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("while "))), cond_text)), flow_core::FlowString::from_static(" {\n"))));
-    __FLOW_LINE.with(|c| c.set(4074));
+    __FLOW_LINE.with(|c| c.set(4085));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("    flow_core::runtime::checkpoint();\n"))));
-    __FLOW_LINE.with(|c| c.set(4075));
+    __FLOW_LINE.with(|c| c.set(4086));
     current = codegen__emit_stmts(current, &body, (level + 1i64))?;
-    __FLOW_LINE.with(|c| c.set(4076));
+    __FLOW_LINE.with(|c| c.set(4087));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("}\n"))));
     return flow_core::ok(current);
 }
 
 fn codegen__range_call_args(kind: ExprKind) -> Option<RangeArgs> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4086));
+    __FLOW_LINE.with(|c| c.set(4097));
     return match kind.clone() {
         ExprKind::Call { callee: callee, args: args } => codegen__match_range_args(&callee, &args),
         _ => flow_core::none(),
@@ -16987,15 +17008,15 @@ fn codegen__range_call_args(kind: ExprKind) -> Option<RangeArgs> {
 
 fn codegen__match_range_args(callee: &Vec<flow_core::FlowString>, args: &Vec<Arg>) -> Option<RangeArgs> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4093));
+    __FLOW_LINE.with(|c| c.set(4104));
     if ((((callee.len() as i64) != 2i64) || (callee[0i64 as usize] != flow_core::FlowString::from_static("list"))) || (callee[1i64 as usize] != flow_core::FlowString::from_static("range"))) {
         return flow_core::none();
     }
-    __FLOW_LINE.with(|c| c.set(4096));
+    __FLOW_LINE.with(|c| c.set(4107));
     if ((((args.len() as i64) != 2i64) || (args[0i64 as usize].name != flow_core::FlowString::from_static(""))) || (args[1i64 as usize].name != flow_core::FlowString::from_static(""))) {
         return flow_core::none();
     }
-    __FLOW_LINE.with(|c| c.set(4099));
+    __FLOW_LINE.with(|c| c.set(4110));
     return flow_core::some(RangeArgs { start: args[0i64 as usize].value, end: args[1i64 as usize].value });
 }
 
@@ -17004,58 +17025,58 @@ fn codegen__emit_for(g: G, name: flow_core::FlowString, iter: i64, body: Vec<i64
     let mut current: G = g;
     let mut elem: flow_core::FlowString = flow_core::FlowString::from_static("unknown");
     let mut source: flow_core::FlowString = flow_core::FlowString::from_static("");
-    __FLOW_LINE.with(|c| c.set(4106));
+    __FLOW_LINE.with(|c| c.set(4117));
     if let Some(range) = codegen__range_call_args((current.exprs[iter as usize].kind).clone()) {
-        __FLOW_LINE.with(|c| c.set(4107));
+        __FLOW_LINE.with(|c| c.set(4118));
         let start_val: EE = codegen__unwrap_value(codegen__emit_expr(current, range.start)?)?;
-        __FLOW_LINE.with(|c| c.set(4108));
+        __FLOW_LINE.with(|c| c.set(4119));
         let end_val: EE = codegen__unwrap_value(codegen__emit_expr(start_val.g, range.end)?)?;
         current = end_val.g;
         elem = flow_core::FlowString::from_static("int");
-        __FLOW_LINE.with(|c| c.set(4111));
+        __FLOW_LINE.with(|c| c.set(4122));
         source = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("("), start_val.text)), flow_core::FlowString::from_static(")..("))), end_val.text)), flow_core::FlowString::from_static(")")));
     } else {
-        __FLOW_LINE.with(|c| c.set(4115));
+        __FLOW_LINE.with(|c| c.set(4126));
         let key: flow_core::FlowString = codegen__place_key(&current, iter);
-        __FLOW_LINE.with(|c| c.set(4116));
+        __FLOW_LINE.with(|c| c.set(4127));
         let touched: bool = (((key != flow_core::FlowString::from_static("")) && (key != codegen__key_root(key.clone()))) && codegen__body_touches(&current, &body, key.clone(), false));
-        __FLOW_LINE.with(|c| c.set(4117));
+        __FLOW_LINE.with(|c| c.set(4128));
         let value: ArgText = codegen__emit_operand(current, iter)?;
         current = value.g;
-        __FLOW_LINE.with(|c| c.set(4119));
+        __FLOW_LINE.with(|c| c.set(4130));
         source = flow_core::FlowString::from(format!("{}{}", value.text, flow_core::FlowString::from_static(".iter().cloned()")));
-        __FLOW_LINE.with(|c| c.set(4120));
+        __FLOW_LINE.with(|c| c.set(4131));
         if codegen__starts(value.ty.clone(), flow_core::FlowString::from_static("list<")) {
-            __FLOW_LINE.with(|c| c.set(4121));
+            __FLOW_LINE.with(|c| c.set(4132));
             elem = flow_core::substring(&value.ty, 5i64 as usize, ((value.ty.chars().count() as i64) - 1i64) as usize).to_flow()?;
         }
         if (touched && value.place) {
-            __FLOW_LINE.with(|c| c.set(4124));
+            __FLOW_LINE.with(|c| c.set(4135));
             source = flow_core::FlowString::from(format!("{}{}", value.text, flow_core::FlowString::from_static(".clone().into_iter()")));
         }
-        __FLOW_LINE.with(|c| c.set(4127));
+        __FLOW_LINE.with(|c| c.set(4138));
         if codegen__starts(value.ty.clone(), flow_core::FlowString::from_static("map<")) {
             elem = flow_core::FlowString::from_static("string");
-            __FLOW_LINE.with(|c| c.set(4129));
+            __FLOW_LINE.with(|c| c.set(4140));
             source = flow_core::FlowString::from(format!("{}{}", value.text, flow_core::FlowString::from_static(".keys().cloned()")));
             if (touched && value.place) {
-                __FLOW_LINE.with(|c| c.set(4131));
+                __FLOW_LINE.with(|c| c.set(4142));
                 source.push_str(&flow_core::FlowString::from_static(".collect::<Vec<_>>().into_iter()"));
             }
         }
         if (value.ty == flow_core::FlowString::from_static("string")) {
             elem = flow_core::FlowString::from_static("string");
-            __FLOW_LINE.with(|c| c.set(4137));
+            __FLOW_LINE.with(|c| c.set(4148));
             source = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::core::str_chars(&"), value.text)), flow_core::FlowString::from_static(").into_iter()")));
         }
     }
-    __FLOW_LINE.with(|c| c.set(4140));
+    __FLOW_LINE.with(|c| c.set(4151));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("for "))), name)), flow_core::FlowString::from_static(" in "))), source)), flow_core::FlowString::from_static(" {\n"))));
-    __FLOW_LINE.with(|c| c.set(4141));
+    __FLOW_LINE.with(|c| c.set(4152));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("    flow_core::runtime::checkpoint();\n"))));
-    __FLOW_LINE.with(|c| c.set(4142));
+    __FLOW_LINE.with(|c| c.set(4153));
     current = codegen__emit_bound(current, name.clone(), elem.clone(), body, (level + 1i64))?;
-    __FLOW_LINE.with(|c| c.set(4143));
+    __FLOW_LINE.with(|c| c.set(4154));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("}\n"))));
     return flow_core::ok(current);
 }
@@ -17063,18 +17084,18 @@ fn codegen__emit_for(g: G, name: flow_core::FlowString, iter: i64, body: Vec<i64
 fn codegen__emit_return(g: G, value: i64, level: i64) -> flow_core::FlowResult<G> {
     flow_core::runtime::checkpoint();
     if (value < 0i64) {
-        __FLOW_LINE.with(|c| c.set(4149));
+        __FLOW_LINE.with(|c| c.set(4160));
         return flow_core::ok(codegen__append(g, flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("return;\n")))));
     }
-    __FLOW_LINE.with(|c| c.set(4151));
+    __FLOW_LINE.with(|c| c.set(4162));
     let emitted: EE = codegen__emit_expr(g, value)?;
-    __FLOW_LINE.with(|c| c.set(4152));
+    __FLOW_LINE.with(|c| c.set(4163));
     return flow_core::ok(codegen__append(emitted.g, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("return "))), emitted.text)), flow_core::FlowString::from_static(";\n")))));
 }
 
 fn codegen__is_fail_kind(kind: ExprKind) -> bool {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4156));
+    __FLOW_LINE.with(|c| c.set(4167));
     return match kind.clone() {
         ExprKind::Call { callee: callee, args: args } => ((((callee.len() as i64) == 1i64) && (callee[0i64 as usize] == flow_core::FlowString::from_static("fail"))) && ((args.len() as i64) == 1i64)),
         _ => false,
@@ -17084,59 +17105,59 @@ fn codegen__is_fail_kind(kind: ExprKind) -> bool {
 fn codegen__emit_expr_stmt(g: G, value: i64, level: i64) -> flow_core::FlowResult<G> {
     flow_core::runtime::checkpoint();
     let mut prefix: flow_core::FlowString = flow_core::FlowString::from_static("");
-    __FLOW_LINE.with(|c| c.set(4164));
+    __FLOW_LINE.with(|c| c.set(4175));
     if (((g.ret != flow_core::FlowString::from_static("")) && (g.ret != flow_core::FlowString::from_static("unit"))) && codegen__is_fail_kind((g.exprs[value as usize].kind).clone())) {
         prefix = flow_core::FlowString::from_static("return ");
     }
-    __FLOW_LINE.with(|c| c.set(4167));
+    __FLOW_LINE.with(|c| c.set(4178));
     let emitted: EE = codegen__emit_expr(g, value)?;
-    __FLOW_LINE.with(|c| c.set(4169));
+    __FLOW_LINE.with(|c| c.set(4180));
     let unwrapped: EE = codegen__unwrap_value(emitted)?;
-    __FLOW_LINE.with(|c| c.set(4170));
+    __FLOW_LINE.with(|c| c.set(4181));
     return flow_core::ok(codegen__append(unwrapped.g, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", codegen__indent(level), prefix)), unwrapped.text)), flow_core::FlowString::from_static(";\n")))));
 }
 
 fn codegen__enum_decl_text(opaque_rust: &std::collections::BTreeMap<flow_core::FlowString, flow_core::FlowString>, decl: &EnumDecl) -> flow_core::FlowResult<flow_core::FlowString> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4174));
+    __FLOW_LINE.with(|c| c.set(4185));
     let mut out: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("#[derive(Debug, Clone, PartialEq)]\nenum "), decl.name)), flow_core::FlowString::from_static(" {\n")));
     for variant in decl.variants.iter().cloned() {
         flow_core::runtime::checkpoint();
         if ((variant.fields.len() as i64) == 0i64) {
-            __FLOW_LINE.with(|c| c.set(4177));
+            __FLOW_LINE.with(|c| c.set(4188));
             out = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", out, flow_core::FlowString::from_static("    "))), variant.name)), flow_core::FlowString::from_static(",\n")));
         } else {
             let mut fields: Vec<flow_core::FlowString> = vec![];
             for field in variant.fields.iter().cloned() {
                 flow_core::runtime::checkpoint();
-                __FLOW_LINE.with(|c| c.set(4181));
+                __FLOW_LINE.with(|c| c.set(4192));
                 let mut field_ty: flow_core::FlowString = codegen__rust_ty_with(opaque_rust, field.ty.clone())?;
                 if (field.ty == decl.name) {
-                    __FLOW_LINE.with(|c| c.set(4184));
+                    __FLOW_LINE.with(|c| c.set(4195));
                     field_ty = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("Box<"), field_ty)), flow_core::FlowString::from_static(">")));
                 }
-                __FLOW_LINE.with(|c| c.set(4186));
+                __FLOW_LINE.with(|c| c.set(4197));
                 fields.push(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", field.name, flow_core::FlowString::from_static(": "))), field_ty)));
             }
-            __FLOW_LINE.with(|c| c.set(4188));
+            __FLOW_LINE.with(|c| c.set(4199));
             out = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", out, flow_core::FlowString::from_static("    "))), variant.name)), flow_core::FlowString::from_static(" { "))), codegen__join_text(&fields, flow_core::FlowString::from_static(", ")))), flow_core::FlowString::from_static(" },\n")));
         }
     }
-    __FLOW_LINE.with(|c| c.set(4191));
+    __FLOW_LINE.with(|c| c.set(4202));
     out.push_str(&flow_core::FlowString::from_static("}\n\n"));
     return flow_core::ok(out.clone());
 }
 
 fn codegen__record_decl_text(opaque_rust: &std::collections::BTreeMap<flow_core::FlowString, flow_core::FlowString>, decl: &RecordDecl) -> flow_core::FlowResult<flow_core::FlowString> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4196));
+    __FLOW_LINE.with(|c| c.set(4207));
     let mut out: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("#[derive(Debug, Clone, PartialEq)]\nstruct "), decl.name)), flow_core::FlowString::from_static(" {\n")));
     for field in decl.fields.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4198));
+        __FLOW_LINE.with(|c| c.set(4209));
         out = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", out, flow_core::FlowString::from_static("    "))), field.name)), flow_core::FlowString::from_static(": "))), codegen__rust_ty_with(opaque_rust, field.ty.clone())?)), flow_core::FlowString::from_static(",\n")));
     }
-    __FLOW_LINE.with(|c| c.set(4200));
+    __FLOW_LINE.with(|c| c.set(4211));
     out.push_str(&flow_core::FlowString::from_static("}\n\n"));
     return flow_core::ok(out.clone());
 }
@@ -17145,32 +17166,32 @@ fn codegen__emit_try_stmt(g: G, body: Vec<i64>, catch_name: flow_core::FlowStrin
     flow_core::runtime::checkpoint();
     let mut current: G = g;
     if current.in_async {
-        __FLOW_LINE.with(|c| c.set(4207));
+        __FLOW_LINE.with(|c| c.set(4218));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("let __flow_try: FlowResult<()> = async {\n"))));
     } else {
-        __FLOW_LINE.with(|c| c.set(4209));
+        __FLOW_LINE.with(|c| c.set(4220));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("let __flow_try: FlowResult<()> = (|| -> FlowResult<()> {\n"))));
     }
-    __FLOW_LINE.with(|c| c.set(4211));
+    __FLOW_LINE.with(|c| c.set(4222));
     current = codegen__emit_stmts(current, &body, (level + 2i64))?;
     if current.in_async {
-        __FLOW_LINE.with(|c| c.set(4213));
+        __FLOW_LINE.with(|c| c.set(4224));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}{}{}", codegen__indent(level), flow_core::FlowString::from_static("    flow_core::ok(())\n"), codegen__indent(level), flow_core::FlowString::from_static("}.await;\n"))));
     } else {
-        __FLOW_LINE.with(|c| c.set(4215));
+        __FLOW_LINE.with(|c| c.set(4226));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}{}{}", codegen__indent(level), flow_core::FlowString::from_static("    flow_core::ok(())\n"), codegen__indent(level), flow_core::FlowString::from_static("})();\n"))));
     }
     if (catch_name != flow_core::FlowString::from_static("")) {
-        __FLOW_LINE.with(|c| c.set(4218));
+        __FLOW_LINE.with(|c| c.set(4229));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("if let Err(__flow_err) = __flow_try {\n"))));
-        __FLOW_LINE.with(|c| c.set(4219));
+        __FLOW_LINE.with(|c| c.set(4230));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("    let "))), catch_name)), flow_core::FlowString::from_static(": FlowError = __flow_err;\n"))));
-        __FLOW_LINE.with(|c| c.set(4220));
+        __FLOW_LINE.with(|c| c.set(4231));
         current = codegen__emit_bound(current, catch_name.clone(), flow_core::FlowString::from_static("error"), catch_body, (level + 1i64))?;
-        __FLOW_LINE.with(|c| c.set(4221));
+        __FLOW_LINE.with(|c| c.set(4232));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("}\n"))));
     } else {
-        __FLOW_LINE.with(|c| c.set(4223));
+        __FLOW_LINE.with(|c| c.set(4234));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("__flow_try?;\n"))));
     }
     return flow_core::ok(current);
@@ -17178,232 +17199,355 @@ fn codegen__emit_try_stmt(g: G, body: Vec<i64>, catch_name: flow_core::FlowStrin
 
 fn codegen__emit_every(g: G, interval: i64, body: Vec<i64>, level: i64) -> flow_core::FlowResult<G> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4229));
+    __FLOW_LINE.with(|c| c.set(4240));
     let value: EE = codegen__emit_expr(g, interval)?;
     let interval_text: flow_core::FlowString = value.text.clone();
-    __FLOW_LINE.with(|c| c.set(4231));
+    __FLOW_LINE.with(|c| c.set(4242));
     let mut current: G = codegen__append(value.g, flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("loop {\n"))));
-    __FLOW_LINE.with(|c| c.set(4232));
+    __FLOW_LINE.with(|c| c.set(4243));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("    flow_core::runtime::checkpoint();\n"))));
-    __FLOW_LINE.with(|c| c.set(4233));
+    __FLOW_LINE.with(|c| c.set(4244));
     current = codegen__emit_stmts(current, &body, (level + 1i64))?;
-    __FLOW_LINE.with(|c| c.set(4234));
+    __FLOW_LINE.with(|c| c.set(4245));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", codegen__indent(level), flow_core::FlowString::from_static("    flow_core::runtime::sleep_interruptible("))), interval_text)), flow_core::FlowString::from_static(");\n"))), codegen__indent(level))), flow_core::FlowString::from_static("}\n"))));
     return flow_core::ok(current);
 }
 
-fn codegen__emit_parallel(g: G, var: flow_core::FlowString, iter: i64, limit: i64, body: Vec<i64>, level: i64) -> flow_core::FlowResult<G> {
+fn codegen__body_names(exprs: &Vec<Expr>, stmts: &Vec<Stmt>, ids: &Vec<i64>, out: &mut std::collections::BTreeMap<flow_core::FlowString, bool>) {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4238));
-    let value: ArgText = codegen__emit_operand(g, iter)?;
-    let mut iter_text: flow_core::FlowString = value.text.clone();
-    if value.place {
-        __FLOW_LINE.with(|c| c.set(4241));
-        iter_text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("("), iter_text)), flow_core::FlowString::from_static(").clone()")));
-    }
-    let mut elem: flow_core::FlowString = flow_core::FlowString::from_static("unknown");
-    __FLOW_LINE.with(|c| c.set(4244));
-    if codegen__starts(value.ty.clone(), flow_core::FlowString::from_static("list<")) {
-        __FLOW_LINE.with(|c| c.set(4245));
-        elem = flow_core::substring(&value.ty, 5i64 as usize, ((value.ty.chars().count() as i64) - 1i64) as usize).to_flow()?;
-    }
-    __FLOW_LINE.with(|c| c.set(4248));
-    if codegen__starts(value.ty.clone(), flow_core::FlowString::from_static("map<")) {
-        elem = flow_core::FlowString::from_static("string");
-        __FLOW_LINE.with(|c| c.set(4250));
-        iter_text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("("), value.text)), flow_core::FlowString::from_static(").keys().cloned().collect::<Vec<_>>()")));
-    }
-    if (value.ty == flow_core::FlowString::from_static("string")) {
-        elem = flow_core::FlowString::from_static("string");
-        __FLOW_LINE.with(|c| c.set(4254));
-        iter_text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("flow_core::core::str_chars(&"), value.text)), flow_core::FlowString::from_static(").to_flow()")));
-    }
-    let mut captures: Vec<flow_core::FlowString> = vec![];
-    let keys: Vec<flow_core::FlowString> = value.g.env.keys().cloned().collect::<Vec<flow_core::FlowString>>();
-    for key in keys.iter().cloned() {
+    for id in ids.iter().cloned() {
         flow_core::runtime::checkpoint();
-        if (key != var) {
-            captures.push(key.clone());
+        __FLOW_LINE.with(|c| c.set(4251));
+        match stmts[id as usize].kind.clone() {
+        StmtKind::Let { mutable: _, name: _, ty: _, value: value } => codegen__expr_names(exprs, value, &mut (*out)),
+        StmtKind::Assign { place: place, op: _, value: value } => codegen__assign_names(exprs, &place, value, &mut (*out)),
+        StmtKind::If { cond: cond, then: then, otherwise: otherwise } => codegen__block_names(exprs, stmts, cond, &then, &otherwise, &mut (*out)),
+        StmtKind::IfLet { name: _, scrutinee: scrutinee, then: then, otherwise: otherwise } => codegen__block_names(exprs, stmts, scrutinee, &then, &otherwise, &mut (*out)),
+        StmtKind::While { cond: cond, body: body } => codegen__block_names(exprs, stmts, cond, &body, &vec![], &mut (*out)),
+        StmtKind::For { var_name: _, iter: iter, body: body } => codegen__block_names(exprs, stmts, iter, &body, &vec![], &mut (*out)),
+        StmtKind::Every { interval: interval, body: body } => codegen__block_names(exprs, stmts, interval, &body, &vec![], &mut (*out)),
+        StmtKind::Parallel { var_name: _, iter: iter, limit: _, body: body } => codegen__block_names(exprs, stmts, iter, &body, &vec![], &mut (*out)),
+        StmtKind::Try { body: body, catch_name: _, catch_body: catch_body } => codegen__block_names(exprs, stmts, (-1i64), &body, &catch_body, &mut (*out)),
+        StmtKind::Return { value: value } => codegen__expr_names(exprs, value, &mut (*out)),
+        StmtKind::ExprStmt { value: value } => codegen__expr_names(exprs, value, &mut (*out)),
+        _ => (),
+    };
+    }
+}
+
+fn codegen__block_names(exprs: &Vec<Expr>, stmts: &Vec<Stmt>, head: i64, first: &Vec<i64>, second: &Vec<i64>, out: &mut std::collections::BTreeMap<flow_core::FlowString, bool>) {
+    flow_core::runtime::checkpoint();
+    __FLOW_LINE.with(|c| c.set(4269));
+    codegen__expr_names(exprs, head, &mut (*out));
+    __FLOW_LINE.with(|c| c.set(4270));
+    codegen__body_names(exprs, stmts, first, &mut (*out));
+    __FLOW_LINE.with(|c| c.set(4271));
+    codegen__body_names(exprs, stmts, second, &mut (*out));
+}
+
+fn codegen__assign_names(exprs: &Vec<Expr>, place: &Place, value: i64, out: &mut std::collections::BTreeMap<flow_core::FlowString, bool>) {
+    flow_core::runtime::checkpoint();
+    (*out).insert(place.base.clone(), true);
+    for step in place.steps.iter().cloned() {
+        flow_core::runtime::checkpoint();
+        __FLOW_LINE.with(|c| c.set(4277));
+        if let Some(index) = codegen__step_index(step.clone()) {
+            __FLOW_LINE.with(|c| c.set(4278));
+            codegen__expr_names(exprs, index, &mut (*out));
         }
     }
-    __FLOW_LINE.with(|c| c.set(4263));
+    __FLOW_LINE.with(|c| c.set(4281));
+    codegen__expr_names(exprs, value, &mut (*out));
+}
+
+fn codegen__ids_names(exprs: &Vec<Expr>, ids: &Vec<i64>, out: &mut std::collections::BTreeMap<flow_core::FlowString, bool>) {
+    flow_core::runtime::checkpoint();
+    for id in ids.iter().cloned() {
+        flow_core::runtime::checkpoint();
+        __FLOW_LINE.with(|c| c.set(4286));
+        codegen__expr_names(exprs, id, &mut (*out));
+    }
+}
+
+fn codegen__expr_names(exprs: &Vec<Expr>, id: i64, out: &mut std::collections::BTreeMap<flow_core::FlowString, bool>) {
+    flow_core::runtime::checkpoint();
+    if (id < 0i64) {
+        return;
+    }
+    __FLOW_LINE.with(|c| c.set(4294));
+    match exprs[id as usize].kind.clone() {
+        ExprKind::Path { parts: parts } => codegen__call_names(exprs, parts[0i64 as usize].clone(), &vec![], &mut (*out)),
+        ExprKind::Binary { op: _, left: left, right: right } => codegen__ids_names(exprs, &vec![left, right], &mut (*out)),
+        ExprKind::Unary { op: _, expr: inner } => codegen__expr_names(exprs, inner, &mut (*out)),
+        ExprKind::Call { callee: callee, args: args } => codegen__call_names(exprs, callee[0i64 as usize].clone(), &args, &mut (*out)),
+        ExprKind::ListLit { items: items } => codegen__ids_names(exprs, &items, &mut (*out)),
+        ExprKind::MapLit { keys: _, values: values } => codegen__ids_names(exprs, &values, &mut (*out)),
+        ExprKind::RecordLit { name: _, fields: fields } => codegen__ids_names(exprs, &fields.iter().cloned().map(|f| f.value).collect::<Vec<_>>(), &mut (*out)),
+        ExprKind::Field { base: base, name: _ } => codegen__expr_names(exprs, base, &mut (*out)),
+        ExprKind::Index { base: base, index: index } => codegen__ids_names(exprs, &vec![base, index], &mut (*out)),
+        ExprKind::Lambda { param: _, body: body } => codegen__expr_names(exprs, body, &mut (*out)),
+        ExprKind::TryExpr { expr: inner } => codegen__expr_names(exprs, inner, &mut (*out)),
+        ExprKind::Match { scrutinee: scrutinee, arms: arms } => codegen__match_names(exprs, scrutinee, &arms, &mut (*out)),
+        _ => (),
+    };
+}
+
+fn codegen__call_names(exprs: &Vec<Expr>, callee: flow_core::FlowString, args: &Vec<Arg>, out: &mut std::collections::BTreeMap<flow_core::FlowString, bool>) {
+    flow_core::runtime::checkpoint();
+    (*out).insert(callee.clone(), true);
+    for arg in args.iter().cloned() {
+        flow_core::runtime::checkpoint();
+        __FLOW_LINE.with(|c| c.set(4314));
+        codegen__expr_names(exprs, arg.value, &mut (*out));
+    }
+}
+
+fn codegen__match_names(exprs: &Vec<Expr>, scrutinee: i64, arms: &Vec<Arm>, out: &mut std::collections::BTreeMap<flow_core::FlowString, bool>) {
+    flow_core::runtime::checkpoint();
+    __FLOW_LINE.with(|c| c.set(4319));
+    codegen__expr_names(exprs, scrutinee, &mut (*out));
+    for arm in arms.iter().cloned() {
+        flow_core::runtime::checkpoint();
+        __FLOW_LINE.with(|c| c.set(4321));
+        codegen__expr_names(exprs, arm.body, &mut (*out));
+    }
+}
+
+fn codegen__parallel_captures(g: &G, item: flow_core::FlowString, body: &Vec<i64>) -> Captures {
+    flow_core::runtime::checkpoint();
+    let mut used: std::collections::BTreeMap<flow_core::FlowString, bool> = std::collections::BTreeMap::new();
+    __FLOW_LINE.with(|c| c.set(4336));
+    codegen__body_names(&g.exprs, &g.stmt_nodes, body, &mut used);
+    let mut out: Captures = Captures { names: vec![], values: vec![], borrowed: std::collections::BTreeMap::new() };
+    for name in g.env.keys().cloned() {
+        flow_core::runtime::checkpoint();
+        if ((name != item) && flow_core::obs::call_value("core.map.has", || flow_core::core::map_has(&used, &name))) {
+            __FLOW_LINE.with(|c| c.set(4340));
+            let mut value: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", name, flow_core::FlowString::from_static(".clone()")));
+            let mut ty: flow_core::FlowString = flow_core::FlowString::from_static("unknown");
+            if let Some(known) = g.env.get(&name).cloned() {
+                ty = known.clone();
+            }
+            __FLOW_LINE.with(|c| c.set(4345));
+            if ((((!codegen__as_copy_ty(ty.clone())) && (ty != flow_core::FlowString::from_static("unknown"))) && (!codegen__starts(ty.clone(), flow_core::FlowString::from_static("fn(")))) && (!codegen__body_touches(g, body, name.clone(), true))) {
+                out.borrowed.insert(name.clone(), true);
+                __FLOW_LINE.with(|c| c.set(4347));
+                value = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("&"), name));
+                if flow_core::obs::call_value("core.map.has", || flow_core::core::map_has(&g.inouts, &name)) {
+                    __FLOW_LINE.with(|c| c.set(4349));
+                    value = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("&*"), name));
+                } else {
+                    if (g.borrows.get(&name).cloned() == flow_core::some(true)) {
+                        value = name.clone();
+                    }
+                }
+            }
+            out.names.push(name.clone());
+            out.values.push(value.clone());
+        }
+    }
+    return out;
+}
+
+fn codegen__emit_parallel(g: G, var: flow_core::FlowString, iter: i64, limit: i64, body: Vec<i64>, level: i64) -> flow_core::FlowResult<G> {
+    flow_core::runtime::checkpoint();
+    __FLOW_LINE.with(|c| c.set(4362));
+    let value: ArgText = codegen__emit_operand(g, iter)?;
+    let mut iter_text: flow_core::FlowString = value.text.clone();
+    let mut each: flow_core::FlowString = flow_core::FlowString::from_static(".into_iter()");
+    if value.place {
+        __FLOW_LINE.with(|c| c.set(4367));
+        iter_text = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("&("), iter_text)), flow_core::FlowString::from_static(")")));
+        each = flow_core::FlowString::from_static(".iter().cloned()");
+    }
+    let mut elem: flow_core::FlowString = flow_core::FlowString::from_static("unknown");
+    __FLOW_LINE.with(|c| c.set(4371));
+    if codegen__starts(value.ty.clone(), flow_core::FlowString::from_static("list<")) {
+        __FLOW_LINE.with(|c| c.set(4372));
+        elem = flow_core::substring(&value.ty, 5i64 as usize, ((value.ty.chars().count() as i64) - 1i64) as usize).to_flow()?;
+    }
+    __FLOW_LINE.with(|c| c.set(4374));
+    let captures: Captures = codegen__parallel_captures(&value.g, var.clone(), &body);
+    __FLOW_LINE.with(|c| c.set(4375));
     let pad: flow_core::FlowString = codegen__indent(level);
     if value.g.wasm {
-        __FLOW_LINE.with(|c| c.set(4267));
+        __FLOW_LINE.with(|c| c.set(4379));
         if codegen__body_is_async(&value.g, (body).clone()) {
             return flow_core::err(flow_core::FlowString::from_static("parallel có 'await' chưa hỗ trợ trên wasm (specs/wasm.md §2)"));
         }
-        __FLOW_LINE.with(|c| c.set(4270));
+        __FLOW_LINE.with(|c| c.set(4382));
         let mut serial: G = codegen__append(value.g, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("{\n"))));
-        __FLOW_LINE.with(|c| c.set(4271));
+        __FLOW_LINE.with(|c| c.set(4383));
         serial = codegen__append(serial, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("    let __flow_items = "))), iter_text)), flow_core::FlowString::from_static(";\n"))));
-        __FLOW_LINE.with(|c| c.set(4272));
-        serial = codegen__append(serial, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("    for (__flow_index, __flow_item) in __flow_items.into_iter().enumerate() {\n"))));
-        __FLOW_LINE.with(|c| c.set(4273));
+        __FLOW_LINE.with(|c| c.set(4384));
+        serial = codegen__append(serial, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("    for (__flow_index, __flow_item) in __flow_items"))), each)), flow_core::FlowString::from_static(".enumerate() {\n"))));
+        __FLOW_LINE.with(|c| c.set(4385));
         serial = codegen__append(serial, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("        if flow_core::runtime::cancelled() { break; }\n"))));
-        for name in (captures).clone().iter().cloned() {
+        __FLOW_LINE.with(|c| c.set(4386));
+        for i in (0i64)..((captures.names.len() as i64)) {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(4275));
-            serial = codegen__append(serial, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("        let __flow_cap_"))), name)), flow_core::FlowString::from_static(" = "))), name)), flow_core::FlowString::from_static(".clone();\n"))));
+            __FLOW_LINE.with(|c| c.set(4387));
+            serial = codegen__append(serial, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("        let __flow_cap_"))), captures.names[i as usize])), flow_core::FlowString::from_static(" = "))), captures.values[i as usize])), flow_core::FlowString::from_static(";\n"))));
         }
-        __FLOW_LINE.with(|c| c.set(4277));
+        __FLOW_LINE.with(|c| c.set(4389));
         serial = codegen__append(serial, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("        let "))), var)), flow_core::FlowString::from_static(" = __flow_item;\n"))));
-        for name in captures.iter().cloned() {
+        for name in captures.names.iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(4279));
+            __FLOW_LINE.with(|c| c.set(4391));
             serial = codegen__append(serial, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("        let "))), name)), flow_core::FlowString::from_static(" = __flow_cap_"))), name)), flow_core::FlowString::from_static(";\n"))));
         }
-        __FLOW_LINE.with(|c| c.set(4281));
+        __FLOW_LINE.with(|c| c.set(4393));
         serial = codegen__append(serial, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("        let __flow_result: FlowResult<()> = (|| -> FlowResult<()> {\n"))));
-        __FLOW_LINE.with(|c| c.set(4282));
+        __FLOW_LINE.with(|c| c.set(4394));
         serial = codegen__append(serial, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("            flow_core::runtime::checkpoint();\n"))));
         let previous_inouts: std::collections::BTreeMap<flow_core::FlowString, bool> = (serial.inouts).clone();
         let previous_borrows: std::collections::BTreeMap<flow_core::FlowString, bool> = (serial.borrows).clone();
         serial.inouts = std::collections::BTreeMap::new();
-        serial.borrows = std::collections::BTreeMap::new();
-        __FLOW_LINE.with(|c| c.set(4287));
+        serial.borrows = captures.borrowed;
+        __FLOW_LINE.with(|c| c.set(4399));
         serial = codegen__emit_bound(serial, var.clone(), elem.clone(), body, (level + 3i64))?;
         serial.inouts = previous_inouts;
         serial.borrows = previous_borrows;
-        __FLOW_LINE.with(|c| c.set(4290));
+        __FLOW_LINE.with(|c| c.set(4402));
         serial = codegen__append(serial, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("            flow_core::ok(())\n"))));
-        __FLOW_LINE.with(|c| c.set(4291));
+        __FLOW_LINE.with(|c| c.set(4403));
         serial = codegen__append(serial, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("        })();\n"))));
-        __FLOW_LINE.with(|c| c.set(4292));
+        __FLOW_LINE.with(|c| c.set(4404));
         serial = codegen__append(serial, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("        let _ = __flow_index;\n"))));
-        __FLOW_LINE.with(|c| c.set(4293));
+        __FLOW_LINE.with(|c| c.set(4405));
         serial = codegen__append(serial, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("        if let Err(__flow_err) = __flow_result { return Err(__flow_err); }\n"))));
-        __FLOW_LINE.with(|c| c.set(4294));
+        __FLOW_LINE.with(|c| c.set(4406));
         serial = codegen__append(serial, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("    }\n"))));
-        __FLOW_LINE.with(|c| c.set(4295));
+        __FLOW_LINE.with(|c| c.set(4407));
         serial = codegen__append(serial, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("}\n"))));
         return flow_core::ok(serial);
     }
-    __FLOW_LINE.with(|c| c.set(4298));
+    __FLOW_LINE.with(|c| c.set(4410));
     let mut current: G = codegen__append(value.g, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("{\n"))));
-    __FLOW_LINE.with(|c| c.set(4299));
+    __FLOW_LINE.with(|c| c.set(4411));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("    let __flow_items = "))), iter_text)), flow_core::FlowString::from_static(";\n"))));
-    __FLOW_LINE.with(|c| c.set(4300));
+    __FLOW_LINE.with(|c| c.set(4412));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("    let __flow_limit = (("))), flow_core::FlowString::from(format!("{}", limit)))), flow_core::FlowString::from_static("i64).clamp(1, flow_core::limits::max_concurrency())) as usize;\n"))));
-    __FLOW_LINE.with(|c| c.set(4301));
+    __FLOW_LINE.with(|c| c.set(4413));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("    let __flow_gate = flow_core::parallel::Gate::new(__flow_limit);\n"))));
-    __FLOW_LINE.with(|c| c.set(4302));
+    __FLOW_LINE.with(|c| c.set(4414));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("    let __flow_gate_ref = &__flow_gate;\n"))));
-    __FLOW_LINE.with(|c| c.set(4303));
+    __FLOW_LINE.with(|c| c.set(4415));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("    let __flow_errors = std::sync::Mutex::new(Vec::<(usize, FlowError)>::new());\n"))));
-    __FLOW_LINE.with(|c| c.set(4304));
+    __FLOW_LINE.with(|c| c.set(4416));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("    let __flow_errors_ref = &__flow_errors;\n"))));
-    __FLOW_LINE.with(|c| c.set(4305));
+    __FLOW_LINE.with(|c| c.set(4417));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("    let __flow_cancelled = std::sync::atomic::AtomicBool::new(false);\n"))));
-    __FLOW_LINE.with(|c| c.set(4306));
+    __FLOW_LINE.with(|c| c.set(4418));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("    let __flow_cancelled_ref = &__flow_cancelled;\n"))));
-    __FLOW_LINE.with(|c| c.set(4307));
+    __FLOW_LINE.with(|c| c.set(4419));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("    let __flow_ctx = flow_core::obs::current_ctx();\n"))));
-    __FLOW_LINE.with(|c| c.set(4308));
+    __FLOW_LINE.with(|c| c.set(4420));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("    std::thread::scope(|__flow_scope| {\n"))));
-    __FLOW_LINE.with(|c| c.set(4309));
-    current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("        for (__flow_index, __flow_item) in __flow_items.into_iter().enumerate() {\n"))));
-    __FLOW_LINE.with(|c| c.set(4310));
+    __FLOW_LINE.with(|c| c.set(4421));
+    current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("        for (__flow_index, __flow_item) in __flow_items"))), each)), flow_core::FlowString::from_static(".enumerate() {\n"))));
+    __FLOW_LINE.with(|c| c.set(4422));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("            if __flow_cancelled_ref.load(std::sync::atomic::Ordering::Relaxed) { break; }\n"))));
-    __FLOW_LINE.with(|c| c.set(4311));
+    __FLOW_LINE.with(|c| c.set(4423));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("            if flow_core::runtime::cancelled() { break; }\n"))));
-    __FLOW_LINE.with(|c| c.set(4312));
+    __FLOW_LINE.with(|c| c.set(4424));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("            let __flow_permit = __flow_gate_ref.permit();\n"))));
-    for name in (captures).clone().iter().cloned() {
+    __FLOW_LINE.with(|c| c.set(4425));
+    for i in (0i64)..((captures.names.len() as i64)) {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4314));
-        current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("            let __flow_cap_"))), name)), flow_core::FlowString::from_static(" = "))), name)), flow_core::FlowString::from_static(".clone();\n"))));
+        __FLOW_LINE.with(|c| c.set(4426));
+        current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("            let __flow_cap_"))), captures.names[i as usize])), flow_core::FlowString::from_static(" = "))), captures.values[i as usize])), flow_core::FlowString::from_static(";\n"))));
     }
-    __FLOW_LINE.with(|c| c.set(4316));
+    __FLOW_LINE.with(|c| c.set(4428));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("            let __flow_item_ctx = __flow_ctx.clone();\n"))));
-    __FLOW_LINE.with(|c| c.set(4317));
+    __FLOW_LINE.with(|c| c.set(4429));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("            __flow_scope.spawn(move || {\n"))));
-    __FLOW_LINE.with(|c| c.set(4318));
+    __FLOW_LINE.with(|c| c.set(4430));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("                if let Some(__flow_ctx) = &__flow_item_ctx { flow_core::obs::adopt(__flow_ctx); }\n"))));
-    __FLOW_LINE.with(|c| c.set(4319));
+    __FLOW_LINE.with(|c| c.set(4431));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("                let _flow_permit = __flow_permit;\n"))));
-    __FLOW_LINE.with(|c| c.set(4320));
+    __FLOW_LINE.with(|c| c.set(4432));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("                let "))), var)), flow_core::FlowString::from_static(" = __flow_item;\n"))));
-    for name in captures.iter().cloned() {
+    for name in captures.names.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4322));
+        __FLOW_LINE.with(|c| c.set(4434));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("                let "))), name)), flow_core::FlowString::from_static(" = __flow_cap_"))), name)), flow_core::FlowString::from_static(";\n"))));
     }
-    __FLOW_LINE.with(|c| c.set(4324));
+    __FLOW_LINE.with(|c| c.set(4436));
     let body_async: bool = codegen__body_is_async(&current, (body).clone());
     let previous_async: bool = current.in_async;
     if body_async {
         current.in_async = true;
-        __FLOW_LINE.with(|c| c.set(4328));
+        __FLOW_LINE.with(|c| c.set(4440));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("                let __flow_result: FlowResult<()> = flow_core::runtime::block_on(async move {\n"))));
     } else {
-        __FLOW_LINE.with(|c| c.set(4330));
+        __FLOW_LINE.with(|c| c.set(4442));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("                let __flow_result: FlowResult<()> = (|| -> FlowResult<()> {\n"))));
     }
-    __FLOW_LINE.with(|c| c.set(4332));
+    __FLOW_LINE.with(|c| c.set(4444));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("                    flow_core::runtime::checkpoint();\n"))));
     let previous_inouts: std::collections::BTreeMap<flow_core::FlowString, bool> = (current.inouts).clone();
     let previous_borrows: std::collections::BTreeMap<flow_core::FlowString, bool> = (current.borrows).clone();
     current.inouts = std::collections::BTreeMap::new();
-    current.borrows = std::collections::BTreeMap::new();
-    __FLOW_LINE.with(|c| c.set(4338));
+    current.borrows = captures.borrowed;
+    __FLOW_LINE.with(|c| c.set(4450));
     current = codegen__emit_bound(current, var.clone(), elem.clone(), body, (level + 6i64))?;
     current.inouts = previous_inouts;
     current.borrows = previous_borrows;
-    __FLOW_LINE.with(|c| c.set(4341));
+    __FLOW_LINE.with(|c| c.set(4453));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("                    flow_core::ok(())\n"))));
     if body_async {
-        __FLOW_LINE.with(|c| c.set(4343));
+        __FLOW_LINE.with(|c| c.set(4455));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("                });\n"))));
     } else {
-        __FLOW_LINE.with(|c| c.set(4345));
+        __FLOW_LINE.with(|c| c.set(4457));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("                })();\n"))));
     }
     current.in_async = previous_async;
-    __FLOW_LINE.with(|c| c.set(4348));
+    __FLOW_LINE.with(|c| c.set(4460));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("                if let Err(__flow_err) = __flow_result {\n"))));
-    __FLOW_LINE.with(|c| c.set(4349));
+    __FLOW_LINE.with(|c| c.set(4461));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("                    __flow_errors_ref.lock().unwrap_or_else(|e| e.into_inner()).push((__flow_index, __flow_err));\n"))));
-    __FLOW_LINE.with(|c| c.set(4350));
+    __FLOW_LINE.with(|c| c.set(4462));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("                    __flow_cancelled_ref.store(true, std::sync::atomic::Ordering::Relaxed);\n"))));
-    __FLOW_LINE.with(|c| c.set(4351));
+    __FLOW_LINE.with(|c| c.set(4463));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("                }\n"))));
-    __FLOW_LINE.with(|c| c.set(4352));
+    __FLOW_LINE.with(|c| c.set(4464));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("            });\n"))));
-    __FLOW_LINE.with(|c| c.set(4353));
+    __FLOW_LINE.with(|c| c.set(4465));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("        }\n"))));
-    __FLOW_LINE.with(|c| c.set(4354));
+    __FLOW_LINE.with(|c| c.set(4466));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("    });\n"))));
-    __FLOW_LINE.with(|c| c.set(4355));
+    __FLOW_LINE.with(|c| c.set(4467));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("    let mut __flow_failures = __flow_errors.into_inner().unwrap_or_else(|e| e.into_inner());\n"))));
-    __FLOW_LINE.with(|c| c.set(4356));
+    __FLOW_LINE.with(|c| c.set(4468));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("    __flow_failures.sort_by_key(|(__flow_i, _)| *__flow_i);\n"))));
-    __FLOW_LINE.with(|c| c.set(4357));
+    __FLOW_LINE.with(|c| c.set(4469));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("    if let Some((_, __flow_err)) = __flow_failures.into_iter().next() { return Err(__flow_err); }\n"))));
-    __FLOW_LINE.with(|c| c.set(4358));
+    __FLOW_LINE.with(|c| c.set(4470));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", pad, flow_core::FlowString::from_static("}\n"))));
     return flow_core::ok(current);
 }
 
 fn codegen__emit_job_fn(g: G, decl: &JobDecl) -> flow_core::FlowResult<G> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4363));
+    __FLOW_LINE.with(|c| c.set(4475));
     let job_async: bool = codegen__body_is_async(&g, (decl.body).clone());
     let previous_async: bool = g.in_async;
     let mut keyword: flow_core::FlowString = flow_core::FlowString::from_static("fn ");
     if job_async {
         keyword = flow_core::FlowString::from_static("async fn ");
     }
-    __FLOW_LINE.with(|c| c.set(4369));
+    __FLOW_LINE.with(|c| c.set(4481));
     let mut current: G = codegen__append(g, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", keyword, flow_core::FlowString::from_static("job__"))), decl.name)), flow_core::FlowString::from_static("() -> flow_core::FlowResult<()> {\n"))));
     current.in_async = job_async;
     current.ret = flow_core::FlowString::from_static("result<unit,error>");
-    __FLOW_LINE.with(|c| c.set(4372));
+    __FLOW_LINE.with(|c| c.set(4484));
     current = codegen__append(current, flow_core::FlowString::from_static("    flow_core::runtime::checkpoint();\n"));
     current.env = std::collections::BTreeMap::new();
-    __FLOW_LINE.with(|c| c.set(4374));
+    __FLOW_LINE.with(|c| c.set(4486));
     current = codegen__emit_stmts(current, &decl.body, 1i64)?;
-    __FLOW_LINE.with(|c| c.set(4375));
+    __FLOW_LINE.with(|c| c.set(4487));
     current = codegen__append(current, flow_core::FlowString::from_static("    flow_core::ok(())\n}\n\n"));
     current.in_async = previous_async;
     return flow_core::ok(current);
@@ -17411,61 +17555,61 @@ fn codegen__emit_job_fn(g: G, decl: &JobDecl) -> flow_core::FlowResult<G> {
 
 fn codegen__job_body_async(g: &G, decl: &JobDecl) -> bool {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4381));
+    __FLOW_LINE.with(|c| c.set(4493));
     return codegen__body_is_async(g, (decl.body).clone());
 }
 
 fn codegen__emit_job_register(g: G, jobs: &Vec<JobDecl>) -> flow_core::FlowResult<G> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4385));
+    __FLOW_LINE.with(|c| c.set(4497));
     let mut current: G = codegen__append(g, flow_core::FlowString::from_static("            flow_core::jobs::register(vec![\n"));
     for job in jobs.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4387));
+        __FLOW_LINE.with(|c| c.set(4499));
         let mut runner: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("job__"), job.name));
-        __FLOW_LINE.with(|c| c.set(4388));
+        __FLOW_LINE.with(|c| c.set(4500));
         if codegen__job_body_async(&current, &(job).clone()) {
-            __FLOW_LINE.with(|c| c.set(4389));
+            __FLOW_LINE.with(|c| c.set(4501));
             runner = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("job__"), job.name)), flow_core::FlowString::from_static("__blocking")));
         }
         if (job.schedule == flow_core::FlowString::from_static("every")) {
-            __FLOW_LINE.with(|c| c.set(4392));
+            __FLOW_LINE.with(|c| c.set(4504));
             current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("                flow_core::jobs::JobSpec { name: \""), job.name)), flow_core::FlowString::from_static("\", schedule: flow_core::jobs::JobSchedule::Every(std::time::Duration::from_millis("))), flow_core::FlowString::from(format!("{}", codegen__duration_millis(job.interval_text.clone())?)))), flow_core::FlowString::from_static("u64)), run: "))), runner)), flow_core::FlowString::from_static(" },\n"))));
         } else {
-            __FLOW_LINE.with(|c| c.set(4394));
+            __FLOW_LINE.with(|c| c.set(4506));
             current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("                flow_core::jobs::JobSpec { name: \""), job.name)), flow_core::FlowString::from_static("\", schedule: flow_core::jobs::JobSchedule::Cron(String::from(\""))), codegen__escape_str(job.cron.clone()))), flow_core::FlowString::from_static("\")), run: "))), runner)), flow_core::FlowString::from_static(" },\n"))));
         }
     }
-    __FLOW_LINE.with(|c| c.set(4397));
+    __FLOW_LINE.with(|c| c.set(4509));
     current = codegen__append(current, flow_core::FlowString::from_static("            ])?;\n"));
     return flow_core::ok(current);
 }
 
 fn codegen__emit_job_dispatch(g: G, jobs: &Vec<JobDecl>) -> flow_core::FlowResult<G> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4402));
+    __FLOW_LINE.with(|c| c.set(4514));
     let mut current: G = codegen__append(g, flow_core::FlowString::from_static("            if let Ok(__flow_job) = std::env::var(\"FLOW_JOB\") {\n"));
-    __FLOW_LINE.with(|c| c.set(4403));
+    __FLOW_LINE.with(|c| c.set(4515));
     current = codegen__append(current, flow_core::FlowString::from_static("                flow_core::runtime::one_shot();\n"));
-    __FLOW_LINE.with(|c| c.set(4404));
+    __FLOW_LINE.with(|c| c.set(4516));
     current = codegen__append(current, flow_core::FlowString::from_static("                return match __flow_job.as_str() {\n"));
     for job in jobs.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4406));
+        __FLOW_LINE.with(|c| c.set(4518));
         let mut runner: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("job__"), job.name));
-        __FLOW_LINE.with(|c| c.set(4407));
+        __FLOW_LINE.with(|c| c.set(4519));
         if codegen__job_body_async(&current, &(job).clone()) {
-            __FLOW_LINE.with(|c| c.set(4408));
+            __FLOW_LINE.with(|c| c.set(4520));
             runner = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("job__"), job.name)), flow_core::FlowString::from_static("__blocking")));
         }
-        __FLOW_LINE.with(|c| c.set(4410));
+        __FLOW_LINE.with(|c| c.set(4522));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("                    \""), job.name)), flow_core::FlowString::from_static("\" => "))), runner)), flow_core::FlowString::from_static("(),\n"))));
     }
-    __FLOW_LINE.with(|c| c.set(4412));
+    __FLOW_LINE.with(|c| c.set(4524));
     current = codegen__append(current, flow_core::FlowString::from_static("                    other => Err(FlowError::new(\"E4001\", format!(\"job '{other}' không tồn tại\"))),\n"));
-    __FLOW_LINE.with(|c| c.set(4413));
+    __FLOW_LINE.with(|c| c.set(4525));
     current = codegen__append(current, flow_core::FlowString::from_static("                };\n"));
-    __FLOW_LINE.with(|c| c.set(4414));
+    __FLOW_LINE.with(|c| c.set(4526));
     current = codegen__append(current, flow_core::FlowString::from_static("            }\n"));
     return flow_core::ok(current);
 }
@@ -17476,32 +17620,32 @@ fn codegen__emit_fn(g: G, decl: &FnDecl) -> flow_core::FlowResult<G> {
     let mut first: bool = true;
     for param in decl.params.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4421));
+        __FLOW_LINE.with(|c| c.set(4533));
         let param_rust: flow_core::FlowString = codegen__rust_ty_with(&g.opaque_rust, (param.ty).clone())?;
-        __FLOW_LINE.with(|c| c.set(4422));
+        __FLOW_LINE.with(|c| c.set(4534));
         let mut item: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", param.name, flow_core::FlowString::from_static(": "))), param_rust));
         if param.ref_mut {
-            __FLOW_LINE.with(|c| c.set(4425));
+            __FLOW_LINE.with(|c| c.set(4537));
             item = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", param.name, flow_core::FlowString::from_static(": &mut "))), param_rust));
         }
         if param.borrow {
-            __FLOW_LINE.with(|c| c.set(4429));
+            __FLOW_LINE.with(|c| c.set(4541));
             item = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", param.name, flow_core::FlowString::from_static(": &"))), param_rust));
         }
         if first {
             params = item.clone();
             first = false;
         } else {
-            __FLOW_LINE.with(|c| c.set(4435));
+            __FLOW_LINE.with(|c| c.set(4547));
             params = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", params, flow_core::FlowString::from_static(", "))), item));
         }
     }
     let mut ret_part: flow_core::FlowString = flow_core::FlowString::from_static("");
     if (decl.ret != flow_core::FlowString::from_static("unit")) {
-        __FLOW_LINE.with(|c| c.set(4440));
+        __FLOW_LINE.with(|c| c.set(4552));
         ret_part = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static(" -> "), codegen__rust_ty_with(&g.opaque_rust, decl.ret.clone())?));
     }
-    __FLOW_LINE.with(|c| c.set(4442));
+    __FLOW_LINE.with(|c| c.set(4554));
     let fn_async: bool = codegen__list_has(&g.async_fns, decl.name.clone());
     let previous_async: bool = g.in_async;
     let previous_inouts: std::collections::BTreeMap<flow_core::FlowString, bool> = (g.inouts).clone();
@@ -17510,11 +17654,11 @@ fn codegen__emit_fn(g: G, decl: &FnDecl) -> flow_core::FlowResult<G> {
     if fn_async {
         keyword = flow_core::FlowString::from_static("async fn ");
     }
-    __FLOW_LINE.with(|c| c.set(4450));
+    __FLOW_LINE.with(|c| c.set(4562));
     let mut current: G = codegen__append(g, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", keyword, decl.name)), flow_core::FlowString::from_static("("))), params)), flow_core::FlowString::from_static(")"))), ret_part)), flow_core::FlowString::from_static(" {\n"))));
     current.in_async = fn_async;
     current.ret = decl.ret.clone();
-    __FLOW_LINE.with(|c| c.set(4454));
+    __FLOW_LINE.with(|c| c.set(4566));
     current = codegen__append(current, flow_core::FlowString::from_static("    flow_core::runtime::checkpoint();\n"));
     current.env = std::collections::BTreeMap::new();
     current.inouts = std::collections::BTreeMap::new();
@@ -17529,9 +17673,9 @@ fn codegen__emit_fn(g: G, decl: &FnDecl) -> flow_core::FlowResult<G> {
             current.inouts.insert(param.name.clone(), true);
         }
     }
-    __FLOW_LINE.with(|c| c.set(4467));
+    __FLOW_LINE.with(|c| c.set(4579));
     current = codegen__emit_stmts(current, &decl.body, 1i64)?;
-    __FLOW_LINE.with(|c| c.set(4468));
+    __FLOW_LINE.with(|c| c.set(4580));
     current = codegen__append(current, flow_core::FlowString::from_static("}\n\n"));
     current.in_async = previous_async;
     current.inouts = previous_inouts;
@@ -17541,7 +17685,7 @@ fn codegen__emit_fn(g: G, decl: &FnDecl) -> flow_core::FlowResult<G> {
 
 fn codegen__emit_property_case(g: G, decl: &FnDecl) -> flow_core::FlowResult<G> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4477));
+    __FLOW_LINE.with(|c| c.set(4589));
     let mut current: G = codegen__append(g, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("fn __flow_case_"), decl.name)), flow_core::FlowString::from_static("(src: &mut flow_core::property::Source) -> flow_core::property::Case {\n"))));
     let previous_inouts: std::collections::BTreeMap<flow_core::FlowString, bool> = (current.inouts).clone();
     let previous_borrows: std::collections::BTreeMap<flow_core::FlowString, bool> = (current.borrows).clone();
@@ -17554,25 +17698,25 @@ fn codegen__emit_property_case(g: G, decl: &FnDecl) -> flow_core::FlowResult<G> 
         flow_core::runtime::checkpoint();
         let name: flow_core::FlowString = (param.name).clone();
         current.env.insert((name).clone(), (param.ty).clone());
-        __FLOW_LINE.with(|c| c.set(4488));
+        __FLOW_LINE.with(|c| c.set(4600));
         let param_rust: flow_core::FlowString = codegen__rust_ty_with(&current.opaque_rust, (param.ty).clone())?;
-        __FLOW_LINE.with(|c| c.set(4489));
+        __FLOW_LINE.with(|c| c.set(4601));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("    let mut "), name)), flow_core::FlowString::from_static(": "))), param_rust)), flow_core::FlowString::from_static(" = flow_core::property::Arbitrary::arbitrary(src);\n    src.arg(\""))), name)), flow_core::FlowString::from_static("\", &"))), name)), flow_core::FlowString::from_static(");\n"))));
         if param.ref_mut {
             current.inouts.insert((name).clone(), true);
-            __FLOW_LINE.with(|c| c.set(4492));
+            __FLOW_LINE.with(|c| c.set(4604));
             shadows = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", shadows, flow_core::FlowString::from_static("        let mut __flow_copy_"))), name)), flow_core::FlowString::from_static(" = "))), name)), flow_core::FlowString::from_static(".clone();\n        let "))), name)), flow_core::FlowString::from_static(" = &mut __flow_copy_"))), name)), flow_core::FlowString::from_static(";\n")));
-            __FLOW_LINE.with(|c| c.set(4493));
+            __FLOW_LINE.with(|c| c.set(4605));
             args.push(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("&mut "), name)));
         } else {
             if param.borrow {
                 current.borrows.insert((name).clone(), true);
-                __FLOW_LINE.with(|c| c.set(4496));
+                __FLOW_LINE.with(|c| c.set(4608));
                 shadows = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", shadows, flow_core::FlowString::from_static("        let "))), name)), flow_core::FlowString::from_static(" = &"))), name)), flow_core::FlowString::from_static(";\n")));
-                __FLOW_LINE.with(|c| c.set(4497));
+                __FLOW_LINE.with(|c| c.set(4609));
                 args.push(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("&"), name)));
             } else {
-                __FLOW_LINE.with(|c| c.set(4499));
+                __FLOW_LINE.with(|c| c.set(4611));
                 shadows = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", shadows, flow_core::FlowString::from_static("        let "))), name)), flow_core::FlowString::from_static(" = "))), name)), flow_core::FlowString::from_static(".clone();\n")));
                 args.push(name.clone());
             }
@@ -17582,17 +17726,17 @@ fn codegen__emit_property_case(g: G, decl: &FnDecl) -> flow_core::FlowResult<G> 
     for clause in decl.contracts.iter().cloned() {
         flow_core::runtime::checkpoint();
         if (clause.kind == flow_core::FlowString::from_static("requires")) {
-            __FLOW_LINE.with(|c| c.set(4506));
+            __FLOW_LINE.with(|c| c.set(4618));
             let cond: EE = codegen__emit_expr(current, clause.cond)?;
             current = cond.g;
             conds.push(cond.text.clone());
         }
     }
     if ((conds.len() as i64) > 0i64) {
-        __FLOW_LINE.with(|c| c.set(4512));
+        __FLOW_LINE.with(|c| c.set(4624));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("    let __flow_ok: bool = {\n"), shadows)), flow_core::FlowString::from_static("        "))), codegen__join_text(&conds, flow_core::FlowString::from_static(" && ")))), flow_core::FlowString::from_static("\n    };\n    if !__flow_ok {\n        return flow_core::property::Case::Skip;\n    }\n"))));
     }
-    __FLOW_LINE.with(|c| c.set(4514));
+    __FLOW_LINE.with(|c| c.set(4626));
     current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("    src.calling();\n    let _ = "), decl.name)), flow_core::FlowString::from_static("("))), codegen__join_text(&args, flow_core::FlowString::from_static(", ")))), flow_core::FlowString::from_static(");\n    flow_core::property::Case::Pass\n}\n\n"))));
     current.env = std::collections::BTreeMap::new();
     current.inouts = previous_inouts;
@@ -17603,20 +17747,20 @@ fn codegen__emit_property_case(g: G, decl: &FnDecl) -> flow_core::FlowResult<G> 
 fn codegen__property_target(program: &Program, decl: &FnDecl) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
     let mut ints: Vec<flow_core::FlowString> = vec![];
-    __FLOW_LINE.with(|c| c.set(4524));
+    __FLOW_LINE.with(|c| c.set(4636));
     for text in contract__fn_ints(program, decl).iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4525));
+        __FLOW_LINE.with(|c| c.set(4637));
         ints.push(flow_core::FlowString::from(format!("{}{}", text, flow_core::FlowString::from_static("i64"))));
     }
     let mut texts: Vec<flow_core::FlowString> = vec![];
-    __FLOW_LINE.with(|c| c.set(4528));
+    __FLOW_LINE.with(|c| c.set(4640));
     for text in contract__fn_texts(program, decl).iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4529));
+        __FLOW_LINE.with(|c| c.set(4641));
         texts.push(flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("\""), codegen__escape_str(text.clone()), flow_core::FlowString::from_static("\""))));
     }
-    __FLOW_LINE.with(|c| c.set(4531));
+    __FLOW_LINE.with(|c| c.set(4643));
     return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}{}{}{}{}{}", flow_core::FlowString::from_static("                flow_core::property::Target { name: \""), contract__shown_fn((decl.name).clone()), flow_core::FlowString::from_static("\", ints: &["), codegen__join_text(&ints, flow_core::FlowString::from_static(", ")), flow_core::FlowString::from_static("], texts: &["), codegen__join_text(&texts, flow_core::FlowString::from_static(", ")), flow_core::FlowString::from_static("], run: __flow_case_"))), decl.name)), flow_core::FlowString::from_static(", line: || __FLOW_LINE.with(|c| c.get()) },\n")));
 }
 
@@ -17636,49 +17780,49 @@ fn codegen__emit_api_config(g: G, program: &Program) -> flow_core::FlowResult<G>
     let mut out: flow_core::FlowString = flow_core::FlowString::from_static("\nfn __flow_api_services() -> Vec<flow_std::api::ServiceConfig> {\n    vec![\n");
     for svc in program.services.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4546));
+        __FLOW_LINE.with(|c| c.set(4658));
         let address: flow_core::FlowString = codegen__setting_value(&(svc.settings).clone(), flow_core::FlowString::from_static("address"));
-        __FLOW_LINE.with(|c| c.set(4547));
+        __FLOW_LINE.with(|c| c.set(4659));
         let docs_value: flow_core::FlowString = codegen__setting_value(&(svc.settings).clone(), flow_core::FlowString::from_static("docs"));
         let mut docs: bool = false;
         if (docs_value == flow_core::FlowString::from_static("true")) {
             docs = true;
         }
-        __FLOW_LINE.with(|c| c.set(4552));
+        __FLOW_LINE.with(|c| c.set(4664));
         let threads_value: flow_core::FlowString = codegen__setting_value(&(svc.settings).clone(), flow_core::FlowString::from_static("threads"));
         let mut threads: i64 = 8i64;
         if (threads_value != flow_core::FlowString::from_static("")) {
-            __FLOW_LINE.with(|c| c.set(4555));
+            __FLOW_LINE.with(|c| c.set(4667));
             threads = flow_core::to_int(&threads_value)?;
         }
-        __FLOW_LINE.with(|c| c.set(4557));
+        __FLOW_LINE.with(|c| c.set(4669));
         let max_body_value: flow_core::FlowString = codegen__setting_value(&(svc.settings).clone(), flow_core::FlowString::from_static("max_body"));
         let mut max_body: flow_core::FlowString = flow_core::FlowString::from_static("8MiB");
         if (max_body_value != flow_core::FlowString::from_static("")) {
             max_body = max_body_value.clone();
         }
-        __FLOW_LINE.with(|c| c.set(4562));
+        __FLOW_LINE.with(|c| c.set(4674));
         let origins_value: flow_core::FlowString = codegen__setting_value(&(svc.settings).clone(), flow_core::FlowString::from_static("ws_origins"));
         let mut origins: Vec<flow_core::FlowString> = vec![];
         for origin in origins_value.split(flow_core::FlowString::from_static(",").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>().iter().cloned() {
             flow_core::runtime::checkpoint();
             let trimmed: flow_core::FlowString = flow_core::FlowString::from(origin.trim());
             if (trimmed != flow_core::FlowString::from_static("")) {
-                __FLOW_LINE.with(|c| c.set(4567));
+                __FLOW_LINE.with(|c| c.set(4679));
                 origins.push(flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("\""), codegen__escape_str(trimmed.clone()), flow_core::FlowString::from_static("\".to_string()"))));
             }
         }
-        __FLOW_LINE.with(|c| c.set(4570));
+        __FLOW_LINE.with(|c| c.set(4682));
         let mut max_ws: flow_core::FlowString = codegen__setting_value(&(svc.settings).clone(), flow_core::FlowString::from_static("max_ws_connections"));
         if (max_ws == flow_core::FlowString::from_static("")) {
             max_ws = flow_core::FlowString::from_static("1024");
         }
-        __FLOW_LINE.with(|c| c.set(4574));
+        __FLOW_LINE.with(|c| c.set(4686));
         out = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", out, flow_core::FlowString::from_static("        flow_std::api::ServiceConfig { name: \""))), codegen__escape_str(svc.name.clone()))), flow_core::FlowString::from_static("\".to_string(), address: \""))), codegen__escape_str(address.clone()))), flow_core::FlowString::from_static("\".to_string(), docs: "))), flow_core::FlowString::from(format!("{}", docs)))), flow_core::FlowString::from_static(", threads: "))), flow_core::FlowString::from(format!("{}", threads)))), flow_core::FlowString::from_static("i64, max_body: \""))), codegen__escape_str(max_body.clone()))), flow_core::FlowString::from_static("\".to_string(), ws_origins: vec!["))), flow_core::obs::call_value("core.str.join", || flow_core::core::str_join(&(&origins).to_rust(), &flow_core::FlowString::from_static(", "))).to_flow())), flow_core::FlowString::from_static("], max_ws_connections: "))), max_ws)), flow_core::FlowString::from_static("i64 },\n")));
     }
-    __FLOW_LINE.with(|c| c.set(4576));
+    __FLOW_LINE.with(|c| c.set(4688));
     out.push_str(&flow_core::FlowString::from_static("    ]\n}\n"));
-    __FLOW_LINE.with(|c| c.set(4577));
+    __FLOW_LINE.with(|c| c.set(4689));
     out.push_str(&flow_core::FlowString::from_static("\nfn __flow_api_routes() -> Vec<flow_std::api::Route> {\n    vec![\n"));
     for decl in program.fns.iter().cloned() {
         flow_core::runtime::checkpoint();
@@ -17686,35 +17830,35 @@ fn codegen__emit_api_config(g: G, program: &Program) -> flow_core::FlowResult<G>
             flow_core::runtime::checkpoint();
             let mut target: flow_core::FlowString = annotation.target.clone();
             if ((target == flow_core::FlowString::from_static("")) && ((program.services.len() as i64) == 1i64)) {
-                __FLOW_LINE.with(|c| c.set(4582));
+                __FLOW_LINE.with(|c| c.set(4694));
                 target = program.services[0i64 as usize].name.clone();
             }
-            __FLOW_LINE.with(|c| c.set(4584));
+            __FLOW_LINE.with(|c| c.set(4696));
             out = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", out, flow_core::FlowString::from_static("        flow_std::api::Route { service: \""))), codegen__escape_str(target.clone()))), flow_core::FlowString::from_static("\".to_string(), method: \""))), codegen__escape_str(annotation.method.clone()))), flow_core::FlowString::from_static("\".to_string(), path: \""))), codegen__escape_str(annotation.path.clone()))), flow_core::FlowString::from_static("\".to_string() },\n")));
         }
     }
-    __FLOW_LINE.with(|c| c.set(4587));
+    __FLOW_LINE.with(|c| c.set(4699));
     out.push_str(&flow_core::FlowString::from_static("    ]\n}\n"));
-    __FLOW_LINE.with(|c| c.set(4588));
+    __FLOW_LINE.with(|c| c.set(4700));
     return flow_core::ok(codegen__append(g, out.clone()));
 }
 
 fn codegen__path_index(path: flow_core::FlowString, name: flow_core::FlowString) -> flow_core::FlowResult<i64> {
     flow_core::runtime::checkpoint();
     let mut trimmed: flow_core::FlowString = path.clone();
-    __FLOW_LINE.with(|c| c.set(4593));
+    __FLOW_LINE.with(|c| c.set(4705));
     if codegen__starts((trimmed).clone(), flow_core::FlowString::from_static("/")) {
-        __FLOW_LINE.with(|c| c.set(4594));
+        __FLOW_LINE.with(|c| c.set(4706));
         trimmed = flow_core::substring(&trimmed, 1i64 as usize, (trimmed.chars().count() as i64) as usize).to_flow()?;
     }
     let mut index: i64 = 0i64;
     for segment in trimmed.split(flow_core::FlowString::from_static("/").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>().iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4598));
+        __FLOW_LINE.with(|c| c.set(4710));
         if (segment == flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("{"), name)), flow_core::FlowString::from_static("}")))) {
             return flow_core::ok(index);
         }
-        __FLOW_LINE.with(|c| c.set(4601));
+        __FLOW_LINE.with(|c| c.set(4713));
         index = (index + 1i64);
     }
     return flow_core::ok((-1i64));
@@ -17734,35 +17878,35 @@ fn codegen__record_fields(program: &Program, name: flow_core::FlowString) -> Opt
 fn codegen__json_getter(field: &Field) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
     if (field.ty == flow_core::FlowString::from_static("int")) {
-        __FLOW_LINE.with(|c| c.set(4618));
+        __FLOW_LINE.with(|c| c.set(4730));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("match flow_std::json::get_at(&__flow_body, \""), field.name)), flow_core::FlowString::from_static("\") { Some(value) => match flow_std::json::to_int(&value) { Ok(value) => value, Err(_) => return Ok(flow_std::api::bad_request(\""))), field.name)), flow_core::FlowString::from_static("\")) }, None => return Ok(flow_std::api::bad_request(\""))), field.name)), flow_core::FlowString::from_static("\")) }")));
     }
     if (field.ty == flow_core::FlowString::from_static("float")) {
-        __FLOW_LINE.with(|c| c.set(4621));
+        __FLOW_LINE.with(|c| c.set(4733));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("match flow_std::json::get_at(&__flow_body, \""), field.name)), flow_core::FlowString::from_static("\") { Some(value) => match flow_std::json::to_float(&value) { Ok(value) => value, Err(_) => return Ok(flow_std::api::bad_request(\""))), field.name)), flow_core::FlowString::from_static("\")) }, None => return Ok(flow_std::api::bad_request(\""))), field.name)), flow_core::FlowString::from_static("\")) }")));
     }
     if (field.ty == flow_core::FlowString::from_static("bool")) {
-        __FLOW_LINE.with(|c| c.set(4624));
+        __FLOW_LINE.with(|c| c.set(4736));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("match flow_std::json::get_at(&__flow_body, \""), field.name)), flow_core::FlowString::from_static("\") { Some(value) => match flow_std::json::to_bool(&value) { Ok(value) => value, Err(_) => return Ok(flow_std::api::bad_request(\""))), field.name)), flow_core::FlowString::from_static("\")) }, None => return Ok(flow_std::api::bad_request(\""))), field.name)), flow_core::FlowString::from_static("\")) }")));
     }
-    __FLOW_LINE.with(|c| c.set(4626));
+    __FLOW_LINE.with(|c| c.set(4738));
     return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("match flow_std::json::get_at(&__flow_body, \""), field.name)), flow_core::FlowString::from_static("\") { Some(value) => flow_core::FlowString::from(flow_std::json::to_str(&value)), None => return Ok(flow_std::api::bad_request(\""))), field.name)), flow_core::FlowString::from_static("\")) }")));
 }
 
 fn codegen__body_record_code(program: &Program, param: &Param) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4630));
+    __FLOW_LINE.with(|c| c.set(4742));
     if let Some(fields) = codegen__record_fields(&(program).clone(), param.ty.clone()) {
-        __FLOW_LINE.with(|c| c.set(4631));
+        __FLOW_LINE.with(|c| c.set(4743));
         let mut literal: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", param.ty, flow_core::FlowString::from_static(" {\n")));
         for field in fields.iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(4633));
+            __FLOW_LINE.with(|c| c.set(4745));
             literal = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", literal, flow_core::FlowString::from_static("        "))), field.name)), flow_core::FlowString::from_static(": "))), codegen__json_getter(&field))), flow_core::FlowString::from_static(",\n")));
         }
-        __FLOW_LINE.with(|c| c.set(4635));
+        __FLOW_LINE.with(|c| c.set(4747));
         literal.push_str(&flow_core::FlowString::from_static("    }"));
-        __FLOW_LINE.with(|c| c.set(4636));
+        __FLOW_LINE.with(|c| c.set(4748));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("match flow_std::json::parse(&request.body) { Ok(__flow_body) => "), literal)), flow_core::FlowString::from_static(", Err(_) => return Ok(flow_std::api::bad_request(\"body\")) }")));
     }
     return flow_core::FlowString::from_static("");
@@ -17770,33 +17914,33 @@ fn codegen__body_record_code(program: &Program, param: &Param) -> flow_core::Flo
 
 fn codegen__response_record_code(program: &Program, inner: flow_core::FlowString) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4643));
+    __FLOW_LINE.with(|c| c.set(4755));
     if let Some(fields) = codegen__record_fields(&(program).clone(), inner.clone()) {
         let mut code: flow_core::FlowString = flow_core::FlowString::from_static("Ok(flow_std::api::json_ok({ let mut __flow_out = String::from(\"{\");");
         let mut index: i64 = 0i64;
         for field in fields.iter().cloned() {
             flow_core::runtime::checkpoint();
             if (index > 0i64) {
-                __FLOW_LINE.with(|c| c.set(4648));
+                __FLOW_LINE.with(|c| c.set(4760));
                 code.push_str(&flow_core::FlowString::from_static(" __flow_out.push(',');"));
             }
-            __FLOW_LINE.with(|c| c.set(4650));
+            __FLOW_LINE.with(|c| c.set(4762));
             code = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", code, flow_core::FlowString::from_static(" __flow_out.push_str(\"\\\""))), codegen__escape_str(field.name.clone()))), flow_core::FlowString::from_static("\\\":\");")));
             if (field.ty == flow_core::FlowString::from_static("string")) {
-                __FLOW_LINE.with(|c| c.set(4652));
+                __FLOW_LINE.with(|c| c.set(4764));
                 code = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", code, flow_core::FlowString::from_static(" __flow_out.push_str(&flow_std::json::stringify(&value."))), field.name)), flow_core::FlowString::from_static("));")));
             } else {
                 if (((field.ty == flow_core::FlowString::from_static("int")) || (field.ty == flow_core::FlowString::from_static("float"))) || (field.ty == flow_core::FlowString::from_static("bool"))) {
-                    __FLOW_LINE.with(|c| c.set(4654));
+                    __FLOW_LINE.with(|c| c.set(4766));
                     code = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", code, flow_core::FlowString::from_static(" __flow_out.push_str(&format!(\"{}\", value."))), field.name)), flow_core::FlowString::from_static("));")));
                 } else {
                     return flow_core::FlowString::from_static("Ok(flow_std::api::unsupported(\"response field kiểu chưa hỗ trợ\"))");
                 }
             }
-            __FLOW_LINE.with(|c| c.set(4658));
+            __FLOW_LINE.with(|c| c.set(4770));
             index = (index + 1i64);
         }
-        __FLOW_LINE.with(|c| c.set(4660));
+        __FLOW_LINE.with(|c| c.set(4772));
         return flow_core::FlowString::from(format!("{}{}", code, flow_core::FlowString::from_static(" __flow_out.push('}'); __flow_out }))")));
     }
     return flow_core::FlowString::from_static("");
@@ -17817,72 +17961,72 @@ fn codegen__emit_api_bindings(g: G, program: &Program) -> flow_core::FlowResult<
             if (annotation.method == flow_core::FlowString::from_static("ws")) {
                 let mut amp: flow_core::FlowString = flow_core::FlowString::from_static("");
                 if ((decl.params.len() as i64) > 0i64) {
-                    __FLOW_LINE.with(|c| c.set(4677));
+                    __FLOW_LINE.with(|c| c.set(4789));
                     if decl.params[0i64 as usize].borrow {
                         amp = flow_core::FlowString::from_static("&");
                     } else {
-                        __FLOW_LINE.with(|c| c.set(4679));
+                        __FLOW_LINE.with(|c| c.set(4791));
                         if decl.params[0i64 as usize].ref_mut {
                             amp = flow_core::FlowString::from_static("&mut ");
                         }
                     }
                 }
-                __FLOW_LINE.with(|c| c.set(4683));
+                __FLOW_LINE.with(|c| c.set(4795));
                 let mut call: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", decl.name, flow_core::FlowString::from_static("("))), amp)), flow_core::FlowString::from_static("conn)")));
-                __FLOW_LINE.with(|c| c.set(4684));
+                __FLOW_LINE.with(|c| c.set(4796));
                 if codegen__list_has(&g.async_fns, decl.name.clone()) {
-                    __FLOW_LINE.with(|c| c.set(4685));
+                    __FLOW_LINE.with(|c| c.set(4797));
                     call.push_str(&flow_core::FlowString::from_static(".await"));
                 }
                 let mut target: flow_core::FlowString = annotation.target.clone();
                 if ((target == flow_core::FlowString::from_static("")) && ((program.services.len() as i64) == 1i64)) {
-                    __FLOW_LINE.with(|c| c.set(4689));
+                    __FLOW_LINE.with(|c| c.set(4801));
                     target = program.services[0i64 as usize].name.clone();
                 }
-                __FLOW_LINE.with(|c| c.set(4691));
+                __FLOW_LINE.with(|c| c.set(4803));
                 ws_wrappers = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", ws_wrappers, flow_core::FlowString::from_static("\nfn __flow_ws_"))), flow_core::FlowString::from(format!("{}", ws_index)))), flow_core::FlowString::from_static("(mut conn: flow_std::ws::WsConn) -> flow_std::ws::WsFuture {\n    Box::pin(async move { "))), call)), flow_core::FlowString::from_static(" })\n}\n")));
-                __FLOW_LINE.with(|c| c.set(4692));
+                __FLOW_LINE.with(|c| c.set(4804));
                 ws_entries = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", ws_entries, flow_core::FlowString::from_static("        flow_std::api::WsRoute { service: \""))), codegen__escape_str(target.clone()))), flow_core::FlowString::from_static("\".to_string(), path: \""))), codegen__escape_str(annotation.path.clone()))), flow_core::FlowString::from_static("\".to_string(), handler: __flow_ws_"))), flow_core::FlowString::from(format!("{}", ws_index)))), flow_core::FlowString::from_static(" },\n")));
-                __FLOW_LINE.with(|c| c.set(4693));
+                __FLOW_LINE.with(|c| c.set(4805));
                 ws_index = (ws_index + 1i64);
                 continue;
             }
-            __FLOW_LINE.with(|c| c.set(4696));
+            __FLOW_LINE.with(|c| c.set(4808));
             wrappers = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", wrappers, flow_core::FlowString::from_static("\nfn __flow_route_"))), flow_core::FlowString::from(format!("{}", route_index)))), flow_core::FlowString::from_static("(request: flow_std::http::HttpRequest) -> flow_std::api::HandlerFuture {\n    Box::pin(async move {\n")));
-            __FLOW_LINE.with(|c| c.set(4697));
+            __FLOW_LINE.with(|c| c.set(4809));
             wrappers.push_str(&flow_core::FlowString::from_static("    let __flow_segments: Vec<&str> = request.path.trim_matches('/').split('/').collect();\n"));
             let mut args: flow_core::FlowString = flow_core::FlowString::from_static("");
             let mut supported: bool = true;
             let mut binary: bool = false;
             for param in decl.params.iter().cloned() {
                 flow_core::runtime::checkpoint();
-                __FLOW_LINE.with(|c| c.set(4702));
+                __FLOW_LINE.with(|c| c.set(4814));
                 let index: i64 = codegen__path_index(annotation.path.clone(), param.name.clone())?;
                 if (index < 0i64) {
-                    __FLOW_LINE.with(|c| c.set(4704));
+                    __FLOW_LINE.with(|c| c.set(4816));
                     if (codegen__record_fields(&(program).clone(), param.ty.clone()) != flow_core::none()) {
-                        __FLOW_LINE.with(|c| c.set(4705));
+                        __FLOW_LINE.with(|c| c.set(4817));
                         wrappers = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", wrappers, flow_core::FlowString::from_static("    let "))), param.name)), flow_core::FlowString::from_static(": "))), codegen__rust_ty_with(&g.opaque_rust, param.ty.clone())?)), flow_core::FlowString::from_static(" = "))), codegen__body_record_code(&(program).clone(), &(param).clone()))), flow_core::FlowString::from_static(";\n")));
                     } else {
                         if (param.ty == flow_core::FlowString::from_static("bytes")) {
                             binary = true;
-                            __FLOW_LINE.with(|c| c.set(4708));
+                            __FLOW_LINE.with(|c| c.set(4820));
                             wrappers = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", wrappers, flow_core::FlowString::from_static("    let "))), param.name)), flow_core::FlowString::from_static(": Vec<u8> = flow_std::http::request_bytes(&request);\n")));
                         } else {
                             if (param.ty == flow_core::FlowString::from_static("int")) {
-                                __FLOW_LINE.with(|c| c.set(4710));
+                                __FLOW_LINE.with(|c| c.set(4822));
                                 wrappers = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", wrappers, flow_core::FlowString::from_static("    let "))), param.name)), flow_core::FlowString::from_static(": i64 = match flow_std::api::query_i64(&request.query, \""))), param.name)), flow_core::FlowString::from_static("\") { Some(value) => value, None => return Ok(flow_std::api::bad_request(\""))), param.name)), flow_core::FlowString::from_static("\")), };\n")));
                             } else {
                                 if (param.ty == flow_core::FlowString::from_static("string")) {
-                                    __FLOW_LINE.with(|c| c.set(4712));
+                                    __FLOW_LINE.with(|c| c.set(4824));
                                     wrappers = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", wrappers, flow_core::FlowString::from_static("    let "))), param.name)), flow_core::FlowString::from_static(": flow_core::FlowString = match flow_std::api::query_str(&request.query, \""))), param.name)), flow_core::FlowString::from_static("\") { Some(value) => flow_core::FlowString::from(value), None => return Ok(flow_std::api::bad_request(\""))), param.name)), flow_core::FlowString::from_static("\")), };\n")));
                                 } else {
                                     if (param.ty == flow_core::FlowString::from_static("float")) {
-                                        __FLOW_LINE.with(|c| c.set(4714));
+                                        __FLOW_LINE.with(|c| c.set(4826));
                                         wrappers = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", wrappers, flow_core::FlowString::from_static("    let "))), param.name)), flow_core::FlowString::from_static(": f64 = match flow_std::api::query_f64(&request.query, \""))), param.name)), flow_core::FlowString::from_static("\") { Some(value) => value, None => return Ok(flow_std::api::bad_request(\""))), param.name)), flow_core::FlowString::from_static("\")), };\n")));
                                     } else {
                                         if (param.ty == flow_core::FlowString::from_static("bool")) {
-                                            __FLOW_LINE.with(|c| c.set(4716));
+                                            __FLOW_LINE.with(|c| c.set(4828));
                                             wrappers = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", wrappers, flow_core::FlowString::from_static("    let "))), param.name)), flow_core::FlowString::from_static(": bool = match flow_std::api::query_bool(&request.query, \""))), param.name)), flow_core::FlowString::from_static("\") { Some(value) => value, None => return Ok(flow_std::api::bad_request(\""))), param.name)), flow_core::FlowString::from_static("\")), };\n")));
                                         } else {
                                             supported = false;
@@ -17894,17 +18038,17 @@ fn codegen__emit_api_bindings(g: G, program: &Program) -> flow_core::FlowResult<
                     }
                 } else {
                     if (param.ty == flow_core::FlowString::from_static("int")) {
-                        __FLOW_LINE.with(|c| c.set(4722));
+                        __FLOW_LINE.with(|c| c.set(4834));
                         wrappers = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", wrappers, flow_core::FlowString::from_static("    let "))), param.name)), flow_core::FlowString::from_static(": i64 = match __flow_segments.get("))), flow_core::FlowString::from(format!("{}", index)))), flow_core::FlowString::from_static(").and_then(|s| flow_std::api::percent_decode(s).parse::<i64>().ok()) { Some(value) => value, None => return Ok(flow_std::api::bad_request(\""))), param.name)), flow_core::FlowString::from_static("\")), };\n")));
                     } else {
                         if (param.ty == flow_core::FlowString::from_static("string")) {
-                            __FLOW_LINE.with(|c| c.set(4724));
+                            __FLOW_LINE.with(|c| c.set(4836));
                             wrappers = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", wrappers, flow_core::FlowString::from_static("    let "))), param.name)), flow_core::FlowString::from_static(": flow_core::FlowString = __flow_segments.get("))), flow_core::FlowString::from(format!("{}", index)))), flow_core::FlowString::from_static(").map(|s| flow_core::FlowString::from(flow_std::api::percent_decode(s))).unwrap_or_default();\n")));
                         } else {
                             if ((param.ty == flow_core::FlowString::from_static("float")) || (param.ty == flow_core::FlowString::from_static("bool"))) {
-                                __FLOW_LINE.with(|c| c.set(4726));
+                                __FLOW_LINE.with(|c| c.set(4838));
                                 let rust: flow_core::FlowString = codegen__rust_ty_with(&g.opaque_rust, param.ty.clone())?;
-                                __FLOW_LINE.with(|c| c.set(4727));
+                                __FLOW_LINE.with(|c| c.set(4839));
                                 wrappers = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", wrappers, flow_core::FlowString::from_static("    let "))), param.name)), flow_core::FlowString::from_static(": "))), rust)), flow_core::FlowString::from_static(" = match __flow_segments.get("))), flow_core::FlowString::from(format!("{}", index)))), flow_core::FlowString::from_static(").and_then(|s| flow_std::api::percent_decode(s).parse::<"))), rust)), flow_core::FlowString::from_static(">().ok()) { Some(value) => value, None => return Ok(flow_std::api::bad_request(\""))), param.name)), flow_core::FlowString::from_static("\")), };\n")));
                             } else {
                                 supported = false;
@@ -17914,32 +18058,32 @@ fn codegen__emit_api_bindings(g: G, program: &Program) -> flow_core::FlowResult<
                 }
                 if (args == flow_core::FlowString::from_static("")) {
                     if param.borrow {
-                        __FLOW_LINE.with(|c| c.set(4734));
+                        __FLOW_LINE.with(|c| c.set(4846));
                         args = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("&"), param.name));
                     } else {
                         args = param.name.clone();
                     }
                 } else {
                     if param.borrow {
-                        __FLOW_LINE.with(|c| c.set(4740));
+                        __FLOW_LINE.with(|c| c.set(4852));
                         args = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", args, flow_core::FlowString::from_static(", &"))), param.name));
                     } else {
-                        __FLOW_LINE.with(|c| c.set(4742));
+                        __FLOW_LINE.with(|c| c.set(4854));
                         args = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", args, flow_core::FlowString::from_static(", "))), param.name));
                     }
                 }
             }
             if (!supported) {
-                __FLOW_LINE.with(|c| c.set(4747));
+                __FLOW_LINE.with(|c| c.set(4859));
                 wrappers.push_str(&flow_core::FlowString::from_static("    Ok(flow_std::api::unsupported(\"handler cần body/kiểu chưa hỗ trợ\"))\n    })\n}\n"));
             } else {
                 let mut inner: flow_core::FlowString = flow_core::FlowString::from_static("");
-                __FLOW_LINE.with(|c| c.set(4750));
+                __FLOW_LINE.with(|c| c.set(4862));
                 if codegen__starts((decl.ret).clone(), flow_core::FlowString::from_static("result<")) {
-                    __FLOW_LINE.with(|c| c.set(4751));
+                    __FLOW_LINE.with(|c| c.set(4863));
                     let raw_inner: flow_core::FlowString = flow_core::substring(&decl.ret, 7i64 as usize, ((decl.ret.chars().count() as i64) - 1i64) as usize).to_flow()?;
                     let parts: Vec<flow_core::FlowString> = raw_inner.split(flow_core::FlowString::from_static(",").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>();
-                    __FLOW_LINE.with(|c| c.set(4753));
+                    __FLOW_LINE.with(|c| c.set(4865));
                     inner = flow_core::FlowString::from(parts[0i64 as usize].trim());
                 }
                 let mut response: flow_core::FlowString = flow_core::FlowString::from_static("Ok(flow_std::api::unsupported(\"response kiểu chưa hỗ trợ\"))");
@@ -17958,35 +18102,35 @@ fn codegen__emit_api_bindings(g: G, program: &Program) -> flow_core::FlowResult<
                 if (((inner == flow_core::FlowString::from_static("int")) || (inner == flow_core::FlowString::from_static("float"))) || (inner == flow_core::FlowString::from_static("bool"))) {
                     response = flow_core::FlowString::from_static("Ok(flow_std::api::ok_text(format!(\"{}\", value)))");
                 }
-                __FLOW_LINE.with(|c| c.set(4771));
+                __FLOW_LINE.with(|c| c.set(4883));
                 if (codegen__record_fields(&(program).clone(), (inner).clone()) != flow_core::none()) {
-                    __FLOW_LINE.with(|c| c.set(4772));
+                    __FLOW_LINE.with(|c| c.set(4884));
                     response = codegen__response_record_code(&(program).clone(), (inner).clone());
                 }
-                __FLOW_LINE.with(|c| c.set(4774));
+                __FLOW_LINE.with(|c| c.set(4886));
                 let mut call: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", decl.name, flow_core::FlowString::from_static("("))), args)), flow_core::FlowString::from_static(")")));
-                __FLOW_LINE.with(|c| c.set(4775));
+                __FLOW_LINE.with(|c| c.set(4887));
                 if codegen__list_has(&g.async_fns, decl.name.clone()) {
-                    __FLOW_LINE.with(|c| c.set(4776));
+                    __FLOW_LINE.with(|c| c.set(4888));
                     call.push_str(&flow_core::FlowString::from_static(".await"));
                 }
-                __FLOW_LINE.with(|c| c.set(4778));
+                __FLOW_LINE.with(|c| c.set(4890));
                 wrappers = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", wrappers, flow_core::FlowString::from_static("    match "))), call)), flow_core::FlowString::from_static(" {\n        Ok(value) => "))), response)), flow_core::FlowString::from_static(",\n        Err(err) => Ok(flow_std::api::error_response(err)),\n    }\n    })\n}\n")));
             }
-            __FLOW_LINE.with(|c| c.set(4780));
+            __FLOW_LINE.with(|c| c.set(4892));
             bindings = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", bindings, flow_core::FlowString::from_static("        flow_std::api::BoundRoute { route_index: "))), flow_core::FlowString::from(format!("{}", route_index)))), flow_core::FlowString::from_static(", handler: __flow_route_"))), flow_core::FlowString::from(format!("{}", route_index)))), flow_core::FlowString::from_static(", binary: "))), flow_core::FlowString::from(format!("{}", binary)))), flow_core::FlowString::from_static(" },\n")));
-            __FLOW_LINE.with(|c| c.set(4781));
+            __FLOW_LINE.with(|c| c.set(4893));
             route_index = (route_index + 1i64);
         }
     }
     let mut out: flow_core::FlowString = wrappers.clone();
-    __FLOW_LINE.with(|c| c.set(4785));
+    __FLOW_LINE.with(|c| c.set(4897));
     out.push_str(&ws_wrappers);
-    __FLOW_LINE.with(|c| c.set(4786));
+    __FLOW_LINE.with(|c| c.set(4898));
     out = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", out, flow_core::FlowString::from_static("\nfn __flow_api_ws_routes() -> Vec<flow_std::api::WsRoute> {\n    vec![\n"))), ws_entries)), flow_core::FlowString::from_static("    ]\n}\n")));
-    __FLOW_LINE.with(|c| c.set(4787));
+    __FLOW_LINE.with(|c| c.set(4899));
     out = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", out, flow_core::FlowString::from_static("\nfn __flow_api_bindings() -> Vec<flow_std::api::BoundRoute> {\n    vec![\n"))), bindings)), flow_core::FlowString::from_static("    ]\n}\n")));
-    __FLOW_LINE.with(|c| c.set(4788));
+    __FLOW_LINE.with(|c| c.set(4900));
     return flow_core::ok(codegen__append(g, out.clone()));
 }
 
@@ -17994,11 +18138,11 @@ fn codegen__emit_project(project: Project, wasm: bool) -> flow_core::FlowResult<
     flow_core::runtime::checkpoint();
     let entry: Program = (project.entry).clone();
     let units: Vec<Unit> = project.units;
-    __FLOW_LINE.with(|c| c.set(4794));
+    __FLOW_LINE.with(|c| c.set(4906));
     let all_enums: Vec<EnumDecl> = load__merge_enums(&(entry).clone(), &(units).clone());
-    __FLOW_LINE.with(|c| c.set(4795));
+    __FLOW_LINE.with(|c| c.set(4907));
     let all_records: Vec<RecordDecl> = load__merge_records(&(entry).clone(), &(units).clone());
-    __FLOW_LINE.with(|c| c.set(4796));
+    __FLOW_LINE.with(|c| c.set(4908));
     let all_fns: Vec<FnDecl> = load__merge_fns(&(entry).clone(), &(units).clone());
     let mut any_async: bool = entry.has_async;
     for unit in (units).clone().iter().cloned() {
@@ -18009,26 +18153,26 @@ fn codegen__emit_project(project: Project, wasm: bool) -> flow_core::FlowResult<
     }
     let mut async_fns: Vec<flow_core::FlowString> = vec![];
     if any_async {
-        __FLOW_LINE.with(|c| c.set(4805));
+        __FLOW_LINE.with(|c| c.set(4917));
         async_fns = codegen__collect_async(&(entry).clone(), &(units).clone());
     }
-    __FLOW_LINE.with(|c| c.set(4807));
+    __FLOW_LINE.with(|c| c.set(4919));
     let fns_map: std::collections::BTreeMap<flow_core::FlowString, flow_core::FlowString> = codegen__fn_map(&(all_fns).clone());
-    __FLOW_LINE.with(|c| c.set(4808));
+    __FLOW_LINE.with(|c| c.set(4920));
     let enums_map: std::collections::BTreeMap<flow_core::FlowString, flow_core::FlowString> = codegen__enum_map(&(all_enums).clone());
-    __FLOW_LINE.with(|c| c.set(4809));
+    __FLOW_LINE.with(|c| c.set(4921));
     let enum_names: std::collections::BTreeMap<flow_core::FlowString, flow_core::FlowString> = codegen__enum_name_map(&(all_enums).clone());
-    __FLOW_LINE.with(|c| c.set(4810));
+    __FLOW_LINE.with(|c| c.set(4922));
     let boxed_map: std::collections::BTreeMap<flow_core::FlowString, flow_core::FlowString> = codegen__enum_boxed_map(&(all_enums).clone());
-    __FLOW_LINE.with(|c| c.set(4811));
+    __FLOW_LINE.with(|c| c.set(4923));
     let texts_map: std::collections::BTreeMap<flow_core::FlowString, flow_core::FlowString> = codegen__enum_text_map(&all_enums);
-    __FLOW_LINE.with(|c| c.set(4812));
+    __FLOW_LINE.with(|c| c.set(4924));
     let records_map: std::collections::BTreeMap<flow_core::FlowString, flow_core::FlowString> = codegen__record_map(&(all_records).clone());
-    __FLOW_LINE.with(|c| c.set(4813));
+    __FLOW_LINE.with(|c| c.set(4925));
     let record_order: std::collections::BTreeMap<flow_core::FlowString, flow_core::FlowString> = codegen__record_order_map(&(all_records).clone());
-    __FLOW_LINE.with(|c| c.set(4814));
+    __FLOW_LINE.with(|c| c.set(4926));
     let specs_map: std::collections::BTreeMap<flow_core::FlowString, ApiSpec> = codegen__api_specs_map();
-    __FLOW_LINE.with(|c| c.set(4815));
+    __FLOW_LINE.with(|c| c.set(4927));
     let opaque_rust: std::collections::BTreeMap<flow_core::FlowString, flow_core::FlowString> = codegen__opaque_rust_map();
     let mut has_pkg_types: bool = false;
     for unit in (units).clone().iter().cloned() {
@@ -18037,74 +18181,74 @@ fn codegen__emit_project(project: Project, wasm: bool) -> flow_core::FlowResult<
             has_pkg_types = true;
         }
     }
-    __FLOW_LINE.with(|c| c.set(4823));
+    __FLOW_LINE.with(|c| c.set(4935));
     let mut out: flow_core::FlowString = codegen__header_with(has_pkg_types);
     for decl in all_enums.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4825));
+        __FLOW_LINE.with(|c| c.set(4937));
         out.push_str(&codegen__enum_decl_text(&opaque_rust, &decl)?);
     }
     for decl in all_records.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4828));
+        __FLOW_LINE.with(|c| c.set(4940));
         out.push_str(&codegen__record_decl_text(&opaque_rust, &decl)?);
     }
-    __FLOW_LINE.with(|c| c.set(4830));
+    __FLOW_LINE.with(|c| c.set(4942));
     out.push_str(&codegen__shared_statics(&opaque_rust, &entry, &units, &fns_map)?);
     if ((project.property_fns.len() as i64) > 0i64) {
-        __FLOW_LINE.with(|c| c.set(4832));
+        __FLOW_LINE.with(|c| c.set(4944));
         out.push_str(&contract__property_impls(&entry, &units, &project.property_fns));
     }
     let mut g: G = G { exprs: (entry.exprs).clone(), stmt_nodes: (entry.stmt_nodes).clone(), fns: (fns_map).clone(), enums: (enums_map).clone(), enum_names: (enum_names).clone(), records: (records_map).clone(), record_order: (record_order).clone(), env: std::collections::BTreeMap::new(), out: out.clone(), async_fns: (async_fns).clone(), in_async: false, wasm: wasm, inouts: std::collections::BTreeMap::new(), borrows: std::collections::BTreeMap::new(), enum_boxed: (boxed_map).clone(), enum_texts: (texts_map).clone(), ret: flow_core::FlowString::from_static("unit"), api_specs: (specs_map).clone(), opaque_rust: (opaque_rust).clone() };
     let mut targets: flow_core::FlowString = flow_core::FlowString::from_static("");
     for decl in entry.fns.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4859));
+        __FLOW_LINE.with(|c| c.set(4971));
         g = codegen__emit_fn(g, &(decl).clone())?;
-        __FLOW_LINE.with(|c| c.set(4860));
+        __FLOW_LINE.with(|c| c.set(4972));
         if codegen__list_has(&project.property_fns, (decl.name).clone()) {
-            __FLOW_LINE.with(|c| c.set(4861));
+            __FLOW_LINE.with(|c| c.set(4973));
             g = codegen__emit_property_case(g, &decl)?;
-            __FLOW_LINE.with(|c| c.set(4862));
+            __FLOW_LINE.with(|c| c.set(4974));
             targets.push_str(&codegen__property_target(&entry, &decl));
         }
     }
-    __FLOW_LINE.with(|c| c.set(4866));
+    __FLOW_LINE.with(|c| c.set(4978));
     g = codegen__emit_pb_helpers(g, &(entry).clone(), flow_core::FlowString::from_static(""))?;
     for unit in units.iter().cloned() {
         flow_core::runtime::checkpoint();
         let mut unit_g: G = G { exprs: (unit.program.exprs).clone(), stmt_nodes: (unit.program.stmt_nodes).clone(), fns: (fns_map).clone(), enums: (enums_map).clone(), enum_names: (enum_names).clone(), records: (records_map).clone(), record_order: (record_order).clone(), env: std::collections::BTreeMap::new(), out: g.out.clone(), async_fns: (async_fns).clone(), in_async: false, wasm: wasm, inouts: std::collections::BTreeMap::new(), borrows: std::collections::BTreeMap::new(), enum_boxed: (boxed_map).clone(), enum_texts: (texts_map).clone(), ret: flow_core::FlowString::from_static("unit"), api_specs: (specs_map).clone(), opaque_rust: (opaque_rust).clone() };
         for decl in unit.program.fns.iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(4892));
+            __FLOW_LINE.with(|c| c.set(5004));
             unit_g = codegen__emit_fn(unit_g, &(decl).clone())?;
-            __FLOW_LINE.with(|c| c.set(4893));
+            __FLOW_LINE.with(|c| c.set(5005));
             if codegen__list_has(&project.property_fns, (decl.name).clone()) {
-                __FLOW_LINE.with(|c| c.set(4894));
+                __FLOW_LINE.with(|c| c.set(5006));
                 unit_g = codegen__emit_property_case(unit_g, &decl)?;
-                __FLOW_LINE.with(|c| c.set(4895));
+                __FLOW_LINE.with(|c| c.set(5007));
                 targets.push_str(&codegen__property_target(&unit.program, &decl));
             }
         }
         let mut pb_suffix: flow_core::FlowString = flow_core::FlowString::from_static("");
         if (unit.package != flow_core::FlowString::from_static("")) {
-            __FLOW_LINE.with(|c| c.set(4901));
+            __FLOW_LINE.with(|c| c.set(5013));
             pb_suffix = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("__"), (unit.package).clone()));
         }
-        __FLOW_LINE.with(|c| c.set(4903));
+        __FLOW_LINE.with(|c| c.set(5015));
         unit_g = codegen__emit_pb_helpers(unit_g, &unit.program, pb_suffix.clone())?;
         g.out = unit_g.out.clone();
     }
     for decl in entry.jobs.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4907));
+        __FLOW_LINE.with(|c| c.set(5019));
         g = codegen__emit_job_fn(g, &decl)?;
     }
     for decl in entry.jobs.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4910));
+        __FLOW_LINE.with(|c| c.set(5022));
         if codegen__job_body_async(&g, &(decl).clone()) {
-            __FLOW_LINE.with(|c| c.set(4911));
+            __FLOW_LINE.with(|c| c.set(5023));
             g = codegen__append(g, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("\nfn job__"), decl.name)), flow_core::FlowString::from_static("__blocking() -> FlowResult<()> {\n    flow_core::runtime::block_on(job__"))), decl.name)), flow_core::FlowString::from_static("())\n}\n"))));
         }
     }
@@ -18112,53 +18256,53 @@ fn codegen__emit_project(project: Project, wasm: bool) -> flow_core::FlowResult<
     let mut top_async: bool = false;
     if any_async {
         let top_arena: Arena = Arena { exprs: (entry.exprs).clone(), stmt_nodes: (entry.stmt_nodes).clone(), known: (async_fns).clone(), ws: false };
-        __FLOW_LINE.with(|c| c.set(4927));
+        __FLOW_LINE.with(|c| c.set(5039));
         top_async = codegen__walk_stmts(top_arena, &(entry.stmts).clone()).found;
     }
     if ((entry.services.len() as i64) > 0i64) {
-        __FLOW_LINE.with(|c| c.set(4930));
+        __FLOW_LINE.with(|c| c.set(5042));
         g = codegen__emit_api_config(g, &(entry).clone())?;
-        __FLOW_LINE.with(|c| c.set(4931));
+        __FLOW_LINE.with(|c| c.set(5043));
         g = codegen__emit_api_bindings(g, &(entry).clone())?;
-        __FLOW_LINE.with(|c| c.set(4933));
+        __FLOW_LINE.with(|c| c.set(5045));
         g = codegen__emit_grpc_routes(g, &(entry).clone())?;
     }
-    __FLOW_LINE.with(|c| c.set(4935));
+    __FLOW_LINE.with(|c| c.set(5047));
     g = codegen__append(g, flow_core::FlowString::from_static("fn main() {\n"));
-    __FLOW_LINE.with(|c| c.set(4936));
+    __FLOW_LINE.with(|c| c.set(5048));
     g = codegen__append(g, flow_core::FlowString::from_static("    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 5);\n"));
-    __FLOW_LINE.with(|c| c.set(4937));
+    __FLOW_LINE.with(|c| c.set(5049));
     g = codegen__append(g, flow_core::FlowString::from_static("    flow_core::runtime::init(env!(\"CARGO_PKG_NAME\"));\n"));
     let mut grants_lit: flow_core::FlowString = flow_core::FlowString::from_static("");
     let mut gi: i64 = 0i64;
     while (gi < (project.grant_caps.len() as i64)) {
         flow_core::runtime::checkpoint();
         if (gi > 0i64) {
-            __FLOW_LINE.with(|c| c.set(4944));
+            __FLOW_LINE.with(|c| c.set(5056));
             grants_lit.push_str(&flow_core::FlowString::from_static(", "));
         }
-        __FLOW_LINE.with(|c| c.set(4946));
+        __FLOW_LINE.with(|c| c.set(5058));
         grants_lit = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", grants_lit, flow_core::FlowString::from_static("(\""))), codegen__escape_str((project.grant_caps[gi as usize]).clone()))), flow_core::FlowString::from_static("\", &[")));
-        __FLOW_LINE.with(|c| c.set(4947));
+        __FLOW_LINE.with(|c| c.set(5059));
         let scopes: Vec<flow_core::FlowString> = (project.grant_scopes[gi as usize]).clone();
         let mut si: i64 = 0i64;
         while (si < (scopes.len() as i64)) {
             flow_core::runtime::checkpoint();
             if (si > 0i64) {
-                __FLOW_LINE.with(|c| c.set(4951));
+                __FLOW_LINE.with(|c| c.set(5063));
                 grants_lit.push_str(&flow_core::FlowString::from_static(", "));
             }
-            __FLOW_LINE.with(|c| c.set(4953));
+            __FLOW_LINE.with(|c| c.set(5065));
             grants_lit = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", grants_lit, flow_core::FlowString::from_static("\""))), codegen__escape_str((scopes[si as usize]).clone()))), flow_core::FlowString::from_static("\"")));
-            __FLOW_LINE.with(|c| c.set(4954));
+            __FLOW_LINE.with(|c| c.set(5066));
             si += 1i64;
         }
-        __FLOW_LINE.with(|c| c.set(4956));
+        __FLOW_LINE.with(|c| c.set(5068));
         grants_lit.push_str(&flow_core::FlowString::from_static("])"));
-        __FLOW_LINE.with(|c| c.set(4957));
+        __FLOW_LINE.with(|c| c.set(5069));
         gi += 1i64;
     }
-    __FLOW_LINE.with(|c| c.set(4959));
+    __FLOW_LINE.with(|c| c.set(5071));
     g = codegen__append(g, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("    flow_core::grants::init_grants_literal(&["), grants_lit)), flow_core::FlowString::from_static("]);\n"))));
     if ((project.limit_keys.len() as i64) > 0i64) {
         let mut limits_lit: flow_core::FlowString = flow_core::FlowString::from_static("");
@@ -18166,22 +18310,22 @@ fn codegen__emit_project(project: Project, wasm: bool) -> flow_core::FlowResult<
         while (li < (project.limit_keys.len() as i64)) {
             flow_core::runtime::checkpoint();
             if (li > 0i64) {
-                __FLOW_LINE.with(|c| c.set(4965));
+                __FLOW_LINE.with(|c| c.set(5077));
                 limits_lit.push_str(&flow_core::FlowString::from_static(", "));
             }
-            __FLOW_LINE.with(|c| c.set(4967));
+            __FLOW_LINE.with(|c| c.set(5079));
             limits_lit = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", limits_lit, flow_core::FlowString::from_static("(\""))), codegen__escape_str((project.limit_keys[li as usize]).clone()))), flow_core::FlowString::from_static("\", \""))), codegen__escape_str((project.limit_values[li as usize]).clone()))), flow_core::FlowString::from_static("\")")));
-            __FLOW_LINE.with(|c| c.set(4968));
+            __FLOW_LINE.with(|c| c.set(5080));
             li += 1i64;
         }
-        __FLOW_LINE.with(|c| c.set(4970));
+        __FLOW_LINE.with(|c| c.set(5082));
         g = codegen__append(g, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("    flow_core::limits::init_limits_literal(&["), limits_lit)), flow_core::FlowString::from_static("]);\n"))));
     }
     if (flow_core::FlowString::from(project.obs_address.trim()) != flow_core::FlowString::from_static("")) {
-        __FLOW_LINE.with(|c| c.set(4974));
+        __FLOW_LINE.with(|c| c.set(5086));
         g = codegen__append(g, flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("    if let Err(__flow_err) = flow_std::obs_http::start(\""), codegen__escape_str(project.obs_address.clone()), flow_core::FlowString::from_static("\") {\n        flow_core::log_event(\"error\", &format!(\"observability: {}\", __flow_err.message), &std::collections::BTreeMap::<String, String>::new());\n    }\n"))));
     }
-    __FLOW_LINE.with(|c| c.set(4976));
+    __FLOW_LINE.with(|c| c.set(5088));
     g = codegen__append(g, flow_core::FlowString::from_static("    flow_core::runtime::begin_app();\n"));
     if ((entry.services.len() as i64) > 0i64) {
         let mut has_ws: bool = false;
@@ -18203,66 +18347,66 @@ fn codegen__emit_project(project: Project, wasm: bool) -> flow_core::FlowResult<
             call = flow_core::FlowString::from_static("flow_std::api::serve_all_with_ws(__flow_api_services(), __flow_api_routes(), __flow_api_bindings(), __flow_api_ws_routes())");
         }
         if has_grpc {
-            __FLOW_LINE.with(|c| c.set(4996));
+            __FLOW_LINE.with(|c| c.set(5108));
             g = codegen__append(g, flow_core::FlowString::from_static("    if let Err(__flow_err) = flow_std::grpc::set_routes(__flow_grpc_routes()) {\n        flow_core::runtime::finish(flow_core::runtime::finalize(Err(__flow_err)));\n    }\n"));
         }
-        __FLOW_LINE.with(|c| c.set(4998));
+        __FLOW_LINE.with(|c| c.set(5110));
         g = codegen__append(g, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("    if let Err(__flow_err) = "), call)), flow_core::FlowString::from_static(" {\n        flow_core::runtime::finish(flow_core::runtime::finalize(Err(__flow_err)));\n    }\n"))));
     }
     let mut async_body: flow_core::FlowString = flow_core::FlowString::from_static("");
     if top_async {
-        __FLOW_LINE.with(|c| c.set(5002));
+        __FLOW_LINE.with(|c| c.set(5114));
         g = codegen__append(g, flow_core::FlowString::from_static("    let __flow_result: FlowResult<()> = flow_core::runtime::block_on_large_stack(async {\n        match flow_core::runtime::catch_unwind_async(__flow_main()).await {\n            Ok(__flow_ok) => __flow_ok,\n            Err(__flow_panic) => __flow_line_tag(flow_core::runtime::from_panic(__flow_panic)),\n        }\n    });\n"));
         let mut body: G = (g).clone();
         body.out = flow_core::FlowString::from_static("");
         body.in_async = true;
         if ((entry.jobs.len() as i64) > 0i64) {
-            __FLOW_LINE.with(|c| c.set(5007));
+            __FLOW_LINE.with(|c| c.set(5119));
             body = codegen__emit_job_dispatch(body, &(entry.jobs).clone())?;
         }
         if ((entry.jobs.len() as i64) > 0i64) {
-            __FLOW_LINE.with(|c| c.set(5010));
+            __FLOW_LINE.with(|c| c.set(5122));
             body = codegen__emit_job_register(body, &entry.jobs)?;
         }
         body.env = std::collections::BTreeMap::new();
-        __FLOW_LINE.with(|c| c.set(5013));
+        __FLOW_LINE.with(|c| c.set(5125));
         body = codegen__emit_stmts(body, &entry.stmts, 3i64)?;
         async_body = body.out.clone();
     } else {
-        __FLOW_LINE.with(|c| c.set(5018));
+        __FLOW_LINE.with(|c| c.set(5130));
         g = codegen__append(g, flow_core::FlowString::from_static("    let __flow_result: FlowResult<()> = flow_core::runtime::run_large_stack(move || match std::panic::catch_unwind(\n        std::panic::AssertUnwindSafe(|| -> FlowResult<()> {\n"));
         if ((entry.jobs.len() as i64) > 0i64) {
-            __FLOW_LINE.with(|c| c.set(5020));
+            __FLOW_LINE.with(|c| c.set(5132));
             g = codegen__emit_job_dispatch(g, &(entry.jobs).clone())?;
         }
         if ((entry.jobs.len() as i64) > 0i64) {
-            __FLOW_LINE.with(|c| c.set(5023));
+            __FLOW_LINE.with(|c| c.set(5135));
             g = codegen__emit_job_register(g, &entry.jobs)?;
         }
         g.env = std::collections::BTreeMap::new();
-        __FLOW_LINE.with(|c| c.set(5026));
+        __FLOW_LINE.with(|c| c.set(5138));
         g = codegen__emit_stmts(g, &entry.stmts, 3i64)?;
         if ((targets.chars().count() as i64) > 0i64) {
-            __FLOW_LINE.with(|c| c.set(5028));
+            __FLOW_LINE.with(|c| c.set(5140));
             g = codegen__append(g, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("            flow_core::property::run_all(&[\n"), targets)), flow_core::FlowString::from_static("            ])?;\n"))));
         }
-        __FLOW_LINE.with(|c| c.set(5030));
+        __FLOW_LINE.with(|c| c.set(5142));
         g = codegen__append(g, flow_core::FlowString::from_static("            flow_core::ok(())\n"));
-        __FLOW_LINE.with(|c| c.set(5031));
+        __FLOW_LINE.with(|c| c.set(5143));
         g = codegen__append(g, flow_core::FlowString::from_static("        }),\n    ) {\n        Ok(__flow_ok) => __flow_ok,\n        Err(__flow_panic) => __flow_line_tag(flow_core::runtime::from_panic(__flow_panic)),\n    });\n"));
     }
-    __FLOW_LINE.with(|c| c.set(5033));
+    __FLOW_LINE.with(|c| c.set(5145));
     g = codegen__append(g, flow_core::FlowString::from_static("    let __flow_result = __flow_result.and_then(|()| flow_core::runtime::ready());\n"));
-    __FLOW_LINE.with(|c| c.set(5034));
+    __FLOW_LINE.with(|c| c.set(5146));
     g = codegen__append(g, flow_core::FlowString::from_static("    let __flow_result = __flow_result.and_then(|()| flow_core::runtime::supervise());\n"));
-    __FLOW_LINE.with(|c| c.set(5035));
+    __FLOW_LINE.with(|c| c.set(5147));
     g = codegen__append(g, flow_core::FlowString::from_static("    flow_core::runtime::finish(flow_core::runtime::finalize(__flow_result));\n}\n"));
     if top_async {
-        __FLOW_LINE.with(|c| c.set(5037));
+        __FLOW_LINE.with(|c| c.set(5149));
         g = codegen__append(g, flow_core::FlowString::from_static("\nasync fn __flow_main() -> FlowResult<()> {\n"));
-        __FLOW_LINE.with(|c| c.set(5038));
+        __FLOW_LINE.with(|c| c.set(5150));
         g = codegen__append(g, async_body.clone());
-        __FLOW_LINE.with(|c| c.set(5039));
+        __FLOW_LINE.with(|c| c.set(5151));
         g = codegen__append(g, flow_core::FlowString::from_static("    flow_core::ok(())\n}\n"));
     }
     if wasm {
@@ -18271,27 +18415,27 @@ fn codegen__emit_project(project: Project, wasm: bool) -> flow_core::FlowResult<
             flow_core::runtime::checkpoint();
             let sig: Option<flow_core::FlowString> = g.fns.get(&name).cloned();
             if let Some(text) = sig.clone() {
-                __FLOW_LINE.with(|c| c.set(5051));
+                __FLOW_LINE.with(|c| c.set(5163));
                 if codegen__starts((text).clone(), flow_core::FlowString::from_static("string|result<string")) {
                     workers.push((name).clone());
                 }
             }
         }
-        __FLOW_LINE.with(|c| c.set(5056));
+        __FLOW_LINE.with(|c| c.set(5168));
         flow_core::obs::call_value("core.list.sort", || flow_core::core::list_sort(&workers));
         let mut worker_match: flow_core::FlowString = flow_core::FlowString::from_static("");
         for name in workers.iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(5059));
+            __FLOW_LINE.with(|c| c.set(5171));
             worker_match = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", worker_match, flow_core::FlowString::from_static("        \""))), (name).clone())), flow_core::FlowString::from_static("\" => flow_std::thread::worker_reply(input, "))), (name).clone())), flow_core::FlowString::from_static("),\n")));
         }
-        __FLOW_LINE.with(|c| c.set(5061));
+        __FLOW_LINE.with(|c| c.set(5173));
         g = codegen__append(g, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("\n#[wasm_bindgen]\npub fn __flow_worker_run(name: &str, input: &[u8]) -> Vec<u8> {\n    // Worker không chạy `main()` nên hook panic phải cài ở đây.\n    flow_core::runtime::install_panic_hook();\n    match name {\n"), worker_match)), flow_core::FlowString::from_static("        other => flow_std::thread::worker_reply(input, |_| Err(flow_core::FlowError::new(\"E4001\", format!(\"không có hàm worker '{}'\", other)))),\n    }\n}\n"))));
-        __FLOW_LINE.with(|c| c.set(5062));
+        __FLOW_LINE.with(|c| c.set(5174));
         g = codegen__append(g, flow_core::FlowString::from_static("\n#[wasm_bindgen]\npub fn __flow_last_panic() -> String {\n    flow_core::runtime::last_panic()\n}\n"));
-        __FLOW_LINE.with(|c| c.set(5063));
+        __FLOW_LINE.with(|c| c.set(5175));
         g = codegen__append(g, flow_core::FlowString::from_static("\n#[wasm_bindgen]\npub fn __flow_render_flush() {\n    flow_std::web::flush();\n}\n"));
-        __FLOW_LINE.with(|c| c.set(5064));
+        __FLOW_LINE.with(|c| c.set(5176));
         g = codegen__append(g, flow_core::FlowString::from_static("\n#[wasm_bindgen]\npub fn __flow_loop_frame(dt: f64) -> String {\n    match flow_std::web::frame(dt) {\n        Ok(()) => String::new(),\n        Err(error) => error.message,\n    }\n}\n"));
     }
     if (wasm && (g.out).clone().contains(flow_core::FlowString::from_static("flow_std::redis::").as_str())) {
@@ -18312,7 +18456,7 @@ fn codegen__pb_schema_lines(g: &G, decl: &FnDecl) -> Option<Vec<flow_core::FlowS
         return flow_core::none();
     }
     let mut value_id: i64 = (-1i64);
-    __FLOW_LINE.with(|c| c.set(5095));
+    __FLOW_LINE.with(|c| c.set(5207));
     let node_kind: StmtKind = g.stmt_nodes[decl.body[0i64 as usize] as usize].kind.clone();
     value_id = match node_kind.clone() {
         StmtKind::Return { value: id } => id,
@@ -18321,7 +18465,7 @@ fn codegen__pb_schema_lines(g: &G, decl: &FnDecl) -> Option<Vec<flow_core::FlowS
     if (value_id < 0i64) {
         return flow_core::none();
     }
-    __FLOW_LINE.with(|c| c.set(5103));
+    __FLOW_LINE.with(|c| c.set(5215));
     let expr: ExprKind = g.exprs[value_id as usize].kind.clone();
     let mut items: Vec<i64> = vec![];
     items = match expr.clone() {
@@ -18334,7 +18478,7 @@ fn codegen__pb_schema_lines(g: &G, decl: &FnDecl) -> Option<Vec<flow_core::FlowS
     let mut out: Vec<flow_core::FlowString> = vec![];
     for id in items.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(5114));
+        __FLOW_LINE.with(|c| c.set(5226));
         let text: flow_core::FlowString = match g.exprs[id as usize].kind.clone() {
         ExprKind::StrLit { text: value } => value.clone(),
         _ => flow_core::FlowString::from_static(""),
@@ -18353,7 +18497,7 @@ fn codegen__pb_line_type(line: flow_core::FlowString) -> flow_core::FlowString {
     if ((parts.len() as i64) < 3i64) {
         return flow_core::FlowString::from_static("");
     }
-    __FLOW_LINE.with(|c| c.set(5132));
+    __FLOW_LINE.with(|c| c.set(5244));
     return (parts[2i64 as usize]).clone();
 }
 
@@ -18363,7 +18507,7 @@ fn codegen__pb_line_name(line: flow_core::FlowString) -> flow_core::FlowString {
     if ((parts.len() as i64) < 1i64) {
         return flow_core::FlowString::from_static("");
     }
-    __FLOW_LINE.with(|c| c.set(5140));
+    __FLOW_LINE.with(|c| c.set(5252));
     return (parts[0i64 as usize]).clone();
 }
 
@@ -18373,7 +18517,7 @@ fn codegen__pb_line_number(line: flow_core::FlowString) -> flow_core::FlowString
     if ((parts.len() as i64) < 2i64) {
         return flow_core::FlowString::from_static("");
     }
-    __FLOW_LINE.with(|c| c.set(5148));
+    __FLOW_LINE.with(|c| c.set(5260));
     return (parts[1i64 as usize]).clone();
 }
 
@@ -18383,7 +18527,7 @@ fn codegen__pb_line_label(line: flow_core::FlowString) -> flow_core::FlowString 
     if ((parts.len() as i64) < 4i64) {
         return flow_core::FlowString::from_static("");
     }
-    __FLOW_LINE.with(|c| c.set(5157));
+    __FLOW_LINE.with(|c| c.set(5269));
     return (parts[3i64 as usize]).clone();
 }
 
@@ -18392,12 +18536,12 @@ fn codegen__pb_init(label: flow_core::FlowString, field_ty: flow_core::FlowStrin
     if (field_ty).clone().contains(flow_core::FlowString::from_static("map<").as_str()) {
         return flow_core::FlowString::from_static("std::collections::BTreeMap::new()");
     }
-    __FLOW_LINE.with(|c| c.set(5165));
+    __FLOW_LINE.with(|c| c.set(5277));
     if codegen__is_message_ty(&(messages).clone(), (field_ty).clone()) {
         if (label == flow_core::FlowString::from_static("repeated")) {
             return flow_core::FlowString::from_static("Vec::new()");
         }
-        __FLOW_LINE.with(|c| c.set(5170));
+        __FLOW_LINE.with(|c| c.set(5282));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("__pb_decode_"), field_ty)), flow_core::FlowString::from_static("(&[])?")));
     }
     if (label == flow_core::FlowString::from_static("repeated")) {
@@ -18406,7 +18550,7 @@ fn codegen__pb_init(label: flow_core::FlowString, field_ty: flow_core::FlowStrin
     if (label == flow_core::FlowString::from_static("optional")) {
         return flow_core::FlowString::from_static("None");
     }
-    __FLOW_LINE.with(|c| c.set(5178));
+    __FLOW_LINE.with(|c| c.set(5290));
     return codegen__pb_default((field_ty).clone());
 }
 
@@ -18444,108 +18588,108 @@ fn codegen__pb_supported(proto_ty: flow_core::FlowString) -> bool {
 fn codegen__pb_encode_line(proto_ty: flow_core::FlowString, number: flow_core::FlowString, name: flow_core::FlowString, label: flow_core::FlowString, messages: &Vec<flow_core::FlowString>) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
     if (proto_ty).clone().contains(flow_core::FlowString::from_static("map<").as_str()) {
-        __FLOW_LINE.with(|c| c.set(5214));
+        __FLOW_LINE.with(|c| c.set(5326));
         return codegen__pb_encode_map(number.clone(), name.clone(), proto_ty.clone());
     }
-    __FLOW_LINE.with(|c| c.set(5216));
+    __FLOW_LINE.with(|c| c.set(5328));
     if codegen__is_message_ty(&(messages).clone(), (proto_ty).clone()) {
         if (label == flow_core::FlowString::from_static("repeated")) {
-            __FLOW_LINE.with(|c| c.set(5219));
+            __FLOW_LINE.with(|c| c.set(5331));
             return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("    for item in &v."), name)), flow_core::FlowString::from_static(" { w.message("))), number)), flow_core::FlowString::from_static(", &__pb_encode_"))), proto_ty)), flow_core::FlowString::from_static("(item)); }\n")));
         }
-        __FLOW_LINE.with(|c| c.set(5221));
+        __FLOW_LINE.with(|c| c.set(5333));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("    w.message("), number)), flow_core::FlowString::from_static(", &__pb_encode_"))), proto_ty)), flow_core::FlowString::from_static("(&v."))), name)), flow_core::FlowString::from_static("));\n")));
     }
-    __FLOW_LINE.with(|c| c.set(5223));
+    __FLOW_LINE.with(|c| c.set(5335));
     let field: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("v."), name));
     if (label == flow_core::FlowString::from_static("repeated")) {
         if (proto_ty == flow_core::FlowString::from_static("string")) {
-            __FLOW_LINE.with(|c| c.set(5226));
+            __FLOW_LINE.with(|c| c.set(5338));
             return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("    for item in &"), field)), flow_core::FlowString::from_static(" { w.string("))), number)), flow_core::FlowString::from_static(", item); }\n")));
         }
-        __FLOW_LINE.with(|c| c.set(5228));
+        __FLOW_LINE.with(|c| c.set(5340));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("    for item in &"), field)), flow_core::FlowString::from_static(" { "))), codegen__pb_scalar_write(proto_ty.clone(), number.clone(), flow_core::FlowString::from_static("*item")))), flow_core::FlowString::from_static(" }\n")));
     }
     if (label == flow_core::FlowString::from_static("optional")) {
         if (proto_ty == flow_core::FlowString::from_static("string")) {
-            __FLOW_LINE.with(|c| c.set(5232));
+            __FLOW_LINE.with(|c| c.set(5344));
             return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("    if let Some(item) = &"), field)), flow_core::FlowString::from_static(" { w.string("))), number)), flow_core::FlowString::from_static(", item); }\n")));
         }
-        __FLOW_LINE.with(|c| c.set(5234));
+        __FLOW_LINE.with(|c| c.set(5346));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("    if let Some(item) = &"), field)), flow_core::FlowString::from_static(" { "))), codegen__pb_scalar_write(proto_ty.clone(), number.clone(), flow_core::FlowString::from_static("*item")))), flow_core::FlowString::from_static(" }\n")));
     }
     if (proto_ty == flow_core::FlowString::from_static("string")) {
-        __FLOW_LINE.with(|c| c.set(5237));
+        __FLOW_LINE.with(|c| c.set(5349));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("    w.string("), number)), flow_core::FlowString::from_static(", &"))), field)), flow_core::FlowString::from_static(");\n")));
     }
-    __FLOW_LINE.with(|c| c.set(5239));
+    __FLOW_LINE.with(|c| c.set(5351));
     return flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("    "), codegen__pb_scalar_write(proto_ty.clone(), number.clone(), field.clone()), flow_core::FlowString::from_static("\n")));
 }
 
 fn codegen__pb_scalar_write(proto_ty: flow_core::FlowString, number: flow_core::FlowString, value: flow_core::FlowString) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
     if ((proto_ty == flow_core::FlowString::from_static("sint32")) || (proto_ty == flow_core::FlowString::from_static("sint64"))) {
-        __FLOW_LINE.with(|c| c.set(5245));
+        __FLOW_LINE.with(|c| c.set(5357));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("w.sint("), number)), flow_core::FlowString::from_static(", "))), value)), flow_core::FlowString::from_static(");")));
     }
     if (proto_ty == flow_core::FlowString::from_static("bool")) {
-        __FLOW_LINE.with(|c| c.set(5248));
+        __FLOW_LINE.with(|c| c.set(5360));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("w.boolean("), number)), flow_core::FlowString::from_static(", "))), value)), flow_core::FlowString::from_static(");")));
     }
     if (proto_ty == flow_core::FlowString::from_static("double")) {
-        __FLOW_LINE.with(|c| c.set(5251));
+        __FLOW_LINE.with(|c| c.set(5363));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("w.double("), number)), flow_core::FlowString::from_static(", "))), value)), flow_core::FlowString::from_static(");")));
     }
     if (proto_ty == flow_core::FlowString::from_static("float")) {
-        __FLOW_LINE.with(|c| c.set(5254));
+        __FLOW_LINE.with(|c| c.set(5366));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("w.float("), number)), flow_core::FlowString::from_static(", "))), value)), flow_core::FlowString::from_static(" as f32);")));
     }
-    __FLOW_LINE.with(|c| c.set(5256));
+    __FLOW_LINE.with(|c| c.set(5368));
     return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("w.int("), number)), flow_core::FlowString::from_static(", "))), value)), flow_core::FlowString::from_static(");")));
 }
 
 fn codegen__pb_decode_arm(proto_ty: flow_core::FlowString, number: flow_core::FlowString, name: flow_core::FlowString, label: flow_core::FlowString, messages: &Vec<flow_core::FlowString>) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(5260));
+    __FLOW_LINE.with(|c| c.set(5372));
     let target: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("out."), name));
     if (proto_ty).clone().contains(flow_core::FlowString::from_static("map<").as_str()) {
-        __FLOW_LINE.with(|c| c.set(5262));
+        __FLOW_LINE.with(|c| c.set(5374));
         return codegen__pb_decode_map(number.clone(), name.clone(), proto_ty.clone());
     }
-    __FLOW_LINE.with(|c| c.set(5264));
+    __FLOW_LINE.with(|c| c.set(5376));
     if codegen__is_message_ty(&(messages).clone(), (proto_ty).clone()) {
         if (label == flow_core::FlowString::from_static("repeated")) {
-            __FLOW_LINE.with(|c| c.set(5266));
+            __FLOW_LINE.with(|c| c.set(5378));
             return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("            "), number)), flow_core::FlowString::from_static(" => out."))), name)), flow_core::FlowString::from_static(".push(__pb_decode_"))), proto_ty)), flow_core::FlowString::from_static("(f.bytes)?),\n")));
         }
         if (label == flow_core::FlowString::from_static("optional")) {
-            __FLOW_LINE.with(|c| c.set(5269));
+            __FLOW_LINE.with(|c| c.set(5381));
             return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("            "), number)), flow_core::FlowString::from_static(" => out."))), name)), flow_core::FlowString::from_static(" = Some(__pb_decode_"))), proto_ty)), flow_core::FlowString::from_static("(f.bytes)?),\n")));
         }
-        __FLOW_LINE.with(|c| c.set(5271));
+        __FLOW_LINE.with(|c| c.set(5383));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("            "), number)), flow_core::FlowString::from_static(" => out."))), name)), flow_core::FlowString::from_static(" = __pb_decode_"))), proto_ty)), flow_core::FlowString::from_static("(f.bytes)?,\n")));
     }
     if (label == flow_core::FlowString::from_static("repeated")) {
         if (proto_ty == flow_core::FlowString::from_static("string")) {
-            __FLOW_LINE.with(|c| c.set(5275));
+            __FLOW_LINE.with(|c| c.set(5387));
             return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("            "), number)), flow_core::FlowString::from_static(" => out."))), name)), flow_core::FlowString::from_static(".push(flow_core::FlowString::from(String::from_utf8(f.bytes.to_vec()).map_err(|_| flow_core::FlowError::new(\"E4005\", \"protobuf: string không phải UTF-8\"))?)),\n")));
         }
         if (((proto_ty == flow_core::FlowString::from_static("bool")) || (proto_ty == flow_core::FlowString::from_static("double"))) || (proto_ty == flow_core::FlowString::from_static("float"))) {
-            __FLOW_LINE.with(|c| c.set(5278));
+            __FLOW_LINE.with(|c| c.set(5390));
             return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("            "), number)), flow_core::FlowString::from_static(" => out."))), name)), flow_core::FlowString::from_static(".push("))), codegen__pb_scalar_read(proto_ty.clone()))), flow_core::FlowString::from_static("),\n")));
         }
-        __FLOW_LINE.with(|c| c.set(5281));
+        __FLOW_LINE.with(|c| c.set(5393));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("            "), number)), flow_core::FlowString::from_static(" => {\n                if f.wire == 2 {\n                    for item in flow_std::protobuf::packed_varints(f.bytes).map_err(|e| flow_core::FlowError::new(\"E4005\", e))? {\n                        out."))), name)), flow_core::FlowString::from_static(".push(item as i64);\n                    }\n                } else {\n                    out."))), name)), flow_core::FlowString::from_static(".push(f.varint as i64);\n                }\n            },\n")));
     }
     if (label == flow_core::FlowString::from_static("optional")) {
         if (proto_ty == flow_core::FlowString::from_static("string")) {
-            __FLOW_LINE.with(|c| c.set(5285));
+            __FLOW_LINE.with(|c| c.set(5397));
             return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("            "), number)), flow_core::FlowString::from_static(" => out."))), name)), flow_core::FlowString::from_static(" = Some(flow_core::FlowString::from(String::from_utf8(f.bytes.to_vec()).map_err(|_| flow_core::FlowError::new(\"E4005\", \"protobuf: string không phải UTF-8\"))?)),\n")));
         }
-        __FLOW_LINE.with(|c| c.set(5287));
+        __FLOW_LINE.with(|c| c.set(5399));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("            "), number)), flow_core::FlowString::from_static(" => out."))), name)), flow_core::FlowString::from_static(" = Some("))), codegen__pb_scalar_read(proto_ty.clone()))), flow_core::FlowString::from_static("),\n")));
     }
-    __FLOW_LINE.with(|c| c.set(5289));
+    __FLOW_LINE.with(|c| c.set(5401));
     return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("            "), number)), flow_core::FlowString::from_static(" => "))), target)), flow_core::FlowString::from_static(" = "))), codegen__pb_scalar_read(proto_ty.clone()))), flow_core::FlowString::from_static(",\n")));
 }
 
@@ -18583,7 +18727,7 @@ fn codegen__emit_pb_helpers(g: G, program: &Program, suffix: flow_core::FlowStri
         if ((name_parts.len() as i64) < 2i64) {
             continue;
         }
-        __FLOW_LINE.with(|c| c.set(5327));
+        __FLOW_LINE.with(|c| c.set(5439));
         let rec: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", (name_parts[1i64 as usize]).clone(), (suffix).clone()));
         let mut fields: Vec<Field> = vec![];
         for decl in program.records.iter().cloned() {
@@ -18595,7 +18739,7 @@ fn codegen__emit_pb_helpers(g: G, program: &Program, suffix: flow_core::FlowStri
         if ((fields.len() as i64) == 0i64) {
             continue;
         }
-        __FLOW_LINE.with(|c| c.set(5338));
+        __FLOW_LINE.with(|c| c.set(5450));
         let maybe_lines: Option<Vec<flow_core::FlowString>> = codegen__pb_schema_lines(&current, &(schema).clone());
         let mut supported: bool = (maybe_lines != flow_core::none());
         let mut schema_lines: Vec<flow_core::FlowString> = vec![];
@@ -18606,23 +18750,23 @@ fn codegen__emit_pb_helpers(g: G, program: &Program, suffix: flow_core::FlowStri
                 for raw_line in value.iter().cloned() {
                     flow_core::runtime::checkpoint();
                     let parts: Vec<flow_core::FlowString> = (raw_line).clone().split(flow_core::FlowString::from_static(" ").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>();
-                    __FLOW_LINE.with(|c| c.set(5348));
+                    __FLOW_LINE.with(|c| c.set(5460));
                     if (((parts.len() as i64) >= 3i64) && codegen__is_message_ty(&(messages).clone(), flow_core::FlowString::from(format!("{}{}", (parts[2i64 as usize]).clone(), (suffix).clone())))) {
                         let mut fixed: Vec<flow_core::FlowString> = vec![];
                         let mut pi: i64 = 0i64;
                         while (pi < (parts.len() as i64)) {
                             flow_core::runtime::checkpoint();
                             if (pi == 2i64) {
-                                __FLOW_LINE.with(|c| c.set(5353));
+                                __FLOW_LINE.with(|c| c.set(5465));
                                 fixed.push(flow_core::FlowString::from(format!("{}{}", (parts[2i64 as usize]).clone(), (suffix).clone())));
                             } else {
-                                __FLOW_LINE.with(|c| c.set(5355));
+                                __FLOW_LINE.with(|c| c.set(5467));
                                 fixed.push((parts[pi as usize]).clone());
                             }
-                            __FLOW_LINE.with(|c| c.set(5357));
+                            __FLOW_LINE.with(|c| c.set(5469));
                             pi += 1i64;
                         }
-                        __FLOW_LINE.with(|c| c.set(5359));
+                        __FLOW_LINE.with(|c| c.set(5471));
                         schema_lines.push(flow_core::obs::call_value("core.str.join", || flow_core::core::str_join(&(&fixed).to_rust(), &flow_core::FlowString::from_static(" "))).to_flow());
                     } else {
                         schema_lines.push(raw_line.clone());
@@ -18632,17 +18776,17 @@ fn codegen__emit_pb_helpers(g: G, program: &Program, suffix: flow_core::FlowStri
         }
         for line in (schema_lines).clone().iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(5368));
+            __FLOW_LINE.with(|c| c.set(5480));
             let proto_ty: flow_core::FlowString = codegen__pb_line_type((line).clone());
-            __FLOW_LINE.with(|c| c.set(5371));
+            __FLOW_LINE.with(|c| c.set(5483));
             let label: flow_core::FlowString = codegen__pb_line_label((line).clone());
             let label_ok: bool = (((label == flow_core::FlowString::from_static("")) || (label == flow_core::FlowString::from_static("repeated"))) || (label == flow_core::FlowString::from_static("optional")));
-            __FLOW_LINE.with(|c| c.set(5373));
+            __FLOW_LINE.with(|c| c.set(5485));
             let mut type_ok: bool = codegen__pb_supported((proto_ty).clone());
             if (proto_ty).clone().contains(flow_core::FlowString::from_static("map<string,").as_str()) {
                 type_ok = true;
             }
-            __FLOW_LINE.with(|c| c.set(5377));
+            __FLOW_LINE.with(|c| c.set(5489));
             if codegen__is_message_ty(&(messages).clone(), (proto_ty).clone()) {
                 type_ok = true;
             }
@@ -18652,34 +18796,34 @@ fn codegen__emit_pb_helpers(g: G, program: &Program, suffix: flow_core::FlowStri
         }
         for field in (fields).clone().iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(5386));
+            __FLOW_LINE.with(|c| c.set(5498));
             let field_label: flow_core::FlowString = codegen__label_map_of(&(schema_lines).clone(), (field.name).clone());
-            __FLOW_LINE.with(|c| c.set(5387));
+            __FLOW_LINE.with(|c| c.set(5499));
             let simple: bool = (((field_label == flow_core::FlowString::from_static("")) && (!(field.ty).clone().contains(flow_core::FlowString::from_static("map<").as_str()))) && (!codegen__is_message_ty(&(messages).clone(), (field.ty).clone())));
-            __FLOW_LINE.with(|c| c.set(5388));
+            __FLOW_LINE.with(|c| c.set(5500));
             if (simple && (codegen__pb_default((field.ty).clone()) == flow_core::FlowString::from_static(""))) {
                 supported = false;
             }
         }
         if (!supported) {
-            __FLOW_LINE.with(|c| c.set(5393));
+            __FLOW_LINE.with(|c| c.set(5505));
             current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("\n// protobuf: bỏ qua `"), rec)), flow_core::FlowString::from_static("` — có field `repeated`/`optional`/`map`/enum/message chưa hỗ trợ\n"))));
             continue;
         }
-        __FLOW_LINE.with(|c| c.set(5397));
+        __FLOW_LINE.with(|c| c.set(5509));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("\nfn __pb_encode_"), rec)), flow_core::FlowString::from_static("(v: &"))), rec)), flow_core::FlowString::from_static(") -> Vec<u8> {\n"))));
-        __FLOW_LINE.with(|c| c.set(5398));
+        __FLOW_LINE.with(|c| c.set(5510));
         current = codegen__append(current, flow_core::FlowString::from_static("    let mut w = flow_std::protobuf::Writer::new();\n"));
         for line in (schema_lines).clone().iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(5400));
+            __FLOW_LINE.with(|c| c.set(5512));
             current = codegen__append(current, codegen__pb_encode_line(codegen__pb_line_type((line).clone()), codegen__pb_line_number((line).clone()), codegen__pb_line_name((line).clone()), codegen__pb_line_label((line).clone()), &(messages).clone()));
         }
-        __FLOW_LINE.with(|c| c.set(5402));
+        __FLOW_LINE.with(|c| c.set(5514));
         current = codegen__append(current, flow_core::FlowString::from_static("    w.into_bytes()\n}\n"));
-        __FLOW_LINE.with(|c| c.set(5404));
+        __FLOW_LINE.with(|c| c.set(5516));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("\nfn __pb_decode_"), rec)), flow_core::FlowString::from_static("(data: &[u8]) -> flow_core::FlowResult<"))), rec)), flow_core::FlowString::from_static("> {\n"))));
-        __FLOW_LINE.with(|c| c.set(5405));
+        __FLOW_LINE.with(|c| c.set(5517));
         let mut init: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("    let mut out = "), rec)), flow_core::FlowString::from_static(" {")));
         let mut first: bool = true;
         for field in (fields).clone().iter().cloned() {
@@ -18687,30 +18831,30 @@ fn codegen__emit_pb_helpers(g: G, program: &Program, suffix: flow_core::FlowStri
             if first {
                 first = false;
             } else {
-                __FLOW_LINE.with(|c| c.set(5411));
+                __FLOW_LINE.with(|c| c.set(5523));
                 init.push_str(&flow_core::FlowString::from_static(","));
             }
-            __FLOW_LINE.with(|c| c.set(5413));
+            __FLOW_LINE.with(|c| c.set(5525));
             init = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", init, flow_core::FlowString::from_static(" "))), field.name)), flow_core::FlowString::from_static(": "))), codegen__pb_init(codegen__label_map_of(&(schema_lines).clone(), (field.name).clone()), (field.ty).clone(), &(messages).clone())));
         }
-        __FLOW_LINE.with(|c| c.set(5415));
+        __FLOW_LINE.with(|c| c.set(5527));
         current = codegen__append(current, flow_core::FlowString::from(format!("{}{}", init, flow_core::FlowString::from_static(" };\n"))));
-        __FLOW_LINE.with(|c| c.set(5416));
+        __FLOW_LINE.with(|c| c.set(5528));
         current = codegen__append(current, flow_core::FlowString::from_static("    let mut r = flow_std::protobuf::Reader::new(data);\n"));
-        __FLOW_LINE.with(|c| c.set(5417));
+        __FLOW_LINE.with(|c| c.set(5529));
         current = codegen__append(current, flow_core::FlowString::from_static("    while let Some(f) = r.next_field().map_err(|e| flow_core::FlowError::new(\"E4005\", e))? {\n"));
-        __FLOW_LINE.with(|c| c.set(5418));
+        __FLOW_LINE.with(|c| c.set(5530));
         current = codegen__append(current, flow_core::FlowString::from_static("        match f.number {\n"));
         for line in (schema_lines).clone().iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(5420));
+            __FLOW_LINE.with(|c| c.set(5532));
             current = codegen__append(current, codegen__pb_decode_arm(codegen__pb_line_type((line).clone()), codegen__pb_line_number((line).clone()), codegen__pb_line_name((line).clone()), codegen__pb_line_label((line).clone()), &(messages).clone()));
         }
-        __FLOW_LINE.with(|c| c.set(5422));
+        __FLOW_LINE.with(|c| c.set(5534));
         current = codegen__append(current, flow_core::FlowString::from_static("            _ => {}\n"));
-        __FLOW_LINE.with(|c| c.set(5423));
+        __FLOW_LINE.with(|c| c.set(5535));
         current = codegen__append(current, flow_core::FlowString::from_static("        }\n    }\n"));
-        __FLOW_LINE.with(|c| c.set(5424));
+        __FLOW_LINE.with(|c| c.set(5536));
         current = codegen__append(current, flow_core::FlowString::from_static("    flow_core::ok(out)\n}\n"));
     }
     return flow_core::ok(current);
@@ -18728,17 +18872,17 @@ fn codegen__emit_grpc_routes(g: G, program: &Program) -> flow_core::FlowResult<G
                 continue;
             }
             if ((decl.params.len() as i64) != 1i64) {
-                __FLOW_LINE.with(|c| c.set(5442));
+                __FLOW_LINE.with(|c| c.set(5554));
                 return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6012: handler gRPC '"), decl.name)), flow_core::FlowString::from_static("' phải có đúng một tham số"))));
             }
-            __FLOW_LINE.with(|c| c.set(5444));
+            __FLOW_LINE.with(|c| c.set(5556));
             if codegen__list_has(&g.async_fns, decl.name.clone()) {
-                __FLOW_LINE.with(|c| c.set(5445));
+                __FLOW_LINE.with(|c| c.set(5557));
                 return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6012: handler gRPC '"), decl.name)), flow_core::FlowString::from_static("' phải đồng bộ (không gọi API async)"))));
             }
-            __FLOW_LINE.with(|c| c.set(5447));
+            __FLOW_LINE.with(|c| c.set(5559));
             let request_ty: flow_core::FlowString = decl.params[0i64 as usize].ty.clone();
-            __FLOW_LINE.with(|c| c.set(5448));
+            __FLOW_LINE.with(|c| c.set(5560));
             let inner: flow_core::FlowString = codegen__sig_inner(decl.ret.clone());
             let mut svc_name: flow_core::FlowString = annotation.target.clone();
             if (svc_name == flow_core::FlowString::from_static("")) {
@@ -18749,38 +18893,38 @@ fn codegen__emit_grpc_routes(g: G, program: &Program) -> flow_core::FlowResult<G
                     }
                 }
             }
-            __FLOW_LINE.with(|c| c.set(5458));
+            __FLOW_LINE.with(|c| c.set(5570));
             out.push_str(&flow_core::FlowString::from_static("        flow_std::grpc::GrpcRoute {\n"));
-            __FLOW_LINE.with(|c| c.set(5459));
+            __FLOW_LINE.with(|c| c.set(5571));
             out = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", out, flow_core::FlowString::from_static("            service: \""))), codegen__escape_str((svc_name).clone()))), flow_core::FlowString::from_static("\".to_string(),\n")));
-            __FLOW_LINE.with(|c| c.set(5460));
+            __FLOW_LINE.with(|c| c.set(5572));
             out = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", out, flow_core::FlowString::from_static("            path: \""))), codegen__escape_str((annotation.path).clone()))), flow_core::FlowString::from_static("\".to_string(),\n")));
-            __FLOW_LINE.with(|c| c.set(5461));
+            __FLOW_LINE.with(|c| c.set(5573));
             out.push_str(&flow_core::FlowString::from_static("            handler: std::sync::Arc::new(|payload: &[u8]| -> flow_core::FlowResult<Vec<u8>> {\n"));
-            __FLOW_LINE.with(|c| c.set(5462));
+            __FLOW_LINE.with(|c| c.set(5574));
             out = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", out, flow_core::FlowString::from_static("                let __flow_req = __pb_decode_"))), request_ty)), flow_core::FlowString::from_static("(payload)?;\n")));
             let mut amp: flow_core::FlowString = flow_core::FlowString::from_static("");
-            __FLOW_LINE.with(|c| c.set(5465));
+            __FLOW_LINE.with(|c| c.set(5577));
             if decl.params[0i64 as usize].borrow {
                 amp = flow_core::FlowString::from_static("&");
             }
-            __FLOW_LINE.with(|c| c.set(5468));
+            __FLOW_LINE.with(|c| c.set(5580));
             out = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", out, flow_core::FlowString::from_static("                let __flow_resp = "))), decl.name)), flow_core::FlowString::from_static("("))), amp)), flow_core::FlowString::from_static("__flow_req)?;\n")));
-            __FLOW_LINE.with(|c| c.set(5469));
+            __FLOW_LINE.with(|c| c.set(5581));
             out = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", out, flow_core::FlowString::from_static("                Ok(__pb_encode_"))), inner)), flow_core::FlowString::from_static("(&__flow_resp))\n")));
-            __FLOW_LINE.with(|c| c.set(5470));
+            __FLOW_LINE.with(|c| c.set(5582));
             out.push_str(&flow_core::FlowString::from_static("            }),\n"));
-            __FLOW_LINE.with(|c| c.set(5471));
+            __FLOW_LINE.with(|c| c.set(5583));
             out.push_str(&flow_core::FlowString::from_static("        },\n"));
             any = true;
         }
     }
-    __FLOW_LINE.with(|c| c.set(5475));
+    __FLOW_LINE.with(|c| c.set(5587));
     out.push_str(&flow_core::FlowString::from_static("    ]\n}\n"));
     if (!any) {
         return flow_core::ok(g);
     }
-    __FLOW_LINE.with(|c| c.set(5481));
+    __FLOW_LINE.with(|c| c.set(5593));
     return flow_core::ok(codegen__append(g, out.clone()));
 }
 
@@ -18796,9 +18940,9 @@ fn codegen__label_map_of(lines: &Vec<flow_core::FlowString>, name: flow_core::Fl
     flow_core::runtime::checkpoint();
     for line in lines.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(5495));
+        __FLOW_LINE.with(|c| c.set(5607));
         if (codegen__pb_line_name((line).clone()) == name) {
-            __FLOW_LINE.with(|c| c.set(5496));
+            __FLOW_LINE.with(|c| c.set(5608));
             return codegen__pb_line_label((line).clone());
         }
     }
@@ -18811,7 +18955,7 @@ fn codegen__pb_map_value_proto(proto_ty: flow_core::FlowString) -> flow_core::Fl
     if ((parts.len() as i64) < 2i64) {
         return flow_core::FlowString::from_static("int64");
     }
-    __FLOW_LINE.with(|c| c.set(5508));
+    __FLOW_LINE.with(|c| c.set(5620));
     let mut tail: flow_core::FlowString = (parts[1i64 as usize]).clone();
     tail = flow_core::FlowString::from((tail).clone().replace(flow_core::FlowString::from_static(">").as_str(), flow_core::FlowString::from_static("").as_str()));
     return flow_core::FlowString::from((tail).clone().trim());
@@ -18819,7 +18963,7 @@ fn codegen__pb_map_value_proto(proto_ty: flow_core::FlowString) -> flow_core::Fl
 
 fn codegen__pb_encode_map(number: flow_core::FlowString, name: flow_core::FlowString, proto_ty: flow_core::FlowString) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(5515));
+    __FLOW_LINE.with(|c| c.set(5627));
     let value_ty: flow_core::FlowString = codegen__pb_map_value_proto((proto_ty).clone());
     let mut write_value: flow_core::FlowString = flow_core::FlowString::from_static("e.int(2, *val);");
     if (value_ty == flow_core::FlowString::from_static("string")) {
@@ -18841,13 +18985,13 @@ fn codegen__pb_encode_map(number: flow_core::FlowString, name: flow_core::FlowSt
             }
         }
     }
-    __FLOW_LINE.with(|c| c.set(5528));
+    __FLOW_LINE.with(|c| c.set(5640));
     return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("    for (k, val) in &v."), name)), flow_core::FlowString::from_static(" {\n        let mut e = flow_std::protobuf::Writer::new();\n        e.string(1, k);\n        "))), write_value)), flow_core::FlowString::from_static("\n        w.message("))), number)), flow_core::FlowString::from_static(", &e.into_bytes());\n    }\n")));
 }
 
 fn codegen__pb_decode_map(number: flow_core::FlowString, name: flow_core::FlowString, proto_ty: flow_core::FlowString) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(5533));
+    __FLOW_LINE.with(|c| c.set(5645));
     let value_ty: flow_core::FlowString = codegen__pb_map_value_proto((proto_ty).clone());
     let mut read_value: flow_core::FlowString = flow_core::FlowString::from_static("ef.varint as i64");
     if (value_ty == flow_core::FlowString::from_static("string")) {
@@ -18869,7 +19013,7 @@ fn codegen__pb_decode_map(number: flow_core::FlowString, name: flow_core::FlowSt
             }
         }
     }
-    __FLOW_LINE.with(|c| c.set(5546));
+    __FLOW_LINE.with(|c| c.set(5658));
     return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("            "), number)), flow_core::FlowString::from_static(" => {\n                let mut k = flow_core::FlowString::from(\"\");\n                let mut val = "))), codegen__pb_map_default((value_ty).clone()))), flow_core::FlowString::from_static(";\n                let mut er = flow_std::protobuf::Reader::new(f.bytes);\n                while let Some(ef) = er.next_field().map_err(|e| flow_core::FlowError::new(\"E4005\", e))? {\n                    match ef.number {\n                        1 => k = flow_core::FlowString::from(String::from_utf8(ef.bytes.to_vec()).map_err(|_| flow_core::FlowError::new(\"E4005\", \"protobuf: key không phải UTF-8\"))?),\n                        2 => val = "))), read_value)), flow_core::FlowString::from_static(",\n                        _ => {}\n                    }\n                }\n                out."))), name)), flow_core::FlowString::from_static(".insert(k, val);\n            },\n")));
 }
 
@@ -24163,14 +24307,28 @@ fn checker__check_parallel(st: St, name: flow_core::FlowString, iter: i64, limit
     __FLOW_LINE.with(|c| c.set(4383));
     inside.parallel = (outer_parallel + 1i64);
     inside.parallel_loops = inside.loops;
+    let mut used: std::collections::BTreeMap<flow_core::FlowString, bool> = std::collections::BTreeMap::new();
+    __FLOW_LINE.with(|c| c.set(4386));
+    codegen__body_names(&inside.exprs, &inside.stmt_nodes, &body, &mut used);
+    for place in inside.moved.keys().cloned().collect::<Vec<flow_core::FlowString>>().iter().cloned() {
+        flow_core::runtime::checkpoint();
+        let parts: Vec<flow_core::FlowString> = place.split(flow_core::FlowString::from_static(".").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>();
+        __FLOW_LINE.with(|c| c.set(4390));
+        if ((((parts.len() as i64) > 1i64) && flow_core::obs::call_value("core.map.has", || flow_core::core::map_has(&used, &parts[0i64 as usize]))) && (parts[0i64 as usize] != name)) {
+            if let Some(line) = inside.moved.get(&place).cloned() {
+                __FLOW_LINE.with(|c| c.set(4392));
+                return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E2004: '"), place)), flow_core::FlowString::from_static("' đã move ở dòng "))), flow_core::FlowString::from(format!("{}", line)))), flow_core::FlowString::from_static(", mà thân parallel dùng '"))), parts[0i64 as usize])), flow_core::FlowString::from_static("'; dùng clone("))), place)), flow_core::FlowString::from_static(") ở dòng "))), flow_core::FlowString::from(format!("{}", line)))));
+            }
+        }
+    }
     for key in inside.env.keys().cloned().collect::<Vec<flow_core::FlowString>>().iter().cloned() {
         flow_core::runtime::checkpoint();
         if (key != name) {
             if let Some(cap_ty) = inside.env.get(&key).cloned() {
-                __FLOW_LINE.with(|c| c.set(4388));
-                if (!checker__clone_ty_basic((cap_ty).clone(), &inside.globals.clone_types, &inside.globals.opaque)) {
-                    __FLOW_LINE.with(|c| c.set(4389));
-                    return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E2003: parallel clone biến '"), key)), flow_core::FlowString::from_static("' kiểu "))), cap_ty)), flow_core::FlowString::from_static(" nhưng không Clone"))));
+                __FLOW_LINE.with(|c| c.set(4399));
+                if (flow_core::obs::call_value("core.map.has", || flow_core::core::map_has(&used, &key)) && (!checker__clone_ty_basic((cap_ty).clone(), &inside.globals.clone_types, &inside.globals.opaque))) {
+                    __FLOW_LINE.with(|c| c.set(4400));
+                    return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E2003: thân parallel dùng '"), key)), flow_core::FlowString::from_static("' kiểu "))), cap_ty)), flow_core::FlowString::from_static(" — kết nối chỉ thuộc về một luồng, không chia cho các nhánh được"))));
                 }
             }
             inside.parallel_captures.push(key.clone());
@@ -24178,7 +24336,7 @@ fn checker__check_parallel(st: St, name: flow_core::FlowString, iter: i64, limit
     }
     inside.env.insert(name.clone(), elem.clone());
     inside.muts.insert(name.clone(), false);
-    __FLOW_LINE.with(|c| c.set(4397));
+    __FLOW_LINE.with(|c| c.set(4408));
     let mut after: St = checker__check_block(inside, &body)?;
     after.env = scope_env;
     after.muts = scope_muts;
@@ -24194,18 +24352,18 @@ fn checker__check_try(st: St, body: Vec<i64>, catch_name: flow_core::FlowString,
     let scope_env: std::collections::BTreeMap<flow_core::FlowString, flow_core::FlowString> = (st.env).clone();
     let scope_muts: std::collections::BTreeMap<flow_core::FlowString, bool> = (st.muts).clone();
     let mut inside: St = st;
-    __FLOW_LINE.with(|c| c.set(4412));
+    __FLOW_LINE.with(|c| c.set(4423));
     inside.tries = (outer_tries + 1i64);
-    __FLOW_LINE.with(|c| c.set(4413));
+    __FLOW_LINE.with(|c| c.set(4424));
     let mut current: St = checker__check_block(inside, &body)?;
     current.tries = outer_tries;
     current.env = (scope_env).clone();
     current.muts = (scope_muts).clone();
     if (catch_name != flow_core::FlowString::from_static("")) {
-        __FLOW_LINE.with(|c| c.set(4420));
+        __FLOW_LINE.with(|c| c.set(4431));
         checker__reject_binding_name((catch_name).clone(), flow_core::FlowString::from_static("biến 'catch'"))?;
         current.env.insert(catch_name.clone(), flow_core::FlowString::from_static("error"));
-        __FLOW_LINE.with(|c| c.set(4422));
+        __FLOW_LINE.with(|c| c.set(4433));
         current = checker__check_block(current, &catch_body)?;
     }
     current.env = scope_env;
@@ -24216,7 +24374,7 @@ fn checker__check_try(st: St, body: Vec<i64>, catch_name: flow_core::FlowString,
 
 fn checker__result_call_name(kind: ExprKind) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4433));
+    __FLOW_LINE.with(|c| c.set(4444));
     return match kind.clone() {
         ExprKind::Call { callee: callee, args: _args } => checker__ok_err_name(&callee),
         _ => flow_core::FlowString::from_static(""),
@@ -24228,9 +24386,9 @@ fn checker__ok_err_name(callee: &Vec<flow_core::FlowString>) -> flow_core::FlowS
     if ((callee.len() as i64) != 1i64) {
         return flow_core::FlowString::from_static("");
     }
-    __FLOW_LINE.with(|c| c.set(4443));
+    __FLOW_LINE.with(|c| c.set(4454));
     if ((callee[0i64 as usize] == flow_core::FlowString::from_static("ok")) || (callee[0i64 as usize] == flow_core::FlowString::from_static("err"))) {
-        __FLOW_LINE.with(|c| c.set(4444));
+        __FLOW_LINE.with(|c| c.set(4455));
         return (callee[0i64 as usize]).clone();
     }
     return flow_core::FlowString::from_static("");
@@ -24238,12 +24396,12 @@ fn checker__ok_err_name(callee: &Vec<flow_core::FlowString>) -> flow_core::FlowS
 
 fn checker__check_return(st: St, value_id: i64) -> flow_core::FlowResult<St> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4451));
+    __FLOW_LINE.with(|c| c.set(4462));
     if (((((value_id >= 0i64) && (st.ret != flow_core::FlowString::from_static("unit"))) && (!checker__starts((st.ret).clone(), flow_core::FlowString::from_static("result<")))) && (st.ret != flow_core::FlowString::from_static("result"))) && (st.ret != flow_core::FlowString::from_static("unknown"))) {
-        __FLOW_LINE.with(|c| c.set(4452));
+        __FLOW_LINE.with(|c| c.set(4463));
         let name: flow_core::FlowString = checker__result_call_name((st.exprs[value_id as usize].kind).clone());
         if (((name).clone().chars().count() as i64) > 0i64) {
-            __FLOW_LINE.with(|c| c.set(4454));
+            __FLOW_LINE.with(|c| c.set(4465));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E2003: hàm trả "), st.ret)), flow_core::FlowString::from_static(" nên không `return "))), name)), flow_core::FlowString::from_static("(...)` được — bỏ "))), name)), flow_core::FlowString::from_static(" hoặc đổi kiểu trả về thành result"))));
         }
     }
@@ -24256,57 +24414,57 @@ fn checker__check_return(st: St, value_id: i64) -> flow_core::FlowResult<St> {
     let ret_ty: flow_core::FlowString = st.ret.clone();
     if (value_id < 0i64) {
         if ((st.ret != flow_core::FlowString::from_static("unit")) && (st.ret != flow_core::FlowString::from_static("unknown"))) {
-            __FLOW_LINE.with(|c| c.set(4468));
+            __FLOW_LINE.with(|c| c.set(4479));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E2003: hàm trả "), st.ret)), flow_core::FlowString::from_static(" nhưng return không có giá trị"))));
         }
         return flow_core::ok(st);
     }
-    __FLOW_LINE.with(|c| c.set(4472));
+    __FLOW_LINE.with(|c| c.set(4483));
     let is_fail: bool = checker__expr_is_fail((st.exprs[value_id as usize].kind).clone());
-    __FLOW_LINE.with(|c| c.set(4473));
+    __FLOW_LINE.with(|c| c.set(4484));
     let is_lambda_return: bool = (checker__starts((ret_ty).clone(), flow_core::FlowString::from_static("fn(")) && checker__expr_is_lambda(&st, value_id));
-    __FLOW_LINE.with(|c| c.set(4474));
+    __FLOW_LINE.with(|c| c.set(4485));
     let value: ExprResult = checker__check_expr(st, value_id)?;
     if is_fail {
         return flow_core::ok(value.st);
     }
     if is_lambda_return {
-        __FLOW_LINE.with(|c| c.set(4479));
+        __FLOW_LINE.with(|c| c.set(4490));
         let ft: FnTypeParts = checker__fn_type_parts((ret_ty).clone())?;
-        __FLOW_LINE.with(|c| c.set(4480));
+        __FLOW_LINE.with(|c| c.set(4491));
         let checked: LambdaResult = checker__check_typed_lambda(value.st, flow_core::FlowString::from_static("giá trị trả về của hàm"), value_id, ft.param.clone(), ft.ret.clone())?;
         return flow_core::ok(checked.st);
     }
-    __FLOW_LINE.with(|c| c.set(4483));
+    __FLOW_LINE.with(|c| c.set(4494));
     if (((checker__starts((value.ty).clone(), flow_core::FlowString::from_static("result<")) && (!checker__starts((ret_ty).clone(), flow_core::FlowString::from_static("result<")))) && (ret_ty != flow_core::FlowString::from_static("result"))) && (ret_ty != flow_core::FlowString::from_static("unknown"))) {
-        __FLOW_LINE.with(|c| c.set(4484));
+        __FLOW_LINE.with(|c| c.set(4495));
         return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E2003: không return result ở hàm trả "), ret_ty)), flow_core::FlowString::from_static(" — dùng `?`/`try` hoặc đổi kiểu trả về thành result"))));
     }
     if (value.ty).clone().contains(flow_core::FlowString::from_static("PgTx").as_str()) {
-        __FLOW_LINE.with(|c| c.set(4487));
+        __FLOW_LINE.with(|c| c.set(4498));
         return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E2022: return "), value.ty)), flow_core::FlowString::from_static(": PgTx không được thoát khỏi handler của pg.transaction"))));
     }
-    __FLOW_LINE.with(|c| c.set(4489));
+    __FLOW_LINE.with(|c| c.set(4500));
     if (!checker__elem_compat((ret_ty).clone(), (value.ty).clone())) {
-        __FLOW_LINE.with(|c| c.set(4490));
+        __FLOW_LINE.with(|c| c.set(4501));
         if (checker__starts((ret_ty).clone(), flow_core::FlowString::from_static("result<")) && (!checker__starts((value.ty).clone(), flow_core::FlowString::from_static("result")))) {
-            __FLOW_LINE.with(|c| c.set(4491));
+            __FLOW_LINE.with(|c| c.set(4502));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E2003: return "), value.ty)), flow_core::FlowString::from_static(" nhưng hàm trả "))), ret_ty)), flow_core::FlowString::from_static(" — viết `return ok(...)`"))));
         }
-        __FLOW_LINE.with(|c| c.set(4493));
+        __FLOW_LINE.with(|c| c.set(4504));
         return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E2003: return "), value.ty)), flow_core::FlowString::from_static(" nhưng hàm trả "))), ret_ty)));
     }
-    __FLOW_LINE.with(|c| c.set(4495));
+    __FLOW_LINE.with(|c| c.set(4506));
     return checker__apply_move(value.st, value_id, (value.ty).clone());
 }
 
 fn checker__check_expr_stmt(st: St, value_id: i64) -> flow_core::FlowResult<St> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4499));
+    __FLOW_LINE.with(|c| c.set(4510));
     if checker__wrapped_none(&st.exprs, value_id) {
         return flow_core::err(flow_core::FlowString::from_static("E2003: some(none())/ok(none()) bị bỏ làm statement không suy ra được kiểu — gán cho biến có kiểu hoặc bỏ statement"));
     }
-    __FLOW_LINE.with(|c| c.set(4502));
+    __FLOW_LINE.with(|c| c.set(4513));
     let value: ExprResult = checker__auto_unwrap(checker__check_expr(st, value_id)?, value_id, flow_core::FlowString::from_static("câu lệnh"))?;
     return flow_core::ok(value.st);
 }
@@ -24331,11 +24489,11 @@ fn checker__build_globals(entry: Program, units: Vec<Unit>) -> Globals {
                     fields = field.ty.clone();
                     first_field = false;
                 } else {
-                    __FLOW_LINE.with(|c| c.set(4546));
+                    __FLOW_LINE.with(|c| c.set(4557));
                     fields = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", fields, flow_core::FlowString::from_static(";"))), field.ty));
                 }
             }
-            __FLOW_LINE.with(|c| c.set(4549));
+            __FLOW_LINE.with(|c| c.set(4560));
             enums.insert(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", decl.name, flow_core::FlowString::from_static("."))), variant.name)), fields.clone());
         }
     }
@@ -24344,13 +24502,13 @@ fn checker__build_globals(entry: Program, units: Vec<Unit>) -> Globals {
         record_names.insert((decl.name).clone(), true);
         for field in decl.fields.iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(4555));
+            __FLOW_LINE.with(|c| c.set(4566));
             records.insert(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", decl.name, flow_core::FlowString::from_static("."))), field.name)), field.ty.clone());
         }
     }
     for decl in entry.fns.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4559));
+        __FLOW_LINE.with(|c| c.set(4570));
         fns.insert(decl.name.clone(), flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", checker__params_text(&decl.params), flow_core::FlowString::from_static("|"))), decl.ret)));
     }
     for unit in units.iter().cloned() {
@@ -24368,11 +24526,11 @@ fn checker__build_globals(entry: Program, units: Vec<Unit>) -> Globals {
                         fields = field.ty.clone();
                         first_field = false;
                     } else {
-                        __FLOW_LINE.with(|c| c.set(4572));
+                        __FLOW_LINE.with(|c| c.set(4583));
                         fields = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", fields, flow_core::FlowString::from_static(";"))), field.ty));
                     }
                 }
-                __FLOW_LINE.with(|c| c.set(4575));
+                __FLOW_LINE.with(|c| c.set(4586));
                 enums.insert(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", decl.name, flow_core::FlowString::from_static("."))), variant.name)), fields.clone());
             }
         }
@@ -24381,17 +24539,17 @@ fn checker__build_globals(entry: Program, units: Vec<Unit>) -> Globals {
             record_names.insert((decl.name).clone(), true);
             for field in decl.fields.iter().cloned() {
                 flow_core::runtime::checkpoint();
-                __FLOW_LINE.with(|c| c.set(4581));
+                __FLOW_LINE.with(|c| c.set(4592));
                 records.insert(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", decl.name, flow_core::FlowString::from_static("."))), field.name)), field.ty.clone());
             }
         }
         for decl in unit.program.fns.iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(4585));
+            __FLOW_LINE.with(|c| c.set(4596));
             fns.insert(decl.name.clone(), flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", checker__params_text(&decl.params), flow_core::FlowString::from_static("|"))), decl.ret)));
         }
     }
-    __FLOW_LINE.with(|c| c.set(4588));
+    __FLOW_LINE.with(|c| c.set(4599));
     let opaque: std::collections::BTreeMap<flow_core::FlowString, ApiType> = checker__opaque_map();
     let mut eq_types: std::collections::BTreeMap<flow_core::FlowString, bool> = std::collections::BTreeMap::new();
     for name in record_names.keys().cloned().collect::<Vec<flow_core::FlowString>>().iter().cloned() {
@@ -24409,14 +24567,14 @@ fn checker__build_globals(entry: Program, units: Vec<Unit>) -> Globals {
         for key in records.keys().cloned().collect::<Vec<flow_core::FlowString>>().iter().cloned() {
             flow_core::runtime::checkpoint();
             if let Some(field_ty) = records.get(&key).cloned() {
-                __FLOW_LINE.with(|c| c.set(4601));
+                __FLOW_LINE.with(|c| c.set(4612));
                 if (!checker__eq_ty_basic(flow_core::FlowString::from((field_ty).clone().trim()), &eq_types, &opaque)) {
                     let pieces: Vec<flow_core::FlowString> = (key).clone().split(flow_core::FlowString::from_static(".").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>();
                     if ((pieces.len() as i64) > 0i64) {
-                        __FLOW_LINE.with(|c| c.set(4604));
+                        __FLOW_LINE.with(|c| c.set(4615));
                         if let Some(known) = eq_types.get(&pieces[0i64 as usize]).cloned() {
                             if known {
-                                __FLOW_LINE.with(|c| c.set(4606));
+                                __FLOW_LINE.with(|c| c.set(4617));
                                 eq_types.insert((pieces[0i64 as usize]).clone(), false);
                                 changed = true;
                             }
@@ -24431,14 +24589,14 @@ fn checker__build_globals(entry: Program, units: Vec<Unit>) -> Globals {
                 for raw_field in (fields).clone().split(flow_core::FlowString::from_static(";").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>().iter().cloned() {
                     flow_core::runtime::checkpoint();
                     let field_ty: flow_core::FlowString = flow_core::FlowString::from((raw_field).clone().trim());
-                    __FLOW_LINE.with(|c| c.set(4618));
+                    __FLOW_LINE.with(|c| c.set(4629));
                     if ((field_ty != flow_core::FlowString::from_static("")) && (!checker__eq_ty_basic((field_ty).clone(), &eq_types, &opaque))) {
                         let pieces: Vec<flow_core::FlowString> = (key).clone().split(flow_core::FlowString::from_static(".").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>();
                         if ((pieces.len() as i64) > 0i64) {
-                            __FLOW_LINE.with(|c| c.set(4621));
+                            __FLOW_LINE.with(|c| c.set(4632));
                             if let Some(known) = eq_types.get(&pieces[0i64 as usize]).cloned() {
                                 if known {
-                                    __FLOW_LINE.with(|c| c.set(4623));
+                                    __FLOW_LINE.with(|c| c.set(4634));
                                     eq_types.insert((pieces[0i64 as usize]).clone(), false);
                                     changed = true;
                                 }
@@ -24465,14 +24623,14 @@ fn checker__build_globals(entry: Program, units: Vec<Unit>) -> Globals {
         for key in records.keys().cloned().collect::<Vec<flow_core::FlowString>>().iter().cloned() {
             flow_core::runtime::checkpoint();
             if let Some(field_ty) = records.get(&key).cloned() {
-                __FLOW_LINE.with(|c| c.set(4645));
+                __FLOW_LINE.with(|c| c.set(4656));
                 if (!checker__clone_ty_basic(flow_core::FlowString::from((field_ty).clone().trim()), &clone_types, &opaque)) {
                     let pieces: Vec<flow_core::FlowString> = (key).clone().split(flow_core::FlowString::from_static(".").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>();
                     if ((pieces.len() as i64) > 0i64) {
-                        __FLOW_LINE.with(|c| c.set(4648));
+                        __FLOW_LINE.with(|c| c.set(4659));
                         if let Some(known) = clone_types.get(&pieces[0i64 as usize]).cloned() {
                             if known {
-                                __FLOW_LINE.with(|c| c.set(4650));
+                                __FLOW_LINE.with(|c| c.set(4661));
                                 clone_types.insert((pieces[0i64 as usize]).clone(), false);
                                 clone_changed = true;
                             }
@@ -24487,14 +24645,14 @@ fn checker__build_globals(entry: Program, units: Vec<Unit>) -> Globals {
                 for raw_field in (fields).clone().split(flow_core::FlowString::from_static(";").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>().iter().cloned() {
                     flow_core::runtime::checkpoint();
                     let field_ty: flow_core::FlowString = flow_core::FlowString::from((raw_field).clone().trim());
-                    __FLOW_LINE.with(|c| c.set(4662));
+                    __FLOW_LINE.with(|c| c.set(4673));
                     if ((field_ty != flow_core::FlowString::from_static("")) && (!checker__clone_ty_basic((field_ty).clone(), &clone_types, &opaque))) {
                         let pieces: Vec<flow_core::FlowString> = (key).clone().split(flow_core::FlowString::from_static(".").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>();
                         if ((pieces.len() as i64) > 0i64) {
-                            __FLOW_LINE.with(|c| c.set(4665));
+                            __FLOW_LINE.with(|c| c.set(4676));
                             if let Some(known) = clone_types.get(&pieces[0i64 as usize]).cloned() {
                                 if known {
-                                    __FLOW_LINE.with(|c| c.set(4667));
+                                    __FLOW_LINE.with(|c| c.set(4678));
                                     clone_types.insert((pieces[0i64 as usize]).clone(), false);
                                     clone_changed = true;
                                 }
@@ -24505,7 +24663,7 @@ fn checker__build_globals(entry: Program, units: Vec<Unit>) -> Globals {
             }
         }
     }
-    __FLOW_LINE.with(|c| c.set(4677));
+    __FLOW_LINE.with(|c| c.set(4688));
     return Globals { enums: enums, records: records, fns: fns, apis: checker__api_map(), caps: checker__cap_map(), record_names: record_names, enum_names: enum_names, eq_types: eq_types, clone_types: clone_types, api_params: checker__api_params_map(), api_specs: codegen__api_specs_map(), opaque: opaque, purity: contract__build_purity(&entry, &units) };
 }
 
@@ -24517,18 +24675,18 @@ fn checker__params_text(params: &Vec<Param>) -> flow_core::FlowString {
         flow_core::runtime::checkpoint();
         let mut ty: flow_core::FlowString = param.ty.clone();
         if param.ref_mut {
-            __FLOW_LINE.with(|c| c.set(4688));
+            __FLOW_LINE.with(|c| c.set(4699));
             ty.push_str(&flow_core::FlowString::from_static("*"));
         }
         if param.borrow {
-            __FLOW_LINE.with(|c| c.set(4692));
+            __FLOW_LINE.with(|c| c.set(4703));
             ty = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("&"), ty));
         }
         if first {
             out = ty.clone();
             first = false;
         } else {
-            __FLOW_LINE.with(|c| c.set(4698));
+            __FLOW_LINE.with(|c| c.set(4709));
             out = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", out, flow_core::FlowString::from_static(";"))), ty));
         }
     }
@@ -24537,7 +24695,7 @@ fn checker__params_text(params: &Vec<Param>) -> flow_core::FlowString {
 
 fn checker__unit_state(program: Program, globals: Globals, grant_caps: Vec<flow_core::FlowString>) -> St {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4705));
+    __FLOW_LINE.with(|c| c.set(4716));
     return St { env: std::collections::BTreeMap::new(), muts: std::collections::BTreeMap::new(), apis: (globals.apis).clone(), caps: (globals.caps).clone(), grants: checker__grants_map(&grant_caps), moved: std::collections::BTreeMap::new(), borrowed: vec![], sig_cache: std::collections::BTreeMap::new(), globals: (globals).clone(), enums: globals.enums, records: globals.records, fns: globals.fns, ret: flow_core::FlowString::from_static("unit"), top_level: false, lambda: 0i64, parallel: 0i64, parallel_loops: 0i64, parallel_captures: vec![], exprs: program.exprs, stmt_nodes: program.stmt_nodes, skip_lines: vec![], errors: vec![], collect: false, loops: 0i64, tries: 0i64 };
 }
 
@@ -24548,7 +24706,7 @@ fn checker__check_pgtx_decls(program: &Program) -> flow_core::FlowResult<()> {
         for field in record.fields.iter().cloned() {
             flow_core::runtime::checkpoint();
             if (field.ty).clone().contains(flow_core::FlowString::from_static("PgTx").as_str()) {
-                __FLOW_LINE.with(|c| c.set(4740));
+                __FLOW_LINE.with(|c| c.set(4751));
                 return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E2022: record '"), record.name)), flow_core::FlowString::from_static("' có field kiểu PgTx; PgTx không được thoát khỏi handler của pg.transaction"))));
             }
         }
@@ -24556,14 +24714,14 @@ fn checker__check_pgtx_decls(program: &Program) -> flow_core::FlowResult<()> {
     for decl in program.fns.iter().cloned() {
         flow_core::runtime::checkpoint();
         if (decl.ret).clone().contains(flow_core::FlowString::from_static("PgTx").as_str()) {
-            __FLOW_LINE.with(|c| c.set(4746));
+            __FLOW_LINE.with(|c| c.set(4757));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E2022: hàm '"), decl.name)), flow_core::FlowString::from_static("' trả kiểu chứa PgTx; PgTx không được thoát khỏi handler của pg.transaction"))));
         }
         for param in decl.params.iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(4749));
+            __FLOW_LINE.with(|c| c.set(4760));
             if checker__pgtx_wrapped((param.ty).clone()) {
-                __FLOW_LINE.with(|c| c.set(4750));
+                __FLOW_LINE.with(|c| c.set(4761));
                 return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E2022: tham số '"), param.name)), flow_core::FlowString::from_static("' của '"))), decl.name)), flow_core::FlowString::from_static("' có kiểu "))), param.ty)), flow_core::FlowString::from_static("; chỉ nhận PgTx trực tiếp"))));
             }
         }
@@ -24581,31 +24739,31 @@ fn checker__check_contracts(st: St, decl: &FnDecl) -> flow_core::FlowResult<St> 
     current.ret = flow_core::FlowString::from_static("unit");
     for clause in decl.contracts.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4768));
+        __FLOW_LINE.with(|c| c.set(4779));
         let problem: flow_core::FlowString = contract__clause_problem(&current.exprs, clause.cond, &current.globals.purity);
         if (problem != flow_core::FlowString::from_static("")) {
-            __FLOW_LINE.with(|c| c.set(4770));
+            __FLOW_LINE.with(|c| c.set(4781));
             return flow_core::err(checker__with_pos(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E2024: điều kiện `"), clause.kind)), flow_core::FlowString::from_static("` phải thuần nhưng "))), problem)), clause.line, clause.column));
         }
         current.env = (outer_env).clone();
         if (clause.kind == flow_core::FlowString::from_static("ensures")) {
-            __FLOW_LINE.with(|c| c.set(4774));
+            __FLOW_LINE.with(|c| c.set(4785));
             let value: flow_core::FlowString = checker__value_ty((decl.ret).clone());
             if (value != flow_core::FlowString::from_static("unit")) {
                 current.env.insert(flow_core::FlowString::from_static("result"), value.clone());
             }
             for param in decl.params.iter().cloned() {
                 flow_core::runtime::checkpoint();
-                __FLOW_LINE.with(|c| c.set(4779));
+                __FLOW_LINE.with(|c| c.set(4790));
                 current.env.insert(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("old__"), param.name)), (param.ty).clone());
             }
         }
         let mut failure: flow_core::FlowString = flow_core::FlowString::from_static("");
         let mut found: flow_core::FlowString = flow_core::FlowString::from_static("");
-        __FLOW_LINE.with(|c| c.set(4784));
+        __FLOW_LINE.with(|c| c.set(4795));
         let mut out: St = checker__empty_st();
         let __flow_try: FlowResult<()> = (|| -> FlowResult<()> {
-                __FLOW_LINE.with(|c| c.set(4786));
+                __FLOW_LINE.with(|c| c.set(4797));
                 let checked: ExprResult = checker__check_expr(current, clause.cond)?;
                 found = checked.ty.clone();
                 out = checked.st;
@@ -24616,11 +24774,11 @@ fn checker__check_contracts(st: St, decl: &FnDecl) -> flow_core::FlowResult<St> 
             failure = e.message.clone().to_flow().clone();
         }
         if (((failure == flow_core::FlowString::from_static("")) && (found != flow_core::FlowString::from_static("bool"))) && (found != flow_core::FlowString::from_static("unknown"))) {
-            __FLOW_LINE.with(|c| c.set(4793));
+            __FLOW_LINE.with(|c| c.set(4804));
             failure = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E2003: `"), clause.kind)), flow_core::FlowString::from_static("` cần điều kiện bool, thấy "))), found));
         }
         if (failure != flow_core::FlowString::from_static("")) {
-            __FLOW_LINE.with(|c| c.set(4796));
+            __FLOW_LINE.with(|c| c.set(4807));
             return flow_core::err(checker__with_pos(failure.clone(), clause.line, clause.column));
         }
         current = out;
@@ -24633,7 +24791,7 @@ fn checker__check_contracts(st: St, decl: &FnDecl) -> flow_core::FlowResult<St> 
 
 fn checker__check_fns(program: Program, globals: Globals, grant_caps: &Vec<flow_core::FlowString>, collect: bool) -> flow_core::FlowResult<()> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4807));
+    __FLOW_LINE.with(|c| c.set(4818));
     checker__check_modules(&(program).clone())?;
     if ((program.jobs.len() as i64) > 0i64) {
         return flow_core::err(flow_core::FlowString::from_static("E2015: job chỉ khai báo ở file entry — module không có top-level job"));
@@ -24642,37 +24800,37 @@ fn checker__check_fns(program: Program, globals: Globals, grant_caps: &Vec<flow_
         return flow_core::err(flow_core::FlowString::from_static("E2015: module không có statement top-level — chỉ fn/use/enum/record"));
     }
     let fns: Vec<FnDecl> = (program.fns).clone();
-    __FLOW_LINE.with(|c| c.set(4815));
+    __FLOW_LINE.with(|c| c.set(4826));
     checker__check_pgtx_decls(&(program).clone())?;
-    __FLOW_LINE.with(|c| c.set(4816));
+    __FLOW_LINE.with(|c| c.set(4827));
     let mut st: St = checker__unit_state(program, globals, (grant_caps).clone());
     st.collect = collect;
     let mut seen_fns: Vec<flow_core::FlowString> = vec![];
     for decl in fns.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4820));
+        __FLOW_LINE.with(|c| c.set(4831));
         checker__reject_function_name((decl.name).clone())?;
-        __FLOW_LINE.with(|c| c.set(4821));
+        __FLOW_LINE.with(|c| c.set(4832));
         if checker__contains(&(seen_fns).clone(), (decl.name).clone()) {
-            __FLOW_LINE.with(|c| c.set(4822));
+            __FLOW_LINE.with(|c| c.set(4833));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("E2006: hàm '"), (decl.name).clone(), flow_core::FlowString::from_static("' được khai báo hai lần"))));
         }
         seen_fns.push((decl.name).clone());
         let mut seen_params: Vec<flow_core::FlowString> = vec![];
         for param in decl.params.iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(4828));
+            __FLOW_LINE.with(|c| c.set(4839));
             checker__reject_binding_name((param.name).clone(), flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("tham số của '"), (decl.name).clone(), flow_core::FlowString::from_static("'"))))?;
-            __FLOW_LINE.with(|c| c.set(4829));
+            __FLOW_LINE.with(|c| c.set(4840));
             if checker__contains(&(seen_params).clone(), (param.name).clone()) {
-                __FLOW_LINE.with(|c| c.set(4830));
+                __FLOW_LINE.with(|c| c.set(4841));
                 return flow_core::err(flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("E2003: hàm '"), (decl.name).clone(), flow_core::FlowString::from_static("' có hai tham số cùng tên '"), (param.name).clone(), flow_core::FlowString::from_static("'"))));
             }
             seen_params.push((param.name).clone());
-            __FLOW_LINE.with(|c| c.set(4833));
+            __FLOW_LINE.with(|c| c.set(4844));
             checker__check_map_key((param.ty).clone(), flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("tham số '"), (param.name).clone(), flow_core::FlowString::from_static("' của '"), (decl.name).clone(), flow_core::FlowString::from_static("'"))))?;
         }
-        __FLOW_LINE.with(|c| c.set(4835));
+        __FLOW_LINE.with(|c| c.set(4846));
         checker__check_map_key((decl.ret).clone(), flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("kiểu trả về của '"), (decl.name).clone(), flow_core::FlowString::from_static("'"))))?;
         st.env = std::collections::BTreeMap::new();
         st.muts = std::collections::BTreeMap::new();
@@ -24687,15 +24845,15 @@ fn checker__check_fns(program: Program, globals: Globals, grant_caps: &Vec<flow_
                 st.borrowed.push((param.name).clone());
             }
         }
-        __FLOW_LINE.with(|c| c.set(4853));
+        __FLOW_LINE.with(|c| c.set(4864));
         st = checker__check_contracts(st, &decl)?;
         let errors_before: i64 = (st.errors.len() as i64);
-        __FLOW_LINE.with(|c| c.set(4855));
+        __FLOW_LINE.with(|c| c.set(4866));
         st = checker__check_block(st, &(decl.body).clone())?;
         if ((((st.errors.len() as i64) == errors_before) && (decl.ret != flow_core::FlowString::from_static("unit"))) && (decl.ret != flow_core::FlowString::from_static("unknown"))) {
-            __FLOW_LINE.with(|c| c.set(4857));
+            __FLOW_LINE.with(|c| c.set(4868));
             if (!checker__block_returns(&st, &(decl.body).clone())) {
-                __FLOW_LINE.with(|c| c.set(4858));
+                __FLOW_LINE.with(|c| c.set(4869));
                 return flow_core::err(checker__with_pos(flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("E2003: hàm '"), (decl.name).clone(), flow_core::FlowString::from_static("' trả "), (decl.ret).clone(), flow_core::FlowString::from_static(" nhưng không có 'return' trên mọi đường — thêm return ..."))), decl.line, decl.column));
             }
         }
@@ -24711,12 +24869,12 @@ fn checker__path_param_names(path: flow_core::FlowString) -> flow_core::FlowResu
         if ((segment.chars().count() as i64) < 3i64) {
             continue;
         }
-        __FLOW_LINE.with(|c| c.set(4871));
+        __FLOW_LINE.with(|c| c.set(4882));
         let first: Option<flow_core::FlowString> = segment.chars().nth(0i64 as usize).map(flow_core::FlowString::from);
-        __FLOW_LINE.with(|c| c.set(4872));
+        __FLOW_LINE.with(|c| c.set(4883));
         let last: Option<flow_core::FlowString> = segment.chars().nth(((segment.chars().count() as i64) - 1i64) as usize).map(flow_core::FlowString::from);
         if ((first == flow_core::some(flow_core::FlowString::from_static("{"))) && (last == flow_core::some(flow_core::FlowString::from_static("}")))) {
-            __FLOW_LINE.with(|c| c.set(4874));
+            __FLOW_LINE.with(|c| c.set(4885));
             let name: flow_core::FlowString = flow_core::substring(&segment, 1i64 as usize, ((segment.chars().count() as i64) - 1i64) as usize).to_flow()?;
             names.push(name.clone());
         }
@@ -24727,19 +24885,19 @@ fn checker__path_param_names(path: flow_core::FlowString) -> flow_core::FlowResu
 fn checker__api_path_index(path: flow_core::FlowString, name: flow_core::FlowString) -> flow_core::FlowResult<i64> {
     flow_core::runtime::checkpoint();
     let mut trimmed: flow_core::FlowString = path.clone();
-    __FLOW_LINE.with(|c| c.set(4883));
+    __FLOW_LINE.with(|c| c.set(4894));
     if checker__starts((trimmed).clone(), flow_core::FlowString::from_static("/")) {
-        __FLOW_LINE.with(|c| c.set(4884));
+        __FLOW_LINE.with(|c| c.set(4895));
         trimmed = flow_core::substring(&trimmed, 1i64 as usize, (trimmed.chars().count() as i64) as usize).to_flow()?;
     }
     let mut index: i64 = 0i64;
     for segment in trimmed.split(flow_core::FlowString::from_static("/").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>().iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4888));
+        __FLOW_LINE.with(|c| c.set(4899));
         if (segment == flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("{"), name)), flow_core::FlowString::from_static("}")))) {
             return flow_core::ok(index);
         }
-        __FLOW_LINE.with(|c| c.set(4891));
+        __FLOW_LINE.with(|c| c.set(4902));
         index = (index + 1i64);
     }
     return flow_core::ok((-1i64));
@@ -24758,14 +24916,14 @@ fn checker__api_record_exists(program: &Program, name: flow_core::FlowString) ->
 
 fn checker__api_inner_result(ret: flow_core::FlowString) -> flow_core::FlowResult<flow_core::FlowString> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(4906));
+    __FLOW_LINE.with(|c| c.set(4917));
     if (!checker__starts((ret).clone(), flow_core::FlowString::from_static("result<"))) {
         return flow_core::ok(flow_core::FlowString::from_static(""));
     }
-    __FLOW_LINE.with(|c| c.set(4909));
+    __FLOW_LINE.with(|c| c.set(4920));
     let raw: flow_core::FlowString = flow_core::substring(&ret, 7i64 as usize, ((ret.chars().count() as i64) - 1i64) as usize).to_flow()?;
     let parts: Vec<flow_core::FlowString> = raw.split(flow_core::FlowString::from_static(",").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>();
-    __FLOW_LINE.with(|c| c.set(4911));
+    __FLOW_LINE.with(|c| c.set(4922));
     return flow_core::ok(flow_core::FlowString::from(parts[0i64 as usize].trim()));
 }
 
@@ -24774,7 +24932,7 @@ fn checker__api_supported_ty(program: &Program, ty: flow_core::FlowString) -> bo
     if (((((ty == flow_core::FlowString::from_static("int")) || (ty == flow_core::FlowString::from_static("string"))) || (ty == flow_core::FlowString::from_static("float"))) || (ty == flow_core::FlowString::from_static("bool"))) || (ty == flow_core::FlowString::from_static("unit"))) {
         return true;
     }
-    __FLOW_LINE.with(|c| c.set(4918));
+    __FLOW_LINE.with(|c| c.set(4929));
     return checker__api_record_exists(&(program).clone(), ty.clone());
 }
 
@@ -24788,7 +24946,7 @@ fn checker__api_nested_field(program: &Program, ty: flow_core::FlowString) -> fl
         for field in record.fields.iter().cloned() {
             flow_core::runtime::checkpoint();
             if (!((((field.ty == flow_core::FlowString::from_static("int")) || (field.ty == flow_core::FlowString::from_static("string"))) || (field.ty == flow_core::FlowString::from_static("float"))) || (field.ty == flow_core::FlowString::from_static("bool")))) {
-                __FLOW_LINE.with(|c| c.set(4930));
+                __FLOW_LINE.with(|c| c.set(4941));
                 return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", field.name, flow_core::FlowString::from_static(": "))), field.ty));
             }
         }
@@ -24800,7 +24958,7 @@ fn checker__setting_int(text: flow_core::FlowString) -> i64 {
     flow_core::runtime::checkpoint();
     let mut value: i64 = 0i64;
     let __flow_try: FlowResult<()> = (|| -> FlowResult<()> {
-            __FLOW_LINE.with(|c| c.set(4941));
+            __FLOW_LINE.with(|c| c.set(4952));
             value = flow_core::to_int(&text)?;
         flow_core::ok(())
     })();
@@ -24815,26 +24973,26 @@ fn checker__body_limit_ok(text: flow_core::FlowString) -> bool {
     flow_core::runtime::checkpoint();
     let mut parts: Vec<flow_core::FlowString> = vec![flow_core::FlowString::from(text.trim())];
     let mut unit: i64 = 1i64;
-    __FLOW_LINE.with(|c| c.set(4952));
+    __FLOW_LINE.with(|c| c.set(4963));
     if flow_core::obs::call_value("core.str.ends_with", || flow_core::core::str_ends_with(&(parts[0i64 as usize]).clone(), &flow_core::FlowString::from_static("KiB"))) {
         unit = 1024i64;
-        __FLOW_LINE.with(|c| c.set(4954));
+        __FLOW_LINE.with(|c| c.set(4965));
         parts = (parts[0i64 as usize]).clone().split(flow_core::FlowString::from_static("KiB").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>();
     } else {
-        __FLOW_LINE.with(|c| c.set(4955));
+        __FLOW_LINE.with(|c| c.set(4966));
         if flow_core::obs::call_value("core.str.ends_with", || flow_core::core::str_ends_with(&(parts[0i64 as usize]).clone(), &flow_core::FlowString::from_static("MiB"))) {
-            __FLOW_LINE.with(|c| c.set(4956));
+            __FLOW_LINE.with(|c| c.set(4967));
             unit = (1024i64 * 1024i64);
-            __FLOW_LINE.with(|c| c.set(4957));
+            __FLOW_LINE.with(|c| c.set(4968));
             parts = (parts[0i64 as usize]).clone().split(flow_core::FlowString::from_static("MiB").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>();
         }
     }
     if ((unit > 1i64) && ((parts.len() as i64) != 2i64)) {
         return false;
     }
-    __FLOW_LINE.with(|c| c.set(4963));
+    __FLOW_LINE.with(|c| c.set(4974));
     let count: i64 = checker__setting_int(flow_core::FlowString::from(parts[0i64 as usize].trim()));
-    __FLOW_LINE.with(|c| c.set(4964));
+    __FLOW_LINE.with(|c| c.set(4975));
     return ((count >= 1i64) && (count <= (((8i64 * 1024i64) * 1024i64) / unit)));
 }
 
@@ -24844,30 +25002,30 @@ fn checker__check_service_keys(svc: &ServiceDecl) -> flow_core::FlowResult<()> {
     let mut seen: Vec<flow_core::FlowString> = vec![];
     for setting in svc.settings.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(4972));
+        __FLOW_LINE.with(|c| c.set(4983));
         if (!checker__contains(&known, (setting.key).clone())) {
-            __FLOW_LINE.with(|c| c.set(4973));
+            __FLOW_LINE.with(|c| c.set(4984));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6014: service '"), svc.name)), flow_core::FlowString::from_static("' không có khoá '"))), setting.key)), flow_core::FlowString::from_static("'"))), checker__suggest_from(&known, (setting.key).clone()))), flow_core::FlowString::from_static(" — khoá hợp lệ: "))), checker__join(&known, flow_core::FlowString::from_static(", ")))));
         }
-        __FLOW_LINE.with(|c| c.set(4975));
+        __FLOW_LINE.with(|c| c.set(4986));
         if checker__contains(&seen, (setting.key).clone()) {
-            __FLOW_LINE.with(|c| c.set(4976));
+            __FLOW_LINE.with(|c| c.set(4987));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6014: khoá '"), setting.key)), flow_core::FlowString::from_static("' viết hai lần trong service '"))), svc.name)), flow_core::FlowString::from_static("' — chỉ giữ một"))));
         }
         seen.push((setting.key).clone());
         if (((setting.key == flow_core::FlowString::from_static("docs")) && (setting.value != flow_core::FlowString::from_static("true"))) && (setting.value != flow_core::FlowString::from_static("false"))) {
-            __FLOW_LINE.with(|c| c.set(4980));
+            __FLOW_LINE.with(|c| c.set(4991));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6013: docs của service '"), svc.name)), flow_core::FlowString::from_static("' phải là true hoặc false, thấy '"))), setting.value)), flow_core::FlowString::from_static("'"))));
         }
-        __FLOW_LINE.with(|c| c.set(4982));
+        __FLOW_LINE.with(|c| c.set(4993));
         if ((setting.key == flow_core::FlowString::from_static("max_body")) && (!checker__body_limit_ok((setting.value).clone()))) {
-            __FLOW_LINE.with(|c| c.set(4983));
+            __FLOW_LINE.with(|c| c.set(4994));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6013: max_body của service '"), svc.name)), flow_core::FlowString::from_static("' phải trong 1..8MiB, viết như \"512KiB\" hoặc \"2MiB\", thấy '"))), setting.value)), flow_core::FlowString::from_static("'"))));
         }
     }
-    __FLOW_LINE.with(|c| c.set(4986));
+    __FLOW_LINE.with(|c| c.set(4997));
     if (!checker__contains(&seen, flow_core::FlowString::from_static("address"))) {
-        __FLOW_LINE.with(|c| c.set(4987));
+        __FLOW_LINE.with(|c| c.set(4998));
         return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6013: service '"), svc.name)), flow_core::FlowString::from_static("' thiếu address, ví dụ: address \"127.0.0.1:8080\""))));
     }
     return flow_core::ok(());
@@ -24881,17 +25039,17 @@ fn checker__check_api_surface(project: &Project) -> flow_core::FlowResult<()> {
     for svc in entry.services.iter().cloned() {
         flow_core::runtime::checkpoint();
         if (names.get(&svc.name).cloned() != flow_core::none()) {
-            __FLOW_LINE.with(|c| c.set(4998));
+            __FLOW_LINE.with(|c| c.set(5009));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6010: service '"), svc.name)), flow_core::FlowString::from_static("' bị khai báo trùng"))));
         }
         names.insert(svc.name.clone(), flow_core::FlowString::from_static("1"));
-        __FLOW_LINE.with(|c| c.set(5001));
+        __FLOW_LINE.with(|c| c.set(5012));
         checker__check_service_keys(&svc)?;
         for setting in svc.settings.iter().cloned() {
             flow_core::runtime::checkpoint();
             if (setting.key == flow_core::FlowString::from_static("address")) {
                 if (addresses.get(&setting.value).cloned() != flow_core::none()) {
-                    __FLOW_LINE.with(|c| c.set(5005));
+                    __FLOW_LINE.with(|c| c.set(5016));
                     return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6008: address '"), setting.value)), flow_core::FlowString::from_static("' bị dùng bởi nhiều service"))));
                 }
                 addresses.insert(setting.value.clone(), flow_core::FlowString::from_static("1"));
@@ -24904,19 +25062,19 @@ fn checker__check_api_surface(project: &Project) -> flow_core::FlowResult<()> {
         for setting in svc.settings.iter().cloned() {
             flow_core::runtime::checkpoint();
             if (setting.key == flow_core::FlowString::from_static("threads")) {
-                __FLOW_LINE.with(|c| c.set(5015));
+                __FLOW_LINE.with(|c| c.set(5026));
                 let count: i64 = checker__setting_int(setting.value.clone());
                 if ((count < 1i64) || (count > 64i64)) {
-                    __FLOW_LINE.with(|c| c.set(5017));
+                    __FLOW_LINE.with(|c| c.set(5028));
                     return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6009: threads của service '"), svc.name)), flow_core::FlowString::from_static("' phải trong 1..64, thấy "))), setting.value)));
                 }
-                __FLOW_LINE.with(|c| c.set(5019));
+                __FLOW_LINE.with(|c| c.set(5030));
                 total_threads = (total_threads + count);
             }
         }
     }
     if (total_threads > 64i64) {
-        __FLOW_LINE.with(|c| c.set(5024));
+        __FLOW_LINE.with(|c| c.set(5035));
         return flow_core::err(flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("E6009: tổng threads "), flow_core::FlowString::from(format!("{}", total_threads)), flow_core::FlowString::from_static(" vượt trần 64"))));
     }
     for svc in entry.services.iter().cloned() {
@@ -24924,10 +25082,10 @@ fn checker__check_api_surface(project: &Project) -> flow_core::FlowResult<()> {
         for setting in svc.settings.iter().cloned() {
             flow_core::runtime::checkpoint();
             if (setting.key == flow_core::FlowString::from_static("max_ws_connections")) {
-                __FLOW_LINE.with(|c| c.set(5029));
+                __FLOW_LINE.with(|c| c.set(5040));
                 let limit: i64 = checker__setting_int(setting.value.clone());
                 if ((limit < 1i64) || (limit > 65536i64)) {
-                    __FLOW_LINE.with(|c| c.set(5031));
+                    __FLOW_LINE.with(|c| c.set(5042));
                     return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6013: max_ws_connections của service '"), svc.name)), flow_core::FlowString::from_static("' phải trong 1..65536, thấy "))), setting.value)));
                 }
             }
@@ -24935,9 +25093,9 @@ fn checker__check_api_surface(project: &Project) -> flow_core::FlowResult<()> {
                 for origin in setting.value.split(flow_core::FlowString::from_static(",").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>().iter().cloned() {
                     flow_core::runtime::checkpoint();
                     let item: flow_core::FlowString = flow_core::FlowString::from(origin.trim());
-                    __FLOW_LINE.with(|c| c.set(5037));
+                    __FLOW_LINE.with(|c| c.set(5048));
                     if (((item != flow_core::FlowString::from_static("*")) && (!checker__starts((item).clone(), flow_core::FlowString::from_static("http://")))) && (!checker__starts((item).clone(), flow_core::FlowString::from_static("https://")))) {
-                        __FLOW_LINE.with(|c| c.set(5038));
+                        __FLOW_LINE.with(|c| c.set(5049));
                         return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6013: ws_origins của service '"), svc.name)), flow_core::FlowString::from_static("' là danh sách cách nhau dấu phẩy gồm `https://host[:cổng]` hoặc `*`, thấy '"))), item)), flow_core::FlowString::from_static("'"))));
                     }
                 }
@@ -24952,27 +25110,27 @@ fn checker__check_api_surface(project: &Project) -> flow_core::FlowResult<()> {
             let mut target: flow_core::FlowString = annotation.target.clone();
             if (target == flow_core::FlowString::from_static("")) {
                 if ((entry.services.len() as i64) == 1i64) {
-                    __FLOW_LINE.with(|c| c.set(5050));
+                    __FLOW_LINE.with(|c| c.set(5061));
                     target = entry.services[0i64 as usize].name.clone();
                 } else {
-                    __FLOW_LINE.with(|c| c.set(5052));
+                    __FLOW_LINE.with(|c| c.set(5063));
                     return flow_core::err(flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("E6006: decorator phải ghi tên service khi chương trình có "), flow_core::FlowString::from(format!("{}", (entry.services.len() as i64))), flow_core::FlowString::from_static(" service"))));
                 }
             }
             if (names.get(&target).cloned() == flow_core::none()) {
-                __FLOW_LINE.with(|c| c.set(5056));
+                __FLOW_LINE.with(|c| c.set(5067));
                 return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6006: decorator trỏ service '"), target)), flow_core::FlowString::from_static("' không tồn tại"))));
             }
             if (!(((((((annotation.method == flow_core::FlowString::from_static("get")) || (annotation.method == flow_core::FlowString::from_static("post"))) || (annotation.method == flow_core::FlowString::from_static("put"))) || (annotation.method == flow_core::FlowString::from_static("patch"))) || (annotation.method == flow_core::FlowString::from_static("delete"))) || (annotation.method == flow_core::FlowString::from_static("ws"))) || (annotation.method == flow_core::FlowString::from_static("grpc")))) {
-                __FLOW_LINE.with(|c| c.set(5059));
+                __FLOW_LINE.with(|c| c.set(5070));
                 return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6007: method '"), annotation.method)), flow_core::FlowString::from_static("' không hỗ trợ"))));
             }
-            __FLOW_LINE.with(|c| c.set(5061));
+            __FLOW_LINE.with(|c| c.set(5072));
             if (!checker__starts_with_slash(annotation.path.clone())) {
-                __FLOW_LINE.with(|c| c.set(5062));
+                __FLOW_LINE.with(|c| c.set(5073));
                 return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6002: path '"), annotation.path)), flow_core::FlowString::from_static("' phải bắt đầu bằng '/'"))));
             }
-            __FLOW_LINE.with(|c| c.set(5064));
+            __FLOW_LINE.with(|c| c.set(5075));
             for name in checker__path_param_names(annotation.path.clone())?.iter().cloned() {
                 flow_core::runtime::checkpoint();
                 let mut found: bool = false;
@@ -24981,65 +25139,65 @@ fn checker__check_api_surface(project: &Project) -> flow_core::FlowResult<()> {
                     if (param.name == name) {
                         found = true;
                         if (!((((param.ty == flow_core::FlowString::from_static("int")) || (param.ty == flow_core::FlowString::from_static("string"))) || (param.ty == flow_core::FlowString::from_static("float"))) || (param.ty == flow_core::FlowString::from_static("bool")))) {
-                            __FLOW_LINE.with(|c| c.set(5070));
+                            __FLOW_LINE.with(|c| c.set(5081));
                             return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6003: tham số path '"), name)), flow_core::FlowString::from_static("' của handler '"))), decl.name)), flow_core::FlowString::from_static("' phải là int/string/float/bool"))));
                         }
                     }
                 }
                 if (!found) {
-                    __FLOW_LINE.with(|c| c.set(5075));
+                    __FLOW_LINE.with(|c| c.set(5086));
                     return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6003: path có '{"), name)), flow_core::FlowString::from_static("}' nhưng handler '"))), decl.name)), flow_core::FlowString::from_static("' thiếu tham số đó"))));
                 }
             }
             if (annotation.method == flow_core::FlowString::from_static("grpc")) {
-                __FLOW_LINE.with(|c| c.set(5080));
+                __FLOW_LINE.with(|c| c.set(5091));
                 let grpc_inner: flow_core::FlowString = checker__api_inner_result(decl.ret.clone())?;
                 if ((decl.params.len() as i64) != 1i64) {
-                    __FLOW_LINE.with(|c| c.set(5082));
+                    __FLOW_LINE.with(|c| c.set(5093));
                     return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6012: handler gRPC '"), decl.name)), flow_core::FlowString::from_static("' phải có đúng một tham số (message request)"))));
                 }
-                __FLOW_LINE.with(|c| c.set(5084));
+                __FLOW_LINE.with(|c| c.set(5095));
                 if (!checker__api_record_exists_all(&(entry).clone(), &(project.units).clone(), decl.params[0i64 as usize].ty.clone())) {
-                    __FLOW_LINE.with(|c| c.set(5085));
+                    __FLOW_LINE.with(|c| c.set(5096));
                     return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6012: tham số của handler gRPC '"), decl.name)), flow_core::FlowString::from_static("' phải là record (message)"))));
                 }
                 if (grpc_inner == flow_core::FlowString::from_static("")) {
-                    __FLOW_LINE.with(|c| c.set(5088));
+                    __FLOW_LINE.with(|c| c.set(5099));
                     return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6012: handler gRPC '"), decl.name)), flow_core::FlowString::from_static("' phải trả result<record, error>"))));
                 }
-                __FLOW_LINE.with(|c| c.set(5090));
+                __FLOW_LINE.with(|c| c.set(5101));
                 if (!checker__api_record_exists_all(&(entry).clone(), &(project.units).clone(), (grpc_inner).clone())) {
-                    __FLOW_LINE.with(|c| c.set(5091));
+                    __FLOW_LINE.with(|c| c.set(5102));
                     return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6012: kiểu trả của handler gRPC '"), decl.name)), flow_core::FlowString::from_static("' phải là record (message)"))));
                 }
                 if (!(annotation.path).clone().contains(flow_core::FlowString::from_static("/").as_str())) {
-                    __FLOW_LINE.with(|c| c.set(5094));
+                    __FLOW_LINE.with(|c| c.set(5105));
                     return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6012: path gRPC '"), annotation.path)), flow_core::FlowString::from_static("' phải có dạng /pkg.Service/Method"))));
                 }
             }
             if (annotation.method == flow_core::FlowString::from_static("ws")) {
-                __FLOW_LINE.with(|c| c.set(5098));
+                __FLOW_LINE.with(|c| c.set(5109));
                 let ws_inner: flow_core::FlowString = checker__api_inner_result(decl.ret.clone())?;
-                __FLOW_LINE.with(|c| c.set(5099));
+                __FLOW_LINE.with(|c| c.set(5110));
                 if ((((decl.params.len() as i64) != 1i64) || (decl.params[0i64 as usize].ty != flow_core::FlowString::from_static("WsConn"))) || (ws_inner != flow_core::FlowString::from_static("unit"))) {
-                    __FLOW_LINE.with(|c| c.set(5100));
+                    __FLOW_LINE.with(|c| c.set(5111));
                     return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6011: handler ws '"), decl.name)), flow_core::FlowString::from_static("' phải có đúng một tham số WsConn và trả result<unit, error>"))));
                 }
             }
             if ((annotation.method != flow_core::FlowString::from_static("ws")) && (annotation.method != flow_core::FlowString::from_static("grpc"))) {
                 for param in decl.params.iter().cloned() {
                     flow_core::runtime::checkpoint();
-                    __FLOW_LINE.with(|c| c.set(5105));
+                    __FLOW_LINE.with(|c| c.set(5116));
                     if (checker__api_path_index(annotation.path.clone(), param.name.clone())? < 0i64) {
-                        __FLOW_LINE.with(|c| c.set(5106));
+                        __FLOW_LINE.with(|c| c.set(5117));
                         if ((param.ty != flow_core::FlowString::from_static("bytes")) && (!checker__api_supported_ty(&(entry).clone(), param.ty.clone()))) {
-                            __FLOW_LINE.with(|c| c.set(5107));
+                            __FLOW_LINE.with(|c| c.set(5118));
                             return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6004: tham số '"), param.name)), flow_core::FlowString::from_static("' của handler '"))), decl.name)), flow_core::FlowString::from_static("' dùng kiểu chưa hỗ trợ"))));
                         }
-                        __FLOW_LINE.with(|c| c.set(5109));
+                        __FLOW_LINE.with(|c| c.set(5120));
                         let nested: flow_core::FlowString = checker__api_nested_field(&entry, param.ty.clone());
                         if (nested != flow_core::FlowString::from_static("")) {
-                            __FLOW_LINE.with(|c| c.set(5111));
+                            __FLOW_LINE.with(|c| c.set(5122));
                             return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6004: body '"), param.ty)), flow_core::FlowString::from_static("' của handler '"))), decl.name)), flow_core::FlowString::from_static("' có field chưa hỗ trợ ("))), nested)), flow_core::FlowString::from_static("); field phải là int/string/float/bool, dữ liệu lồng nhau thì dùng http.serve + json.parse"))));
                         }
                     }
@@ -25047,38 +25205,38 @@ fn checker__check_api_surface(project: &Project) -> flow_core::FlowResult<()> {
                 let mut bodies: i64 = 0i64;
                 for param in decl.params.iter().cloned() {
                     flow_core::runtime::checkpoint();
-                    __FLOW_LINE.with(|c| c.set(5117));
+                    __FLOW_LINE.with(|c| c.set(5128));
                     if ((param.ty == flow_core::FlowString::from_static("bytes")) || checker__api_record_exists(&(entry).clone(), param.ty.clone())) {
-                        __FLOW_LINE.with(|c| c.set(5118));
+                        __FLOW_LINE.with(|c| c.set(5129));
                         bodies += 1i64;
                     }
                 }
                 if (bodies > 1i64) {
-                    __FLOW_LINE.with(|c| c.set(5122));
+                    __FLOW_LINE.with(|c| c.set(5133));
                     return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6003: handler '"), decl.name)), flow_core::FlowString::from_static("' có "))), flow_core::FlowString::from(format!("{}", bodies)))), flow_core::FlowString::from_static(" tham số body (`bytes`/record); một request chỉ có một body"))));
                 }
-                __FLOW_LINE.with(|c| c.set(5124));
+                __FLOW_LINE.with(|c| c.set(5135));
                 let inner: flow_core::FlowString = checker__api_inner_result(decl.ret.clone())?;
                 if (inner == flow_core::FlowString::from_static("")) {
-                    __FLOW_LINE.with(|c| c.set(5126));
+                    __FLOW_LINE.with(|c| c.set(5137));
                     return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6004: handler '"), decl.name)), flow_core::FlowString::from_static("' phải trả result<T, error>"))));
                 }
-                __FLOW_LINE.with(|c| c.set(5128));
+                __FLOW_LINE.with(|c| c.set(5139));
                 if (((inner != flow_core::FlowString::from_static("bytes")) && (inner != flow_core::FlowString::from_static("HttpResponse"))) && (!checker__api_supported_ty(&(entry).clone(), (inner).clone()))) {
-                    __FLOW_LINE.with(|c| c.set(5129));
+                    __FLOW_LINE.with(|c| c.set(5140));
                     return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6004: handler '"), decl.name)), flow_core::FlowString::from_static("' trả kiểu response chưa hỗ trợ: "))), inner)));
                 }
-                __FLOW_LINE.with(|c| c.set(5131));
+                __FLOW_LINE.with(|c| c.set(5142));
                 let nested_out: flow_core::FlowString = checker__api_nested_field(&entry, inner.clone());
                 if (nested_out != flow_core::FlowString::from_static("")) {
-                    __FLOW_LINE.with(|c| c.set(5133));
+                    __FLOW_LINE.with(|c| c.set(5144));
                     return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6004: handler '"), decl.name)), flow_core::FlowString::from_static("' trả '"))), inner)), flow_core::FlowString::from_static("' có field chưa hỗ trợ ("))), nested_out)), flow_core::FlowString::from_static("); field phải là int/string/float/bool, JSON lồng nhau thì dùng http.serve + json.stringify"))));
                 }
             }
-            __FLOW_LINE.with(|c| c.set(5136));
+            __FLOW_LINE.with(|c| c.set(5147));
             let key: flow_core::FlowString = flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", target, flow_core::FlowString::from_static(" "))), annotation.method)), flow_core::FlowString::from_static(" "))), annotation.path));
             if (routes.get(&key).cloned() != flow_core::none()) {
-                __FLOW_LINE.with(|c| c.set(5138));
+                __FLOW_LINE.with(|c| c.set(5149));
                 return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E6001: route "), annotation.method)), flow_core::FlowString::from_static(" "))), annotation.path)), flow_core::FlowString::from_static(" bị khai báo trùng"))));
             }
             routes.insert(key.clone(), flow_core::FlowString::from_static("1"));
@@ -25092,7 +25250,7 @@ fn checker__starts_with_slash(path: flow_core::FlowString) -> bool {
     if ((path.chars().count() as i64) == 0i64) {
         return false;
     }
-    __FLOW_LINE.with(|c| c.set(5150));
+    __FLOW_LINE.with(|c| c.set(5161));
     if let Some(first) = path.chars().nth(0i64 as usize).map(flow_core::FlowString::from) {
         return (first == flow_core::FlowString::from_static("/"));
     }
@@ -25102,9 +25260,9 @@ fn checker__starts_with_slash(path: flow_core::FlowString) -> bool {
 fn checker__base_type_name(name: flow_core::FlowString) -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
     let parts: Vec<flow_core::FlowString> = (name).clone().split(flow_core::FlowString::from_static("__").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>();
-    __FLOW_LINE.with(|c| c.set(5159));
+    __FLOW_LINE.with(|c| c.set(5170));
     if (((parts.len() as i64) > 1i64) && ((parts[0i64 as usize].chars().count() as i64) > 0i64)) {
-        __FLOW_LINE.with(|c| c.set(5160));
+        __FLOW_LINE.with(|c| c.set(5171));
         return (parts[0i64 as usize]).clone();
     }
     return name.clone();
@@ -25115,70 +25273,70 @@ fn checker__check_types(program: &Program) -> flow_core::FlowResult<()> {
     let mut seen_records: Vec<flow_core::FlowString> = vec![];
     for decl in program.records.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(5173));
+        __FLOW_LINE.with(|c| c.set(5184));
         let base: flow_core::FlowString = checker__base_type_name((decl.name).clone());
-        __FLOW_LINE.with(|c| c.set(5174));
+        __FLOW_LINE.with(|c| c.set(5185));
         checker__reject_rust_keyword((base).clone(), flow_core::FlowString::from_static("record"))?;
-        __FLOW_LINE.with(|c| c.set(5175));
+        __FLOW_LINE.with(|c| c.set(5186));
         if checker__builtin_type_name((base).clone()) {
-            __FLOW_LINE.with(|c| c.set(5176));
+            __FLOW_LINE.with(|c| c.set(5187));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E2006: kiểu '"), base)), flow_core::FlowString::from_static("' trùng tên kiểu dựng sẵn — đổi tên"))));
         }
-        __FLOW_LINE.with(|c| c.set(5178));
+        __FLOW_LINE.with(|c| c.set(5189));
         if checker__contains(&(seen_records).clone(), (decl.name).clone()) {
-            __FLOW_LINE.with(|c| c.set(5179));
+            __FLOW_LINE.with(|c| c.set(5190));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("E2006: record '"), (decl.name).clone(), flow_core::FlowString::from_static("' được khai báo hai lần"))));
         }
         seen_records.push((decl.name).clone());
         let mut seen_fields: Vec<flow_core::FlowString> = vec![];
         for field in decl.fields.iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(5184));
+            __FLOW_LINE.with(|c| c.set(5195));
             checker__reject_rust_keyword((field.name).clone(), flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("field của record '"), (decl.name).clone(), flow_core::FlowString::from_static("'"))))?;
-            __FLOW_LINE.with(|c| c.set(5185));
+            __FLOW_LINE.with(|c| c.set(5196));
             if checker__contains(&(seen_fields).clone(), (field.name).clone()) {
-                __FLOW_LINE.with(|c| c.set(5186));
+                __FLOW_LINE.with(|c| c.set(5197));
                 return flow_core::err(flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("E2006: record '"), (decl.name).clone(), flow_core::FlowString::from_static("' có hai field cùng tên '"), (field.name).clone(), flow_core::FlowString::from_static("'"))));
             }
             seen_fields.push((field.name).clone());
-            __FLOW_LINE.with(|c| c.set(5189));
+            __FLOW_LINE.with(|c| c.set(5200));
             checker__check_field_ty((decl.name).clone(), (field.name).clone(), (field.ty).clone(), false)?;
         }
     }
     for decl in program.enums.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(5193));
+        __FLOW_LINE.with(|c| c.set(5204));
         let base: flow_core::FlowString = checker__base_type_name((decl.name).clone());
-        __FLOW_LINE.with(|c| c.set(5194));
+        __FLOW_LINE.with(|c| c.set(5205));
         checker__reject_rust_keyword((base).clone(), flow_core::FlowString::from_static("enum"))?;
-        __FLOW_LINE.with(|c| c.set(5195));
+        __FLOW_LINE.with(|c| c.set(5206));
         if checker__builtin_type_name((base).clone()) {
-            __FLOW_LINE.with(|c| c.set(5196));
+            __FLOW_LINE.with(|c| c.set(5207));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E2006: kiểu '"), base)), flow_core::FlowString::from_static("' trùng tên kiểu dựng sẵn — đổi tên"))));
         }
         let mut seen_variants: Vec<flow_core::FlowString> = vec![];
         for variant in decl.variants.iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(5200));
+            __FLOW_LINE.with(|c| c.set(5211));
             checker__reject_rust_keyword((variant.name).clone(), flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("variant của enum '"), (decl.name).clone(), flow_core::FlowString::from_static("'"))))?;
-            __FLOW_LINE.with(|c| c.set(5201));
+            __FLOW_LINE.with(|c| c.set(5212));
             if checker__contains(&(seen_variants).clone(), (variant.name).clone()) {
-                __FLOW_LINE.with(|c| c.set(5202));
+                __FLOW_LINE.with(|c| c.set(5213));
                 return flow_core::err(flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("E2006: enum '"), (decl.name).clone(), flow_core::FlowString::from_static("' có hai variant cùng tên '"), (variant.name).clone(), flow_core::FlowString::from_static("'"))));
             }
             seen_variants.push((variant.name).clone());
             let mut seen_fields: Vec<flow_core::FlowString> = vec![];
             for field in variant.fields.iter().cloned() {
                 flow_core::runtime::checkpoint();
-                __FLOW_LINE.with(|c| c.set(5207));
+                __FLOW_LINE.with(|c| c.set(5218));
                 checker__reject_rust_keyword((field.name).clone(), flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("field của variant '"), (variant.name).clone(), flow_core::FlowString::from_static("'"))))?;
-                __FLOW_LINE.with(|c| c.set(5208));
+                __FLOW_LINE.with(|c| c.set(5219));
                 if checker__contains(&(seen_fields).clone(), (field.name).clone()) {
-                    __FLOW_LINE.with(|c| c.set(5209));
+                    __FLOW_LINE.with(|c| c.set(5220));
                     return flow_core::err(flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("E2006: variant '"), (variant.name).clone(), flow_core::FlowString::from_static("' có hai field cùng tên '"), (field.name).clone(), flow_core::FlowString::from_static("'"))));
                 }
                 seen_fields.push((field.name).clone());
-                __FLOW_LINE.with(|c| c.set(5213));
+                __FLOW_LINE.with(|c| c.set(5224));
                 checker__check_field_ty((decl.name).clone(), flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", variant.name, flow_core::FlowString::from_static("."))), field.name)), (field.ty).clone(), true)?;
             }
         }
@@ -25192,10 +25350,10 @@ fn checker__check_field_ty(owner: flow_core::FlowString, field: flow_core::FlowS
         if allow_recursive {
             return flow_core::ok(());
         }
-        __FLOW_LINE.with(|c| c.set(5227));
+        __FLOW_LINE.with(|c| c.set(5238));
         return flow_core::err(flow_core::FlowString::from(format!("{}{}{}{}{}{}{}", flow_core::FlowString::from_static("E2015: '"), (owner).clone(), flow_core::FlowString::from_static("' chứa chính nó ở field '"), (field).clone(), flow_core::FlowString::from_static("' — record chưa có Box; dùng list<"), (owner).clone(), flow_core::FlowString::from_static("> hoặc arena list + id"))));
     }
-    __FLOW_LINE.with(|c| c.set(5229));
+    __FLOW_LINE.with(|c| c.set(5240));
     return checker__check_map_key((ty).clone(), flow_core::FlowString::from(format!("{}{}{}", (owner).clone(), flow_core::FlowString::from_static("."), (field).clone())));
 }
 
@@ -25240,52 +25398,52 @@ fn checker__check_type_refs(type_names: &std::collections::BTreeMap<flow_core::F
         return flow_core::ok(());
     }
     if (text == flow_core::FlowString::from_static("unknown")) {
-        __FLOW_LINE.with(|c| c.set(5269));
+        __FLOW_LINE.with(|c| c.set(5280));
         return flow_core::err(flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("E2003: kiểu 'unknown' là kiểu nội bộ — không dùng trong khai báo ở "), (owner).clone(), flow_core::FlowString::from_static("; ghi kiểu cụ thể"))));
     }
     if (((((((((text == flow_core::FlowString::from_static("int")) || (text == flow_core::FlowString::from_static("float"))) || (text == flow_core::FlowString::from_static("bool"))) || (text == flow_core::FlowString::from_static("string"))) || (text == flow_core::FlowString::from_static("duration"))) || (text == flow_core::FlowString::from_static("datetime"))) || (text == flow_core::FlowString::from_static("unit"))) || (text == flow_core::FlowString::from_static("bytes"))) || (text == flow_core::FlowString::from_static("error"))) {
         return flow_core::ok(());
     }
-    __FLOW_LINE.with(|c| c.set(5274));
+    __FLOW_LINE.with(|c| c.set(5285));
     if (checker__starts((text).clone(), flow_core::FlowString::from_static("list<")) || checker__starts((text).clone(), flow_core::FlowString::from_static("option<"))) {
-        __FLOW_LINE.with(|c| c.set(5275));
+        __FLOW_LINE.with(|c| c.set(5286));
         return checker__check_type_refs(type_names, opaque, checker__inner_of((text).clone()), owner.clone());
     }
-    __FLOW_LINE.with(|c| c.set(5277));
+    __FLOW_LINE.with(|c| c.set(5288));
     if checker__starts((text).clone(), flow_core::FlowString::from_static("result<")) {
-        __FLOW_LINE.with(|c| c.set(5278));
+        __FLOW_LINE.with(|c| c.set(5289));
         let pair: TypePair = checker__split_type_pair(checker__inner_of((text).clone()));
         if ((pair.left == flow_core::FlowString::from_static("")) || (pair.right != flow_core::FlowString::from_static("error"))) {
-            __FLOW_LINE.with(|c| c.set(5280));
+            __FLOW_LINE.with(|c| c.set(5291));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}{}{}", flow_core::FlowString::from_static("E2003: result phải có dạng result<T, error> ở "), (owner).clone(), flow_core::FlowString::from_static(", thấy "), (text).clone())));
         }
-        __FLOW_LINE.with(|c| c.set(5282));
+        __FLOW_LINE.with(|c| c.set(5293));
         return checker__check_type_refs(type_names, opaque, pair.left.clone(), owner.clone());
     }
-    __FLOW_LINE.with(|c| c.set(5284));
+    __FLOW_LINE.with(|c| c.set(5295));
     if checker__starts((text).clone(), flow_core::FlowString::from_static("map<")) {
-        __FLOW_LINE.with(|c| c.set(5285));
+        __FLOW_LINE.with(|c| c.set(5296));
         checker__check_map_key((text).clone(), (owner).clone())?;
-        __FLOW_LINE.with(|c| c.set(5286));
+        __FLOW_LINE.with(|c| c.set(5297));
         let inner: flow_core::FlowString = checker__inner_of((text).clone());
-        __FLOW_LINE.with(|c| c.set(5287));
+        __FLOW_LINE.with(|c| c.set(5298));
         return checker__check_type_refs(type_names, opaque, checker__map_value_ty((inner).clone()), owner.clone());
     }
-    __FLOW_LINE.with(|c| c.set(5289));
+    __FLOW_LINE.with(|c| c.set(5300));
     if checker__starts((text).clone(), flow_core::FlowString::from_static("fn(")) {
         let mut depth: i64 = 0i64;
         let mut close: i64 = (-1i64);
         let mut i: i64 = 0i64;
         while (i < ((text).clone().chars().count() as i64)) {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(5294));
+            __FLOW_LINE.with(|c| c.set(5305));
             if let Some(ch) = (text).clone().chars().nth(i as usize).map(flow_core::FlowString::from) {
                 if (ch == flow_core::FlowString::from_static("(")) {
-                    __FLOW_LINE.with(|c| c.set(5296));
+                    __FLOW_LINE.with(|c| c.set(5307));
                     depth += 1i64;
                 } else {
                     if (ch == flow_core::FlowString::from_static(")")) {
-                        __FLOW_LINE.with(|c| c.set(5298));
+                        __FLOW_LINE.with(|c| c.set(5309));
                         depth -= 1i64;
                         if (depth == 0i64) {
                             close = i;
@@ -25294,27 +25452,27 @@ fn checker__check_type_refs(type_names: &std::collections::BTreeMap<flow_core::F
                     }
                 }
             }
-            __FLOW_LINE.with(|c| c.set(5305));
+            __FLOW_LINE.with(|c| c.set(5316));
             i += 1i64;
         }
         if (close < 0i64) {
-            __FLOW_LINE.with(|c| c.set(5308));
+            __FLOW_LINE.with(|c| c.set(5319));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}{}{}", flow_core::FlowString::from_static("E2003: kiểu hàm không hợp lệ ở "), (owner).clone(), flow_core::FlowString::from_static(": "), (text).clone())));
         }
-        __FLOW_LINE.with(|c| c.set(5310));
+        __FLOW_LINE.with(|c| c.set(5321));
         let rest: flow_core::FlowString = flow_core::substring(&(text).clone(), (close + 1i64) as usize, ((text).clone().chars().count() as i64) as usize).to_flow()?;
-        __FLOW_LINE.with(|c| c.set(5311));
+        __FLOW_LINE.with(|c| c.set(5322));
         if (!checker__starts((rest).clone(), flow_core::FlowString::from_static("->"))) {
-            __FLOW_LINE.with(|c| c.set(5312));
+            __FLOW_LINE.with(|c| c.set(5323));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}{}{}", flow_core::FlowString::from_static("E2003: kiểu hàm thiếu '->' ở "), (owner).clone(), flow_core::FlowString::from_static(": "), (text).clone())));
         }
-        __FLOW_LINE.with(|c| c.set(5314));
+        __FLOW_LINE.with(|c| c.set(5325));
         let arg: flow_core::FlowString = flow_core::substring(&(text).clone(), 3i64 as usize, close as usize).to_flow()?;
-        __FLOW_LINE.with(|c| c.set(5315));
+        __FLOW_LINE.with(|c| c.set(5326));
         let ret: flow_core::FlowString = flow_core::substring(&(rest).clone(), 2i64 as usize, ((rest).clone().chars().count() as i64) as usize).to_flow()?;
-        __FLOW_LINE.with(|c| c.set(5316));
+        __FLOW_LINE.with(|c| c.set(5327));
         checker__check_type_refs(type_names, opaque, arg.clone(), (owner).clone())?;
-        __FLOW_LINE.with(|c| c.set(5317));
+        __FLOW_LINE.with(|c| c.set(5328));
         return checker__check_type_refs(type_names, opaque, ret.clone(), owner.clone());
     }
     if (type_names.get(&(text).clone()).cloned() != flow_core::none()) {
@@ -25323,7 +25481,7 @@ fn checker__check_type_refs(type_names: &std::collections::BTreeMap<flow_core::F
     if (opaque.get(&text).cloned() != flow_core::none()) {
         return flow_core::ok(());
     }
-    __FLOW_LINE.with(|c| c.set(5325));
+    __FLOW_LINE.with(|c| c.set(5336));
     return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("E2003: kiểu '"), (text).clone(), flow_core::FlowString::from_static("' không tồn tại ở "))), owner)), flow_core::FlowString::from_static(" — dùng kiểu dựng sẵn hoặc khai báo record/enum"))));
 }
 
@@ -25333,7 +25491,7 @@ fn checker__check_program_type_refs(program: &Program, type_names: &std::collect
         flow_core::runtime::checkpoint();
         for field in decl.fields.iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(5332));
+            __FLOW_LINE.with(|c| c.set(5343));
             checker__check_type_refs(type_names, opaque, (field.ty).clone(), flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("field '"), (field.name).clone(), flow_core::FlowString::from_static("' của record '"), (decl.name).clone(), flow_core::FlowString::from_static("'"))))?;
         }
     }
@@ -25343,7 +25501,7 @@ fn checker__check_program_type_refs(program: &Program, type_names: &std::collect
             flow_core::runtime::checkpoint();
             for field in variant.fields.iter().cloned() {
                 flow_core::runtime::checkpoint();
-                __FLOW_LINE.with(|c| c.set(5338));
+                __FLOW_LINE.with(|c| c.set(5349));
                 checker__check_type_refs(type_names, opaque, (field.ty).clone(), flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("field '"), (field.name).clone(), flow_core::FlowString::from_static("' của variant '"), (variant.name).clone(), flow_core::FlowString::from_static("'"))))?;
             }
         }
@@ -25352,10 +25510,10 @@ fn checker__check_program_type_refs(program: &Program, type_names: &std::collect
         flow_core::runtime::checkpoint();
         for param in decl.params.iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(5344));
+            __FLOW_LINE.with(|c| c.set(5355));
             checker__check_type_refs(type_names, opaque, (param.ty).clone(), flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("tham số '"), (param.name).clone(), flow_core::FlowString::from_static("' của '"), (decl.name).clone(), flow_core::FlowString::from_static("'"))))?;
         }
-        __FLOW_LINE.with(|c| c.set(5346));
+        __FLOW_LINE.with(|c| c.set(5357));
         checker__check_type_refs(type_names, opaque, (decl.ret).clone(), flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("kiểu trả về của '"), (decl.name).clone(), flow_core::FlowString::from_static("'"))))?;
     }
     for stmt in program.stmt_nodes.iter().cloned() {
@@ -25368,7 +25526,7 @@ fn checker__check_program_type_refs(program: &Program, type_names: &std::collect
         if (declared != flow_core::FlowString::from_static("")) {
             let mut failure: flow_core::FlowString = flow_core::FlowString::from_static("");
             let __flow_try: FlowResult<()> = (|| -> FlowResult<()> {
-                    __FLOW_LINE.with(|c| c.set(5357));
+                    __FLOW_LINE.with(|c| c.set(5368));
                     checker__check_type_refs(type_names, opaque, declared.clone(), flow_core::FlowString::from_static("khai báo kiểu trong let"))?;
                 flow_core::ok(())
             })();
@@ -25377,7 +25535,7 @@ fn checker__check_program_type_refs(program: &Program, type_names: &std::collect
                 failure = e.message.clone().to_flow().clone();
             }
             if (failure != flow_core::FlowString::from_static("")) {
-                __FLOW_LINE.with(|c| c.set(5362));
+                __FLOW_LINE.with(|c| c.set(5373));
                 return flow_core::err(checker__with_pos((failure).clone(), stmt.line, stmt.column));
             }
         }
@@ -25394,20 +25552,20 @@ fn checker__inline_type_targets(type_names: &std::collections::BTreeMap<flow_cor
         if (type_names.get(&(text).clone()).cloned() != flow_core::none()) {
             return vec![text.clone()];
         }
-        __FLOW_LINE.with(|c| c.set(5379));
+        __FLOW_LINE.with(|c| c.set(5390));
         if checker__starts((text).clone(), flow_core::FlowString::from_static("option<")) {
-            __FLOW_LINE.with(|c| c.set(5380));
+            __FLOW_LINE.with(|c| c.set(5391));
             text = checker__inner_of((text).clone());
         } else {
-            __FLOW_LINE.with(|c| c.set(5381));
+            __FLOW_LINE.with(|c| c.set(5392));
             if checker__starts((text).clone(), flow_core::FlowString::from_static("result<")) {
-                __FLOW_LINE.with(|c| c.set(5382));
+                __FLOW_LINE.with(|c| c.set(5393));
                 text = checker__result_payload((text).clone());
             } else {
                 return vec![];
             }
         }
-        __FLOW_LINE.with(|c| c.set(5386));
+        __FLOW_LINE.with(|c| c.set(5397));
         i += 1i64;
     }
     return vec![];
@@ -25421,7 +25579,7 @@ fn checker__add_program_type_edges(edges: std::collections::BTreeMap<flow_core::
         let mut targets: Vec<flow_core::FlowString> = vec![];
         for field in decl.fields.iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(5397));
+            __FLOW_LINE.with(|c| c.set(5408));
             for target in checker__inline_type_targets(type_names, (field.ty).clone()).iter().cloned() {
                 flow_core::runtime::checkpoint();
                 targets.push((target).clone());
@@ -25439,7 +25597,7 @@ fn checker__add_program_type_edges(edges: std::collections::BTreeMap<flow_core::
                 if (field.ty == decl.name) {
                     continue;
                 }
-                __FLOW_LINE.with(|c| c.set(5411));
+                __FLOW_LINE.with(|c| c.set(5422));
                 for target in checker__inline_type_targets(type_names, (field.ty).clone()).iter().cloned() {
                     flow_core::runtime::checkpoint();
                     targets.push((target).clone());
@@ -25456,7 +25614,7 @@ fn checker__reaches_type(edges: &std::collections::BTreeMap<flow_core::FlowStrin
     if (current == target) {
         return true;
     }
-    __FLOW_LINE.with(|c| c.set(5426));
+    __FLOW_LINE.with(|c| c.set(5437));
     if checker__contains(&seen, (current).clone()) {
         return false;
     }
@@ -25465,7 +25623,7 @@ fn checker__reaches_type(edges: &std::collections::BTreeMap<flow_core::FlowStrin
     if let Some(targets) = edges.get(&current).cloned() {
         for t in targets.iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(5433));
+            __FLOW_LINE.with(|c| c.set(5444));
             if checker__reaches_type(edges, (target).clone(), (t).clone(), (next_seen).clone()) {
                 return true;
             }
@@ -25479,7 +25637,7 @@ fn checker__type_in_cycle(edges: &std::collections::BTreeMap<flow_core::FlowStri
     if let Some(targets) = edges.get(&name).cloned() {
         for t in targets.iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(5444));
+            __FLOW_LINE.with(|c| c.set(5455));
             if checker__reaches_type(edges, (name).clone(), (t).clone(), vec![]) {
                 return true;
             }
@@ -25491,14 +25649,14 @@ fn checker__type_in_cycle(edges: &std::collections::BTreeMap<flow_core::FlowStri
 fn checker__check_type_cycles(project: &Project) -> flow_core::FlowResult<()> {
     flow_core::runtime::checkpoint();
     let mut names: Vec<flow_core::FlowString> = vec![];
-    __FLOW_LINE.with(|c| c.set(5461));
+    __FLOW_LINE.with(|c| c.set(5472));
     for name in checker__program_type_names(&(project.entry).clone()).iter().cloned() {
         flow_core::runtime::checkpoint();
         names.push((name).clone());
     }
     for unit in (project.units).clone().iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(5465));
+        __FLOW_LINE.with(|c| c.set(5476));
         for name in checker__program_type_names(&(unit.program).clone()).iter().cloned() {
             flow_core::runtime::checkpoint();
             names.push((name).clone());
@@ -25507,33 +25665,33 @@ fn checker__check_type_cycles(project: &Project) -> flow_core::FlowResult<()> {
     let mut seen: Vec<flow_core::FlowString> = vec![];
     for name in names.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(5471));
+        __FLOW_LINE.with(|c| c.set(5482));
         if checker__contains(&(seen).clone(), (name).clone()) {
-            __FLOW_LINE.with(|c| c.set(5472));
+            __FLOW_LINE.with(|c| c.set(5483));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("E2006: kiểu '"), (name).clone(), flow_core::FlowString::from_static("' được khai báo hai lần (record/enum trùng tên, cùng hoặc khác file)"))));
         }
         seen.push((name).clone());
     }
-    __FLOW_LINE.with(|c| c.set(5476));
+    __FLOW_LINE.with(|c| c.set(5487));
     let type_names: std::collections::BTreeMap<flow_core::FlowString, bool> = checker__type_name_set(&(names).clone());
-    __FLOW_LINE.with(|c| c.set(5477));
+    __FLOW_LINE.with(|c| c.set(5488));
     let opaque: std::collections::BTreeMap<flow_core::FlowString, ApiType> = checker__opaque_map();
-    __FLOW_LINE.with(|c| c.set(5478));
+    __FLOW_LINE.with(|c| c.set(5489));
     checker__check_program_type_refs(&(project.entry).clone(), &type_names, &opaque)?;
     for unit in (project.units).clone().iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(5480));
+        __FLOW_LINE.with(|c| c.set(5491));
         checker__check_program_type_refs(&(unit.program).clone(), &type_names, &opaque)?;
     }
     let mut fn_names: Vec<flow_core::FlowString> = vec![];
-    __FLOW_LINE.with(|c| c.set(5483));
+    __FLOW_LINE.with(|c| c.set(5494));
     for name in checker__program_fn_names(&(project.entry).clone()).iter().cloned() {
         flow_core::runtime::checkpoint();
         fn_names.push((name).clone());
     }
     for unit in (project.units).clone().iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(5487));
+        __FLOW_LINE.with(|c| c.set(5498));
         for name in checker__program_fn_names(&(unit.program).clone()).iter().cloned() {
             flow_core::runtime::checkpoint();
             fn_names.push((name).clone());
@@ -25541,32 +25699,32 @@ fn checker__check_type_cycles(project: &Project) -> flow_core::FlowResult<()> {
     }
     for job in (project.entry.jobs).clone().iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(5492));
+        __FLOW_LINE.with(|c| c.set(5503));
         fn_names.push(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("job__"), job.name)));
     }
     let mut seen_fns: Vec<flow_core::FlowString> = vec![];
     for name in fn_names.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(5496));
+        __FLOW_LINE.with(|c| c.set(5507));
         if checker__contains(&(seen_fns).clone(), (name).clone()) {
-            __FLOW_LINE.with(|c| c.set(5497));
+            __FLOW_LINE.with(|c| c.set(5508));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("E2006: hàm '"), (name).clone(), flow_core::FlowString::from_static("' bị trùng tên sau khi mangle (hàm entry/module trùng <alias>__<fn> hoặc trùng job__<tên>) — đổi tên"))));
         }
         seen_fns.push((name).clone());
     }
     let mut edges: std::collections::BTreeMap<flow_core::FlowString, Vec<flow_core::FlowString>> = std::collections::BTreeMap::new();
-    __FLOW_LINE.with(|c| c.set(5502));
+    __FLOW_LINE.with(|c| c.set(5513));
     edges = checker__add_program_type_edges(edges, &(project.entry).clone(), &type_names);
     for unit in (project.units).clone().iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(5504));
+        __FLOW_LINE.with(|c| c.set(5515));
         edges = checker__add_program_type_edges(edges, &(unit.program).clone(), &type_names);
     }
     for name in names.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(5507));
+        __FLOW_LINE.with(|c| c.set(5518));
         if checker__type_in_cycle(&edges, (name).clone()) {
-            __FLOW_LINE.with(|c| c.set(5508));
+            __FLOW_LINE.with(|c| c.set(5519));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("E2015: kiểu '"), (name).clone(), flow_core::FlowString::from_static("' chứa chính nó qua field (trực tiếp hoặc qua option/result) — chỉ enum tự trỏ trực tiếp mới được bọc Box; dùng list<"), (name).clone(), flow_core::FlowString::from_static("> hoặc arena"))));
         }
     }
@@ -25587,7 +25745,7 @@ fn checker__builtin_type_name(name: flow_core::FlowString) -> bool {
     if (((name == flow_core::FlowString::from_static("std")) || (name == flow_core::FlowString::from_static("flow_core"))) || (name == flow_core::FlowString::from_static("flow_std"))) {
         return true;
     }
-    __FLOW_LINE.with(|c| c.set(5534));
+    __FLOW_LINE.with(|c| c.set(5545));
     for item in registry_data__types().iter().cloned() {
         flow_core::runtime::checkpoint();
         if (item.name == name) {
@@ -25599,21 +25757,21 @@ fn checker__builtin_type_name(name: flow_core::FlowString) -> bool {
 
 fn checker__check_map_key(ty: flow_core::FlowString, owner: flow_core::FlowString) -> flow_core::FlowResult<()> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(5544));
+    __FLOW_LINE.with(|c| c.set(5555));
     if (!checker__starts((ty).clone(), flow_core::FlowString::from_static("map<"))) {
         return flow_core::ok(());
     }
-    __FLOW_LINE.with(|c| c.set(5547));
+    __FLOW_LINE.with(|c| c.set(5558));
     let inner: flow_core::FlowString = flow_core::substring(&(ty).clone(), 4i64 as usize, (((ty).clone().chars().count() as i64) - 1i64) as usize).to_flow()?;
     let parts: Vec<flow_core::FlowString> = (inner).clone().split(flow_core::FlowString::from_static(",").as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>();
     if (((parts).clone().len() as i64) < 2i64) {
-        __FLOW_LINE.with(|c| c.set(5550));
+        __FLOW_LINE.with(|c| c.set(5561));
         return flow_core::err(flow_core::FlowString::from(format!("{}{}{}{}", flow_core::FlowString::from_static("E2003: map cần hai tham số kiểu ở "), (owner).clone(), flow_core::FlowString::from_static(", thấy "), (ty).clone())));
     }
-    __FLOW_LINE.with(|c| c.set(5552));
+    __FLOW_LINE.with(|c| c.set(5563));
     let key: flow_core::FlowString = flow_core::FlowString::from(parts[0i64 as usize].trim());
     if (key != flow_core::FlowString::from_static("string")) {
-        __FLOW_LINE.with(|c| c.set(5554));
+        __FLOW_LINE.with(|c| c.set(5565));
         return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("E2003: map chỉ nhận khoá string ở "), (owner).clone(), flow_core::FlowString::from_static(", thấy "))), key)));
     }
     return flow_core::ok(());
@@ -25626,14 +25784,14 @@ fn checker__check_type_derives(program: &Program, globals: &Globals) -> flow_cor
         for field in decl.fields.iter().cloned() {
             flow_core::runtime::checkpoint();
             let ty: flow_core::FlowString = field.ty.clone();
-            __FLOW_LINE.with(|c| c.set(5563));
+            __FLOW_LINE.with(|c| c.set(5574));
             if (!checker__eq_ty_basic((ty).clone(), &globals.eq_types, &globals.opaque)) {
-                __FLOW_LINE.with(|c| c.set(5564));
+                __FLOW_LINE.with(|c| c.set(5575));
                 return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E2003: record '"), decl.name)), flow_core::FlowString::from_static("' field '"))), field.name)), flow_core::FlowString::from_static("' kiểu "))), ty)), flow_core::FlowString::from_static(" không PartialEq — record/enum derive PartialEq nên build sẽ hỏng"))));
             }
-            __FLOW_LINE.with(|c| c.set(5566));
+            __FLOW_LINE.with(|c| c.set(5577));
             if (!checker__clone_ty_basic((ty).clone(), &globals.clone_types, &globals.opaque)) {
-                __FLOW_LINE.with(|c| c.set(5567));
+                __FLOW_LINE.with(|c| c.set(5578));
                 return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E2003: record '"), decl.name)), flow_core::FlowString::from_static("' field '"))), field.name)), flow_core::FlowString::from_static("' kiểu "))), ty)), flow_core::FlowString::from_static(" không Clone — record/enum derive Clone nên build sẽ hỏng"))));
             }
         }
@@ -25645,14 +25803,14 @@ fn checker__check_type_derives(program: &Program, globals: &Globals) -> flow_cor
             for field in variant.fields.iter().cloned() {
                 flow_core::runtime::checkpoint();
                 let ty: flow_core::FlowString = field.ty.clone();
-                __FLOW_LINE.with(|c| c.set(5575));
+                __FLOW_LINE.with(|c| c.set(5586));
                 if (!checker__eq_ty_basic((ty).clone(), &globals.eq_types, &globals.opaque)) {
-                    __FLOW_LINE.with(|c| c.set(5576));
+                    __FLOW_LINE.with(|c| c.set(5587));
                     return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E2003: enum '"), decl.name)), flow_core::FlowString::from_static("' variant '"))), variant.name)), flow_core::FlowString::from_static("' field '"))), field.name)), flow_core::FlowString::from_static("' kiểu "))), ty)), flow_core::FlowString::from_static(" không PartialEq — record/enum derive PartialEq nên build sẽ hỏng"))));
                 }
-                __FLOW_LINE.with(|c| c.set(5578));
+                __FLOW_LINE.with(|c| c.set(5589));
                 if (!checker__clone_ty_basic((ty).clone(), &globals.clone_types, &globals.opaque)) {
-                    __FLOW_LINE.with(|c| c.set(5579));
+                    __FLOW_LINE.with(|c| c.set(5590));
                     return flow_core::err(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("E2003: enum '"), decl.name)), flow_core::FlowString::from_static("' variant '"))), variant.name)), flow_core::FlowString::from_static("' field '"))), field.name)), flow_core::FlowString::from_static("' kiểu "))), ty)), flow_core::FlowString::from_static(" không Clone — record/enum derive Clone nên build sẽ hỏng"))));
                 }
             }
@@ -25663,50 +25821,50 @@ fn checker__check_type_derives(program: &Program, globals: &Globals) -> flow_cor
 
 fn checker__check_project(project: Project, skip_lines: Vec<i64>) -> flow_core::FlowResult<()> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(5588));
+    __FLOW_LINE.with(|c| c.set(5599));
     let _: Vec<flow_core::FlowString> = checker__check_project_run(&project, skip_lines, false)?;
     return flow_core::ok(());
 }
 
 fn checker__check_project_collect(project: Project, skip_lines: Vec<i64>) -> flow_core::FlowResult<Vec<flow_core::FlowString>> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(5593));
+    __FLOW_LINE.with(|c| c.set(5604));
     return checker__check_project_run(&project, skip_lines, true);
 }
 
 fn checker__check_project_run(project: &Project, skip_lines: Vec<i64>, collect: bool) -> flow_core::FlowResult<Vec<flow_core::FlowString>> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(5596));
+    __FLOW_LINE.with(|c| c.set(5607));
     checker__check_api_surface(&(project).clone())?;
-    __FLOW_LINE.with(|c| c.set(5597));
+    __FLOW_LINE.with(|c| c.set(5608));
     checker__check_types(&(project.entry).clone())?;
     for unit in (project.units).clone().iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(5599));
+        __FLOW_LINE.with(|c| c.set(5610));
         checker__check_types(&unit.program)?;
     }
-    __FLOW_LINE.with(|c| c.set(5601));
+    __FLOW_LINE.with(|c| c.set(5612));
     checker__check_type_cycles(&(project).clone())?;
-    __FLOW_LINE.with(|c| c.set(5602));
+    __FLOW_LINE.with(|c| c.set(5613));
     checker__check_modules(&(project.entry).clone())?;
-    __FLOW_LINE.with(|c| c.set(5603));
+    __FLOW_LINE.with(|c| c.set(5614));
     checker__check_pgtx_decls(&(project.entry).clone())?;
     let entry_fns: Vec<FnDecl> = (project.entry.fns).clone();
     let entry_stmts: Vec<i64> = (project.entry.stmts).clone();
-    __FLOW_LINE.with(|c| c.set(5606));
+    __FLOW_LINE.with(|c| c.set(5617));
     let globals: Globals = checker__build_globals((project.entry).clone(), (project.units).clone());
-    __FLOW_LINE.with(|c| c.set(5607));
+    __FLOW_LINE.with(|c| c.set(5618));
     checker__check_type_derives(&project.entry, &globals)?;
     for unit in (project.units).clone().iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(5609));
+        __FLOW_LINE.with(|c| c.set(5620));
         checker__check_type_derives(&unit.program, &globals)?;
     }
     for unit in (project.units).clone().iter().cloned() {
         flow_core::runtime::checkpoint();
         let mut failure: flow_core::FlowString = flow_core::FlowString::from_static("");
         let __flow_try: FlowResult<()> = (|| -> FlowResult<()> {
-                __FLOW_LINE.with(|c| c.set(5616));
+                __FLOW_LINE.with(|c| c.set(5627));
                 checker__check_fns((unit.program).clone(), (globals).clone(), &(project.grant_caps).clone(), collect)?;
             flow_core::ok(())
         })();
@@ -25715,40 +25873,40 @@ fn checker__check_project_run(project: &Project, skip_lines: Vec<i64>, collect: 
             failure = e.message.clone().to_flow().clone();
         }
         if (failure != flow_core::FlowString::from_static("")) {
-            __FLOW_LINE.with(|c| c.set(5621));
+            __FLOW_LINE.with(|c| c.set(5632));
             return flow_core::err(checker__with_file((unit.file).clone(), failure.clone()));
         }
     }
-    __FLOW_LINE.with(|c| c.set(5625));
+    __FLOW_LINE.with(|c| c.set(5636));
     let mut st: St = checker__unit_state((project.entry).clone(), globals, (project.grant_caps).clone());
     st.skip_lines = skip_lines;
     st.collect = collect;
     let mut entry_seen_fns: Vec<flow_core::FlowString> = vec![];
     for decl in entry_fns.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(5631));
+        __FLOW_LINE.with(|c| c.set(5642));
         checker__reject_function_name((decl.name).clone())?;
-        __FLOW_LINE.with(|c| c.set(5632));
+        __FLOW_LINE.with(|c| c.set(5643));
         if checker__contains(&(entry_seen_fns).clone(), (decl.name).clone()) {
-            __FLOW_LINE.with(|c| c.set(5633));
+            __FLOW_LINE.with(|c| c.set(5644));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("E2006: hàm '"), (decl.name).clone(), flow_core::FlowString::from_static("' được khai báo hai lần"))));
         }
         entry_seen_fns.push((decl.name).clone());
         let mut entry_seen_params: Vec<flow_core::FlowString> = vec![];
         for param in decl.params.iter().cloned() {
             flow_core::runtime::checkpoint();
-            __FLOW_LINE.with(|c| c.set(5638));
+            __FLOW_LINE.with(|c| c.set(5649));
             checker__reject_binding_name((param.name).clone(), flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("tham số của '"), (decl.name).clone(), flow_core::FlowString::from_static("'"))))?;
-            __FLOW_LINE.with(|c| c.set(5639));
+            __FLOW_LINE.with(|c| c.set(5650));
             if checker__contains(&(entry_seen_params).clone(), (param.name).clone()) {
-                __FLOW_LINE.with(|c| c.set(5640));
+                __FLOW_LINE.with(|c| c.set(5651));
                 return flow_core::err(flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("E2003: hàm '"), (decl.name).clone(), flow_core::FlowString::from_static("' có hai tham số cùng tên '"), (param.name).clone(), flow_core::FlowString::from_static("'"))));
             }
             entry_seen_params.push((param.name).clone());
-            __FLOW_LINE.with(|c| c.set(5643));
+            __FLOW_LINE.with(|c| c.set(5654));
             checker__check_map_key((param.ty).clone(), flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("tham số '"), (param.name).clone(), flow_core::FlowString::from_static("' của '"), (decl.name).clone(), flow_core::FlowString::from_static("'"))))?;
         }
-        __FLOW_LINE.with(|c| c.set(5645));
+        __FLOW_LINE.with(|c| c.set(5656));
         checker__check_map_key((decl.ret).clone(), flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("kiểu trả về của '"), (decl.name).clone(), flow_core::FlowString::from_static("'"))))?;
         st.env = std::collections::BTreeMap::new();
         st.muts = std::collections::BTreeMap::new();
@@ -25763,15 +25921,15 @@ fn checker__check_project_run(project: &Project, skip_lines: Vec<i64>, collect: 
                 st.borrowed.push((param.name).clone());
             }
         }
-        __FLOW_LINE.with(|c| c.set(5660));
+        __FLOW_LINE.with(|c| c.set(5671));
         st = checker__check_contracts(st, &decl)?;
         let errors_before: i64 = (st.errors.len() as i64);
-        __FLOW_LINE.with(|c| c.set(5662));
+        __FLOW_LINE.with(|c| c.set(5673));
         st = checker__check_block(st, &(decl.body).clone())?;
         if ((((st.errors.len() as i64) == errors_before) && (decl.ret != flow_core::FlowString::from_static("unit"))) && (decl.ret != flow_core::FlowString::from_static("unknown"))) {
-            __FLOW_LINE.with(|c| c.set(5664));
+            __FLOW_LINE.with(|c| c.set(5675));
             if (!checker__block_returns(&st, &(decl.body).clone())) {
-                __FLOW_LINE.with(|c| c.set(5665));
+                __FLOW_LINE.with(|c| c.set(5676));
                 return flow_core::err(checker__with_pos(flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("E2003: hàm '"), (decl.name).clone(), flow_core::FlowString::from_static("' trả "), (decl.ret).clone(), flow_core::FlowString::from_static(" nhưng không có 'return' trên mọi đường — thêm return ..."))), decl.line, decl.column));
             }
         }
@@ -25781,14 +25939,14 @@ fn checker__check_project_run(project: &Project, skip_lines: Vec<i64>, collect: 
     st.top_level = true;
     st.borrowed = vec![];
     st.moved = std::collections::BTreeMap::new();
-    __FLOW_LINE.with(|c| c.set(5676));
+    __FLOW_LINE.with(|c| c.set(5687));
     st = checker__check_block(st, &entry_stmts)?;
     let mut seen_jobs: Vec<flow_core::FlowString> = vec![];
     for job in project.entry.jobs.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(5681));
+        __FLOW_LINE.with(|c| c.set(5692));
         if checker__contains(&(seen_jobs).clone(), (job.name).clone()) {
-            __FLOW_LINE.with(|c| c.set(5682));
+            __FLOW_LINE.with(|c| c.set(5693));
             return flow_core::err(flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from_static("E2006: job '"), (job.name).clone(), flow_core::FlowString::from_static("' được khai báo hai lần"))));
         }
         seen_jobs.push((job.name).clone());
@@ -25801,7 +25959,7 @@ fn checker__check_project_run(project: &Project, skip_lines: Vec<i64>, collect: 
         job_st.top_level = false;
         job_st.loops = 0i64;
         job_st.tries = 0i64;
-        __FLOW_LINE.with(|c| c.set(5694));
+        __FLOW_LINE.with(|c| c.set(5705));
         job_st = checker__check_block(job_st, &(job.body).clone())?;
     }
     return flow_core::ok(st.errors);
@@ -25809,19 +25967,19 @@ fn checker__check_project_run(project: &Project, skip_lines: Vec<i64>, collect: 
 
 fn checker__check_program(program: Program) -> flow_core::FlowResult<()> {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(5699));
+    __FLOW_LINE.with(|c| c.set(5710));
     return checker__check_project(Project { entry: program, units: vec![], entry_dir: flow_core::FlowString::from_static(""), grants_text: flow_core::FlowString::from_static(""), grant_caps: vec![], grant_scopes: vec![], limit_keys: vec![], limit_values: vec![], limits_text: flow_core::FlowString::from_static(""), obs_address: flow_core::FlowString::from_static(""), property_fns: vec![] }, vec![]);
 }
 
 fn checker__api_record_exists_all(entry: &Program, units: &Vec<Unit>, name: flow_core::FlowString) -> bool {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(5705));
+    __FLOW_LINE.with(|c| c.set(5716));
     if checker__api_record_exists(&(entry).clone(), (name).clone()) {
         return true;
     }
     for unit in units.iter().cloned() {
         flow_core::runtime::checkpoint();
-        __FLOW_LINE.with(|c| c.set(5709));
+        __FLOW_LINE.with(|c| c.set(5720));
         if checker__api_record_exists(&(unit.program).clone(), (name).clone()) {
             return true;
         }
@@ -25835,7 +25993,7 @@ fn checker__numeric_cast_ty(target: flow_core::FlowString, arg_ty: flow_core::Fl
         return target.clone();
     }
     if ((arg_ty == flow_core::FlowString::from_static("string")) || (arg_ty == flow_core::FlowString::from_static("JsonValue"))) {
-        __FLOW_LINE.with(|c| c.set(5724));
+        __FLOW_LINE.with(|c| c.set(5735));
         return flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("result<"), target)), flow_core::FlowString::from_static(",error>")));
     }
     return target.clone();
@@ -25843,7 +26001,7 @@ fn checker__numeric_cast_ty(target: flow_core::FlowString, arg_ty: flow_core::Fl
 
 fn checker__same_ty(left: flow_core::FlowString, right: flow_core::FlowString) -> bool {
     flow_core::runtime::checkpoint();
-    __FLOW_LINE.with(|c| c.set(5730));
+    __FLOW_LINE.with(|c| c.set(5741));
     return (checker__no_space((left).clone()) == checker__no_space((right).clone()));
 }
 
@@ -25853,7 +26011,7 @@ fn checker__no_space(text: flow_core::FlowString) -> flow_core::FlowString {
     for ch in flow_core::core::str_chars(&(text).clone()).to_flow().iter().cloned() {
         flow_core::runtime::checkpoint();
         if ((ch != flow_core::FlowString::from_static(" ")) && (ch != flow_core::FlowString::from_static("\t"))) {
-            __FLOW_LINE.with(|c| c.set(5737));
+            __FLOW_LINE.with(|c| c.set(5748));
             out.push_str(&ch);
         }
     }

@@ -24,7 +24,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 #[derive(Debug, Clone)]
 pub struct Window {
-    hwnd: HWND,
+    /// Giá trị của HWND. Giữ dạng số vì con trỏ thô không `Send`/`Sync`, còn handle cửa sổ dùng được từ mọi
+    /// thread: có `Window` trong scope thì `parallel` vẫn build được.
+    hwnd: isize,
     pub title: String,
     pub pid: i64,
     pub x: i64,
@@ -42,7 +44,7 @@ pub struct WindowInfo {
 impl Window {
     /// HWND để module khác (vision) dùng lại.
     pub fn hwnd(&self) -> HWND {
-        self.hwnd
+        HWND(self.hwnd as *mut core::ffi::c_void)
     }
 }
 
@@ -103,10 +105,10 @@ pub fn focus(window: &Window) -> FlowResult<()> {
 fn focus_inner(window: &Window) -> FlowResult<()> {
     ensure_alive(window)?;
     // SAFETY: HWND lấy từ cửa sổ đã kiểm bằng IsWindow.
-    let restored = unsafe { ShowWindow(window.hwnd, SW_RESTORE) };
+    let restored = unsafe { ShowWindow(window.hwnd(), SW_RESTORE) };
     let _ = restored;
     // SAFETY: cùng HWND đã kiểm.
-    if unsafe { SetForegroundWindow(window.hwnd) }.as_bool() {
+    if unsafe { SetForegroundWindow(window.hwnd()) }.as_bool() {
         Ok(())
     } else {
         Err(FlowError::new(
@@ -195,7 +197,7 @@ fn from_hwnd(hwnd: HWND) -> FlowResult<Window> {
         .map_err(|e| FlowError::new("E4007", format!("desktop: không đọc được cửa sổ: {e}")))?;
 
     Ok(Window {
-        hwnd,
+        hwnd: hwnd.0 as isize,
         title: title_of(hwnd).unwrap_or_default(),
         pid: pid_of(hwnd),
         x: i64::from(rect.left),
@@ -207,7 +209,7 @@ fn from_hwnd(hwnd: HWND) -> FlowResult<Window> {
 
 fn ensure_alive(window: &Window) -> FlowResult<()> {
     // SAFETY: chỉ kiểm tra handle, không thao tác.
-    if unsafe { IsWindow(window.hwnd) }.as_bool() {
+    if unsafe { IsWindow(window.hwnd()) }.as_bool() {
         Ok(())
     } else {
         Err(FlowError::new("E4007", "desktop: cửa sổ đã đóng"))

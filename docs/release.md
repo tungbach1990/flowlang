@@ -81,7 +81,7 @@ Build web + serve + theo dõi file + `Page.reload` qua CDP (đo: build 0,86–1,
 
 ## 3. Phiên bản & artifact
 
-- `flow --version` = **0.9.1** (version workspace trong `Cargo.toml`).
+- `flow --version` = **0.9.2** (version workspace trong `Cargo.toml`).
 - Toolchain: xem `rust-toolchain.toml` (pin, không dùng latest).
 - Artifact: `release/flow` trong target dir của cargo (mặc định `target/release/flow`,
   đổi được bằng `build.target-dir` trong `.cargo/config.toml`).
@@ -306,6 +306,23 @@ Gồm việc của `learngo.md` và đợt sửa theo [neon-review.md](neon-revi
 - **Giới hạn**: property test là thử nhiều ca, không phải chứng minh; `flow verify` (SMT) chưa làm (`formal.md` §8). Khoá lạ trong
   khối `service` (gõ sai tên) vẫn bị bỏ qua im lặng. Mã nguồn và gói Windows ở
   <https://github.com/tungbach1990/flowlang>; chưa có gói cho Linux.
+
+## Flow v0.9.2 — `parallel` mượn biến ngoài, `game-check` ổn định
+
+Đổi hành vi chi tiết ở [CHANGELOG.md](../CHANGELOG.md).
+
+- **`parallel`**: gỡ giới hạn "chép mọi biến trong scope vào từng nhánh" của 0.9.1. `specs/language.md` §6, số đo ở `docs/perf.md`,
+  test `tests/suite/function/parallel-captures`. `crates/flow-std/tests/parallel_borrow.rs` giữ mọi kiểu trong
+  `registry/types.toml` mượn được giữa các luồng.
+- **`game-check`** từng hỏng 1 trên 9 lần lúc máy bận: kịch bản cũ bấm theo đồng hồ thật vào giữa màn hình, nơi quái chỉ tới đúng
+  lúc nhân vật chết. Nay nó ra lệnh từng khung hình 1/60 giây và bắn vào đường đi của một con quái, nên ván nào cũng giống ván nào.
+  Ép CPU của trang chậm 20 lần (`FLOW_PLAY_SLOW=20`) vẫn đạt.
+- **Gate (Windows x64, 2026-12-28)**: xanh `check-m0`, `check-docs` 33 khối, `check-examples`, `check-demos` 256/256 API, `golden`,
+  `determinism`, `proto-check`, `checker-parity` 396/396, `check-build-parity` 220 chương trình + 321 ca âm, `check-packages`,
+  `suite` 121 ca, `selfhost-cli`, `bootstrap-check`, `e2e`, `ws-check` 23 mục, `wasm-check`, `game-check`, `gfx-check`, `perf-check`,
+  `benchmark` 50/50, `tools/type-matrix.py`, `cargo test --workspace --all-features` 444, `clippy`, `fmt`.
+- **Giới hạn**: hai phần tử của cùng một list không sửa được trong một lời gọi (`E2017`). Từ các bản trước: server chưa có TLS,
+  `ws.connect` không tự nối lại, chưa có gói cho Linux arm64, `flow build` chưa chạy trên Alpine.
 
 ## Flow v0.9.1 — `inout` sửa đúng mọi kiểu, đọc dữ liệu lớn không chép
 

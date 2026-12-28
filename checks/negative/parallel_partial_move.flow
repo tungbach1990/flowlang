@@ -1,0 +1,19 @@
+// expect: E2004
+// flowc: E2004
+//
+// Đã lấy hẳn một field của `w` thì `parallel` không nhận được `w` nữa, dù thân chỉ đọc field khác.
+
+record W {
+    a: list<int>,
+    b: list<int>,
+}
+
+fn f(w: W) -> result<unit, error> {
+    let a = w.a
+    parallel x in a limit 1 {
+        print(str(len(w.b) + x))
+    }
+    return ok(())
+}
+
+f(W { a: [1], b: [2] })?

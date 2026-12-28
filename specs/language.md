@@ -413,8 +413,8 @@ Phần tử list literal `[v]` và value map literal `{"k": v}` **move** `v` (gi
 Các thao tác clone phần tử ngầm — `xs[i]`, `for`/`parallel`
 trên list, `list.map`/`list.filter`/`list.sort`/`list.sort_by`/`list.concat`/`list.slice`, `map.get`
 value — cần phần tử/value `Clone` → `E2003` (WsConn hoặc record chứa nó).
-`parallel` hiện clone **mọi biến trong scope** (kể cả không dùng trong thân) vào worker: biến non-Clone
-trong scope → `E2003`; muốn dùng `WsConn` thì tách phần parallel ra hàm/scope khác trước.
+Thân `parallel` **dùng** một biến ngoài non-Clone (`WsConn` hoặc record chứa nó) → `E2003`; có trong scope mà không dùng thì không
+sao (từ 0.9.2; trước đó chỉ cần có trong scope là lỗi).
 `clone(x)` cần kiểu `Clone`: opaque khai `clone_ok = false` trong `registry/types.toml` (`WsConn`),
 hoặc record/enum/container chứa nó → `E2003`.
 
@@ -599,7 +599,11 @@ Luật đầy đủ, property test và giới hạn: [`docs/formal.md`](../docs/
   hủy các item chưa chạy, và lỗi đầu tiên được trả ra ngoài nếu scope gọi trả
   `result` (top-level, `fn` trả `result`, `try`). `parallel` trong hàm `unit`/không trả
   `result` → `E2003` (codegen sinh `return Err`).
-- Trong thân `parallel`: biến ngoài được **clone** vào từng item và chỉ đọc —
+- `parallel` dùng biến ngoài thế nào (từ 0.9.2). Các nhánh **mượn chung** biến ngoài, list đang lặp cũng được mượn và chỉ chép từng
+  phần tử lúc mở nhánh. Biến không nhắc tới trong thân thì không tốn gì. Compiler chỉ chép một bản cho mỗi nhánh khi thân lấy hẳn
+  giá trị (`var mine = xs`, đưa vào record, truyền cho hàm nhận theo giá trị). Số đo: `docs/perf.md`.
+- Lấy hẳn một field của `w` rồi mới mở `parallel` có dùng `w` → `E2004`, dù thân chỉ đọc field khác: viết `clone(w.a)` ở chỗ lấy.
+- Trong thân `parallel`: biến ngoài chỉ đọc —
   gán/sửa biến ngoài → E2002 (kể cả gán field/index, API sửa tại chỗ như `list.push`/`map.insert`,
   hoặc truyền `inout`); `return`/`break`/`continue` → E2003 (mỗi item là một closure). `break`/`continue`
   của vòng lặp khai báo **bên trong** thân parallel vẫn hợp lệ.

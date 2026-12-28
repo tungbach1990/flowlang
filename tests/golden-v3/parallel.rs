@@ -35,7 +35,7 @@ fn main() {
 async fn __flow_main() -> FlowResult<()> {
             let urls: Vec<flow_core::FlowString> = vec![flow_core::FlowString::from_static("https://example.com/a"), flow_core::FlowString::from_static("https://example.com/b")];
             {
-                let __flow_items = (urls).clone();
+                let __flow_items = &(urls);
                 let __flow_limit = ((4i64).clamp(1, flow_core::limits::max_concurrency())) as usize;
                 let __flow_gate = flow_core::parallel::Gate::new(__flow_limit);
                 let __flow_gate_ref = &__flow_gate;
@@ -45,17 +45,15 @@ async fn __flow_main() -> FlowResult<()> {
                 let __flow_cancelled_ref = &__flow_cancelled;
                 let __flow_ctx = flow_core::obs::current_ctx();
                 std::thread::scope(|__flow_scope| {
-                    for (__flow_index, __flow_item) in __flow_items.into_iter().enumerate() {
+                    for (__flow_index, __flow_item) in __flow_items.iter().cloned().enumerate() {
                         if __flow_cancelled_ref.load(std::sync::atomic::Ordering::Relaxed) { break; }
                         if flow_core::runtime::cancelled() { break; }
                         let __flow_permit = __flow_gate_ref.permit();
-                        let __flow_cap_urls = urls.clone();
                         let __flow_item_ctx = __flow_ctx.clone();
                         __flow_scope.spawn(move || {
                             if let Some(__flow_ctx) = &__flow_item_ctx { flow_core::obs::adopt(__flow_ctx); }
                             let _flow_permit = __flow_permit;
                             let url = __flow_item;
-                            let urls = __flow_cap_urls;
                             let __flow_result: FlowResult<()> = flow_core::runtime::block_on(async move {
                                 flow_core::runtime::checkpoint();
                                     let __flow_try: FlowResult<()> = async {

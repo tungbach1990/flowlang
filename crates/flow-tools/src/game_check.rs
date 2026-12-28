@@ -1,7 +1,7 @@
 //! Gate `game-check` — chơi thử `demos/game-web` trong Chrome headless bằng CDP.
 //!
 //! Khác `wasm-check` (chỉ boot + kiểm module/export), gate này **điều khiển game thật**:
-//! `tools/wasm/play.mjs` bấm space, bắn quanh tâm, chờ hết máu, bấm chơi lại — và bắt buộc
+//! `tools/wasm/play.mjs` ra lệnh từng khung hình: bấm space, bắn hạ một con quái, chờ hết máu, bấm chơi lại — và bắt buộc
 //! thấy chuỗi marker `scene=menu` → `play` → `hit` → `over` → `restart` trong console.
 //!
 //! Cần: node + Chrome (script tự tìm, hoặc đặt `CHROME`). Không có thì gate FAIL kèm hướng dẫn —

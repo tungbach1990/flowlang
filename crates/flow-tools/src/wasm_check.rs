@@ -137,8 +137,7 @@ pub fn run(root: &Path) -> bool {
                 );
                 return false;
             }
-            let sequential =
-                "for (__flow_index, __flow_item) in __flow_items.into_iter().enumerate()";
+            let sequential = "for (__flow_index, __flow_item) in __flow_items.";
             if !generated.contains(sequential) {
                 println!(
                     "FAIL: {} — wasm không phát vòng lặp tuần tự cho `parallel`",

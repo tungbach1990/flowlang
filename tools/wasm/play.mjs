@@ -7,6 +7,10 @@
 //
 // Vì sao dùng CDP thay vì chỉ đọc console: game cần **input thật** (pointer/space) mới đi qua
 // đủ menu → play → over → restart; đây là bằng chứng "chơi được", không phải "boot được".
+//
+// Trang chạy theo khung hình do script này ra lệnh (`step`), mỗi khung đúng 1/60 giây của game. Máy bận hay
+// rảnh thì ván chơi vẫn y hệt: không có phát bắn nào rơi vào giữa hai khung hình, không có quái nhảy cóc.
+// `FLOW_PLAY_SLOW=<n>` ép CPU của trang chậm đi n lần để kiểm đúng điều đó.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -36,10 +40,12 @@ const cleanup = (code) => {
     process.exit(code);
   }, 400);
 };
+/// Báo lỗi rồi dừng hẳn: `await fail(…)` không trả về, bước sau không in nhầm "OK".
 const fail = (message) => {
   console.error(`FAIL: ${message}`);
   for (const line of lines.slice(-12)) console.error(`  · ${line}`);
   cleanup(1);
+  return new Promise(() => {});
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -58,7 +64,7 @@ browser = spawn(
     '--no-default-browser-check',
     '--window-size=800,600',
     '--autoplay-policy=no-user-gesture-required',
-    pageUrl,
+    'about:blank',
   ],
   { stdio: ['ignore', 'ignore', 'pipe'] },
 );
@@ -89,9 +95,9 @@ if (!portMatch) {
 }
 const devtoolsPort = portMatch[1];
 const targets = await fetch(`http://127.0.0.1:${devtoolsPort}/json/list`).then((res) => res.json());
-const pageTarget = targets.find((target) => target.type === 'page' && target.url.includes('index.html'));
+const pageTarget = targets.find((target) => target.type === 'page');
 if (!pageTarget?.webSocketDebuggerUrl) {
-  console.error('FAIL: không thấy page target của index.html trong /json/list');
+  console.error('FAIL: không thấy page target trong /json/list');
   cleanup(2);
 }
 
@@ -130,15 +136,35 @@ const send = (method, params = {}) =>
 await send('Runtime.enable');
 await send('Page.enable');
 await send('Page.bringToFront');
+await send('Page.addScriptToEvaluateOnNewDocument', {
+  source: `(() => {
+    let queue = [];
+    let now = 1000;
+    globalThis.requestAnimationFrame = (callback) => queue.push(callback);
+    globalThis.__playStep = (count) => {
+      for (let i = 0; i < count; i += 1) {
+        now += 1000 / 60;
+        const ready = queue;
+        queue = [];
+        for (const callback of ready) callback(now);
+      }
+    };
+  })();`,
+});
+await send('Page.navigate', { url: pageUrl });
 
-const waitFor = async (pattern, timeoutMs, what) => {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    if (lines.some((line) => pattern.test(line))) return true;
-    await sleep(100);
-  }
-  fail(`không thấy ${what} trong ${timeoutMs} ms (${pattern})`);
-  return false;
+/// Cho game chạy `count` khung hình. Dòng console của các khung đó tới trước khi lời gọi này trả về.
+const step = async (count) => {
+  const reply = await send('Runtime.evaluate', { expression: `globalThis.__playStep?.(${count})` });
+  const thrown = reply.result?.exceptionDetails;
+  if (thrown) await fail(`khung hình ném lỗi: ${thrown.exception?.description ?? thrown.text}`);
+};
+const seen = (pattern) => lines.some((line) => pattern.test(line));
+
+/// Chạy game tới khi console có `pattern`, tối đa `maxFrames` khung hình.
+const playUntil = async (pattern, maxFrames, what) => {
+  for (let frame = 0; frame < maxFrames && !seen(pattern); frame += 1) await step(1);
+  if (!seen(pattern)) await fail(`không thấy ${what} sau ${maxFrames} khung hình (${pattern})`);
 };
 
 const pressSpace = async () => {
@@ -150,7 +176,6 @@ const pressSpace = async () => {
     nativeVirtualKeyCode: 32,
     text: ' ',
   });
-  await sleep(60);
   await send('Input.dispatchKeyEvent', {
     type: 'keyUp',
     key: ' ',
@@ -170,7 +195,6 @@ const click = async (x, y) => {
     clickCount: 1,
     pointerType: 'mouse',
   });
-  await sleep(40);
   await send('Input.dispatchMouseEvent', {
     type: 'mouseReleased',
     x,
@@ -182,44 +206,45 @@ const click = async (x, y) => {
   });
 };
 
-// 1. Boot → menu.
-await waitFor(/sẵn sàng/, 15000, 'dòng "sẵn sàng"');
-await waitFor(/"scene":"menu"/, 5000, 'scene=menu');
+// 1. Boot → menu. Tải trang và biên dịch wasm chạy theo đồng hồ thật nên chờ bằng giây.
+const bootUntil = Date.now() + 30000;
+while (!seen(/"scene":"menu"/) && Date.now() < bootUntil) {
+  await step(1);
+  await sleep(50);
+}
+if (!seen(/sẵn sàng/) || !seen(/"scene":"menu"/)) await fail('trang không vào menu trong 30 giây');
 console.log('OK: boot vào menu');
+
+if (process.env.FLOW_PLAY_SLOW) {
+  await send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.FLOW_PLAY_SLOW) });
+}
 
 // 2. Space → play.
 await pressSpace();
-await waitFor(/"scene":"play"/, 5000, 'scene=play');
+await playUntil(/"scene":"play"/, 5, 'scene=play');
 console.log('OK: space → play');
 
-// 3. Bắn: NPC hội tụ về giữa nên bắn quanh tâm (hero ở 320,220) — mỗi phát trúng mọi NPC
-//    trong bán kính 20 px, 3 phát hạ một NPC.
-const shots = [
-  [320, 220], [300, 210], [340, 230], [320, 200],
-  [310, 240], [330, 220], [320, 230], [300, 220],
-];
-let scored = false;
-for (let round = 0; round < 10 && !scored; round += 1) {
-  for (const [x, y] of shots) {
-    await click(x, y);
-    await sleep(70);
-    if (lines.some((line) => /"message":"hit"/.test(line))) scored = true;
-  }
+// 3. Bắn: quái thứ 25 (`spawn` trong main.flow) đi từ (330,160) về hero ở (320,220), nên (328,175) nằm trong
+//    tầm 20 px của nó suốt 4 giây đầu ván. Máu 3 ⇒ đúng ba phát là hạ, hai phát thì chưa.
+for (let shot = 1; shot <= 3; shot += 1) {
+  if (seen(/"message":"hit"/)) await fail(`quái chết sau ${shot - 1} phát, đáng lẽ cần 3`);
+  await click(328, 175);
+  await step(2);
 }
-if (!scored) fail('bắn 80 phát quanh tâm mà không hạ được NPC nào ("hit")');
+if (!seen(/"message":"hit"/)) await fail('bắn trúng quái 3 phát mà nó không chết (thiếu "hit")');
 console.log('OK: bắn trúng NPC (có "hit", điểm tăng)');
 
-// 4. Đứng yên → NPC hội tụ, máu về 0 → game over.
-await waitFor(/"scene":"over"/, 30000, 'scene=over');
+// 4. Đứng yên → NPC hội tụ, máu về 0 → game over. Quái tới nơi sau 5–8 giây của game.
+await playUntil(/"scene":"over"/, 900, 'scene=over');
 console.log('OK: hết máu → game over');
 
 // 5. Space → chơi lại.
 await pressSpace();
-await waitFor(/"restart":"1"/, 5000, 'restart');
+await playUntil(/"restart":"1"/, 5, 'restart');
 console.log('OK: space → chơi lại');
 
 if (errors.length > 0) {
-  fail(`có lỗi console: ${errors.slice(0, 3).join(' | ')}`);
+  await fail(`có lỗi console: ${errors.slice(0, 3).join(' | ')}`);
 }
 
 console.log('PASS: game-check (menu → play → bắn trúng → over → restart)');

@@ -842,7 +842,7 @@ parallel url in ["https://example.com/a", "https://example.com/b"] limit 4 {
 ```
 
 - Chỉ lặp trên `list`; chạy tối đa `min(limit, [runtime] max_concurrency)` việc cùng lúc.
-- Biến ngoài được chép vào từng việc và **chỉ đọc**: gán hay `list.push` ra ngoài → `E2002`. Cần gom kết quả thì ghi ra
+- Các việc mượn chung biến ngoài (không chép, kể cả list lớn) và **chỉ đọc**: gán hay `list.push` ra ngoài → `E2002`. Cần gom kết quả thì ghi ra
   file/DB, hoặc dùng `for`.
 - Một việc trả lỗi mà không `try` thì các việc chưa chạy bị huỷ và lỗi đầu tiên đi ra ngoài.
 - `every 5s { }` lặp mãi tại chỗ (thoát bằng `break`); việc định kỳ chạy nền thì dùng `job` (§5.8).
@@ -891,7 +891,7 @@ log.info("đã xem trạng thái", fields: {"luc": luc, "dong": str(len(str.line
 | path ngoài scope | `E3002` (runtime) | nới glob hoặc đổi path |
 | `println!`, `console.log`, `printf` | `E2001` | `print(...)` / `log.info(...)` |
 | dùng biến sau khi chuyển cho `list`/`map`/`record`, list/map literal, hoặc sau khi đưa vào `list.push(xs, v)`/`map.insert(m, k, v)`/`some(v)`/`ok(v)`/`err(v)` | `E2004` | `clone(x)` khi thật cần bản sao; các vị trí này move giá trị `v` |
-| `clone` opaque không Clone (`WsConn`) hoặc record/enum/container của nó, kể cả đọc `xs[i]`/`for`/`parallel`/`list.map`/`list.filter`/`list.sort`/`list.sort_by`/`list.concat`/`list.slice`/`map.get` trên list/map chứa nó, hoặc biến non-Clone trong scope của `parallel` | `E2003` | chỉ kiểu Clone mới dùng được các thao tác clone ngầm (`registry/types.toml` khai `clone_ok = false`); tách `WsConn` ra scope/hàm khác trước `parallel` |
+| `clone` opaque không Clone (`WsConn`) hoặc record/enum/container của nó, kể cả đọc `xs[i]`/`for`/`parallel`/`list.map`/`list.filter`/`list.sort`/`list.sort_by`/`list.concat`/`list.slice`/`map.get` trên list/map chứa nó, hoặc thân `parallel` dùng biến ngoài non-Clone | `E2003` | chỉ kiểu Clone mới dùng được các thao tác clone ngầm (`registry/types.toml` khai `clone_ok = false`); đừng dùng `WsConn` bên trong thân `parallel` |
 | `list.push(x.field, v)` với `let x` | `E2002` | `var x` |
 | `?` trong đối số API nơi closure không trả `Result` | trước 0.3.3: `E5003` | đã sửa: compiler hoist đối số ra biến tạm (`let __flow_a0 = …`), viết `log.info(str(int(x)?))` được |
 | trả `ok(...)` trong hàm không khai `result` | `E2003` | khai `-> result<T, error>` |
@@ -942,7 +942,7 @@ log.info("đã xem trạng thái", fields: {"luc": luc, "dong": str(len(str.line
 | `for`/`if let`/`match`/`x[i]`/`x.f` trên result trong hàm không trả `result` | `E2003` | khai `-> result<T, error>` cho hàm, hoặc bọc trong `try` |
 | `parallel` trong hàm không trả `result` (không phải top-level/`try`) | `E2003` | đặt `parallel` ở top-level, trong `try`, hoặc hàm trả `result` |
 | `parallel` lặp trên `map`/`string` | `E2003` | `parallel` chỉ nhận `list`; dùng `for` cho map/string hoặc chuyển sang list |
-| gán biến ngoài / `return` / `break` / `continue` trong thân `parallel` (kể cả `list.push`, `inout`) | `E2002` / `E2003` | biến ngoài chỉ đọc (clone vào item); `return`/`break`/`continue` chỉ dùng trong vòng lặp khai báo bên trong item |
+| gán biến ngoài / `return` / `break` / `continue` trong thân `parallel` (kể cả `list.push`, `inout`) | `E2002` / `E2003` | biến ngoài chỉ đọc (các nhánh mượn chung); `return`/`break`/`continue` chỉ dùng trong vòng lặp khai báo bên trong item |
 | thân lambda dùng tên chưa khai báo / sai kiểu, `?`/tự unwrap result trong thân lambda, move biến ngoài trong lambda, lambda capture biến ngoài (kể cả gọi method `conn.close`) làm giá trị `fn(...)`/tham số/field/giá trị trả về/list/map literal/đối số không phải HOF, lambda trực tiếp trong value map literal, hoặc lambda trong `let` list annotation `fn(...)` trả sai kiểu, hoặc `list.filter` trả không phải bool / `list.sort_by` trả không phải int, hoặc lambda trả `result<…>` vào HOF/fn không trả result | `E2001` / `E2003` | thân lambda được check theo ngữ cảnh; filter trả bool, sort_by trả int; map trả kiểu tuỳ ý; lambda không nhận `?`/tự unwrap result và không move biến ngoài; capture chỉ hợp lệ trong HOF `list.map/filter/sort_by`; map literal cần gán lambda ra biến fn trước; đọc `xs[i]` là clone nên hợp lệ; binding `match` che biến ngoài cùng tên |
 | gọi API thiếu tham số bắt buộc / tên tham số lạ hoặc trùng / sai kiểu đối số (`json.parse(1)`, `map.get(m, 1)`, `len(1)`, `list.map(1, …)`, `process.run("x", args: 1)`) | `E2023` / `E2003` | đối chiếu `registry/*.toml`: truyền đủ tham số, đúng tên, đúng kiểu kể cả `list<…>`/`map<…>`/union; `list.*` nhận list, `map.*` nhận map |
 | hai `fn`/`record`/`enum`/tham số/variant/field cùng tên (record/enum kể cả khác file), field lặp khi khởi tạo record, hoặc record/enum trùng tên kiểu dựng sẵn (`int`, `error`, `Point`, `HttpRequest`, …) / tên Rust mà codegen phát (`String`, `i64`, `FlowResult`, `std`, `flow_core`, …) | `E2006` / `E2003` | đổi tên (kiểu record/enum là toàn cục sau khi merge; tên builtin/Rust do codegen quản lý) |
@@ -1193,7 +1193,7 @@ giờ, đường dẫn tuyệt đối, hay thứ tự phụ thuộc `parallel`.
 
 ## 10. Sử dụng Flow từ CLI đến build
 
-Trạng thái tài liệu hiện tại (v0.9.1): **21 module, 256 API, 19 capability, 76 mã lỗi**, 32 demo, 29 example.
+Trạng thái tài liệu hiện tại (v0.9.2): **21 module, 256 API, 19 capability, 76 mã lỗi**, 32 demo, 29 example.
 Phiên bản và bốn số đầu do `flow-tools check-m0` kiểm.
 
 ### 10.1 Bản đồ tài liệu

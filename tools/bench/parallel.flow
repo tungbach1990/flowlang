@@ -1,0 +1,19 @@
+// Nhiều nhánh `parallel` cùng đọc dữ liệu lớn: số đo ở docs/perf.md, "`parallel` mượn biến ngoài".
+//
+//   flow build tools/bench/parallel.flow --release --out parallel.exe
+fn work(borrow cells: list<int>, at: int) -> int {
+    return cells[at]
+}
+let cells = list.range(0, 1000000)
+let unused = list.range(0, 1000000)
+var names: map<string, int> = {}
+for i in list.range(0, 20000) {
+    map.insert(names, "k" + str(i), i)
+}
+let t = now_ms()
+parallel n in list.range(0, 200) limit 8 {
+    if work(cells, n) != n || !map.has(names, "k" + str(n)) {
+        fail("sai")
+    }
+}
+print("200 nhánh, list 1.000.000 ô + map 20.000 khoá: " + str(now_ms() - t) + " ms, " + str(len(unused)))

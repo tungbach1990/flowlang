@@ -4382,11 +4382,22 @@ fn check_parallel(st: St, name: string, iter: int, limit: int, body: list<int>) 
     var inside = current
     inside.parallel = outer_parallel + 1
     inside.parallel_loops = inside.loops
+    var used: map<string, bool> = {}
+    codegen.body_names(inside.exprs, inside.stmt_nodes, body, inout used)
+    // Thân nhận cả biến, kể cả field nó không đọc: lấy hẳn một field trước đó là biến không còn nguyên.
+    for place in map.keys(inside.moved) {
+        let parts = str.split(place, ".")
+        if len(parts) > 1 && map.has(used, parts[0]) && parts[0] != name {
+            if let line = map.get(inside.moved, place) {
+                return err("E2004: '" + place + "' đã move ở dòng " + str(line) + ", mà thân parallel dùng '" + parts[0] + "'; dùng clone(" + place + ") ở dòng " + str(line))
+            }
+        }
+    }
     for key in map.keys(inside.env) {
         if key != name {
             if let cap_ty = map.get(inside.env, key) {
-                if !clone_ty_basic(clone(cap_ty), inside.globals.clone_types, inside.globals.opaque) {
-                    return err("E2003: parallel clone biến '" + key + "' kiểu " + cap_ty + " nhưng không Clone")
+                if map.has(used, key) && !clone_ty_basic(clone(cap_ty), inside.globals.clone_types, inside.globals.opaque) {
+                    return err("E2003: thân parallel dùng '" + key + "' kiểu " + cap_ty + " — kết nối chỉ thuộc về một luồng, không chia cho các nhánh được")
                 }
             }
             list.push(inside.parallel_captures, key)

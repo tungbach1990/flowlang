@@ -1,0 +1,14 @@
+// expect: ok
+// flowc: ok
+//
+// `WsConn` có trong scope nhưng thân `parallel` không dùng tới thì không cản gì.
+
+fn f(c: WsConn, borrow words: list<string>) -> result<unit, error> {
+    parallel word in words limit 2 {
+        print(word + str(len(words)))
+    }
+    c.send("xong")?
+    return ok(())
+}
+
+print("ok")

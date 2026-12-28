@@ -1,11 +1,11 @@
 // expect: E2003
 // flowc: E2003
 //
-// parallel clone mọi biến trong scope; WsConn trong scope không Clone (rustc E0599).
+// Kết nối chỉ thuộc về một luồng: thân `parallel` không dùng được `WsConn` bên ngoài.
 
 fn f(c: WsConn) -> result<unit, error> {
     parallel x in [1] limit 2 {
-        print("x")
+        print(c.id())
     }
     return ok(())
 }

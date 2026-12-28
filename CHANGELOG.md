@@ -46,6 +46,27 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 - 2026-12-25 — §5: `result` ở `for`/`if let`/`parallel`/`match`, gốc của `x[i]` và đối số generic bắt viết `?` (`E2003`) → nay tự unwrap như mọi chỗ khác.
 - 2026-12-25 — §5: `process.run("x").stdout` (field trên lời gọi trả `result`) qua `check` sạch rồi build hỏng (`E5003`) → nay tự unwrap, chạy được.
 
+## 0.9.2 — 2026-12-28
+
+### Đổi hành vi
+
+- Lấy hẳn một field (`let a = w.a`) rồi mở `parallel` có dùng `w` → `E2004`. Trước đây qua `check` rồi hỏng ở build.
+- Thân `parallel` dùng `WsConn` bên ngoài vẫn là `E2003`, nhưng `WsConn` chỉ nằm trong scope mà không được dùng thì nay hợp lệ.
+
+### Cải thiện
+
+- **`parallel` không chép dữ liệu ngoài nữa**: các nhánh mượn chung biến ngoài và list đang lặp; chỉ chép khi thân lấy hẳn giá trị.
+  200 nhánh cùng đọc list 1.000.000 phần tử: 447–479 ms → 4–6 ms (`docs/perf.md`).
+
+### Sửa lỗi
+
+- `check` sạch mà build hỏng (`E5003`): `map.insert` làm nhánh của `match`; `parallel` khi trong scope có `Window` hoặc `GuiControl`
+  trên Windows.
+
+### Nội bộ
+
+- `game-check` điều khiển từng khung hình của game thay vì chạy theo đồng hồ thật, nên kết quả không còn phụ thuộc máy bận hay rảnh.
+
 ## 0.9.1 — 2026-12-28
 
 Không có bản 0.9.0.

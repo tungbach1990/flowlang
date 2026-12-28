@@ -1550,6 +1550,10 @@ fn emit_match(g: G, scrutinee: int, arms: list<Arm>) -> result<EE, error> {
             body.g.borrows = outer_borrows
             body.g.inouts = outer_inouts
         }
+        // `insert` của Rust trả giá trị cũ, còn `map.insert` của Flow trả `unit`: nhánh `match` phải ra `()`.
+        if is_map_insert(body.g, arm.body) {
+            body.text = "{ " + body.text + "; }"
+        }
         if len(unwrap) > 0 {
             out = out + "        " + pattern + " => { " + unwrap + body.text + " },\n"
         } else {
@@ -1563,6 +1567,13 @@ fn emit_match(g: G, scrutinee: int, arms: list<Arm>) -> result<EE, error> {
     }
     out = out + "    }"
     return ok(EE { text: out, ty: result_ty, g: current })
+}
+
+fn is_map_insert(borrow g: G, id: int) -> bool {
+    return match g.exprs[id].kind {
+        ExprKind.Call(callee, _) => join_path(callee) == "map.insert",
+        _ => false,
+    }
 }
 
 fn pattern_text(borrow enums: map<string, string>, pattern: Pattern) -> string {
@@ -4234,32 +4245,133 @@ fn emit_every(g: G, interval: int, body: list<int>, level: int) -> result<G, err
     current = append(current, indent(level) + "    flow_core::runtime::sleep_interruptible(" + interval_text + ");\n" + indent(level) + "}\n")
     return ok(current)
 }
+/// Tên biến (và hàm) mà thân lệnh nhắc tới, kể cả tên bị che bên trong.
+fn body_names(borrow exprs: list<Expr>, borrow stmts: list<Stmt>, borrow ids: list<int>, inout out: map<string, bool>) {
+    for id in ids {
+        match stmts[id].kind {
+            StmtKind.Let(_, _, _, value) => expr_names(exprs, value, inout out),
+            StmtKind.Assign(place, _, value) => assign_names(exprs, place, value, inout out),
+            StmtKind.If(cond, then, otherwise) => block_names(exprs, stmts, cond, then, otherwise, inout out),
+            StmtKind.IfLet(_, scrutinee, then, otherwise) => block_names(exprs, stmts, scrutinee, then, otherwise, inout out),
+            StmtKind.While(cond, body) => block_names(exprs, stmts, cond, body, [], inout out),
+            StmtKind.For(_, iter, body) => block_names(exprs, stmts, iter, body, [], inout out),
+            StmtKind.Every(interval, body) => block_names(exprs, stmts, interval, body, [], inout out),
+            StmtKind.Parallel(_, iter, _, body) => block_names(exprs, stmts, iter, body, [], inout out),
+            StmtKind.Try(body, _, catch_body) => block_names(exprs, stmts, -1, body, catch_body, inout out),
+            StmtKind.Return(value) => expr_names(exprs, value, inout out),
+            StmtKind.ExprStmt(value) => expr_names(exprs, value, inout out),
+            _ => (),
+        }
+    }
+}
+
+fn block_names(borrow exprs: list<Expr>, borrow stmts: list<Stmt>, head: int, borrow first: list<int>, borrow second: list<int>, inout out: map<string, bool>) {
+    expr_names(exprs, head, inout out)
+    body_names(exprs, stmts, first, inout out)
+    body_names(exprs, stmts, second, inout out)
+}
+
+fn assign_names(borrow exprs: list<Expr>, borrow place: Place, value: int, inout out: map<string, bool>) {
+    map.insert(out, place.base, true)
+    for step in place.steps {
+        if let index = step_index(step) {
+            expr_names(exprs, index, inout out)
+        }
+    }
+    expr_names(exprs, value, inout out)
+}
+
+fn ids_names(borrow exprs: list<Expr>, borrow ids: list<int>, inout out: map<string, bool>) {
+    for id in ids {
+        expr_names(exprs, id, inout out)
+    }
+}
+
+fn expr_names(borrow exprs: list<Expr>, id: int, inout out: map<string, bool>) {
+    if id < 0 {
+        return
+    }
+    match exprs[id].kind {
+        ExprKind.Path(parts) => call_names(exprs, parts[0], [], inout out),
+        ExprKind.Binary(_, left, right) => ids_names(exprs, [left, right], inout out),
+        ExprKind.Unary(_, inner) => expr_names(exprs, inner, inout out),
+        ExprKind.Call(callee, args) => call_names(exprs, callee[0], args, inout out),
+        ExprKind.ListLit(items) => ids_names(exprs, items, inout out),
+        ExprKind.MapLit(_, values) => ids_names(exprs, values, inout out),
+        ExprKind.RecordLit(_, fields) => ids_names(exprs, list.map(fields, f => f.value), inout out),
+        ExprKind.Field(base, _) => expr_names(exprs, base, inout out),
+        ExprKind.Index(base, index) => ids_names(exprs, [base, index], inout out),
+        ExprKind.Lambda(_, body) => expr_names(exprs, body, inout out),
+        ExprKind.TryExpr(inner) => expr_names(exprs, inner, inout out),
+        ExprKind.Match(scrutinee, arms) => match_names(exprs, scrutinee, arms, inout out),
+        _ => (),
+    }
+}
+
+fn call_names(borrow exprs: list<Expr>, callee: string, borrow args: list<Arg>, inout out: map<string, bool>) {
+    map.insert(out, callee, true)
+    for arg in args {
+        expr_names(exprs, arg.value, inout out)
+    }
+}
+
+fn match_names(borrow exprs: list<Expr>, scrutinee: int, borrow arms: list<Arm>, inout out: map<string, bool>) {
+    expr_names(exprs, scrutinee, inout out)
+    for arm in arms {
+        expr_names(exprs, arm.body, inout out)
+    }
+}
+
+/// Cách đưa biến ngoài vào thân `parallel`. Mọi nhánh xong trước khi `parallel` trả về và thân không sửa được
+/// biến ngoài, nên biến chỉ đọc thì cho mượn; chỉ chép khi thân lấy hẳn giá trị (specs/language.md §6).
+record Captures {
+    /// Vế phải của `let __flow_cap_<tên>`, theo thứ tự `names`.
+    names: list<string>,
+    values: list<string>,
+    borrowed: map<string, bool>,
+}
+
+fn parallel_captures(borrow g: G, item: string, borrow body: list<int>) -> Captures {
+    var used: map<string, bool> = {}
+    body_names(g.exprs, g.stmt_nodes, body, inout used)
+    var out = Captures { names: [], values: [], borrowed: {} }
+    for name in g.env {
+        if name != item && map.has(used, name) {
+            var value = name + ".clone()"
+            var ty = "unknown"
+            if let known = map.get(g.env, name) {
+                ty = known
+            }
+            if !as_copy_ty(ty) && ty != "unknown" && !starts(ty, "fn(") && !body_touches(g, body, name, true) {
+                map.insert(out.borrowed, name, true)
+                value = "&" + name
+                if map.has(g.inouts, name) {
+                    value = "&*" + name
+                } else if map.get(g.borrows, name) == some(true) {
+                    value = name
+                }
+            }
+            list.push(out.names, name)
+            list.push(out.values, value)
+        }
+    }
+    return out
+}
+
 fn emit_parallel(g: G, var: string, iter: int, limit: int, body: list<int>, level: int) -> result<G, error> {
     let value = emit_operand(g, iter)?
+    // List có sẵn thì mượn, chép từng phần tử lúc mở nhánh.
     var iter_text = value.text
+    var each = ".into_iter()"
     if value.place {
-        iter_text = "(" + iter_text + ").clone()"
+        iter_text = "&(" + iter_text + ")"
+        each = ".iter().cloned()"
     }
     var elem = "unknown"
     if starts(value.ty, "list<") {
         elem = str.substring(value.ty, 5, len(value.ty) - 1)?
     }
-    // Như `for`: `map` chạy theo key, `string` theo từng ký tự.
-    if starts(value.ty, "map<") {
-        elem = "string"
-        iter_text = "(" + value.text + ").keys().cloned().collect::<Vec<_>>()"
-    }
-    if value.ty == "string" {
-        elem = "string"
-        iter_text = "flow_core::core::str_chars(&" + value.text + ").to_flow()"
-    }
-    var captures: list<string> = []
-    let keys = map.keys(value.g.env)
-    for key in keys {
-        if key != var {
-            list.push(captures, key)
-        }
-    }
+    let captures = parallel_captures(value.g, var, body)
     let pad = indent(level)
     if value.g.wasm {
         // wasm: không có thread ⇒ chạy tuần tự; cùng thứ tự item và cùng thứ tự lỗi (item có
@@ -4269,13 +4381,13 @@ fn emit_parallel(g: G, var: string, iter: int, limit: int, body: list<int>, leve
         }
         var serial = append(value.g, pad + "{\n")
         serial = append(serial, pad + "    let __flow_items = " + iter_text + ";\n")
-        serial = append(serial, pad + "    for (__flow_index, __flow_item) in __flow_items.into_iter().enumerate() {\n")
+        serial = append(serial, pad + "    for (__flow_index, __flow_item) in __flow_items" + each + ".enumerate() {\n")
         serial = append(serial, pad + "        if flow_core::runtime::cancelled() { break; }\n")
-        for name in clone(captures) {
-            serial = append(serial, pad + "        let __flow_cap_" + name + " = " + name + ".clone();\n")
+        for i in list.range(0, len(captures.names)) {
+            serial = append(serial, pad + "        let __flow_cap_" + captures.names[i] + " = " + captures.values[i] + ";\n")
         }
         serial = append(serial, pad + "        let " + var + " = __flow_item;\n")
-        for name in captures {
+        for name in captures.names {
             serial = append(serial, pad + "        let " + name + " = __flow_cap_" + name + ";\n")
         }
         serial = append(serial, pad + "        let __flow_result: FlowResult<()> = (|| -> FlowResult<()> {\n")
@@ -4283,7 +4395,7 @@ fn emit_parallel(g: G, var: string, iter: int, limit: int, body: list<int>, leve
         let previous_inouts = clone(serial.inouts)
         let previous_borrows = clone(serial.borrows)
         serial.inouts = {}
-        serial.borrows = {}
+        serial.borrows = captures.borrowed
         serial = emit_bound(serial, var, elem, body, level + 3)?
         serial.inouts = previous_inouts
         serial.borrows = previous_borrows
@@ -4306,19 +4418,19 @@ fn emit_parallel(g: G, var: string, iter: int, limit: int, body: list<int>, leve
     current = append(current, pad + "    let __flow_cancelled_ref = &__flow_cancelled;\n")
     current = append(current, pad + "    let __flow_ctx = flow_core::obs::current_ctx();\n")
     current = append(current, pad + "    std::thread::scope(|__flow_scope| {\n")
-    current = append(current, pad + "        for (__flow_index, __flow_item) in __flow_items.into_iter().enumerate() {\n")
+    current = append(current, pad + "        for (__flow_index, __flow_item) in __flow_items" + each + ".enumerate() {\n")
     current = append(current, pad + "            if __flow_cancelled_ref.load(std::sync::atomic::Ordering::Relaxed) { break; }\n")
     current = append(current, pad + "            if flow_core::runtime::cancelled() { break; }\n")
     current = append(current, pad + "            let __flow_permit = __flow_gate_ref.permit();\n")
-    for name in clone(captures) {
-        current = append(current, pad + "            let __flow_cap_" + name + " = " + name + ".clone();\n")
+    for i in list.range(0, len(captures.names)) {
+        current = append(current, pad + "            let __flow_cap_" + captures.names[i] + " = " + captures.values[i] + ";\n")
     }
     current = append(current, pad + "            let __flow_item_ctx = __flow_ctx.clone();\n")
     current = append(current, pad + "            __flow_scope.spawn(move || {\n")
     current = append(current, pad + "                if let Some(__flow_ctx) = &__flow_item_ctx { flow_core::obs::adopt(__flow_ctx); }\n")
     current = append(current, pad + "                let _flow_permit = __flow_permit;\n")
     current = append(current, pad + "                let " + var + " = __flow_item;\n")
-    for name in captures {
+    for name in captures.names {
         current = append(current, pad + "                let " + name + " = __flow_cap_" + name + ";\n")
     }
     let body_async = body_is_async(current, clone(body))
@@ -4330,11 +4442,11 @@ fn emit_parallel(g: G, var: string, iter: int, limit: int, body: list<int>, leve
         current = append(current, pad + "                let __flow_result: FlowResult<()> = (|| -> FlowResult<()> {\n")
     }
     current = append(current, pad + "                    flow_core::runtime::checkpoint();\n")
-    // Trong thân, tham số `inout`/`borrow` bên ngoài là bản chép riêng của luồng, không còn là tham chiếu.
+    // Trong thân, `inout` bên ngoài không còn sửa được: nó là bản mượn chỉ đọc hoặc bản chép riêng của nhánh.
     let previous_inouts = clone(current.inouts)
     let previous_borrows = clone(current.borrows)
     current.inouts = {}
-    current.borrows = {}
+    current.borrows = captures.borrowed
     current = emit_bound(current, var, elem, body, level + 6)?
     current.inouts = previous_inouts
     current.borrows = previous_borrows

@@ -1,0 +1,104 @@
+// `parallel` cho mượn biến ngoài: mọi kiểu, mọi cách đọc, và cách lấy hẳn giá trị.
+enum Kind {
+    Plain,
+    Named(name: string),
+}
+
+record Item {
+    id: int,
+    tags: list<string>,
+}
+
+record World {
+    cells: list<int>,
+    names: map<string, int>,
+    items: list<Item>,
+    kind: Kind,
+}
+
+fn cell(borrow cells: list<int>, at: int) -> int {
+    return cells[at]
+}
+
+fn total(xs: list<int>) -> int {
+    var sum = 0
+    for x in xs {
+        sum += x
+    }
+    return sum
+}
+
+fn keep(item: Item) -> Item {
+    return item
+}
+
+fn label(kind: Kind) -> string {
+    return match kind {
+        Kind.Plain => "-",
+        Kind.Named(name) => name,
+    }
+}
+
+/// Tham số `inout`, `borrow` và số nguyên đều đọc được trong thân.
+fn visit(inout w: World, borrow extra: list<int>, by: int, title: string) -> result<unit, error> {
+    parallel item in w.items limit 1 {
+        let mine = keep(w.items[item.id])
+        var line = title + str(item.id) + ":" + str(cell(w.cells, item.id) * by) + "," + str(total(extra))
+        if title == "t" && w.kind != Kind.Plain {
+            line += label(w.kind)
+        }
+        if let n = map.get(w.names, item.tags[0]) {
+            line += "=" + str(n)
+        }
+        for x in w.cells {
+            parallel y in extra limit 1 {
+                if x == 3 && y == 5 && cell(w.cells, 0) == 1 {
+                    print("trong " + title + str(by) + str(len(w.items)))
+                }
+            }
+        }
+        let copy = w.names
+        print(line + str(len(copy)) + str(len(mine.tags)))
+    }
+    list.push(w.cells, by)
+    return ok(())
+}
+
+var w = World {
+    cells: [1, 2, 3],
+    names: { "a": 7, "b": 8 },
+    items: [Item { id: 0, tags: ["a"] }, Item { id: 1, tags: ["b", "c"] }],
+    kind: Kind.Named("k"),
+}
+visit(inout w, [4, 5], 10, "t")?
+print(str(len(w.cells)) + str(w.cells[3]))
+
+// Thân lấy hẳn list ngoài: mỗi nhánh có bản riêng.
+let base = [1, 2]
+parallel n in [10, 20] limit 1 {
+    var mine = base
+    list.push(mine, n)
+    print(str(total(mine)))
+}
+
+// Thân async mượn list và map qua điểm `await`.
+let words = ["x", "y"]
+let ages = { "x": 1, "y": 2 }
+parallel word in words limit 1 {
+    sleep(1ms)
+    if let age = map.get(ages, word) {
+        print(word + str(age) + str.join(words, "-"))
+    }
+}
+
+// Nhánh `match` gọi `map.insert`; tên trong thân che biến ngoài.
+parallel n in [1, 2] limit 1 {
+    var seen: map<string, int> = {}
+    match n {
+        1 => map.insert(seen, "một", n),
+        _ => (),
+    }
+    let words = [str(n)]
+    print(str(len(seen)) + str.join(words, "-"))
+}
+print(str(len(words)) + str(len(ages)))
