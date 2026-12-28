@@ -81,7 +81,7 @@ Build web + serve + theo dõi file + `Page.reload` qua CDP (đo: build 0,86–1,
 
 ## 3. Phiên bản & artifact
 
-- `flow --version` = **0.9.2** (version workspace trong `Cargo.toml`).
+- `flow --version` = **0.9.9** (version workspace trong `Cargo.toml`).
 - Toolchain: xem `rust-toolchain.toml` (pin, không dùng latest).
 - Artifact: `release/flow` trong target dir của cargo (mặc định `target/release/flow`,
   đổi được bằng `build.target-dir` trong `.cargo/config.toml`).
@@ -306,6 +306,22 @@ Gồm việc của `learngo.md` và đợt sửa theo [neon-review.md](neon-revi
 - **Giới hạn**: property test là thử nhiều ca, không phải chứng minh; `flow verify` (SMT) chưa làm (`formal.md` §8). Khoá lạ trong
   khối `service` (gõ sai tên) vẫn bị bỏ qua im lặng. Mã nguồn và gói Windows ở
   <https://github.com/tungbach1990/flowlang>; chưa có gói cho Linux.
+
+## Flow v0.9.9 — Rust 1.101, hướng dẫn viết cho nhanh
+
+Đổi hành vi chi tiết ở [CHANGELOG.md](../CHANGELOG.md). Không có bản 0.9.3 tới 0.9.8.
+
+- **Rust 1.90.0 → 1.101.0** cho cả repo và bộ dịch của gói (`specs/toolchain.md` §2). Mã Rust do Flow sinh ra không phải đổi. Runtime chỉ
+  sửa sáu chỗ clippy mới (`chunks_exact` → `as_chunks`).
+- **Tốc độ trên Windows**: vòng lặp tính toán nhanh khoảng 3 lần (`docs/perf.md`, "Rust 1.101 thay 1.90").
+- **Hướng dẫn cho AI**: `docs/ai-guide.md` §5.21, số đo từ `tools/bench/patterns.flow`.
+- **Gate (Windows x64, 2026-12-28)**: xanh `check-m0`, `check-docs` 35 khối, `check-examples`, `check-demos` 256/256 API, `golden`,
+  `determinism`, `proto-check`, `checker-parity` 396/396, `check-build-parity` 220 chương trình + 321 ca âm, `check-packages`,
+  `suite` 121 ca, `selfhost-cli`, `bootstrap-check`, `e2e`, `ws-check` 23 mục, `wasm-check`, `game-check`, `gfx-check`, `perf-check`,
+  `benchmark` 50/50, `tools/type-matrix.py`, `cargo test --workspace --all-features` 444, `clippy`, `fmt`.
+- **Chạy gate song song**: `wasm-check` đọc `build/main.rs`, `suite selfbuild` ghi `target/selfhost-cli/`; chạy cùng lúc với gate khác
+  cũng ghi vào đó thì đỏ oan.
+- **Giới hạn**: như 0.9.2.
 
 ## Flow v0.9.2 — `parallel` mượn biến ngoài, `game-check` ổn định
 

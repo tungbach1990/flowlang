@@ -153,10 +153,7 @@ pub fn from_hex(text: &str) -> FlowResult<Vec<u8>> {
         ));
     }
     let mut out = Vec::with_capacity(bytes.len() / 2);
-    for (pair_idx, pair) in bytes.chunks_exact(2).enumerate() {
-        let [hi_byte, lo_byte] = *pair else {
-            continue;
-        };
+    for (pair_idx, &[hi_byte, lo_byte]) in bytes.as_chunks::<2>().0.iter().enumerate() {
         let pos = pair_idx * 2;
         let hi = hex_value(hi_byte).ok_or_else(|| {
             FlowError::new(
@@ -181,12 +178,8 @@ pub fn from_hex(text: &str) -> FlowResult<Vec<u8>> {
 /// Mã hoá dãy byte sang base64 chuẩn RFC 4648 (có đệm `=`).
 pub fn to_base64(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len().div_ceil(3).saturating_mul(4));
-    let chunks = data.chunks_exact(3);
-    let remainder = chunks.remainder();
-    for chunk in chunks {
-        let [b0, b1, b2] = *chunk else {
-            continue;
-        };
+    let (chunks, remainder) = data.as_chunks::<3>();
+    for &[b0, b1, b2] in chunks {
         push_b64(&mut out, b0 >> 2);
         push_b64(&mut out, ((b0 & 0x03) << 4) | (b1 >> 4));
         push_b64(&mut out, ((b1 & 0x0f) << 2) | (b2 >> 6));
@@ -224,10 +217,7 @@ pub fn from_base64(text: &str) -> FlowResult<Vec<u8>> {
     }
     let chunk_count = bytes.len() / 4;
     let mut out = Vec::with_capacity(chunk_count.saturating_mul(3));
-    for (chunk_idx, chunk) in bytes.chunks_exact(4).enumerate() {
-        let [c0, c1, c2, c3] = *chunk else {
-            continue;
-        };
+    for (chunk_idx, &[c0, c1, c2, c3]) in bytes.as_chunks::<4>().0.iter().enumerate() {
         let base_pos = chunk_idx * 4;
         let is_last = chunk_idx + 1 == chunk_count;
         let v0 = b64_value(c0, base_pos)?;
@@ -358,8 +348,8 @@ impl Sha256 {
         sha256_compress(&mut self.state, &self.buf);
 
         let mut out = [0u8; 32];
-        for (dst, &word) in out.chunks_exact_mut(4).zip(self.state.iter()) {
-            dst.copy_from_slice(&word.to_be_bytes());
+        for (dst, &word) in out.as_chunks_mut::<4>().0.iter_mut().zip(self.state.iter()) {
+            *dst = word.to_be_bytes();
         }
         out
     }
@@ -367,10 +357,8 @@ impl Sha256 {
 
 fn sha256_compress(state: &mut [u32; 8], block: &[u8; 64]) {
     let mut w = [0u32; 64];
-    for (dst, chunk) in w.iter_mut().take(16).zip(block.chunks_exact(4)) {
-        if let [b0, b1, b2, b3] = *chunk {
-            *dst = u32::from_be_bytes([b0, b1, b2, b3]);
-        }
+    for (dst, chunk) in w.iter_mut().take(16).zip(block.as_chunks::<4>().0) {
+        *dst = u32::from_be_bytes(*chunk);
     }
     for i in 16..64 {
         let w15 = w.get(i - 15).copied().unwrap_or(0);

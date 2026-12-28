@@ -9,7 +9,7 @@ use process
 
 /// Phiên bản Rust ghim: khớp `rust-toolchain.toml` (đổi thì sửa `specs/toolchain.md` §2 trước).
 fn rust_version() -> string {
-    return "1.90.0"
+    return "1.101.0"
 }
 
 /// Tên thư mục cài. Đổi bất kỳ thành phần ghim nào (Rust, bộ công cụ C) thì tăng hậu tố `-rN`:

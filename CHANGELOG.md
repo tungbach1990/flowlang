@@ -46,6 +46,28 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 - 2026-12-25 — §5: `result` ở `for`/`if let`/`parallel`/`match`, gốc của `x[i]` và đối số generic bắt viết `?` (`E2003`) → nay tự unwrap như mọi chỗ khác.
 - 2026-12-25 — §5: `process.run("x").stdout` (field trên lời gọi trả `result`) qua `check` sạch rồi build hỏng (`E5003`) → nay tự unwrap, chạy được.
 
+## 0.9.9 — 2026-12-28
+
+Không có bản 0.9.3 tới 0.9.8.
+
+### Đổi hành vi
+
+- **Bộ dịch Rust 1.90.0 → 1.101.0.** Code Flow không phải sửa. Lần `flow build`/`flow run` đầu tiên tải lại bộ dịch; `flow cache clean`
+  xoá bản cũ. Máy dùng `FLOW_TOOLCHAIN` thì trỏ sang Rust 1.101.0.
+
+### Cải thiện
+
+- Vòng lặp tính toán trên Windows nhanh khoảng 3 lần nhờ bộ dịch mới: 100 triệu vòng số học 405–423 ms → 128–130 ms (`docs/perf.md`).
+
+### Tài liệu
+
+- `docs/ai-guide.md` §5.21 "Viết cho nhanh": compiler tự tối ưu gì, khi nào có bản chép, chín cặp cách viết chậm/nhanh kèm số đo.
+  Đo lại bằng `tools/bench/patterns.flow`.
+
+### Nội bộ
+
+- Dockerfile dựng gói Linux lấy phiên bản Rust từ `rust-toolchain.toml` thay vì từ tên image.
+
 ## 0.9.2 — 2026-12-28
 
 ### Đổi hành vi

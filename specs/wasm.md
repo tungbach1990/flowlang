@@ -38,7 +38,7 @@ Mở `dist/index.html` qua **HTTP** (không dùng `file://`: module và worker c
   dev dùng Rust ở `PATH` thì tự chạy `rustup target add wasm32-unknown-unknown`.
 - Cần `wasm-bindgen` CLI **đúng version crate** (`0.2.130`): `FLOW_WASM_BINDGEN` → PATH (chỉ khi đúng phiên bản) →
   cache → tự tải bản dựng sẵn, kiểm SHA-256.
-- Vẫn dùng **stable 1.90**; không cần nightly vì chưa bật shared-memory threads.
+- Vẫn dùng **stable 1.101**; không cần nightly vì chưa bật shared-memory threads.
 
 ## 4. Đo được (2026-12-06, hello world)
 

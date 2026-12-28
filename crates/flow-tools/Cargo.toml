@@ -3,6 +3,7 @@ name = "flow-tools"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "Công cụ kiểm tra và bootstrap của repo Flow (thay các script Python)"
 
 [[bin]]

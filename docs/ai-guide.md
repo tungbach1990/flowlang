@@ -876,6 +876,98 @@ log.info("đã xem trạng thái", fields: {"luc": luc, "dong": str(len(str.line
 | `web`, `gfx`, `math` | game 2D/3D chạy trong trình duyệt; `math` chạy ở mọi nền | §5.11, `specs/wasm.md` §10–§12 |
 | `thread` | Web Worker, chỉ wasm | `specs/wasm.md` §7 |
 
+### 5.21 Viết cho nhanh
+
+Viết thẳng ý trước, đo, rồi mới sửa chỗ chậm. Hai nguyên nhân chính là **chép dữ liệu lớn** và **quét lại từ đầu trong vòng lặp**.
+
+**Compiler đã lo sẵn, đừng viết vòng để tránh:**
+
+- **Đọc không chép.** Tham số chỉ đọc (list, map, string, record) được tự mượn; `len`, `for`, `map.get`/`map.has`, `str.join`, `xs[i]`
+  mượn thẳng container dù nằm sâu: `cell(w.maps[m].cells, i)`. Đừng `clone` trước khi truyền, đừng tách biến toàn cục để né bản chép.
+- **Sửa tại chỗ không chép:** `w.maps[m].mobs[i].hp -= 1`, `inout`, `list.push`/`pop`/`truncate`, `map.insert`/`remove`.
+- `for i in list.range(a, b)` không tạo list. `s += x` và `s = s + x` nối tại chỗ. Chép một `string` không chép nội dung.
+- Nhánh `parallel` mượn chung biến ngoài, kể cả list hàng triệu phần tử (§5.18).
+
+**Bản chép chỉ xuất hiện khi bạn cần hẳn giá trị:** `let row = rows[i]`, `return w.items`, đưa vào record/list trong khi còn dùng biến gốc
+(`clone`), và phần tử mà `map.get` trả về. Với số, `bool`, `string` thì rẻ; với list, map, record lớn thì phải tránh trong vòng lặp.
+
+| Chậm | Nhanh | Đo được |
+|---|---|---|
+| `var row = rows[r]`, sửa, rồi `rows[r] = row` | `rows[r][i] = v`, hoặc `f(inout rows[r])` | 20.000 lần, dòng 10.000 ô: 23–69 → 0 ms |
+| `map<string, list<T>>` rồi `map.get(m, k)` trong vòng lặp (chép cả list mỗi lần) | để dữ liệu trong `list`, map chỉ giữ **vị trí**: `rows[r][i]` | 20.000 lần, list 10.000 ô: 24–72 → 0 ms |
+| `for` lồng `for` để tìm theo id | dựng `map<string, int>` id → vị trí một lần | 5.000 × 5.000: 99–142 → 1–2 ms |
+| `list.contains(seen, id)` trong vòng lặp | `map<string, bool>` + `map.has` | 10.000 id: 78–87 → 7–9 ms |
+| `str.char_at(s, i)`, `str.substring(s, i, i + 1)` trong vòng lặp (đếm lại từ đầu chuỗi) | `let cs = str.chars(s)` một lần, rồi `cs[i]` hoặc `for c in cs` | 20.000 ký tự: 8–11 → 2 ms |
+| `while i < len(s)` với `s` là `string` (`len` đếm lại mỗi vòng) | `let n = len(s)` trước vòng. `len` của list, map, bytes thì O(1) | 20.000 ký tự: 11–12 → 0 ms |
+| `xs = list.concat(xs, [x])` | `list.push(xs, x)` | 20.000 phần tử: 35–112 → 0 ms |
+| gọi API từng phần tử: `json.stringify(x)`, `log.info`, `fs.append_text` | gom lại rồi gọi một lần | 100.000 số: 52–59 → 5 ms |
+| `list.filter` + `list.map` rồi cộng, trên list rất lớn | một vòng `for` | 1.000.000 phần tử: 20–21 → 9–10 ms |
+
+```flow
+record Mob { id: string, hp: int }
+record Zone { mobs: list<Mob>, at: map<string, int> }
+
+fn add_mob(inout z: Zone, id: string, hp: int) {
+    map.insert(z.at, clone(id), len(z.mobs))    // map giữ vị trí, không giữ cả record
+    list.push(z.mobs, Mob { id: id, hp: hp })
+}
+
+fn hit(inout z: Zone, id: string, damage: int) -> bool {
+    if let i = map.get(z.at, id) {
+        z.mobs[i].hp -= damage                  // sửa tại chỗ
+        return true
+    }
+    return false
+}
+
+fn total_hp(z: Zone) -> int {                   // chỉ đọc: tự mượn, không cần `clone` ở nơi gọi
+    var total = 0
+    for m in z.mobs {
+        total += m.hp
+    }
+    return total
+}
+
+var zones = [Zone { mobs: [], at: {} }]
+add_mob(inout zones[0], "soi", 30)
+add_mob(inout zones[0], "gau", 80)
+print(str(hit(inout zones[0], "gau", 15)))      // true
+print(str(total_hp(zones[0])))                  // 95
+```
+
+- Xoá theo vị trí thì map vị trí phải cập nhật theo. Thứ tự không quan trọng: chép phần tử cuối vào ô bị xoá, `list.pop`, rồi sửa một
+  mục trong map.
+- `list.sort_by` tính khoá nhiều lần cho mỗi phần tử và chép phần tử khi tính: khoá chỉ nên là một field. Khoá tốn công thì tính trước vào
+  field của record.
+- Mỗi lời gọi `fs`, `json`, `http`, `log`, `os`, `process`, `print` kèm một span quan sát, dưới 1 µs. Vài nghìn lần thì không đáng kể,
+  hàng triệu lần trong vòng nóng thì có.
+- **Nhiều việc chờ mạng** (HTTP, DB): `parallel … limit N`. Mỗi việc là một thread, nên đừng chia việc tính toán quá nhỏ: chia thành vài
+  khối lớn.
+- Dữ liệu dùng chung lớn: `shared.read(o, f)` không chép, `shared.get(o)` chép cả giá trị (§5.17b).
+- DB: một câu SQL lấy hay ghi nhiều dòng, đừng một câu cho mỗi dòng. Redis chạy song song thì đặt `max_connections` (§5.5c).
+
+**Đo:** chỉ đo bản `--release`. `flow run` không có `--release` là bản debug, chậm hơn nhiều và sai tỷ lệ giữa các cách viết.
+
+```flow
+let cells = list.range(0, 1000000)
+let t = now_ms()
+var total = 0
+for c in cells {
+    total += c
+}
+print(str(total) + " sau " + str(now_ms() - t) + " ms")   // in kết quả ra, nếu không vòng lặp có thể bị bỏ
+```
+
+`flow build x.flow --release --out x.exe`, chạy ít nhất 3 lần. `--min-size` tối ưu dung lượng, không phải tốc độ.
+
+**Giới hạn:** hai phần tử của cùng một list không sửa được trong một lời gọi (`E2017`): tính giá trị mới trước rồi gán từng ô. Trên wasm
+`parallel` chạy tuần tự (`specs/wasm.md` §7). `borrow` trước tham số số, `bool`, `duration` không có tác dụng.
+
+Bảy dòng đầu của bảng tăng theo **bình phương** kích thước dữ liệu: gấp 10 dữ liệu thì chậm khoảng 100 lần.
+
+Cột "Đo được": i7-14700K, Windows 11 x64, `--release` với bộ dịch của gói (Rust 1.101), 3 lần chạy. Linux và wasm **chưa đo**. Luật chép đầy
+đủ: `specs/language.md` §4.2.
+
 ## 6. Lỗi AI hay mắc
 
 | Triệu chứng | Mã | Sửa |
@@ -1174,6 +1266,7 @@ giờ, đường dẫn tuyệt đối, hay thứ tự phụ thuộc `parallel`.
 - [ ] `match` exhaustive (enum) hoặc có `_` (scalar).
 - [ ] `var` chỉ ở biến thật sự bị gán lại.
 - [ ] Capability dùng tới đã khai trong `Flow.toml`.
+- [ ] Trong vòng lặp không chép list/map/record lớn và không quét lại từ đầu (§5.21).
 - [ ] **Kiểm chứng (§7):** mọi hàm tính toán có `requires`/`ensures`; phần còn lại có `tests/*.flow`; `flow test` thoát mã
       0; đã đọc và xử lý từng dòng `BỎ QUA`; câu trả lời có kèm dòng tổng kết của `flow test`.
 - [ ] Đã chạy `flow fmt`.
@@ -1193,7 +1286,7 @@ giờ, đường dẫn tuyệt đối, hay thứ tự phụ thuộc `parallel`.
 
 ## 10. Sử dụng Flow từ CLI đến build
 
-Trạng thái tài liệu hiện tại (v0.9.2): **21 module, 256 API, 19 capability, 76 mã lỗi**, 32 demo, 29 example.
+Trạng thái tài liệu hiện tại (v0.9.9): **21 module, 256 API, 19 capability, 76 mã lỗi**, 32 demo, 29 example.
 Phiên bản và bốn số đầu do `flow-tools check-m0` kiểm.
 
 ### 10.1 Bản đồ tài liệu
@@ -1206,6 +1299,7 @@ Phiên bản và bốn số đầu do `flow-tools check-m0` kiểm.
 | Ví dụ cho **từng API** | `docs/api-examples.md` (253 mục) |
 | Dùng, viết và phát hành package | `docs/packages.md` (luật đầy đủ: `specs/packages.md`) |
 | Ngôn ngữ, kiểu, move, ngữ pháp | `specs/language.md`, `specs/types.md`, `specs/grammar.pest` |
+| Viết cho nhanh, khi nào có bản chép | §5.21, `specs/language.md` §4.2 |
 | Mã lỗi, quyền | `specs/errors.md`, `specs/capabilities.md` |
 | API server, WebSocket, gRPC | `specs/api-server.md`, `specs/websocket.md`, `specs/grpc.md` |
 | PostgreSQL, Redis, luật SQL | `specs/db.md`, `specs/rules.md` |

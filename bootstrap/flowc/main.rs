@@ -4848,7 +4848,7 @@ fn registry_data__all() -> Vec<ApiInfo> {
 
 fn manifest__flow_version() -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    return flow_core::FlowString::from_static("0.9.2");
+    return flow_core::FlowString::from_static("0.9.9");
 }
 
 fn manifest__version_parts(text: flow_core::FlowString) -> Vec<i64> {
@@ -26782,7 +26782,7 @@ fn ir__float_text(text: flow_core::FlowString) -> flow_core::FlowString {
 
 fn toolchain__rust_version() -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    return flow_core::FlowString::from_static("1.90.0");
+    return flow_core::FlowString::from_static("1.101.0");
 }
 
 fn toolchain__install_id() -> flow_core::FlowString {

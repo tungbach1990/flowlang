@@ -1,0 +1,292 @@
+// So hai cách viết cho cùng một việc: số đo ở docs/perf.md, "Cách viết nhanh và cách viết chậm".
+//
+//   flow build tools/bench/patterns.flow --release --out patterns.exe
+use json
+
+record Item { id: int, group: int, name: string }
+
+fn chars_by_index(text: string) -> int {
+    var hits = 0
+    for i in list.range(0, len(text)) {
+        if let c = str.char_at(text, i) {
+            if c == "a" {
+                hits += 1
+            }
+        }
+    }
+    return hits
+}
+
+fn chars_once(text: string) -> int {
+    var hits = 0
+    for c in str.chars(text) {
+        if c == "a" {
+            hits += 1
+        }
+    }
+    return hits
+}
+
+fn while_len(text: string) -> int {
+    var i = 0
+    while i < len(text) {
+        i += 1
+    }
+    return i
+}
+
+fn while_len_once(text: string) -> int {
+    let n = len(text)
+    var i = 0
+    while i < n {
+        i += 1
+    }
+    return i
+}
+
+fn seen_list(ids: list<string>) -> int {
+    var seen: list<string> = []
+    for id in ids {
+        if !list.contains(seen, id) {
+            list.push(seen, id)
+        }
+    }
+    return len(seen)
+}
+
+fn seen_map(ids: list<string>) -> int {
+    var seen: map<string, bool> = {}
+    for id in ids {
+        if !map.has(seen, id) {
+            map.insert(seen, id, true)
+        }
+    }
+    return map.len(seen)
+}
+
+fn grow_concat(n: int) -> int {
+    var xs: list<int> = []
+    for i in list.range(0, n) {
+        xs = list.concat(xs, [i])
+    }
+    return len(xs)
+}
+
+fn grow_push(n: int) -> int {
+    var xs: list<int> = []
+    for i in list.range(0, n) {
+        list.push(xs, i)
+    }
+    return len(xs)
+}
+
+fn text_rebuild(n: int) -> int {
+    var s = ""
+    for i in list.range(0, n) {
+        s = s + "x"
+    }
+    return len(s)
+}
+
+fn text_append(n: int) -> int {
+    var s = ""
+    for i in list.range(0, n) {
+        s += "x"
+    }
+    return len(s)
+}
+
+fn text_join(n: int) -> int {
+    var parts: list<string> = []
+    for i in list.range(0, n) {
+        list.push(parts, "x")
+    }
+    return len(str.join(parts, ""))
+}
+
+fn edit_copy(n: int) -> int {
+    var rows = [list.range(0, 10000)]
+    for i in list.range(0, n) {
+        var row = rows[0]
+        row[i % 10000] = i
+        rows[0] = row
+    }
+    return rows[0][1]
+}
+
+fn edit_in_place(n: int) -> int {
+    var rows = [list.range(0, 10000)]
+    for i in list.range(0, n) {
+        rows[0][i % 10000] = i
+    }
+    return rows[0][1]
+}
+
+fn cell_of(borrow m: map<string, list<int>>, n: int) -> int {
+    var total = 0
+    for i in list.range(0, n) {
+        if let row = map.get(m, "a") {
+            total += row[i % 10000]
+        }
+    }
+    return total
+}
+
+fn cell_at(borrow rows: list<list<int>>, borrow at: map<string, int>, n: int) -> int {
+    var total = 0
+    for i in list.range(0, n) {
+        if let r = map.get(at, "a") {
+            total += rows[r][i % 10000]
+        }
+    }
+    return total
+}
+
+fn make_items(n: int) -> list<Item> {
+    var out: list<Item> = []
+    for i in list.range(0, n) {
+        list.push(out, Item { id: i, group: i % 7, name: "n" + str(i) })
+    }
+    return out
+}
+
+fn join_scan(borrow items: list<Item>, n: int) -> int {
+    var total = 0
+    for want in list.range(0, n) {
+        for it in items {
+            if it.id == want {
+                total += it.group
+                break
+            }
+        }
+    }
+    return total
+}
+
+fn join_index(borrow items: list<Item>, n: int) -> int {
+    var by_id: map<string, int> = {}
+    var pos = 0
+    for it in items {
+        map.insert(by_id, str(it.id), pos)
+        pos += 1
+    }
+    var total = 0
+    for want in list.range(0, n) {
+        if let at = map.get(by_id, str(want)) {
+            total += items[at].group
+        }
+    }
+    return total
+}
+
+fn sum_loop(borrow items: list<Item>) -> int {
+    var total = 0
+    for it in items {
+        if it.group == 3 {
+            total += it.id
+        }
+    }
+    return total
+}
+
+fn sum_filter(borrow items: list<Item>) -> int {
+    var total = 0
+    for id in list.map(list.filter(items, it => it.group == 3), it => it.id) {
+        total += id
+    }
+    return total
+}
+
+fn api_each(n: int) -> int {
+    var total = 0
+    for i in list.range(0, n) {
+        total += len(json.stringify(i))
+    }
+    return total
+}
+
+fn api_once(n: int) -> int {
+    return len(json.stringify(list.range(0, n)))
+}
+
+let text = str.repeat("abcdefghij", 2000)
+var t = now_ms()
+var r = chars_by_index(text)
+print("ký tự, char_at theo chỉ số (20.000): " + str(now_ms() - t) + " ms " + str(r))
+t = now_ms()
+r = chars_once(text)
+print("ký tự, str.chars một lần: " + str(now_ms() - t) + " ms " + str(r))
+t = now_ms()
+r = while_len(text)
+print("while i < len(text): " + str(now_ms() - t) + " ms " + str(r))
+t = now_ms()
+r = while_len_once(text)
+print("let n = len(text) trước vòng: " + str(now_ms() - t) + " ms " + str(r))
+
+var ids: list<string> = []
+for i in list.range(0, 10000) {
+    list.push(ids, "id" + str(i))
+}
+t = now_ms()
+r = seen_list(ids)
+print("đã gặp, list.contains (10.000): " + str(now_ms() - t) + " ms " + str(r))
+t = now_ms()
+r = seen_map(ids)
+print("đã gặp, map.has: " + str(now_ms() - t) + " ms " + str(r))
+
+t = now_ms()
+r = grow_concat(20000)
+print("thêm phần tử, xs = list.concat (20.000): " + str(now_ms() - t) + " ms " + str(r))
+t = now_ms()
+r = grow_push(20000)
+print("thêm phần tử, list.push: " + str(now_ms() - t) + " ms " + str(r))
+
+t = now_ms()
+r = text_rebuild(50000)
+print("nối chuỗi, s = s + x (50.000): " + str(now_ms() - t) + " ms " + str(r))
+t = now_ms()
+r = text_append(50000)
+print("nối chuỗi, s += x: " + str(now_ms() - t) + " ms " + str(r))
+t = now_ms()
+r = text_join(50000)
+print("nối chuỗi, list.push rồi str.join: " + str(now_ms() - t) + " ms " + str(r))
+
+t = now_ms()
+r = edit_copy(20000)
+print("sửa ô, chép dòng ra rồi gán lại (20.000): " + str(now_ms() - t) + " ms " + str(r))
+t = now_ms()
+r = edit_in_place(20000)
+print("sửa ô, sửa tại chỗ: " + str(now_ms() - t) + " ms " + str(r))
+
+let big = {"a": list.range(0, 10000)}
+t = now_ms()
+r = cell_of(big, 20000)
+print("map.get lấy cả list 10.000 ô (20.000 lần): " + str(now_ms() - t) + " ms " + str(r))
+let rows = [list.range(0, 10000)]
+let at = {"a": 0}
+t = now_ms()
+r = cell_at(rows, at, 20000)
+print("map giữ vị trí, đọc rows[r][i]: " + str(now_ms() - t) + " ms " + str(r))
+
+let items = make_items(5000)
+t = now_ms()
+r = join_scan(items, 5000)
+print("tra theo id, quét list (5.000 × 5.000): " + str(now_ms() - t) + " ms " + str(r))
+t = now_ms()
+r = join_index(items, 5000)
+print("tra theo id, map id → vị trí: " + str(now_ms() - t) + " ms " + str(r))
+
+let many = make_items(1000000)
+t = now_ms()
+r = sum_filter(many)
+print("lọc rồi cộng, list.filter + list.map (1.000.000): " + str(now_ms() - t) + " ms " + str(r))
+t = now_ms()
+r = sum_loop(many)
+print("lọc rồi cộng, một vòng for: " + str(now_ms() - t) + " ms " + str(r))
+
+t = now_ms()
+r = api_each(100000)
+print("json.stringify từng số (100.000 lời gọi): " + str(now_ms() - t) + " ms " + str(r))
+t = now_ms()
+r = api_once(100000)
+print("json.stringify cả list (1 lời gọi): " + str(now_ms() - t) + " ms " + str(r))

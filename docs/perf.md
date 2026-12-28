@@ -1037,3 +1037,21 @@ dùng tới.
 | thời gian | 447–479 ms | 4–6 ms |
 
 Phần giảm là các bản chép: trước đây mỗi nhánh chép cả ba biến. RAM lúc cao nhất: **chưa đo**.
+
+## Rust 1.101 thay 1.90 (2026-12-28, bản 0.9.9)
+
+Máy: i7-14700K, Windows x64. `tools/bench/borrow.flow`, `--release`, gói 0.9.2 và gói 0.9.9 chạy xen kẽ, 5 lần mỗi bản.
+
+| | 0.9.2 (Rust 1.90) | 0.9.9 (Rust 1.101) |
+|---|---:|---:|
+| vòng số học 100 triệu lần, 4 câu lệnh | 405–423 ms | 128–130 ms |
+
+- Nguyên nhân: rustc 1.90 trên `windows-gnu` gọi một hàm mỗi lần chạm biến thread-local, bản 1.101 truy cập thẳng (đã xem mã máy của hai
+  bản). Flow ghi số dòng cho `(dòng N)` vào một biến như vậy. Con số 4,6 ns mỗi lần ghi ở mục 0.9.1 không còn đúng từ 0.9.9.
+- Các dòng khác của `borrow.flow` và `parallel.flow` không đổi ngoài mức nhiễu.
+- Linux và wasm: **chưa đo**.
+
+## Cách viết nhanh và cách viết chậm (2026-12-28, bản 0.9.9)
+
+`tools/bench/patterns.flow` chạy từng cặp cách viết cho cùng một việc; bảng kết quả và lời khuyên ở `docs/ai-guide.md` §5.21. Máy:
+i7-14700K, Windows x64, 3 lần chạy. Lặp lại: `flow build tools/bench/patterns.flow --release --out patterns.exe` bằng gói phát hành.

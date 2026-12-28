@@ -152,9 +152,9 @@ unsafe fn capture_pixels(
             let count = (width as usize) * (height as usize);
             let raw = std::slice::from_raw_parts(bits as *const u8, count * 4);
             let mut pixels = Vec::with_capacity(count * 4);
-            for pixel in raw.chunks_exact(4) {
+            for &[blue, green, red, _] in raw.as_chunks::<4>().0 {
                 // DIB 32bpp là BGRA; Frame dùng RGBA với alpha = 255.
-                pixels.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
+                pixels.extend_from_slice(&[red, green, blue, 255]);
             }
             Ok(pixels)
         } else {

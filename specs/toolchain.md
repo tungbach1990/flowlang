@@ -26,10 +26,13 @@ thì phải tự chọn đường dẫn ASCII không dấu cách.
 
 | Thành phần | Phiên bản | Nền | Ghi chú |
 |---|---|---|---|
-| Rust | 1.90.0, profile `minimal` | `x86_64-pc-windows-gnu`, `x86_64-unknown-linux-gnu` | khớp `rust-toolchain.toml` |
+| Rust | 1.101.0, profile `minimal` | `x86_64-pc-windows-gnu`, `x86_64-unknown-linux-gnu` | khớp `rust-toolchain.toml` |
 | `rustup` | 1.29.4 | cả hai | chạy dưới tên `rustup`, không phải `rustup-init`: không tự cài vào máy |
 | w64devkit | 2.12.1 | Windows | `gcc` (linker + biên dịch C cho `ring`), `ar`, `dlltool` |
 | `wasm-bindgen` | 0.2.130 | cả hai | chỉ tải khi `--target web`; khớp version crate trong `runtime.lock` |
+
+Rust 1.90.0 → 1.101.0 (2026-12-28, bản 0.9.9): theo bản ổn định mới nhất. `rustup`, w64devkit và `wasm-bindgen` giữ nguyên. Người
+dùng lên 0.9.9 tải bộ dịch mới ở lần build đầu; bản cũ nằm lại trong `<cache>/toolchain/1.90.0-r1` tới khi `flow cache clean`.
 
 Windows dùng `-gnu` vì `-msvc` bắt cài Visual Studio Build Tools. Đổi phiên bản nào thì sửa bảng này trước (kèm lý
 do), rồi sửa URL + SHA-256 trong `toolchain.flow` và tăng hậu tố `-rN` của `install_id()`: id mới là thư mục
@@ -58,7 +61,7 @@ chạy `flow run` và `flow vendor` một lần lúc có mạng, hoặc chép ng
 - Không cross-compile: build cho Linux phải chạy trên Linux. Linux cần `cc` của hệ thống (thiếu ⇒ `E5001` kèm
   lệnh cài) và `curl` để tải bộ dịch. Linux arm64 chưa hỗ trợ (`E5001`, dùng `FLOW_TOOLCHAIN`).
 - Trên `windows-gnu`, `thread_local!` của std cấp phát ở lần dùng đầu: không dùng nó trong global allocator
-  (`crates/flow-core/src/alloc.rs`).
+  (`crates/flow-core/src/alloc.rs`). Rust 1.101 truy cập biến khởi tạo `const` trực tiếp, nhưng luật này vẫn giữ.
 - Repo dev dùng MSVC, gói dùng `-gnu`: gate thường không phủ nền thứ hai. `flow-tools package` chạy thử
   `hello.flow` bằng bộ dịch tự tải.
 

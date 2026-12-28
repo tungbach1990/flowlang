@@ -424,6 +424,7 @@ Danh sách dependency MVP (cần duyệt license ở M0): `tokio`, `reqwest` (ru
 | 10 golden + 10 ca lỗi + 3 chương trình nhiều file | ✅ | 17 golden, 50+ test lỗi/kiểm chứng, 3 chương trình nhiều file (`modules`, `modules_math`, `modules_text`) |
 
 Đổi toolchain: `1.83.0` → `1.90.0` (clap 4.6/pest 2.9 yêu cầu ≥1.88; 1.83 có sẵn trên máy không đủ).
+2026-12-28: `1.90.0` → `1.101.0`, vì chủ dự án muốn theo bản Rust ổn định mới nhất. Mã Rust sinh ra không phải đổi.
 
 **Quyết định — bỏ Python khỏi repo:** 5 script Python (`tools/check_m0.py`,
 `tools/check_docs.py`, `tools/e2e.py`, `tools/selfhost.py`,
@@ -711,7 +712,7 @@ giờ tìm `flow-core`/`flow-std` theo thứ tự `FLOW_HOME` → `<thư mục f
 repo lúc build, nên copy sang máy khác vẫn build được (test bằng cách copy ra `%TEMP%` rồi
 `build.ps1` + chạy + gọi API/APM). Gói gồm compiler, 2 crate runtime, `Cargo.lock`,
 `rust-toolchain.toml`, `demo/` (source + binary + `verify.ps1`), `build.ps1`, `vendor.ps1`.
-Máy đích cần Rust 1.90 + cargo; offline tuỳ chọn bằng `vendor.ps1` (đo được **335 MB**).
+Máy đích cần Rust đúng bản trong `rust-toolchain.toml` + cargo; offline tuỳ chọn bằng `vendor.ps1` (đo được **335 MB**).
 
 **Sửa span fields (M6+, phát hiện khi test tay):** trước đây `note_current` ghi vào một buffer
 chung của thread nên field bị "dính" sang span API đầu tiên hoàn tất bên trong handler (ví dụ
