@@ -1,0 +1,64 @@
+// Công cụ xuất lưới, chạy trên máy (không phải trên web): ghi `assets/house.bin` cho `main.flow`.
+//
+//   flow run demos/3d-scene/export.flow
+//
+// Dạng file: u32 số đỉnh, rồi các đỉnh `pos normal uv` (24 byte), rồi chỉ số u32. Mặt trước ngược chiều kim đồng hồ.
+
+use fs
+use math
+
+record Mesh {
+    vertices: bytes,
+    indices: bytes,
+    count: int,
+}
+
+/// Một mặt phẳng nhiều góc, xếp ngược chiều kim đồng hồ khi nhìn từ ngoài. Mỗi góc là `[x, y, z, u, v]`.
+fn face(inout mesh: Mesh, corners: list<list<float>>) -> result<unit, error> {
+    let a = corners[0]
+    let b = corners[1]
+    let c = corners[2]
+    let side = math.vec3(b[0] - a[0], b[1] - a[1], b[2] - a[2])
+    let next = math.vec3(c[0] - a[0], c[1] - a[1], c[2] - a[2])
+    let normal = math.normalize(math.cross(side, next))
+    for corner in corners {
+        for axis in list.range(0, 3) {
+            bytes.push_f32(mesh.vertices, corner[axis])?
+        }
+        for axis in list.range(0, 3) {
+            bytes.push(mesh.vertices, (int(127.0 * normal[axis]) + 256) % 256)?
+        }
+        bytes.push(mesh.vertices, 0)?
+        bytes.push_f32(mesh.vertices, corner[3])?
+        bytes.push_f32(mesh.vertices, corner[4])?
+    }
+    for k in list.range(2, len(corners)) {
+        for index in [0, k - 1, k] {
+            bytes.push_u32(mesh.indices, mesh.count + index)?
+        }
+    }
+    mesh.count += len(corners)
+    return ok(())
+}
+
+// Tường 2 x 1,4 x 3, mái dốc cao 2,4. Texture: nửa trên (v 0..0,5) là mái, nửa dưới (0,5..1) là tường.
+var house = Mesh { vertices: bytes.new(), indices: bytes.new(), count: 0 }
+for side in [-1.0, 1.0] {
+    face(inout house, [
+            [side, 0.0, 1.5 * side, 0.0, 1.0], [side, 0.0, -1.5 * side, 1.0, 1.0],
+            [side, 1.4, -1.5 * side, 1.0, 0.5], [side, 1.4, 1.5 * side, 0.0, 0.5],
+        ])?
+    face(inout house, [
+            [-1.0 * side, 0.0, 1.5 * side, 0.0, 1.0], [side, 0.0, 1.5 * side, 1.0, 1.0],
+            [side, 1.4, 1.5 * side, 1.0, 0.65], [0.0, 2.4, 1.5 * side, 0.5, 0.5], [-1.0 * side, 1.4, 1.5 * side, 0.0, 0.65],
+        ])?
+    face(inout house, [
+            [1.3 * side, 1.15, 1.8 * side, 0.0, 0.5], [1.3 * side, 1.15, -1.8 * side, 1.0, 0.5],
+            [0.0, 2.45, -1.8 * side, 1.0, 0.0], [0.0, 2.45, 1.8 * side, 0.0, 0.0],
+        ])?
+}
+var file = bytes.new()
+bytes.push_u32(file, house.count)?
+file = bytes.concat(bytes.concat(file, house.vertices), house.indices)
+fs.write_bytes("demos/3d-scene/assets/house.bin", file, overwrite: true)?
+print("house.bin: " + str(house.count) + " đỉnh, " + str(bytes.len(house.indices) / 12) + " tam giác, " + str(bytes.len(file)) + " byte")

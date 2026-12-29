@@ -1,0 +1,9 @@
+# Cảnh đo tốc độ `gfx` cỡ một map lớn (docs/perf.md); chạy bằng `tools/wasm/perf-map.mjs`.
+[project]
+name = "gfx-map"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"web.canvas" = true
+"web.gpu" = true

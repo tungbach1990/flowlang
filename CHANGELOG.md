@@ -46,6 +46,35 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 - 2026-12-25 — §5: `result` ở `for`/`if let`/`parallel`/`match`, gốc của `x[i]` và đối số generic bắt viết `?` (`E2003`) → nay tự unwrap như mọi chỗ khác.
 - 2026-12-25 — §5: `process.run("x").stdout` (field trên lời gọi trả `result`) qua `check` sạch rồi build hỏng (`E5003`) → nay tự unwrap, chạy được.
 
+## 0.14.0 — 2026-12-30
+
+### Thêm
+
+- `gfx` vẽ được cảnh game thật (`specs/wasm.md` §12, mẫu `demos/3d-scene`):
+  - `gfx.mesh`: lưới tự tạo từ byte thô. `gfx.texture`, `gfx.texture_state`: ảnh PNG/JPEG, tải nền, lên GPU tối đa 8 MB mỗi khung.
+  - `gfx.material` thêm texture, lightmap, `alpha` (`opaque`/`mask`/`blend`/`add`), hai mặt, không ăn đèn. `gfx.material_uv` dịch uv.
+  - `gfx.instances`, `gfx.draw_instances`: nhóm cố định nằm trên GPU, ngoài khung nhìn thì bỏ qua.
+  - `gfx.sprite`: hình 2D đứng trong cảnh, bị vật 3D che đúng. `gfx.fog`: sương mù.
+  - `gfx.camera` thêm `near`/`far`; `gfx.light` thêm màu `diffuse`/`ambient`.
+  - `gfx.free_mesh`, `gfx.free_texture`, `gfx.free_instances`, `web.free_image`.
+- `web.file_bytes`: tải file nhị phân. `web.image(own: true)`: ảnh có texture riêng, không vào atlas.
+- `bytes.push_u16`/`push_u32`/`push_f32` và `bytes.u16`/`u32`/`f32`: số little-endian, chạy mọi nền.
+
+### Sửa lỗi
+
+- `gfx.mesh_plane` nhìn từ trên xuống nay hiện (trước đây bị bỏ vì ngược mặt); vẽ mặt phẳng không còn đọc quá bộ đệm.
+- Atlas 2D đầy không còn xoá mất ảnh và chữ cũ.
+- `gfx.material` gọi mỗi khung với cùng tham số không còn làm phình bộ nhớ.
+- Camera nhìn thẳng xuống không còn ra hình rỗng.
+- Mất WebGL thì dừng và báo trên trang, thay cho màn hình đứng im.
+
+### Đổi
+
+- `gfx.draw`/`gfx.draw_batch` với lưới hoặc vật liệu không tồn tại nay là `E4005` (trước: bỏ qua, hoặc ra màu xám).
+- Vẽ nhiều chữ mới trong một khung chỉ đưa atlas lên GPU một lần.
+- `gfx.draw_batch` 100.000 bản sao: CPU cả khung khoảng 3,0 → 3,5 ms (`docs/perf.md`).
+- `RUNTIME_CONTRACT_VERSION` 9 → 10.
+
 ## 0.13.0 — 2026-12-29
 
 ### Nhanh hơn (số đo: `docs/perf.md`)

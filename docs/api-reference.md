@@ -4,7 +4,7 @@
 > Sinh lại: `cargo run -q -p flow-tools -- api-doc`
 > Kiểm lệch: `check-m0`.
 
-Tổng: **274 API** trong **21 module**.
+Tổng: **293 API** trong **21 module**.
 
 ## Lưu ý khi viết code (đọc trước)
 
@@ -31,7 +31,7 @@ Ghi text vào clipboard
 
 - capability: `clipboard.write` · lỗi: `E4001` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-## `core` (77 API)
+## `core` (83 API)
 
 ### `core.print(text: string) -> unit`
 
@@ -411,6 +411,42 @@ Thêm một byte (0..255) vào cuối; ngoài khoảng → E4005
 
 - capability: không cần · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
+### `core.bytes.push_u16(value: bytes, number: int) -> result<unit, error>`
+
+Thêm một số u16 little-endian vào cuối; ngoài 0..65535 → E4005
+
+- capability: không cần · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `core.bytes.push_u32(value: bytes, number: int) -> result<unit, error>`
+
+Thêm một số u32 little-endian vào cuối; ngoài 0..4294967295 → E4005
+
+- capability: không cần · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `core.bytes.push_f32(value: bytes, number: float) -> result<unit, error>`
+
+Thêm một số f32 little-endian vào cuối (làm tròn từ float); vượt cỡ f32 → E4005
+
+- capability: không cần · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `core.bytes.u16(value: bytes, at: int) -> result<int, error>`
+
+Đọc số u16 little-endian (2 byte) tại vị trí at; ra ngoài → E4005
+
+- capability: không cần · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `core.bytes.u32(value: bytes, at: int) -> result<int, error>`
+
+Đọc số u32 little-endian (4 byte) tại vị trí at; ra ngoài → E4005
+
+- capability: không cần · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `core.bytes.f32(value: bytes, at: int) -> result<float, error>`
+
+Đọc số f32 little-endian (4 byte) tại vị trí at; ra ngoài → E4005
+
+- capability: không cần · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
 ### `core.bytes.concat(a: bytes, b: bytes) -> bytes`
 
 Buffer mới = a + b (không sửa tham số)
@@ -613,7 +649,7 @@ Tạo thư mục; parents = true tạo cả thư mục cha, đã tồn tại th�
 
 - capability: `fs.write` · lỗi: `E4001`, `E4004`, `E4007` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-## `gfx` (9 API)
+## `gfx` (20 API)
 
 ### `gfx.clear(color: string) -> result<unit, error>`
 
@@ -623,49 +659,115 @@ Xoá nền theo màu CSS (#rgb/#rrggbb/#rrggbbaa) rồi xoá depth buffer
 
 ### `gfx.mesh_box() -> result<int, error>`
 
-Mesh hộp đơn vị (cạnh 1, tâm ở gốc), trả handle để vẽ
+Lưới hộp dựng sẵn (cạnh 1, tâm ở gốc, uv 0..1 mỗi mặt), trả handle để vẽ
 
 - capability: `web.gpu` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
 ### `gfx.mesh_plane() -> result<int, error>`
 
-Mesh mặt phẳng đơn vị trên mặt XZ (pháp tuyến +Y)
+Lưới mặt phẳng dựng sẵn 10 x 10 trên mặt XZ, tâm ở gốc, pháp tuyến +Y, uv 0..1
 
 - capability: `web.gpu` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-### `gfx.material(red: float, green: float, blue: float) -> result<int, error>`
+### `gfx.mesh(vertices: bytes, indices: bytes, layout: string = "pos normal uv") -> result<int, error>`
 
-Vật liệu một màu, mỗi kênh trong 0..1; ngoài khoảng là E4005
-
-- capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
-
-### `gfx.camera(eye: list<float>, target: list<float>, fov: float) -> result<unit, error>`
-
-Đặt camera: nhìn từ eye tới target, fov theo radian (góc dọc)
+Lưới tam giác từ byte thô: layout là các tên pos normal uv uv2 color cách nhau một dấu cách, indices là u32; dữ liệu sai là E4005
 
 - capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-### `gfx.light(direction: list<float>) -> result<unit, error>`
+### `gfx.texture(path: string, repeat: bool = true, smooth: bool = true, mipmap: bool = true) -> result<int, error>`
 
-Một đèn hướng cho toàn cảnh (vector 3, không cần chuẩn hoá)
+Nạp ảnh PNG/JPEG làm texture riêng, trả handle (từ 1) ngay; máy chủ khác cần quyền network.http
+
+- capability: `web.gpu` · lỗi: `E3002`, `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `gfx.texture_state(texture: int) -> string`
+
+Trạng thái texture: loading, ready hoặc failed; handle đã xoá là failed
+
+- capability: `web.gpu`
+
+### `gfx.material(red: float, green: float, blue: float, texture: int = 0, lightmap: int = 0, alpha: string = "opaque", cutoff: float = 0.5, opacity: float = 1.0, double_sided: bool = false, lit: bool = true) -> result<int, error>`
+
+Vật liệu: màu 0..1, texture, lightmap, kiểu alpha opaque/mask/blend/add; cùng tham số trả cùng handle
+
+- capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `gfx.material_uv(material: int, u: float, v: float) -> result<unit, error>`
+
+Dịch uv của mọi vật dùng vật liệu này, tính tại gfx.flush: nước chảy, texture trôi
+
+- capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `gfx.camera(eye: list<float>, target: list<float>, fov: float, near: float = 0.1, far: float = 100.0) -> result<unit, error>`
+
+Đặt camera: nhìn từ eye tới target, fov theo radian (góc dọc), thấy từ near tới far
+
+- capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `gfx.light(direction: list<float>, diffuse: list<float> = [], ambient: list<float> = []) -> result<unit, error>`
+
+Một đèn hướng cho toàn cảnh; diffuse/ambient là 3 số từ 0 trở lên, bỏ trống là 0,75 và 0,25
+
+- capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `gfx.fog(color: string, near: float, far: float) -> result<unit, error>`
+
+Sương mù tuyến tính theo độ sâu, từ near tới far; far <= 0 là tắt
 
 - capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
 ### `gfx.draw(mesh: int, material: int, matrix: list<float>) -> result<unit, error>`
 
-Ghi một instance (mesh + material + mat4) vào batch của khung hình
+Ghi một bản sao (lưới + vật liệu + mat4) để gfx.flush vẽ
+
+- capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `gfx.draw_batch(mesh: int, material: int, transforms: list<float>) -> result<unit, error>`
+
+Ghi nhiều bản sao trong một lời gọi: `transforms` là 16 float mỗi bản sao, nối tiếp
+
+- capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `gfx.instances(mesh: int, material: int, transforms: list<float>) -> result<int, error>`
+
+Nhóm bản sao cố định, ma trận nằm sẵn trên GPU (16 float mỗi bản sao); trả handle
+
+- capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `gfx.draw_instances(instances: int) -> result<unit, error>`
+
+Ghi cả nhóm bằng một lời gọi; nhóm nằm ngoài khung nhìn thì gfx.flush bỏ qua
+
+- capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `gfx.sprite(image: int, at: list<float>, x: float = 0.0, y: float = 0.0, frame: int = 0, scale: float = 1.0, rotate: float = 0.0, flip: bool = false, alpha: float = 1.0, color: string = "#ffffff", bias: float = 0.0) -> result<unit, error>`
+
+Hình 2D của web.image đứng trong cảnh 3D tại chân `at`: x, y tính bằng điểm ảnh, scale là đơn vị thế giới mỗi điểm ảnh
 
 - capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
 ### `gfx.flush() -> result<unit, error>`
 
-Vẽ mọi instance đã ghi bằng một draw call duy nhất (instanced)
+Vẽ mọi thứ đã ghi: vật đặc, vật đục lỗ, rồi vật trong suốt và sprite theo thứ tự gọi
 
 - capability: `web.gpu` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-### `gfx.draw_batch(mesh: int, material: int, transforms: list<float>) -> result<unit, error>`
+### `gfx.free_mesh(mesh: int) -> result<unit, error>`
 
-Ghi nhiều instance trong một lời gọi: `transforms` là 16 float mỗi instance, nối tiếp
+Xoá lưới khỏi GPU; đã xoá, không tồn tại hoặc lưới dựng sẵn là E4005
+
+- capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `gfx.free_texture(texture: int) -> result<unit, error>`
+
+Xoá texture, đang tải thì huỷ; vật liệu còn dùng nó vẽ bằng màu. Đã xoá hoặc không tồn tại là E4005
+
+- capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `gfx.free_instances(instances: int) -> result<unit, error>`
+
+Xoá nhóm bản sao khỏi GPU; đã xoá hoặc không tồn tại là E4005
 
 - capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
@@ -1063,13 +1165,13 @@ Mở kết nối PostgreSQL đặt tên; TLS mặc định bắt buộc, tls=dis
 
 - capability: `db.postgres` · lỗi: `E3002`, `E4002`, `E4003`, `E4005`, `E4010` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-### `pg.query(sql: string, params: list<SqlValue>, conn: string = "default", timeout: duration = "5s", max_rows: int = 10000) -> result<list<SqlRow>, error>`
+### `pg.query(sql: string, params: list<SqlValue> = [], conn: string = "default", timeout: duration = "5s", max_rows: int = 10000) -> result<list<SqlRow>, error>`
 
 Chạy SELECT; trả danh sách hàng. Vượt max_rows là E4019 (không cắt cụt); quá timeout thì gửi cancel tới server (E4002)
 
 - capability: `db.postgres` · lỗi: `E4001`, `E4002`, `E4003`, `E4007`, `E4016`, `E4017`, `E4018`, `E4019` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-### `pg.execute(sql: string, params: list<SqlValue>, conn: string = "default", timeout: duration = "5s") -> result<int, error>`
+### `pg.execute(sql: string, params: list<SqlValue> = [], conn: string = "default", timeout: duration = "5s") -> result<int, error>`
 
 Chạy INSERT/UPDATE/DELETE/DDL; trả số hàng bị ảnh hưởng
 
@@ -1081,13 +1183,13 @@ Chạy handler fn(T, PgTx) -> result<T, error> trong transaction riêng: ok thì
 
 - capability: `db.postgres` · lỗi: `E4003`, `E4005`, `E4006`, `E4007`, `E4015`, `E4018` · **phá huỷ** (kiểm tra kỹ trước khi chạy) · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-### `pg.tx_query(tx: PgTx, sql: string, params: list<SqlValue>, timeout: duration = "5s", max_rows: int = 10000) -> result<list<SqlRow>, error>`
+### `pg.tx_query(tx: PgTx, sql: string, params: list<SqlValue> = [], timeout: duration = "5s", max_rows: int = 10000) -> result<list<SqlRow>, error>`
 
 Như pg.query nhưng chạy trong transaction của handler; PgTx chỉ dùng trong handler
 
 - capability: `db.postgres` · lỗi: `E4001`, `E4002`, `E4005`, `E4006`, `E4017`, `E4018`, `E4019` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-### `pg.tx_execute(tx: PgTx, sql: string, params: list<SqlValue>, timeout: duration = "5s") -> result<int, error>`
+### `pg.tx_execute(tx: PgTx, sql: string, params: list<SqlValue> = [], timeout: duration = "5s") -> result<int, error>`
 
 Như pg.execute nhưng chạy trong transaction của handler
 
@@ -1095,7 +1197,7 @@ Như pg.execute nhưng chạy trong transaction của handler
 
 ## `process` (5 API)
 
-### `process.run(cmd: string, args: list<string>, cwd: string, timeout: duration = "5m", env: map<string, string>, stream: bool = false) -> result<ProcessResult, error>`
+### `process.run(cmd: string, args: list<string> = [], cwd: string, timeout: duration = "5m", env: map<string, string>, stream: bool = false) -> result<ProcessResult, error>`
 
 Chạy lệnh, trả exit code + stdout/stderr; stream: true để con in thẳng ra console
 
@@ -1363,7 +1465,7 @@ Ghi Frame ra file PNG
 
 - capability: `fs.write` · lỗi: `E4001`, `E4004` · **phá huỷ** (kiểm tra kỹ trước khi chạy) · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-## `web` (33 API)
+## `web` (35 API)
 
 ### `web.loop(state: any, update: string) -> result<unit, error>`
 
@@ -1473,9 +1575,15 @@ Vẽ chữ bằng atlas glyph dùng chung, gom vào batch của khung hình
 
 - capability: `web.canvas` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-### `web.image(path: string, cols: int = 1, rows: int = 1) -> result<int, error>`
+### `web.image(path: string, cols: int = 1, rows: int = 1, own: bool = false) -> result<int, error>`
 
-Nạp ảnh (hoặc sprite sheet cols x rows) và trả handle; tải bất đồng bộ
+Nạp ảnh (hoặc sprite sheet cols x rows) và trả handle; tải bất đồng bộ. own: true là không vào atlas chung
+
+- capability: `web.canvas` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `web.free_image(image: int) -> result<unit, error>`
+
+Xoá ảnh của web.image, đang tải thì huỷ; đã xoá hoặc không tồn tại là E4005
 
 - capability: `web.canvas` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
@@ -1511,13 +1619,19 @@ Lưu một cặp khoá/giá trị vào localStorage của trang
 
 ### `web.file_open(path: string) -> result<int, error>`
 
-Bắt đầu tải một file chữ UTF-8 (đường dẫn của trang hoặc URL http/https) và trả handle ngay
+Bắt đầu tải một file (đường dẫn của trang hoặc URL http/https) và trả handle ngay; lấy bằng web.file_text hoặc web.file_bytes
 
 - capability: `network.http` · lỗi: `E3002`, `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
 ### `web.file_text(file: int) -> result<option<string>, error>`
 
 Nội dung file đã tải, lấy được một lần; none = chưa xong. Tải hỏng thì E4001/E4003
+
+- capability: không cần · lỗi: `E4001`, `E4003` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `web.file_bytes(file: int) -> result<option<bytes>, error>`
+
+Byte của file đã tải, không kiểm UTF-8; lấy được một lần, chung handle với web.file_text; none = chưa xong
 
 - capability: không cần · lỗi: `E4001`, `E4003` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 

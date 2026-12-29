@@ -1169,3 +1169,32 @@ Máy: i7-14700K, Rust 1.101; Linux là container Debian 12 trên cùng máy (WSL
 | server game: build | 188 s | 279 s |
 
 Cần file nhỏ thì dùng `--min-size` (đã có LTO).
+
+## Cảnh 3D cỡ bản đồ game: `gfx` có texture (2026-12-30, bản 0.14.0)
+
+Máy đo: i7-14700K, RTX 2060, Windows 11, Chrome headless với GPU thật (ANGLE D3D11), canvas 1920×1080, bản `--release`. Cảnh tự sinh
+`bench/gfx-map`: 650 nhóm `gfx.instances`, 47.040 tứ giác đất, 445.440 tam giác mô hình, 1.200 `gfx.sprite`; 541.920 tam giác mỗi khung.
+
+```bash
+flow build bench/gfx-map/main.flow --target web --release --out dist
+node tools/wasm/perf-map.mjs dist 4
+```
+
+| Cảnh | FPS | draw call | `gfx.flush` p50 / p99 | CPU cả khung p50 / p99 |
+|---|---:|---:|---:|---:|
+| 1 texture | 60,0 | 651 | 0,30 / 0,70 ms | 0,50 / 1,10 ms |
+| 100 texture | 60,0 | 651 | 0,70 / 1,50 ms | 0,90 / 1,80 ms |
+| 100 texture, sprite từ 6 ảnh rời xen kẽ | 60,0 | 1.850 | 0,80 / 1,80 ms | 1,10 / 2,10 ms |
+
+- Trong lúc nạp 100 texture 256×256: không khoảng cách khung nào quá 16,8 ms; CPU cả khung p50 6,5 ms, cao nhất 7,2 ms, xong trong khoảng 5 khung
+  (mỗi khung tối đa 8 MB).
+- 60 FPS là trần `requestAnimationFrame`. **Chưa đo**: thời gian GPU, máy yếu, Safari, Firefox, điện thoại.
+
+So với 0.13.0, cùng chương trình, canvas 784×505, CPU cả khung:
+
+| Chương trình | 0.13.0 | 0.14.0 |
+|---|---:|---:|
+| 100.000 bản sao bằng một `gfx.draw_batch` | 2,8–3,1 ms | 3,4–3,5 ms |
+| 20.000 lời gọi `gfx.draw` | 1,4 ms | 1,6 ms |
+
+Phần chậm thêm là xét từng ma trận có lật gương không. Bản sao đứng yên thì dùng `gfx.instances`: không chép lại ma trận mỗi khung.

@@ -44,7 +44,9 @@ const field = (expression) => page.evaluate(`(() => { const f = document.querySe
 try {
   const files = [
     'ngoài quyền E3002', 'lách quyền E3002', 'máy khác E3002', 'sai kiểu E4005',
-    'ok dòng một|dòng hai: Việt|', 'ok lần hai E4001', 'tuyệt đối dòng một|dòng hai: Việt|', 'tuyệt đối lần hai E4001',
+    'ok dòng một|dòng hai: Việt|', 'ok lần hai E4001', 'ok lấy byte sau chữ E4001',
+    'tuyệt đối dòng một|dòng hai: Việt|', 'tuyệt đối lần hai E4001', 'tuyệt đối lấy byte sau chữ E4001',
+    'byte 616263fffe0a', 'byte lần hai E4001', 'byte thiếu E4001 web.file_bytes: máy chủ trả 404',
     'thiếu E4001 web.file_text: máy chủ trả 404', 'hỏng E4001 web.file_text: file không phải chữ UTF-8',
     'chuyển hướng E4003 web.file_text: không tải được (mất mạng, bị chuyển hướng, hoặc máy chủ không cho trang này đọc)',
   ];
@@ -52,7 +54,7 @@ try {
   await page.sleep(200);
   // Tải song song nên thứ tự không cố định.
   const same = JSON.stringify([...page.lines].sort()) === JSON.stringify([...files].sort());
-  console.log(same ? 'OK   file chữ: đọc được, quyền, 404, UTF-8, chuyển hướng' : `FAIL file chữ: ${JSON.stringify(page.lines)}`);
+  console.log(same ? 'OK   file: chữ, byte, quyền, 404, UTF-8, chuyển hướng' : `FAIL file: ${JSON.stringify(page.lines)}`);
   if (!same) failed += 1;
 
   await step('chuột trái', () => click('left'), ['clicked left', 'held left ', 'held ']);

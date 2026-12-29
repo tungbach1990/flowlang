@@ -335,6 +335,23 @@ fn is_runtime_error_code(code: &str) -> bool {
 struct Checker {
     root: PathBuf,
     errors: Vec<String>,
+    /// Tên trong `mutates_arg0` của compiler.
+    mutating: Vec<String>,
+}
+
+/// Các tên mà `mutates_arg0` (compiler-v3/compiler/contract.flow) trả `true`; rỗng nếu không tìm thấy hàm.
+fn mutating_names(root: &Path) -> Vec<String> {
+    let path = root.join("compiler-v3/compiler/contract.flow");
+    let source = fs::read_to_string(path).unwrap_or_default();
+    let body = source
+        .split_once("fn mutates_arg0(")
+        .map_or("", |(_, rest)| rest);
+    body.lines()
+        .map(str::trim)
+        .take_while(|line| *line != "_ => false,")
+        .filter_map(|line| line.strip_prefix('"')?.strip_suffix("\" => true,"))
+        .map(str::to_string)
+        .collect()
 }
 
 impl Checker {
@@ -830,17 +847,9 @@ impl Checker {
                 .unwrap_or("")
                 .to_string();
             let short = api_id.strip_prefix("core.").unwrap_or(&api_id).to_string();
-            if !matches!(
-                short.as_str(),
-                "list.push"
-                    | "list.pop"
-                    | "list.truncate"
-                    | "map.insert"
-                    | "map.remove"
-                    | "bytes.push"
-            ) {
+            if !self.mutating.contains(&short) {
                 self.fail(format!(
-                    "{tag}: API có mutates nhưng checker chưa có trong `mutates_arg0` ({short})"
+                    "{tag}: API có mutates nhưng compiler-v3/compiler/contract.flow chưa có trong `mutates_arg0` ({short})"
                 ));
             }
         }
@@ -1773,6 +1782,7 @@ pub fn run(root: &Path) -> bool {
     let mut checker = Checker {
         root: root.to_path_buf(),
         errors: Vec::new(),
+        mutating: mutating_names(root),
     };
     match load_registry_crates(root) {
         Ok(crates) => {

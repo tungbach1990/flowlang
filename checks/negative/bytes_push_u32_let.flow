@@ -1,0 +1,8 @@
+// expect: E2002
+// flowc: E2002
+//
+// Các hàm ghi số vào bytes cũng sửa tại chỗ như bytes.push.
+
+let data = bytes.new()
+bytes.push_u32(data, 7)?
+print(bytes.to_hex(data))

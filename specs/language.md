@@ -142,7 +142,8 @@ script `.flow` → binary native. Một chức năng chỉ có một cách chu�
 - `list.push(xs, v)` kiểm **kiểu phần tử**: `v` không khớp `T` của `list<T>` là `E2003`
   (Rust báo E0308). `list_elem_scan` quét tới `>` để lấy `T` — đừng dùng `substring(len-1)`
   (đã từng lệch một ký tự với tên record dài và báo oan cả `demos/todo-cli`).
-- API sửa tại chỗ (`list.push`, `list.pop`, `list.truncate`, `map.insert`, `map.remove`, `bytes.push`) cần place gốc `var`
+- API sửa tại chỗ (`list.push`, `list.pop`, `list.truncate`, `map.insert`, `map.remove`, `bytes.push`, `bytes.push_u16`/`push_u32`/`push_f32`)
+  cần place gốc `var`
   (`x`, `x.f`, `xs[i]`, kể cả chỉ số động từ 0.9.1); `let`/tham số/biểu thức tạm → `E2002`, `for` borrow → `E2016`, biến ngoài
   `parallel` → `E2002`.
 - `return`, `break`, `continue` dùng được trong thân `try` và `catch`, kể cả `try` lồng nhau (từ 0.10.0; trước đó `E2015` trong thân

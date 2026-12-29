@@ -39,6 +39,69 @@ pub fn push(data: &mut Vec<u8>, value: i64) -> FlowResult<()> {
     Ok(())
 }
 
+/// Thêm một số nguyên little-endian `width` byte (2 hoặc 4); ngoài khoảng không dấu → `E4005`.
+fn push_int(data: &mut Vec<u8>, number: i64, width: usize, name: &str) -> FlowResult<()> {
+    let max = (1i64 << (width * 8)) - 1;
+    if !(0..=max).contains(&number) {
+        return Err(FlowError::new(
+            "E4005",
+            format!("bytes.{name} cần số trong 0..{max}, thấy {number}"),
+        ));
+    }
+    data.extend_from_slice(&number.to_le_bytes()[..width]);
+    Ok(())
+}
+
+pub fn push_u16(data: &mut Vec<u8>, number: i64) -> FlowResult<()> {
+    push_int(data, number, 2, "push_u16")
+}
+
+pub fn push_u32(data: &mut Vec<u8>, number: i64) -> FlowResult<()> {
+    push_int(data, number, 4, "push_u32")
+}
+
+/// Thêm một `f32` little-endian. Số hữu hạn mà vượt cỡ `f32` → `E4005`, không lặng lẽ thành vô cực.
+pub fn push_f32(data: &mut Vec<u8>, number: f64) -> FlowResult<()> {
+    let narrow = number as f32;
+    if number.is_finite() && !narrow.is_finite() {
+        return Err(FlowError::new(
+            "E4005",
+            format!("bytes.push_f32: {number} vượt cỡ f32"),
+        ));
+    }
+    data.extend_from_slice(&narrow.to_le_bytes());
+    Ok(())
+}
+
+/// `N` byte từ vị trí `at`; thiếu byte → `E4005`.
+fn read<const N: usize>(data: &[u8], at: i64, name: &str) -> FlowResult<[u8; N]> {
+    usize::try_from(at)
+        .ok()
+        .and_then(|start| data.get(start..start.checked_add(N)?))
+        .and_then(|part| part.try_into().ok())
+        .ok_or_else(|| {
+            FlowError::new(
+                "E4005",
+                format!(
+                    "bytes.{name} cần {N} byte tại {at}, buffer dài {}",
+                    data.len()
+                ),
+            )
+        })
+}
+
+pub fn u16(data: &[u8], at: i64) -> FlowResult<i64> {
+    Ok(i64::from(u16::from_le_bytes(read(data, at, "u16")?)))
+}
+
+pub fn u32(data: &[u8], at: i64) -> FlowResult<i64> {
+    Ok(i64::from(u32::from_le_bytes(read(data, at, "u32")?)))
+}
+
+pub fn f32(data: &[u8], at: i64) -> FlowResult<f64> {
+    Ok(f64::from(f32::from_le_bytes(read(data, at, "f32")?)))
+}
+
 /// Nối hai buffer (trả buffer mới, không sửa tham số).
 pub fn concat(left: &[u8], right: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(left.len() + right.len());
@@ -90,6 +153,32 @@ mod tests {
         assert!(slice(&data, 0, 4).is_err());
         assert!(slice(&data, 2, 1).is_err());
         assert!(slice(&data, -1, 1).is_err());
+    }
+
+    #[test]
+    fn numbers_are_little_endian_and_checked() {
+        let mut data = new();
+        push_f32(&mut data, 1.5).unwrap();
+        push_u16(&mut data, 0x1234).unwrap();
+        push_u32(&mut data, 0xffff_fffe).unwrap();
+        assert_eq!(data, [0, 0, 0xc0, 0x3f, 0x34, 0x12, 0xfe, 0xff, 0xff, 0xff]);
+        assert_eq!(f32(&data, 0).unwrap(), 1.5);
+        assert_eq!(u16(&data, 4).unwrap(), 0x1234);
+        assert_eq!(u32(&data, 6).unwrap(), 0xffff_fffe);
+        for bad in [
+            push_u16(&mut data, 65_536),
+            push_u16(&mut data, -1),
+            push_u32(&mut data, 1 << 32),
+            push_f32(&mut data, 1e39),
+        ] {
+            assert_eq!(bad.unwrap_err().code, "E4005");
+        }
+        assert_eq!(len(&data), 10, "số sai không được ghi gì");
+        for bad in [-1, 7, 10, i64::MAX] {
+            assert_eq!(u32(&data, bad).unwrap_err().code, "E4005", "{bad}");
+        }
+        assert_eq!(f32(&data, 7).unwrap_err().code, "E4005");
+        assert_eq!(u16(&data, 9).unwrap_err().code, "E4005");
     }
 
     #[test]

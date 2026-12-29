@@ -352,18 +352,20 @@ let typed = web.text_field("chat", app.draft, 20.0, 40.0, 300.0)?
 - iPhone chỉ mở bàn phím khi người dùng chạm thẳng vào ô, `web.focus` không mở được (luật của Safari). Safari và Firefox: **chưa kiểm**.
 - Chưa có: nhiều dòng, chọn font, căn lề.
 
-### 10.2c File chữ (từ 0.12.0)
+### 10.2c File chữ (từ 0.12.0) và file nhị phân (từ 0.14.0)
 
 | API | Nghĩa |
 |---|---|
 | `web.file_open(path) -> result<int, error>` | bắt đầu tải, trả handle ngay |
 | `web.file_text(file) -> result<option<string>, error>` | `none` = chưa xong; có chữ thì **lấy được một lần**, gọi nữa là `E4001` |
+| `web.file_bytes(file) -> result<option<bytes>, error>` | như trên nhưng trả byte thô, không kiểm UTF-8 |
 
+- Hai hàm lấy chung một nội dung: đã `file_text` thì `file_bytes` là `E4001`, và ngược lại.
 - Quyền `network.http`. Đường dẫn của trang xét theo khoá `self/<đường dẫn>`, tính từ thư mục chứa trang: `web.file_open("assets/map.txt")`
   cần `"self/assets/**"`, kể cả khi trang nằm trong thư mục con. `"/x"` tính từ gốc máy chủ, khoá `self/x`. URL đầy đủ: `host:port/path`, và
   máy chủ đó phải cho phép (CORS). `..` được chuẩn hoá trước khi xét. Ngoài quyền → `E3002`, không phải đường dẫn hay http(s) → `E4005`.
-- `E4003`: mất mạng, bị chuyển hướng (không đi theo, vì quyền chỉ xét URL đầu), hoặc CORS chặn. `E4001`: máy chủ trả mã khác 2xx, file không
-  phải UTF-8, hoặc quá 64 MiB.
+- `E4003`: mất mạng, bị chuyển hướng (không đi theo, vì quyền chỉ xét URL đầu), hoặc CORS chặn. `E4001`: máy chủ trả mã khác 2xx, quá 64 MiB,
+  hoặc `web.file_text` gặp file không phải UTF-8.
 - Máy chủ trả `index.html` cho mọi đường dẫn lạ thì file thiếu vẫn "đọc được": kiểm nội dung trước khi dùng.
 ### 10.3 Cấu trúc sinh ra
 
@@ -381,7 +383,8 @@ let typed = web.text_field("chat", app.draft, 20.0, 40.0, 300.0)?
 | `web.rect(x, y, w, h, color)` | hình chữ nhật đặc |
 | `web.sprite(image, x, y, frame: 0, scale: 1.0, rotate: 0.0, alpha: 1.0, flip: false)` | một ô của sprite sheet; ảnh chưa tải xong thì bỏ qua frame đó |
 | `web.text(text, x, y, size: 16.0, color: "#ffffff")` | chữ qua atlas glyph dùng chung |
-| `web.image(path, cols: 1, rows: 1) -> result<int, error>` | nạp ảnh/sprite sheet bất đồng bộ, trả handle |
+| `web.image(path, cols: 1, rows: 1, own: false) -> result<int, error>` | nạp ảnh/sprite sheet bất đồng bộ, trả handle; `own: true` là texture riêng, không vào atlas |
+| `web.free_image(image) -> result<unit, error>` | xoá ảnh, đang tải thì huỷ; xoá hai lần hoặc handle lạ → `E4005` |
 | `web.loaded() -> bool` | mọi ảnh đã tải xong |
 
 Toạ độ tính bằng điểm ảnh CSS, gốc ở góc trên trái. Không có API "flush": engine tự đẩy
@@ -390,8 +393,12 @@ khung hình xuống GPU sau mỗi frame.
 **Cách engine vẽ**: mọi thứ (hình đặc, chữ, ảnh) nằm trong **một atlas** 2048×2048. Rust gom
 đỉnh (`[x, y, u, v, r, g, b, a]`, 8 float mỗi đỉnh, 6 đỉnh mỗi hình) rồi JS đẩy cả khung hình
 bằng **một** `bufferData` + **một** `drawArrays`. Vì cùng một texture, thứ tự vẽ giữ nguyên
-như code viết — không phải sắp xếp theo material. Ảnh lớn hơn atlas tự có texture riêng (mất
-thêm một draw call).
+như code viết — không phải sắp xếp theo material. Ảnh lớn hơn atlas, hoặc nạp với
+`own: true`, có texture riêng (mất thêm một draw call).
+
+**Atlas đầy** (nhiều cỡ chữ, nhiều ảnh): hình chưa có chỗ bỏ trống khung đó, đầu khung sau engine dựng lại atlas với các ảnh còn sống và chữ đang
+dùng; ảnh và chữ cũ còn nguyên. Vẫn đầy ngay sau đó thì ảnh dọn ra texture riêng. Chỗ của ảnh đã `web.free_image` cũng chỉ được dùng lại ở lần
+dựng lại kế tiếp. Atlas lên GPU nhiều nhất một lần mỗi khung, dù khung có bao nhiêu chữ mới.
 
 ### 10.3b Mạng: WebSocket
 
@@ -494,52 +501,150 @@ Kiểm: `cargo test -p flow-core --lib math` (8 ca), demo `demos/3d-math` (dùng
 
 Còn lại của P5: `gfx` (mesh/material/camera/draw + instancing trên WebGL2), `web.loop` với `inout`,
 bench `bench/wasm-3d/`, demo `game-3d` qua `game-check`.
-## 12. `gfx` — renderer 3D (P5B, 2026-12-11)
+## 12. `gfx` — renderer 3D
 
-Module `gfx` (21 module dựng sẵn), capability **`web.gpu`**. Phần vẽ nằm ở JS
-(`compiler-v3/cli/web/thread-glue.js`, WebGL2), Rust chỉ là mặt tiền gọi `__flowGfx*` — cùng
-kiến trúc với renderer 2D, nhờ vậy wasm không kéo `web-sys` WebGL bindings.
+Module `gfx`, capability **`web.gpu`**. Phần chạm WebGL2 nằm ở JS (`compiler-v3/cli/web/thread-glue.js`); Rust kiểm tham số, soát dữ liệu
+lưới, nhớ vật liệu trùng và gom đỉnh sprite, nên wasm không kéo `web-sys`. Có từ 2026-12-11; texture, lưới tự tạo, nhóm bản sao, sprite trong
+cảnh, sương mù và giải phóng có từ 0.14.0. Mẫu đầy đủ: `demos/3d-scene`.
 
 | API | Việc |
 |---|---|
-| `gfx.clear(color)` | xoá màu **và** depth, đặt viewport theo canvas |
-| `gfx.mesh_box()` / `gfx.mesh_plane()` | mesh dựng sẵn (hộp đơn vị; mặt phẳng XZ 10×10) |
-| `gfx.material(r, g, b)` | màu 0..1, ngoài khoảng → `E4005` (kiểm trước khi hỏi nền tảng) |
-| `gfx.camera(eye, target, fov)` | camera phối cảnh, `fov` radian |
-| `gfx.light(dir)` | một đèn hướng (Lambert + ambient 0.25) |
-| `gfx.draw(mesh, material, mat4)` | ghi một instance vào batch |
-| `gfx.flush()` | **một** draw call instanced cho mọi instance của khung |
+| `gfx.clear(color)` | xoá màu **và** độ sâu, đặt viewport theo canvas |
+| `gfx.mesh_box()` / `gfx.mesh_plane()` | lưới dựng sẵn: hộp cạnh 1; mặt phẳng XZ 10×10 nhìn thấy từ phía trên. uv 0..1 |
+| `gfx.mesh(vertices, indices, layout: "pos normal uv")` | lưới từ byte thô (§12.1) |
+| `gfx.texture(path, repeat: true, smooth: true, mipmap: true)` | nạp ảnh làm texture riêng, trả handle (từ 1) ngay (§12.2) |
+| `gfx.texture_state(texture)` | `loading`, `ready`, `failed` |
+| `gfx.material(red, green, blue, texture: 0, lightmap: 0, alpha: "opaque", cutoff: 0.5, opacity: 1.0, double_sided: false, lit: true)` | vật liệu (§12.3); cùng tham số trả **cùng handle** |
+| `gfx.material_uv(material, u, v)` | cộng vào `uv` của mọi vật dùng vật liệu đó |
+| `gfx.camera(eye, target, fov, near: 0.1, far: 100.0)` | camera phối cảnh, `fov` là góc dọc theo radian |
+| `gfx.light(direction, diffuse: [], ambient: [])` | một đèn hướng; `[]` = 0,75 và 0,25; mỗi kênh từ 0 trở lên, được quá 1 |
+| `gfx.fog(color, near, far)` | sương mù tuyến tính theo độ sâu; `far <= 0` là tắt |
+| `gfx.draw(mesh, material, mat4)` / `gfx.draw_batch(mesh, material, transforms)` | ghi một / nhiều bản sao, cho vật **chuyển động** |
+| `gfx.instances(mesh, material, transforms)` rồi `gfx.draw_instances(group)` | nhóm **cố định**: ma trận nằm sẵn trên GPU, mỗi khung một lời gọi |
+| `gfx.sprite(image, at, x: 0.0, y: 0.0, frame: 0, scale: 1.0, rotate: 0.0, flip: false, alpha: 1.0, color: "#ffffff", bias: 0.0)` | hình 2D đứng trong cảnh (§12.4) |
+| `gfx.flush()` | vẽ mọi thứ đã ghi (§12.5) |
+| `gfx.free_mesh` / `gfx.free_texture` / `gfx.free_instances` | giải phóng (§12.6) |
 
-**Vẽ 2D cùng khung**: gọi `gfx.clear` … `gfx.flush` trước, rồi `web.rect`/`web.sprite`/`web.text`; lớp 2D luôn nằm trên cảnh 3D. Đừng gọi
-`web.clear` trong khung có `gfx` (xoá luôn cảnh 3D).
+- Tham số sai là `E4005` trên mọi nền, xét **trước** khi báo `E2015` (host không có WebGL). `gfx.texture_state` không trả `result`: handle lạ,
+  handle đã xoá và mọi handle trên host đều là `failed`.
+- Handle là `int`, số đã xoá không dùng lại. Vẽ bằng lưới, vật liệu hay nhóm không tồn tại là `E4005` (trước 0.14.0: lưới lạ bị bỏ qua, vật liệu lạ
+  ra màu xám).
+- `gfx.camera`, `gfx.light`, `gfx.fog`, `gfx.material_uv`: giá trị **lúc `gfx.flush`** áp cho mọi thứ đã ghi, và giữ nguyên tới khi đặt lại. Muốn
+  hai camera trong một khung thì `flush` hai lần.
+- **Vẽ 2D cùng khung**: gọi `gfx.clear` … `gfx.flush` trước, rồi `web.rect`/`web.sprite`/`web.text`; lớp 2D luôn nằm trên cảnh 3D. Đừng gọi
+  `web.clear` trong khung có `gfx` (xoá luôn cảnh 3D).
+- `math.*` không trả `result` trừ `mat4_mul`, `mat4_perspective`, `mat4_look_at`: **không** viết `?` sau `math.vec3`/`mat4_translate`/….
 
-Chi tiết cài đặt: mỗi instance là 16 float ma trận + 3 float màu (stride 19 float); vertex
-attribute 0/1 là position/normal, 2..5 là bốn cột mat4, 6 là màu — tất cả `vertexAttribDivisor=1`.
-Gộp theo mesh nên nhiều mesh khác nhau = nhiều draw call, cùng mesh = một.
+### 12.1 Lưới tự tạo
 
-Đo được: `demos/3d-cube` build `--target web --release` ra wasm **108 219 B**, chạy 3 s (cache ấm).
-**Chưa đo FPS** — cần GPU thật và `EXT_disjoint_timer_query`, giống ghi chú ở §10.4.
+`layout` là các tên cách nhau **một** dấu cách; các phần nằm liền nhau trong đỉnh theo đúng thứ tự viết, little-endian:
 
-Giới hạn v1: chỉ mesh dựng sẵn (chưa nạp `.glb`), không texture, không bóng đổ, không nhiều đèn,
-không picking. `gfx.*` trên host trả `E2015`.
+| Tên | Kiểu | Byte | Thiếu thì |
+|---|---|---|---|
+| `pos` | 3 × f32 | 12 | `E4005` |
+| `normal` | 4 × i8 chuẩn hoá, số thứ tư bỏ qua | 4 | (0, 1, 0) |
+| `uv` | 2 × f32 | 8 | (0, 0) |
+| `uv2` (cho lightmap) | 2 × u16 chuẩn hoá | 4 | (0, 0) |
+| `color` | 4 × u8 chuẩn hoá | 4 | trắng, đặc |
 
-Lưu ý cú pháp: `math.*` không trả `result` (trừ `mat4_mul`, `mat4_perspective`, `mat4_look_at`)
-nên **không** viết `?` sau `math.vec3`/`mat4_rotate_y`/`mat4_translate`/`mat4_scale`.
-### 12.1 Bằng chứng vẽ được (2026-12-11)
+- `indices` là u32, ba số một tam giác, mặt trước ngược chiều kim đồng hồ.
+- `E4005`: tên lạ hoặc trùng, thiếu `pos`, `vertices` không chia hết cho cỡ một đỉnh, `indices` rỗng hoặc không chia hết cho 12, chỉ số vượt số đỉnh.
+- Dữ liệu qua JS một lần lúc tạo, engine không giữ bản sao trong wasm. Dựng byte bằng `bytes.push_f32/push_u16/push_u32` (`specs/types.md` §3)
+  hoặc tải file đã trích sẵn bằng `web.file_bytes` (§10.2c). i8 âm viết `(giá trị + 256) % 256`.
+- Flow không đọc `.glb`: chuyển sang dạng trên bằng công cụ riêng (mẫu `demos/3d-scene/export.flow`).
 
-Gate `flow-tools gfx-check`: build `demos/3d-cube` → chụp hai khung bằng CDP (`tools/wasm/shot.mjs`)
-→ đòi (a) không lỗi console, (b) `gfx.flush` có chạy (đếm trong JS qua `__flowGfxStats`), (c) hai
-khung khác nhau > 1 % byte. Rồi build `tests/web/layers.flow` và đọc điểm ảnh (`tools/wasm/layers.mjs`): lớp 2D còn trên `gfx`, vật
-thể thêm sau khung đầu vẫn hiện, chuột phải không tính là `web.clicked`.
+### 12.2 Texture
 
-Đo được: **89 flush / 178 instance** trong ~1,8 s (2 instance mỗi khung: hộp + sàn), hai khung
-khác **93,3 %** byte, ảnh `target/gfx-check.png` cho thấy hộp lập phương có đổ sáng (mặt trên sáng
-hơn). Chrome headless dùng **SwiftShader** (`--disable-gpu`) nên đây là bằng chứng *vẽ đúng + có
-animation*, không phải FPS trên GPU thật.
+- `path`: ảnh của trang, `data:image/…`, hoặc URL máy chủ khác. Hai loại đầu đi theo `web.gpu`; máy chủ khác cần `network.http` khớp
+  `host:port/path` (thiếu → `E3002`) và phải cho phép CORS. Đọc được mọi định dạng trình duyệt đọc được (PNG, JPEG, …).
+- `(0, 0)` của uv là góc **trên trái** của ảnh. Không nhân sẵn alpha, không đổi không gian màu: 128 trong file là 128 trong shader.
+- Giải nén ngoài luồng chính (`createImageBitmap`), rồi lên GPU nhiều nhất **8 MB mỗi khung** (tính RGBA; ảnh lớn hơn đi một mình một khung).
+- Đang tải: vật dùng nó **chưa vẽ**. Hỏng (404, không phải ảnh, vượt `MAX_TEXTURE_SIZE`): `failed`, một dòng `console.error`, vật vẽ bằng màu của
+  vật liệu; vòng lặp chạy tiếp.
 
-Lỗi đã gặp và cách sửa (đáng nhớ cho mọi extern wasm-bindgen sau này): tham số `i64` của extern
-buộc JS truyền **BigInt**, nên `gfx.mesh_box()` làm trang chết với `Cannot convert 0 to a BigInt`.
-Đổi handle sang `f64` (đủ chính xác tới 2^53) rồi `as i64` ở phía Rust.
+### 12.3 Vật liệu
+
+Màu một điểm, đúng thứ tự này, tính thẳng trên giá trị 0..1:
+
+```text
+c = texture(uv + dịch) × màu_đỉnh × (red, green, blue, opacity)      // không có texture = trắng
+lit:       c.rgb ×= min(ambient + diffuse × max(dot(normal, -hướng_đèn), 0), 1)
+lightmap:  c.rgb = c.rgb × lightmap(uv2).a + lightmap(uv2).rgb       // a = bóng, rgb = màu cộng thêm
+sương mù theo độ sâu, rồi kẹp về 0..1
+```
+
+| `alpha` | Cách vẽ |
+|---|---|
+| `"opaque"` | bỏ qua alpha, ghi độ sâu |
+| `"mask"` | `c.a < cutoff` thì bỏ điểm, còn lại vẽ đặc, ghi độ sâu |
+| `"blend"` | trộn `SRC_ALPHA, ONE_MINUS_SRC_ALPHA`; xét nhưng không ghi độ sâu |
+| `"add"` | trộn `SRC_ALPHA, ONE`; xét nhưng không ghi độ sâu |
+
+- Trong sương mù, `"add"` **mờ dần về 0** thay vì trộn sang màu sương: cộng thêm màu sương sẽ làm vật ở xa sáng lên thành một mảng.
+- `"blend"` và `"add"` giữ alpha của canvas ở 1, trang phía sau không lộ qua.
+- `double_sided`: vẽ cả hai mặt, mặt sau dùng pháp tuyến đảo chiều. Pháp tuyến đúng cả khi ma trận co giãn không đều; ma trận lật gương (định thức
+  âm) tự đảo mặt trước.
+- `gfx.material_uv` dùng phần lẻ khi texture lặp, nên cộng dồn theo thời gian không mất độ chính xác.
+- Màu, `cutoff`, `opacity` ngoài 0..1 → `E4005`; `texture`/`lightmap` lạ hoặc đã xoá → `E4005`.
+- Gọi `gfx.material` mỗi khung với tham số **cố định** không tốn thêm. Màu tính mới mỗi khung thì mỗi màu là một vật liệu **không giải phóng được**:
+  làm tròn màu về vài mức, hoặc dùng màu đỉnh.
+
+### 12.4 Sprite trong cảnh
+
+- `image` là handle của `web.image`; `frame`, `rotate`, `flip` như `web.sprite`; ảnh chưa tải xong thì bỏ qua. `at` là điểm chân trong thế giới;
+  `x`, `y` là góc trên trái của ô so với chân, tính bằng điểm ảnh, `y` dương là xuống; `scale` là số đơn vị thế giới của một điểm ảnh.
+- Hình song song với màn hình, trộn như `"blend"`, điểm alpha 0 bị bỏ, xét nhưng không ghi độ sâu. Không ăn đèn; ăn sương mù. `color` nhân vào màu.
+- **Độ sâu như tấm hình đứng thẳng tại chân**, nên camera nhìn từ trên xuống không làm đầu nhân vật bị bức tường sau lưng cắt. `bias > 0` kéo
+  lại gần camera. Camera nhìn gần thẳng xuống thì dùng độ sâu của chân. Với `E` mắt, `A` chân, `F` hướng nhìn, `R` trục phải, `Y` trục cao, mỗi
+  đỉnh `P`:
+
+```text
+N = R × Y;   t = dot(A - E, N) / dot(P - E, N);   z = t × dot(P - E, F) - bias      // z thay cho độ sâu của P
+```
+
+- Chân nằm gần hơn `near` thì không vẽ.
+- Các sprite liền nhau cùng texture chung một draw call: hình nhỏ nên để trong atlas chung (`own: false`) hoặc ghép vào một sprite sheet.
+
+### 12.5 Thứ tự vẽ
+
+1. Mọi thứ `opaque`, rồi mọi thứ `mask`: gom theo cặp (lưới, vật liệu), engine tự xếp để ít đổi trạng thái. Mỗi cặp một
+   draw call instanced (bản sao lật gương tách thêm một); mỗi nhóm của `gfx.instances` một draw call.
+2. `blend`, `add` và `gfx.sprite`: **đúng thứ tự chương trình gọi**. Engine không sắp theo độ sâu; vật trong suốt chồng nhau thì gọi vật xa trước.
+
+Nhóm của `gfx.instances` có hộp bao chung; nằm ngoài khung nhìn thì bị bỏ qua, không tốn draw call. Chia nhóm theo vùng của bản đồ để phép bỏ qua
+có tác dụng. `gfx.draw`/`gfx.draw_batch` không bị xét khung nhìn. Nhóm rỗng hợp lệ, không vẽ gì.
+
+`gfx.flush` nhiều lần trong một khung: lần sau giữ màu và độ sâu của lần trước. Xong thì trả trạng thái GL cho lớp 2D.
+
+### 12.6 Giải phóng và mất WebGL
+
+- Xoá hai lần, handle lạ, hoặc lưới dựng sẵn: `E4005`. Texture đang tải bị xoá thì không hiện lại. Vật đã ghi trong khung trước lúc xoá vẫn vẽ ở
+  `gfx.flush` tới.
+- Xoá lưới thì mọi nhóm dùng nó không vẽ được nữa (`E4005`), nhưng vẫn phải `gfx.free_instances` để trả bộ nhớ của nhóm. Vật liệu có texture đã xoá
+  vẽ bằng màu.
+- Đổi cảnh mà không giải phóng thì trang giữ mọi texture tới khi trình duyệt cắt WebGL. Mất WebGL (`webglcontextlost`): vòng lặp dừng, trang hiện
+  "mất kết nối card đồ hoạ, tải lại trang". Không tự khôi phục.
+
+### 12.7 Số đo và gate
+
+`__flowGfxStats` (trong trang, cho công cụ đo): `flushes`, `instances`, `draw_calls`, `triangles` cộng dồn từ lúc mở trang; `texture_bytes`
+(`gfx.texture`, kèm mipmap) và `mesh_bytes` là lượng **đang giữ**. Tốc độ: `docs/perf.md`.
+
+Gate `flow-tools gfx-check` (Chrome headless, SwiftShader: bằng chứng **vẽ đúng**, không phải tốc độ):
+
+1. `demos/3d-cube`: không lỗi console, `gfx.flush` có chạy, hai khung khác nhau.
+2. `tests/web/layers.flow`: lớp 2D nằm trên `gfx`.
+3. `tests/web/gfx.flow` + `tools/wasm/gfx.mjs`: đọc điểm ảnh từng cảnh (texture, lặp uv, lightmap, đục lỗ, lật gương, sprite trước/sau/sát tường,
+   thứ tự trong suốt, hai lần `flush`, sương mù, atlas đầy), bộ nhớ về 0 sau khi xoá, texture hỏng, nhóm ngoài khung nhìn, mã lỗi, mất WebGL.
+4. `demos/3d-scene`: dựng lại cảnh nhiều lần, bộ nhớ GPU không tăng.
+
+**Bẫy khi thêm extern wasm-bindgen**: tham số `i64` buộc JS truyền **BigInt** (`Cannot convert 0 to a BigInt`). Truyền handle bằng `f64` rồi đổi
+sang `i64` ở phía Rust.
+
+### 12.8 Chưa có
+
+`.glb`, khung xương, bóng đổ động, nhiều đèn, PBR, picking, shader tự viết, tự khôi phục sau khi mất WebGL, giải phóng vật liệu.
+**Chưa kiểm**: Safari, Firefox, điện thoại.
 ## `core.now_ms` **không** dùng được trên wasm
 
 `SystemTime::now()` panic trên `wasm32-unknown-unknown` ("time not implemented"), nên

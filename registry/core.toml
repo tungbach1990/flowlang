@@ -669,6 +669,69 @@ returns = "result<unit, error>"
 errors = ["E4005"]
 
 [[api]]
+id = "core.bytes.push_u16"
+dispatch = "registry"
+rust = "flow_core::core::bytes_push_u16"
+description = "Thêm một số u16 little-endian vào cuối; ngoài 0..65535 → E4005"
+capabilities = []
+mutates = "arg0"
+params = [{ name = "value", type = "bytes", pass = "mut" }, { name = "number", type = "int" }]
+returns = "result<unit, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "core.bytes.push_u32"
+dispatch = "registry"
+rust = "flow_core::core::bytes_push_u32"
+description = "Thêm một số u32 little-endian vào cuối; ngoài 0..4294967295 → E4005"
+capabilities = []
+mutates = "arg0"
+params = [{ name = "value", type = "bytes", pass = "mut" }, { name = "number", type = "int" }]
+returns = "result<unit, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "core.bytes.push_f32"
+dispatch = "registry"
+rust = "flow_core::core::bytes_push_f32"
+description = "Thêm một số f32 little-endian vào cuối (làm tròn từ float); vượt cỡ f32 → E4005"
+capabilities = []
+mutates = "arg0"
+params = [{ name = "value", type = "bytes", pass = "mut" }, { name = "number", type = "float" }]
+returns = "result<unit, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "core.bytes.u16"
+dispatch = "registry"
+rust = "flow_core::core::bytes_u16"
+description = "Đọc số u16 little-endian (2 byte) tại vị trí at; ra ngoài → E4005"
+capabilities = []
+params = [{ name = "value", type = "bytes", pass = "ref" }, { name = "at", type = "int" }]
+returns = "result<int, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "core.bytes.u32"
+dispatch = "registry"
+rust = "flow_core::core::bytes_u32"
+description = "Đọc số u32 little-endian (4 byte) tại vị trí at; ra ngoài → E4005"
+capabilities = []
+params = [{ name = "value", type = "bytes", pass = "ref" }, { name = "at", type = "int" }]
+returns = "result<int, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "core.bytes.f32"
+dispatch = "registry"
+rust = "flow_core::core::bytes_f32"
+description = "Đọc số f32 little-endian (4 byte) tại vị trí at; ra ngoài → E4005"
+capabilities = []
+params = [{ name = "value", type = "bytes", pass = "ref" }, { name = "at", type = "int" }]
+returns = "result<float, error>"
+errors = ["E4005"]
+
+[[api]]
 id = "core.bytes.concat"
 dispatch = "registry"
 rust = "flow_core::core::bytes_concat"

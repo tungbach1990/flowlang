@@ -1,0 +1,384 @@
+// 3d-scene — đất có texture và bóng nướng sẵn, nhà từ file lưới, cây đục lỗ, nước chảy, nhân vật 2D đi vòng sau nhà.
+//
+// Build:  flow build demos/3d-scene/main.flow --target web --out target/3d-scene
+//
+// Texture sinh ngay trong chương trình (ảnh BMP dạng `data:`). `assets/house.bin` do `export.flow` ghi ra.
+// Phím `f` bật/tắt sương mù, `r` xoá hết khỏi GPU rồi dựng lại cảnh (như đổi map).
+
+use gfx
+use math
+
+/// Mọi thứ nằm trên GPU của một cảnh.
+record Scene {
+    meshes: list<int>,
+    textures: list<int>,
+    groups: list<int>,
+    images: list<int>,
+    water: int,
+    slab: int,
+}
+
+record World {
+    file: int,
+    house: bytes,
+    scene: list<Scene>,
+    clock: float,
+    fog: bool,
+}
+
+// ---------------------------------------------------------------- texture tự sinh
+
+fn rgba(red: int, green: int, blue: int, alpha: int) -> int {
+    return ((red * 256 + green) * 256 + blue) * 256 + alpha
+}
+
+/// Số giả ngẫu nhiên 0..range-1, cùng `x`, `y` luôn cho cùng số.
+fn grain(x: int, y: int, range: int) -> int {
+    return (x * 7919 + y * 104729 + x * y * 31 + (x * 13 + y * 7) % 101 * 997) % range
+}
+
+/// Ảnh BMP 32 bit có alpha, dạng URL `data:`; điểm là `0xRRGGBBAA`, từ trên trái.
+fn picture(width: int, height: int, pixels: list<int>) -> result<string, error> {
+    var b = bytes.new()
+    bytes.push_u16(b, 19778)?                                   // "BM"
+    for value in [122 + 4 * len(pixels), 0, 122, 108, width, 4294967296 - height] {
+        bytes.push_u32(b, value)?
+    }
+    bytes.push_u16(b, 1)?
+    bytes.push_u16(b, 32)?
+    // Kiểu nén 3 = có mặt nạ kênh; 1934772034 = "sRGB".
+    for value in [3, 4 * len(pixels), 2835, 2835, 0, 0, 4278190080, 16711680, 65280, 255, 1934772034] {
+        bytes.push_u32(b, value)?
+    }
+    for i in list.range(0, 12) {
+        bytes.push_u32(b, 0)?
+    }
+    for pixel in pixels {
+        bytes.push_u32(b, pixel)?
+    }
+    return ok("data:image/bmp;base64," + bytes.to_base64(b))
+}
+
+fn grass() -> result<string, error> {
+    var out: list<int> = []
+    for i in list.range(0, 4096) {
+        let n = grain(i % 64, i / 64, 40)
+        list.push(out, rgba(70 + n / 2, 120 + n, 50 + n / 3, 255))
+    }
+    return picture(64, 64, out)
+}
+
+/// Nửa trên là ngói, nửa dưới là tường gạch có cửa sổ.
+fn bricks() -> result<string, error> {
+    var out: list<int> = []
+    for i in list.range(0, 4096) {
+        let x = i % 64
+        let y = i / 64
+        let n = grain(x, y, 18)
+        if y < 32 {
+            let edge = 30 * (y % 8) / 8
+            list.push(out, rgba(150 + n + edge, 60 + n + edge / 2, 45 + n, 255))
+        } else if x > 24 && x < 40 && y > 44 && y < 56 {
+            list.push(out, rgba(250, 220, 130, 255))
+        } else if y % 8 == 0 || (x + (y / 8 % 2) * 8) % 16 == 0 {
+            list.push(out, rgba(150 + n, 140 + n, 125 + n, 255))
+        } else {
+            list.push(out, rgba(205 + n, 190 + n, 165 + n, 255))
+        }
+    }
+    return picture(64, 64, out)
+}
+
+/// Tán lá: ngoài hình tròn và các kẽ lá là trong suốt.
+fn leaves() -> result<string, error> {
+    var out: list<int> = []
+    for i in list.range(0, 4096) {
+        let x = i % 64
+        let y = i / 64
+        let far = (x - 32) * (x - 32) + (y - 24) * (y - 24)
+        let n = grain(x / 3, y / 3, 60)
+        if far < 560 && n > 12 {
+            list.push(out, rgba(30 + n, 90 + n, 30 + n / 2, 255))
+        } else if x > 28 && x < 36 && y > 40 {
+            list.push(out, rgba(100, 70, 40, 255))
+        } else {
+            list.push(out, rgba(40, 90, 30, 0))
+        }
+    }
+    return picture(64, 64, out)
+}
+
+fn ripples() -> result<string, error> {
+    var out: list<int> = []
+    for i in list.range(0, 1024) {
+        let wave = math.sin(float(i % 32) * 0.39269908) * math.cos(float(i / 32) * 0.39269908)
+        list.push(out, rgba(60 + int(30.0 * wave), 130 + int(40.0 * wave), 200 + int(40.0 * wave), 255))
+    }
+    return picture(32, 32, out)
+}
+
+/// Lightmap 64 x 64 cho cả mảnh đất: alpha là bóng (255 = sáng), rgb là màu cộng thêm (ánh đèn trước cửa).
+fn baked() -> result<string, error> {
+    var out: list<int> = []
+    for i in list.range(0, 4096) {
+        let x = float(i % 64) / 63.0 * 24.0 - 12.0
+        let z = float(i / 64) / 63.0 * 24.0 - 12.0
+        var shade = 255
+        for spot in houses() {
+            // Bóng đổ về phía ngược đèn: lệch theo hướng (0,4; 0,3).
+            let dx = math.sqrt((x - spot[0] - 0.7) * (x - spot[0] - 0.7))
+            let dz = math.sqrt((z - spot[1] + 0.6) * (z - spot[1] + 0.6))
+            if dx < 1.7 && dz < 2.2 {
+                shade = 120
+            }
+        }
+        let lamp = (x - 0.0) * (x - 0.0) + (z - 2.4) * (z - 2.4)
+        var glow = 0
+        if lamp < 4.0 {
+            glow = int(60.0 * (1.0 - lamp / 4.0))
+        }
+        list.push(out, rgba(glow, glow * 3 / 4, glow / 3, shade))
+    }
+    return picture(64, 64, out)
+}
+
+/// Người 4 khung, mỗi khung 16 x 24; `hat` là lớp mũ vẽ chồng lên.
+fn person(hat: bool) -> result<string, error> {
+    var out: list<int> = []
+    for i in list.range(0, 1536) {
+        let x = i % 16
+        let y = i / 64
+        let step = i % 64 / 16
+        let leg = (step % 2) * 2
+        var color = 0
+        if hat {
+            if (y == 3 && x > 2 && x < 13) || (y < 3 && x > 4 && x < 11) {
+                color = rgba(200, 40, 40, 255)
+            }
+        } else if y >= 3 && y < 9 && x > 4 && x < 11 {
+            color = rgba(240, 200, 160, 255)
+        } else if y >= 9 && y < 17 && x > 3 && x < 12 {
+            color = rgba(50, 90, 200, 255)
+        } else if y >= 17 && ((x > 3 + leg && x < 7 + leg) || (x > 8 - leg && x < 12 - leg)) {
+            color = rgba(60, 50, 60, 255)
+        }
+        list.push(out, color)
+    }
+    return picture(64, 24, out)
+}
+
+// ---------------------------------------------------------------- lưới tự sinh
+
+fn houses() -> list<list<float>> {
+    return [[0.0, 0.0], [-6.0, -4.0], [5.5, -5.0]]
+}
+
+fn height(x: float, z: float) -> float {
+    let far = x * x + z * z
+    if far < 80.0 {
+        return 0.0
+    }
+    return 0.25 * math.sin(x * 0.9) * math.cos(z * 0.8)
+}
+
+/// Mảnh đất 24 x 24 đơn vị, 24 x 24 ô: uv lặp texture cỏ, uv2 trải lightmap một lần.
+fn ground() -> result<int, error> {
+    var v = bytes.new()
+    var i = bytes.new()
+    for row in list.range(0, 25) {
+        for column in list.range(0, 25) {
+            let x = float(column) - 12.0
+            let z = float(row) - 12.0
+            for value in [x, height(x, z), z] {
+                bytes.push_f32(v, value)?
+            }
+            let slope = math.normalize(math.vec3(height(x - 0.5, z) - height(x + 0.5, z), 1.0, height(x, z - 0.5) - height(x, z + 0.5)))
+            for part in slope {
+                bytes.push(v, (int(127.0 * part) + 256) % 256)?
+            }
+            bytes.push(v, 0)?
+            bytes.push_f32(v, float(column) * 0.5)?
+            bytes.push_f32(v, float(row) * 0.5)?
+            bytes.push_u16(v, column * 65535 / 24)?
+            bytes.push_u16(v, row * 65535 / 24)?
+        }
+    }
+    for row in list.range(0, 24) {
+        for column in list.range(0, 24) {
+            let at = row * 25 + column
+            for corner in [at, at + 25, at + 26, at, at + 26, at + 1] {
+                bytes.push_u32(i, corner)?
+            }
+        }
+    }
+    return gfx.mesh(v, i, layout: "pos normal uv uv2")
+}
+
+/// Hai tấm đứng cắt nhau; vật liệu lá không ăn đèn (`lit: false`) nên hai mặt sáng như nhau.
+fn tree() -> result<int, error> {
+    var v = bytes.new()
+    for corner in [[-1, 0, 0], [1, 0, 0], [1, 2, 0], [-1, 2, 0], [0, 0, 1], [0, 0, -1], [0, 2, -1], [0, 2, 1]] {
+        for part in corner {
+            bytes.push_f32(v, float(part))?
+        }
+        bytes.push_f32(v, float(corner[0] - corner[2] + 1) / 2.0)?
+        bytes.push_f32(v, 1.0 - float(corner[1]) / 2.0)?
+    }
+    var i = bytes.new()
+    for index in [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7] {
+        bytes.push_u32(i, index)?
+    }
+    return gfx.mesh(v, i, layout: "pos uv")
+}
+
+fn add(inout out: list<float>, matrix: list<float>) {
+    for value in matrix {
+        list.push(out, value)
+    }
+}
+
+// ---------------------------------------------------------------- dựng và xoá cảnh
+
+fn build(borrow house: bytes) -> result<Scene, error> {
+    let turf = gfx.texture(grass()?)?
+    let light = gfx.texture(baked()?, repeat: false, mipmap: false)?
+    let brick = gfx.texture(bricks()?)?
+    let leaf = gfx.texture(leaves()?, repeat: false)?
+    let wave = gfx.texture(ripples()?)?
+    let white = gfx.material(1.0, 1.0, 1.0, texture: turf, lightmap: light)?
+    let walls = gfx.material(1.0, 1.0, 1.0, texture: brick)?
+    let foliage = gfx.material(1.0, 1.0, 1.0, texture: leaf, alpha: "mask", double_sided: true, lit: false)?
+    let water = gfx.material(1.0, 1.0, 1.0, texture: wave, alpha: "blend", opacity: 0.7)?
+
+    // File nhà: u32 số đỉnh, đỉnh 24 byte, rồi chỉ số.
+    let split = 4 + 24 * bytes.u32(house, 0)?
+    let cottage = gfx.mesh(bytes.slice(house, 4, split)?, bytes.slice(house, split, bytes.len(house))?)?
+    let land = ground()?
+    let bush = tree()?
+
+    var homes: list<float> = []
+    for spot in houses() {
+        var facing = 1.0
+        if spot[0] > 1.0 {
+            facing = -1.0                                       // lật gương vẫn vẽ đúng
+        }
+        add(inout homes, math.mat4_mul(math.mat4_translate(spot[0], 0.0, spot[1]), math.mat4_scale(facing, 1.0, 1.0))?)
+    }
+    var places: list<float> = []
+    for n in list.range(0, 40) {
+        let x = float(grain(n, 3, 230)) / 10.0 - 11.5
+        let z = float(grain(n, 8, 230)) / 10.0 - 11.5
+        var clear = x * x + z * z > 36.0 && x * x + z * z < 120.0
+        for spot in houses() {
+            clear = clear && (x - spot[0]) * (x - spot[0]) + (z - spot[1]) * (z - spot[1]) > 9.0
+        }
+        if clear {
+            let size = 0.8 + float(n % 5) * 0.15
+            let turned = math.mat4_mul(math.mat4_rotate_y(float(n)), math.mat4_scale(size, size, size))?
+            add(inout places, math.mat4_mul(math.mat4_translate(x, height(x, z) - 0.1, z), turned)?)
+        }
+    }
+    return ok(Scene {
+            meshes: [land, cottage, bush],
+            textures: [turf, light, brick, leaf, wave],
+            groups: [
+                gfx.instances(land, white, math.mat4_identity())?,
+                gfx.instances(cottage, walls, homes)?,
+                gfx.instances(bush, foliage, places)?,
+            ],
+            images: [web.image(person(false)?, cols: 4)?, web.image(person(true)?, cols: 4)?],
+            water: water,
+            slab: gfx.mesh_plane()?,
+        })
+}
+
+fn clear(scene: Scene) -> result<unit, error> {
+    for group in scene.groups {
+        gfx.free_instances(group)?
+    }
+    for mesh in scene.meshes {
+        gfx.free_mesh(mesh)?
+    }
+    for texture in scene.textures {
+        gfx.free_texture(texture)?
+    }
+    for image in scene.images {
+        web.free_image(image)?
+    }
+    return ok(())
+}
+
+// ---------------------------------------------------------------- mỗi khung
+
+/// Điểm trên màn hình của một điểm trong thế giới, để viết tên trên đầu nhân vật. `m` = chiếu x nhìn, cùng số với `gfx.camera`.
+fn on_screen(borrow m: list<float>, wide: float, tall: float, point: list<float>) -> list<float> {
+    let x = m[0] * point[0] + m[4] * point[1] + m[8] * point[2] + m[12]
+    let y = m[1] * point[0] + m[5] * point[1] + m[9] * point[2] + m[13]
+    let w = m[3] * point[0] + m[7] * point[1] + m[11] * point[2] + m[15]
+    return [(x / w + 1.0) * wide / 2.0, (1.0 - y / w) * tall / 2.0]
+}
+
+fn draw(scene: Scene, clock: float, fog: bool) -> result<unit, error> {
+    let eye = [9.0 * math.sin(clock * 0.1), 7.5, 10.0]
+    let target = [0.0, 0.8, 0.0]
+    gfx.clear("#9cc4e4")?
+    gfx.camera(eye, target, 0.7, near: 1.0, far: 60.0)?
+    gfx.light([0.4, -1.0, -0.3], diffuse: [0.9, 0.85, 0.75], ambient: [0.35, 0.38, 0.45])?
+    if fog {
+        gfx.fog("#9cc4e4", 12.0, 30.0)?
+    } else {
+        gfx.fog("#9cc4e4", 0.0, 0.0)?
+    }
+    for group in scene.groups {
+        gfx.draw_instances(group)?
+    }
+    // Ao nước trong suốt: ghi trước nhân vật nên nằm dưới nhân vật.
+    gfx.material_uv(scene.water, clock * 0.05, clock * 0.03)?
+    gfx.draw(scene.slab, scene.water, math.mat4_mul(math.mat4_translate(-3.5, 0.05, 4.5), math.mat4_scale(0.4, 1.0, 0.3))?)?
+
+    let wide = float(web.width())
+    let tall = float(web.height())
+    let view = math.mat4_mul(math.mat4_perspective(0.7, wide / tall, 1.0, 60.0)?, math.mat4_look_at(eye, target, [0.0, 1.0, 0.0])?)?
+    // Hai người đi vòng quanh nhà giữa; mỗi người hai lớp hình cùng một chân.
+    for n in list.range(0, 2) {
+        let turn = clock * 0.6 + 3.14159265 * float(n)
+        let foot = [2.6 * math.cos(turn), 0.0, 3.2 * math.sin(turn)]
+        let step = int(clock * 6.0)
+        for image in scene.images {
+            gfx.sprite(image, foot, x: -8.0, y: -24.0, frame: step, scale: 0.055, flip: math.sin(turn) > 0.0, bias: 0.3)?
+        }
+        let head = on_screen(view, wide, tall, [foot[0], 1.6, foot[2]])
+        web.text("Người " + str(n + 1), head[0] - 22.0, head[1] - 18.0, size: 14.0)?
+    }
+    return gfx.flush()
+}
+
+fn frame(world: World, dt: float) -> result<World, error> {
+    var w = world
+    if len(w.scene) == 0 {
+        web.clear("#9cc4e4")?
+        if bytes.len(w.house) == 0 {
+            if let data = web.file_bytes(w.file)? {
+                w.house = data
+            }
+            return ok(w)
+        }
+        w.scene = [build(w.house)?]
+    }
+    w.clock += dt
+    if web.pressed("f") {
+        w.fog = !w.fog
+    }
+    draw(w.scene[0], w.clock, w.fog)?
+    if gfx.texture_state(w.scene[0].textures[0]) == "loading" {
+        web.text("đang nạp", 16.0, 40.0)?
+    }
+    web.text("f: sương mù, r: dựng lại cảnh", 16.0, 16.0)?
+    if web.pressed("r") {
+        clear(w.scene[0])?
+        w.scene = []
+    }
+    return ok(w)
+}
+
+web.loop(World { file: web.file_open("assets/house.bin")?, house: bytes.new(), scene: [], clock: 2.0, fog: true }, frame)?

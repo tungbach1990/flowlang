@@ -13,7 +13,7 @@ flow test                 # so output và property test từ requires/ensures
 
 Trên Linux cần thêm `curl` và `cc` (Ubuntu/Debian: `sudo apt install curl build-essential`). Cách dựng gói: `specs/toolchain.md` §6.5.
 
-**Trạng thái:** v0.13.0 chạy được trên **Windows x64, Linux x64 và wasm32 (trình duyệt)** — `check`
+**Trạng thái:** v0.14.0 chạy được trên **Windows x64, Linux x64 và wasm32 (trình duyệt)** — `check`
 (JSON diagnostics), `emit --rust|--ir`, `build` (`--target host|web`, debug/release/min-size),
 `run` (kể cả `--job`), `inspect`, `diff`, `test`, `init`, `add`, `remove`, `doc`, `vendor`, `api`, `ai context`, `--version`.
 29 example; e2e: 16 ví dụ build+chạy đúng, 1 ví dụ kiểm stderr, 6 ví dụ chỉ build, 3 ví dụ GUI
@@ -152,8 +152,8 @@ bậc feature — build file thứ hai nhanh hơn nhiều so với lần đầu.
 ```bash
 cargo run -p flow-tools -- check-m0       # spec + registry + manifest + hình dạng .flow
 cargo run -p flow-tools -- check-docs     # mọi khối ```flow trong docs/ai-guide.md phải check sạch
-cargo run -p flow-tools -- check-examples # 256 API đều có ví dụ chạy được (--build: biên dịch thật)
-cargo run -p flow-tools -- check-demos    # 32 demo phủ đủ 256 API
+cargo run -p flow-tools -- check-examples # mọi API đều có ví dụ chạy được (--build: biên dịch thật)
+cargo run -p flow-tools -- check-demos    # mọi API đều có demo dùng tới
 cargo run -p flow-tools -- e2e            # build CLI -> build ví dụ -> chạy -> so output
 cargo run -p flow-tools -- selfhost       # compiler tự build chính nó tới điểm bất động
 cargo run -p flow-tools -- selfhost-cli   # Flow tự build: seed → flowc1 → flowc2 → flowc3, rồi build sạch 48 chương trình

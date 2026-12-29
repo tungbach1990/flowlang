@@ -40,6 +40,10 @@ fn param_signature(param: &toml::Value) -> String {
         Some(toml::Value::Integer(number)) => format!("{name}: {ty} = {number}"),
         // `1.0` phải in là `1.0` (không phải `1`): dùng `{:?}` cho f64.
         Some(toml::Value::Float(number)) => format!("{name}: {ty} = {number:?}"),
+        // `required = false` là "bỏ trống được": list rỗng.
+        None if ty.starts_with("list<") && param.get("required") == Some(&false.into()) => {
+            format!("{name}: {ty} = []")
+        }
         _ => format!("{name}: {ty}"),
     }
 }

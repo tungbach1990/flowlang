@@ -34,6 +34,30 @@ pub fn bytes_push(value: &mut Vec<u8>, byte: i64) -> FlowResult<()> {
     crate::bytes::push(value, byte)
 }
 
+pub fn bytes_push_u16(value: &mut Vec<u8>, number: i64) -> FlowResult<()> {
+    crate::bytes::push_u16(value, number)
+}
+
+pub fn bytes_push_u32(value: &mut Vec<u8>, number: i64) -> FlowResult<()> {
+    crate::bytes::push_u32(value, number)
+}
+
+pub fn bytes_push_f32(value: &mut Vec<u8>, number: f64) -> FlowResult<()> {
+    crate::bytes::push_f32(value, number)
+}
+
+pub fn bytes_u16(value: &[u8], at: i64) -> FlowResult<i64> {
+    crate::bytes::u16(value, at)
+}
+
+pub fn bytes_u32(value: &[u8], at: i64) -> FlowResult<i64> {
+    crate::bytes::u32(value, at)
+}
+
+pub fn bytes_f32(value: &[u8], at: i64) -> FlowResult<f64> {
+    crate::bytes::f32(value, at)
+}
+
 pub fn bytes_concat(a: &[u8], b: &[u8]) -> Vec<u8> {
     crate::bytes::concat(a, b)
 }

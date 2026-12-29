@@ -1,0 +1,119 @@
+// Đo `bench/gfx-map` (650 nhóm, 47.040 tứ giác đất, 445.440 tam giác mô hình, 1.200 sprite) ở 1920 x 1080.
+//
+//   flow build bench/gfx-map/main.flow --target web --release --out target/gfx-map
+//   node tools/wasm/perf-map.mjs target/gfx-map [giây mỗi lần đo] [ảnh chụp.png]
+//
+// In p50/p99 của: khoảng cách hai khung, CPU của riêng `gfx.flush`, CPU cả khung (wasm + glue). Khoảng cách khung bị màn hình
+// chặn ở 16,7 ms; `CPU khung` mới cho biết còn dư bao nhiêu.
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { openPage } from './cdp.mjs';
+
+const root = path.resolve(process.argv[2] ?? '');
+const seconds = Number(process.argv[3] ?? 5);
+
+/// PNG RGBA `size` x `size`; `paint(x, y)` trả bốn byte.
+function png(width, height, paint) {
+  const chunk = (type, body) => {
+    const out = Buffer.alloc(body.length + 12);
+    out.writeUInt32BE(body.length, 0);
+    out.write(type, 4, 'latin1');
+    body.copy(out, 8);
+    out.writeUInt32BE(zlib.crc32(out.subarray(4, body.length + 8)), body.length + 8);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0);
+  head.writeUInt32BE(height, 4);
+  head.set([8, 6, 0, 0, 0], 8);
+  const rows = Buffer.alloc(height * (width * 4 + 1));
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) rows.set(paint(x, y), y * (width * 4 + 1) + 1 + x * 4);
+  }
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+const assets = path.join(root, 'assets');
+fs.mkdirSync(assets, { recursive: true });
+for (let n = 0; n < 100; n += 1) {
+  const image = png(256, 256, (x, y) => {
+    const grain = (Math.imul(x * 374761393 + y * 668265263 + n * 97, 1274126177) >>> 24) & 63;
+    return [90 + ((n * 37) % 100) + grain, 90 + ((n * 59) % 100) + grain, 70 + ((n * 83) % 100) + grain, (x >> 5) & 1 && (y >> 5) & 1 ? 0 : 255];
+  });
+  fs.writeFileSync(path.join(assets, `${n}.png`), image);
+}
+for (let n = 0; n < 6; n += 1) {
+  const image = png(128, 48, (x, y) => (Math.hypot((x % 32) - 16, y - 24) < 14 ? [40 * n, 200 - 30 * n, 120, 255] : [0, 0, 0, 0]));
+  fs.writeFileSync(path.join(assets, `s${n}.png`), image);
+}
+
+// Mỗi khung: [thời điểm, CPU flush, CPU khung, draw call, tam giác] cộng dồn.
+const preload = `globalThis.samples = [];
+  const watch = (now) => {
+    const s = globalThis.__flowGfxStats;
+    if (s) samples.push([now, s.cpu_ms, s.frame_ms, s.draw_calls, s.triangles]);
+    requestAnimationFrame(watch);
+  };
+  requestAnimationFrame(watch);`;
+const page = await openPage(root, { width: 1920, height: 1080, gpu: true, preload });
+await page.send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
+const waitLine = async (text, ms = 30000) => {
+  const end = Date.now() + ms;
+  while (!page.lines.includes(text)) {
+    if (Date.now() > end) throw new Error(`không thấy "${text}": ${JSON.stringify(page.errors)}`);
+    await page.sleep(20);
+  }
+};
+const key = async (name) => {
+  await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: name, text: name });
+  await page.sleep(50);
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name });
+};
+const at = (sorted, part) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * part))].toFixed(2);
+const print = (name, samples) => {
+  const steps = samples.slice(1).map((now, index) => now.map((value, k) => value - samples[index][k]));
+  const column = (k) => steps.map((step) => step[k]).sort((a, b) => a - b);
+  const text = (k) => `p50 ${at(column(k), 0.5)} p99 ${at(column(k), 0.99)} max ${at(column(k), 1)}`;
+  const fps = ((samples.length - 1) * 1000) / (samples[samples.length - 1][0] - samples[0][0]);
+  const last = steps[steps.length - 1];
+  console.log(`${name}: ${steps.length} khung · ${fps.toFixed(1)} FPS · ${last[3]} draw call · ${last[4]} tam giác`);
+  console.log(`  khoảng cách khung (ms)  ${text(0)}`);
+  console.log(`  CPU gfx.flush (ms)      ${text(1)}`);
+  console.log(`  CPU khung (ms)          ${text(2)}`);
+};
+const measure = async (name) => {
+  await page.sleep(700);
+  await page.evaluate('samples.length = 0');
+  await page.sleep(seconds * 1000);
+  print(name, await page.evaluate('samples'));
+};
+
+try {
+  await page.sleep(3000);
+  console.log(await page.evaluate(`(() => {
+    const canvas = document.querySelector('canvas');
+    const gl = canvas.getContext('webgl2');
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    return gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) + ' · canvas ' + canvas.width + 'x' + canvas.height;
+  })()`));
+  await measure('một texture');
+  await page.evaluate('samples.length = 0');
+  await key('t');
+  await waitLine('nạp xong');
+  // Khung báo "nạp xong" tự dựng lại 650 nhóm trong mã của chương trình, nên không tính vào phần nạp.
+  const loading = await page.evaluate('samples');
+  print('đang nạp 100 texture 256x256', loading.slice(0, -2));
+  await measure('100 texture');
+  if (process.argv[4]) {
+    const shot = await page.send('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(process.argv[4], Buffer.from(shot.result.data, 'base64'));
+  }
+  await key('o');
+  await measure('100 texture, sprite dùng 6 ảnh riêng');
+  if (page.errors.length > 0) throw new Error(`lỗi console: ${page.errors.slice(0, 3).join(' | ')}`);
+} catch (error) {
+  console.error(`FAIL: ${error.stack}`);
+  process.exitCode = 1;
+}
+await page.close();

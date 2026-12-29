@@ -8,3 +8,23 @@ print("text = " + bytes.to_string(data)?)
 print("slice = " + bytes.to_text(bytes.slice(data, 1, 2)?))
 print("concat = " + bytes.to_text(bytes.concat(data, bytes.from_string("CD"))))
 print("equal = " + str(bytes.equal(data, bytes.from_string("AB"))))
+
+// Số nhị phân little-endian, đọc được ở vị trí lẻ; quá khoảng và quá cuối là E4005.
+var numbers = bytes.new()
+bytes.push(numbers, 1)?
+bytes.push_u16(numbers, 65535)?
+bytes.push_u32(numbers, 4294967295)?
+bytes.push_f32(numbers, -0.5)?
+print("hex = " + bytes.to_hex(numbers))
+print("u16 = " + str(bytes.u16(numbers, 1)?) + ", u32 = " + str(bytes.u32(numbers, 3)?) + ", f32 = " + str(bytes.f32(numbers, 7)?))
+try {
+    bytes.push_u16(numbers, 65536)?
+} catch e {
+    print("ghi: " + e.code)
+}
+try {
+    print(str(bytes.u32(numbers, 8)?))
+} catch e {
+    print("đọc: " + e.code)
+}
+print("vẫn " + str(bytes.len(numbers)) + " byte")

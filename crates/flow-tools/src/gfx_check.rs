@@ -8,6 +8,9 @@
 //! Sau đó build `tests/web/layers.flow` và đọc điểm ảnh (`tools/wasm/layers.mjs`): lớp 2D còn trên cảnh 3D, vật thể
 //! thêm sau khung đầu vẫn hiện, chuột phải không tính là `web.clicked`.
 //!
+//! Rồi `tests/web/gfx.flow` + `tools/wasm/gfx.mjs`: texture, vật liệu, lật gương, sprite trong cảnh, thứ tự vẽ, giải phóng, mã
+//! lỗi (specs/wasm.md §12). Cuối cùng dựng đi dựng lại `demos/3d-scene`: không lỗi, bộ nhớ GPU không tăng.
+//!
 //! Cần: node + Chrome (script tự tìm, đặt `CHROME` để chỉ định). Không có thì FAIL kèm hướng dẫn.
 
 use std::path::Path;
@@ -49,6 +52,33 @@ pub fn run(root: &Path) -> bool {
     for line in stdout.lines().filter(|line| line.starts_with("OK")) {
         println!("  {line}");
     }
-    println!("PASS: gfx-check (3d-cube vẽ được, khung hình thay đổi, lớp 2D và chuột đúng)");
+    let Some(stdout) = common::browser_demo_gate(
+        root,
+        &binary,
+        "gfx-check-scenes",
+        "tests/web/gfx.flow",
+        "--min-size",
+        "tools/wasm/gfx.mjs",
+        &[],
+    ) else {
+        return false;
+    };
+    let checks = stdout.lines().filter(|line| line.starts_with("OK")).count();
+    println!("  {checks} mục điểm ảnh của tests/web/gfx.flow");
+    let Some(stdout) = common::browser_demo_gate(
+        root,
+        &binary,
+        "gfx-check-demo",
+        "demos/3d-scene/main.flow",
+        "--release",
+        "tools/wasm/scene.mjs",
+        &[],
+    ) else {
+        return false;
+    };
+    for line in stdout.lines().filter(|line| line.starts_with("OK")) {
+        println!("  {line}");
+    }
+    println!("PASS: gfx-check (demo vẽ được, khung hình thay đổi, lớp 2D và chuột đúng, từng cảnh đúng điểm ảnh)");
     true
 }

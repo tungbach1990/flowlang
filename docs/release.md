@@ -81,7 +81,7 @@ Build web + serve + theo dõi file + `Page.reload` qua CDP (đo: build 0,86–1,
 
 ## 3. Phiên bản & artifact
 
-- `flow --version` = **0.13.0** (version workspace trong `Cargo.toml`).
+- `flow --version` = **0.14.0** (version workspace trong `Cargo.toml`).
 - Toolchain: xem `rust-toolchain.toml` (pin, không dùng latest).
 - Artifact: `release/flow` trong target dir của cargo (mặc định `target/release/flow`,
   đổi được bằng `build.target-dir` trong `.cargo/config.toml`).
@@ -306,6 +306,15 @@ Gồm việc của `learngo.md` và đợt sửa theo [neon-review.md](neon-revi
 - **Giới hạn**: property test là thử nhiều ca, không phải chứng minh; `flow verify` (SMT) chưa làm (`formal.md` §8). Khoá lạ trong
   khối `service` (gõ sai tên) vẫn bị bỏ qua im lặng. Mã nguồn và gói Windows ở
   <https://github.com/tungbach1990/flowlang>; chưa có gói cho Linux.
+
+## Flow v0.14.0 — cảnh 3D thật cho game web
+
+- **`gfx`**: lưới tự tạo, texture PNG/JPEG, lightmap, đục lỗ và trong suốt, nhóm bản sao cố định, sương mù, giải phóng bộ nhớ GPU.
+- **`gfx.sprite`**: nhân vật 2D đứng trong cảnh 3D, bị nhà che đúng. Mẫu: `demos/3d-scene`.
+- **`web.file_bytes`** tải file nhị phân; `bytes.push_f32`/`f32`… ghi và đọc số nhị phân trên mọi nền.
+- Sửa: `gfx.mesh_plane` nhìn từ trên không hiện; atlas 2D đầy làm mất ảnh và chữ cũ.
+- Cần để ý: vẽ bằng lưới hoặc vật liệu không tồn tại nay là `E4005`; sàn `gfx.mesh_plane` trong chương trình cũ sẽ hiện ra.
+- Đã kiểm trên Chrome. Safari, Firefox, điện thoại và thời gian GPU: chưa kiểm.
 
 ## Flow v0.13.0 — vòng lặp nhanh gấp đôi, đọc JSON nhanh gấp 7
 

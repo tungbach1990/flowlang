@@ -155,7 +155,7 @@ build và chạy định kỳ trên Linux.
 | `gui.*` | `ui.show` (không cấp quyền đọc/ghi file, không điều khiển app khác) |
 | `thread.submit` | `thread.spawn` (chỉ kiểm lúc check) |
 | `web.*` | `web.canvas` (chỉ kiểm lúc check, wasm) |
-| `gfx.*` | `web.gpu` (chỉ kiểm lúc check, wasm) |
+| `gfx.*` | `web.gpu` (chỉ kiểm lúc check, wasm); `gfx.texture` từ **máy chủ khác** cần thêm `network.http` (kiểm lúc chạy, `E3002`) |
 | `core.*`, `json.*`, `log.*` | không cần |
 ## Fail-safe: không manifest hoặc `[permissions]` rỗng ⇒ deny-all
 

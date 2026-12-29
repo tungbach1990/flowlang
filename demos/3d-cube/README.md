@@ -1,6 +1,6 @@
 # 3d-cube
 
-Khung 3D đầu tiên trên WebGL2: một hộp quay + sàn phẳng, **một draw call mỗi khung hình**
+Khung 3D đầu tiên trên WebGL2: một hộp quay + sàn phẳng, **một draw call mỗi loại lưới**
 (instanced), cùng triết lý với renderer 2D (một atlas, một draw call).
 
 ```powershell
@@ -27,7 +27,7 @@ Toán tử ma trận lấy từ module `math` (column-major, như OpenGL).
 - Phần vẽ nằm ở `compiler-v3/cli/web/thread-glue.js` (WebGL2), Rust chỉ là mặt tiền — nhờ vậy
   wasm không phải kéo `web-sys` WebGL bindings.
 - Mỗi khung hình: `gfx.clear` → `gfx.camera`/`gfx.light` → nhiều `gfx.draw` → `gfx.flush`.
-  Gọi `flush` đúng một lần; `draw` sau `flush` vào khung sau.
+  `draw` sau `flush` thì phải `flush` lần nữa mới hiện trong khung này.
 - `math.*` **không** trả `result` (trừ `mat4_mul`, `mat4_perspective`, `mat4_look_at`) nên
   đừng viết `?` sau `math.vec3`, `math.mat4_rotate_y`, `math.mat4_translate`, `math.mat4_scale`.
 ## Bằng chứng đã đo (2026-12-11)

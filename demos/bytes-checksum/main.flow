@@ -1,4 +1,4 @@
-// bytes-checksum — dùng **cả 9 API** của module `bytes` (specs/types.md §2).
+// bytes-checksum — tách, ghép, so sánh `bytes` và đọc/ghi số nhị phân (specs/types.md §3).
 //
 // Chạy: flow run demos/bytes-checksum/main.flow
 //
@@ -20,3 +20,25 @@ print("text = " + bytes.to_string(full)?)
 print("size = " + str(bytes.len(full)))
 print("preview = " + bytes.to_text(full))
 print("same = " + str(bytes.equal(full, bytes.from_string("FLOW"))))
+
+// Bản ghi nhị phân: u16 loại, u32 id, f32 cân nặng, cuối là u16 tổng kiểm của các byte trước nó.
+fn checksum(borrow data: bytes, end: int) -> result<int, error> {
+    var sum = 0
+    var at = 0
+    while at < end {
+        sum = (sum * 31 + bytes.u16(data, at)?) % 65536
+        at += 2
+    }
+    return ok(sum)
+}
+
+var row = bytes.new()
+bytes.push_u16(row, 7)?
+bytes.push_u32(row, 4000000000)?
+bytes.push_f32(row, 62.5)?
+let sum = checksum(row, bytes.len(row))?
+bytes.push_u16(row, sum)?
+
+print("row = " + bytes.to_hex(row))
+print("id = " + str(bytes.u32(row, 2)?) + ", weight = " + str(bytes.f32(row, 6)?))
+print("checksum ok = " + str(checksum(row, 10)? == bytes.u16(row, 10)?))

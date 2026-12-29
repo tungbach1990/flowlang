@@ -128,6 +128,15 @@ let wantStart = false; // `web.loop` gọi trước installThreadPool (main ch�
 let renderFlush = null;
 
 if (canvas && !gl) console.error('flow: canvas không có WebGL2');
+if (gl) {
+  // Trình điều khiển khởi động lại hoặc trình duyệt thu hồi bộ nhớ: mọi texture và lưới đã mất.
+  canvas.addEventListener('webglcontextlost', () => {
+    running = false;
+    const reason = 'mất kết nối card đồ hoạ, tải lại trang';
+    console.error('flow: ' + reason);
+    globalThis.__flowFail(reason);
+  });
+}
 
 // Kích thước **logic** (CSS px) = hệ toạ độ mà Flow vẽ và `web.mouse_*` dùng. Canvas được cấp
 // thêm pixel vật lý theo `devicePixelRatio` (kẹp ≤ 2) nên nét hơn trên màn hình retina; shader
@@ -343,8 +352,13 @@ const atlasCtx = atlas.getContext('2d');
 let atlasX = 2; // pixel (0,0) dành cho màu trắng đặc
 let atlasY = 0;
 let atlasRow = 0;
+let atlasDirty = false;   // có thứ mới vẽ vào `atlas` mà chưa đưa lên GPU
+let atlasFull = false;    // khung này có chữ không còn chỗ: đầu khung sau dựng lại
+let atlasBuilt = -Infinity; // số khung lúc dựng lại lần trước
+let atlasWarned = false;
 const glyphs = new Map(); // "<char>|<size>" -> [u0,v0,u1,v1,advance,width]
-const textures = [];      // id -> { tex, w, h, image, ready }
+const textures = [];      // id -> { tex, w, h, image, ready, own }; xoá rồi thì `null`
+const deadImages = [];    // ảnh bị `web.free_image`, dọn ở đầu khung sau
 let program = null;
 let vbo = null;
 let vertsPerFrame = 0;
@@ -406,9 +420,38 @@ function initRenderer() {
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   // Id 0 là atlas duy nhất (hình đặc, chữ, ảnh) ⇒ một draw call cho mỗi khung hình.
   textures[0] = { tex: makeTexture(ATLAS_SIZE, ATLAS_SIZE, null, true), ready: true };
-  atlasCtx.fillStyle = '#fff';
-  atlasCtx.fillRect(0, 0, 1, 1);
+  clearAtlas();
   uploadAtlas();
+}
+
+function clearAtlas() {
+  atlasCtx.clearRect(0, 0, ATLAS_SIZE, ATLAS_SIZE);
+  atlasCtx.fillStyle = '#fff';
+  atlasCtx.fillRect(0, 0, 1, 1); // điểm trắng của `web.rect`
+  atlasX = 2;
+  atlasY = 0;
+  atlasRow = 0;
+  glyphs.clear();
+  atlasDirty = true;
+}
+
+/// Dựng lại atlas đầy: vẽ lại ảnh còn sống, chữ thì vẽ khi được hỏi. Chỉ gọi ở đầu khung, khi chưa có đỉnh nào trỏ vào uv cũ.
+function rebuildAtlas() {
+  const frame = globalThis.__flowGfxStats.frame_count;
+  const since = frame - atlasBuilt;
+  atlasBuilt = frame;
+  atlasFull = false;
+  clearAtlas();
+  const images = textures.filter((record) => record && record.image);
+  if (since <= 1 && images.length === 0 && !atlasWarned) {
+    atlasWarned = true;
+    console.error('flow: chữ của một khung hình không vừa atlas 2048x2048, vài chữ sẽ không hiện');
+  }
+  for (const record of images) {
+    // Vừa dựng lại xong đã đầy nữa: cho ảnh ra texture riêng, nhường chỗ cho chữ.
+    if (since < 120) record.own = true;
+    placeImage(record);
+  }
 }
 
 // Cấp ô trong atlas: trả `{x, y}` hoặc null khi hết chỗ.
@@ -426,7 +469,10 @@ function atlasAlloc(w, h) {
   return slot;
 }
 
+/// Đưa atlas lên GPU nếu có thứ mới: nhiều chữ mới trong một khung vẫn chỉ một lần.
 function uploadAtlas() {
+  if (!atlasDirty) return;
+  atlasDirty = false;
   gl.bindTexture(gl.TEXTURE_2D, textures[0].tex);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas);
 }
@@ -463,20 +509,17 @@ globalThis.__flowWebGlyph = (ch, size) => {
     glyphs.set(key, blank);
     return blank;
   }
-  let slot = atlasAlloc(width, height);
-  if (!slot) {
-    // Atlas đầy: xoá và bắt đầu lại. Hiếm; chấp nhận vẽ lại glyph đã dùng.
-    atlasCtx.clearRect(0, 0, ATLAS_SIZE, ATLAS_SIZE);
-    atlasX = 2;
-    atlasY = 0;
-    atlasRow = 0;
-    glyphs.clear();
-    slot = atlasAlloc(width, height);
-  }
-  if (!slot) {
+  if (width + 2 > ATLAS_SIZE || height + 2 > ATLAS_SIZE) {
+    console.error(`flow: chữ cỡ ${size} lớn hơn atlas ${ATLAS_SIZE}x${ATLAS_SIZE}, không vẽ được`);
     const blank = [0, 0, 0, 0, advance, 0];
     glyphs.set(key, blank);
     return blank;
+  }
+  const slot = atlasAlloc(width, height);
+  if (!slot) {
+    // Đỉnh đã gom trong khung này còn trỏ vào atlas, nên không dọn bây giờ: chữ này hiện ở khung sau.
+    atlasFull = true;
+    return [0, 0, 0, 0, advance, 0, 1];
   }
   atlasCtx.fillStyle = '#fff';
   atlasCtx.textBaseline = 'top';
@@ -490,42 +533,68 @@ globalThis.__flowWebGlyph = (ch, size) => {
     width,
   ];
   glyphs.set(key, rect);
-  uploadAtlas();
+  atlasDirty = true;
   return rect;
 };
 
-globalThis.__flowWebImage = (path) => {
+/// Đặt ảnh vào **cùng atlas** với chữ, để sprite và chữ chung một draw call. Ảnh quá lớn, atlas hết chỗ, hoặc `own` thì có
+/// texture riêng: thêm một draw call, đổi lại không phải thu nhỏ và không chiếm chỗ của chữ.
+function placeImage(record) {
+  const slot = record.own ? null : atlasAlloc(record.w, record.h);
+  if (slot) {
+    atlasCtx.drawImage(record.image, slot.x, slot.y);
+    atlasDirty = true;
+    record.u0 = slot.x / ATLAS_SIZE;
+    record.v0 = slot.y / ATLAS_SIZE;
+    record.u1 = (slot.x + record.w) / ATLAS_SIZE;
+    record.v1 = (slot.y + record.h) / ATLAS_SIZE;
+    return;
+  }
+  record.own = true;
+  record.tex = makeTexture(record.w, record.h, record.image, true);
+  record.image = null; // chỉ ảnh trong atlas mới phải vẽ lại
+  record.u0 = 0;
+  record.v0 = 0;
+  record.u1 = 1;
+  record.v1 = 1;
+}
+
+globalThis.__flowWebImage = (path, own) => {
   const id = textures.length < 2 ? 2 : textures.length;
-  const record = { tex: 0, u0: 0, v0: 0, u1: 0, v1: 0, w: 0, h: 0, ready: false, own: false };
+  const record = { tex: 0, u0: 0, v0: 0, u1: 0, v1: 0, w: 0, h: 0, ready: false, own, image: null };
   textures[id] = record;
   const image = new Image();
   image.onload = () => {
+    if (textures[id] !== record || !gl) return; // đã bị `web.free_image`
     record.w = image.naturalWidth;
     record.h = image.naturalHeight;
-    // Ảnh vào **cùng atlas** với chữ ⇒ sprite và chữ chung một draw call.
-    // Ảnh quá lớn thì tự có texture riêng (mất 1 draw call, đổi lại không phải thu nhỏ).
-    const slot = atlasAlloc(record.w, record.h);
-    if (slot) {
-      atlasCtx.drawImage(image, slot.x, slot.y);
-      record.tex = 0;
-      record.u0 = slot.x / ATLAS_SIZE;
-      record.v0 = slot.y / ATLAS_SIZE;
-      record.u1 = (slot.x + record.w) / ATLAS_SIZE;
-      record.v1 = (slot.y + record.h) / ATLAS_SIZE;
-      uploadAtlas();
-    } else {
-      record.tex = makeTexture(record.w, record.h, image, true);
-      record.u0 = 0;
-      record.v0 = 0;
-      record.u1 = 1;
-      record.v1 = 1;
-      record.own = true;
-    }
+    record.image = image;
+    placeImage(record);
     record.ready = true;
   };
-  image.onerror = () => console.error('flow: không nạp được ảnh ' + path);
+  image.onerror = () => {
+    if (textures[id] === record) console.error('flow: không nạp được ảnh ' + path);
+  };
   image.src = path;
   return id;
+};
+
+/// Đỉnh đã gom trong khung này còn dùng ảnh, nên GL chỉ dọn ở đầu khung sau. Chỗ trong atlas lấy lại khi atlas dựng lại.
+globalThis.__flowWebFreeImage = (id) => {
+  deadImages.push(id);
+};
+
+/// Đầu mỗi khung, trước mã của chương trình. `true` = atlas vừa dựng lại, Rust phải quên uv đã nhớ.
+globalThis.__flowWebFrameBegin = () => {
+  if (!gl) return false;
+  for (const id of deadImages.splice(0)) {
+    if (textures[id] && textures[id].tex) gl.deleteTexture(textures[id].tex);
+    textures[id] = null;
+  }
+  gfxUploadTextures();
+  if (!atlasFull) return false;
+  rebuildAtlas();
+  return true;
 };
 
 globalThis.__flowWebImageInfo = (id) => {
@@ -613,6 +682,7 @@ globalThis.__flowWebRenderStats = () => [drawCalls, vertsPerFrame];
 
 globalThis.__flowWebFlush = (verts, batches) => {
   if (!gl || !program || batches.length === 0) return;
+  uploadAtlas();
   vertsPerFrame = verts.length / 8;
   gl.useProgram(program);
   // u_size = kích thước **logic**: toạ độ Flow giữ nguyên hệ CSS px dù canvas nét hơn.
@@ -652,6 +722,7 @@ function stepFrame(now) {
   if (renderFlush) renderFlush();
   globalThis.__flowGfxStats.frame_ms += performance.now() - frameStart;
   globalThis.__flowGfxStats.frame_count += 1;
+  if (!running) return; // mất WebGL giữa khung
   if (error) {
     running = false;
     console.error('flow: vòng lặp dừng — ' + error);
@@ -673,10 +744,10 @@ globalThis.__flowWebStartLoop = () => {
   requestAnimationFrame(stepFrame);
 };
 
-// ---------------------------------------------------------------- file chữ (web.file_*)
+// ---------------------------------------------------------------- file (web.file_*)
 const files = new Map();
 let nextFile = 1;
-const MAX_TEXT_FILE = 64 * 1024 * 1024;
+const MAX_FILE = 64 * 1024 * 1024;
 
 /// `[khoá quyền, URL chuẩn hoá]`. Đường dẫn tương đối tính từ thư mục của trang, nên quyền không đổi khi đặt trang vào thư mục con.
 globalThis.__flowWebFileResolve = (path) => {
@@ -697,7 +768,7 @@ globalThis.__flowWebFileResolve = (path) => {
   return ['self/' + target.pathname.slice(inside ? home.length : 1), target.href];
 };
 
-async function loadText(url) {
+async function loadFile(url) {
   let response;
   try {
     // Quyền xét trên URL này, nên không được đi tiếp sang URL khác.
@@ -707,8 +778,7 @@ async function loadText(url) {
     throw Object.assign(new Error(reason), { offline: true });
   }
   if (!response.ok) throw new Error(`máy chủ trả ${response.status}`);
-  const decoder = new TextDecoder('utf-8', { fatal: true });
-  let text = '';
+  const chunks = [];
   let size = 0;
   if (response.body) {
     const reader = response.body.getReader();
@@ -716,42 +786,62 @@ async function loadText(url) {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > MAX_TEXT_FILE) {
+      if (size > MAX_FILE) {
         await reader.cancel();
         throw new Error('file lớn hơn 64 MiB');
       }
-      text += decodeText(decoder, value, true);
+      chunks.push(value);
     }
   }
-  return text + decodeText(decoder, undefined, false);
-}
-
-function decodeText(decoder, chunk, stream) {
-  try {
-    return decoder.decode(chunk, { stream });
-  } catch (error) {
-    throw new Error('file không phải chữ UTF-8');
+  if (chunks.length === 1) return chunks[0];
+  const data = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    data.set(chunk, at);
+    at += chunk.byteLength;
   }
+  return data;
 }
 
+// Lúc mở chưa biết chương trình sẽ hỏi chữ hay byte, nên giữ byte thô và chỉ giải mã khi `web.file_text` hỏi.
 globalThis.__flowWebFileOpen = (url) => {
   const id = nextFile;
   nextFile += 1;
-  const record = { state: 'loading', text: '' };
+  const record = { state: 'loading', data: null, reason: '' };
   files.set(id, record);
-  loadText(url).then(
-    (text) => Object.assign(record, { state: 'ready', text }),
-    (error) => Object.assign(record, { state: error.offline ? 'offline' : 'failed', text: error.message }),
+  loadFile(url).then(
+    (data) => Object.assign(record, { state: 'ready', data }),
+    (error) => Object.assign(record, { state: error.offline ? 'offline' : 'failed', reason: error.message }),
   );
   return id;
 };
 
-/// `[trạng thái, chữ hoặc lý do]`; đọc xong thì quên, để file lớn không nằm lại trong bộ nhớ.
+/// `[trạng thái, lý do lỗi]`.
+globalThis.__flowWebFileState = (id) => {
+  const record = files.get(id);
+  return record ? [record.state, record.reason] : ['unknown', ''];
+};
+
+/// Lấy byte rồi quên, để file lớn không nằm lại trong bộ nhớ. Chỉ gọi khi trạng thái là `ready`.
+globalThis.__flowWebFileBytes = (id) => {
+  const { data } = files.get(id);
+  files.delete(id);
+  return data;
+};
+
+/// `[trạng thái, chữ hoặc lý do]`; đọc xong thì quên như trên.
 globalThis.__flowWebFileText = (id) => {
   const record = files.get(id);
-  if (!record) return ['unknown', ''];
-  if (record.state === 'ready') files.delete(id);
-  return [record.state, record.text];
+  if (record && record.state === 'ready') {
+    try {
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(record.data);
+      files.delete(id);
+      return ['ready', text];
+    } catch (error) {
+      Object.assign(record, { state: 'failed', data: null, reason: 'file không phải chữ UTF-8' });
+    }
+  }
+  return globalThis.__flowWebFileState(id);
 };
 
 // ---------------------------------------------------------------- WebSocket (web.ws_*)
@@ -921,325 +1011,970 @@ export function workerMemory() {
   );
 }
 
-// ---------------------------------------------------------------- gfx: renderer 3D (P5B)
+// ---------------------------------------------------------------- gfx: renderer 3D (specs/wasm.md §12)
 //
-// Cùng kiến trúc với renderer 2D ở trên: Rust chỉ gọi vào đây, mọi thứ chạm WebGL nằm ở JS.
-// Vẽ **instanced**: mỗi `gfx.draw` ghi một instance, `gfx.flush` phát **một** draw call.
-// Mesh dựng sẵn: 0 = hộp đơn vị, 1 = mặt phẳng XZ.
+// Rust kiểm tham số rồi gọi vào đây; mọi thứ chạm WebGL nằm ở JS. `gfx.draw*` chỉ ghi lại, `gfx.flush` mới vẽ:
+//  - vật đặc và đục lỗ gom theo cặp (lưới, vật liệu), xếp để ít đổi trạng thái;
+//  - vật trong suốt và sprite vẽ đúng thứ tự chương trình gọi.
+//
+// Handle là số tăng dần, không dùng lại. Lưới 0 (hộp) và 1 (mặt phẳng) dựng sẵn; texture bắt đầu từ 1.
+
+const GFX_MASK = 1;
+const GFX_BLEND = 2;
+const GFX_ADD = 3;
+const GFX_MODEL = 5; // attribute của ma trận: bốn cột 5..8
+const GFX_SPRITE_BYTES = 36;
+// Mỗi khung chỉ đưa chừng này byte ảnh lên GPU, để vào cảnh mới không khựng. Ảnh lớn hơn thì đi một mình một khung.
+const GFX_UPLOAD_PER_FRAME = 8 * 1024 * 1024;
 
 const gfxState = {
-  program: null,
-  vao: null,
-  instanceBuffer: null,
-  meshes: {},
+  ready: false,
+  mesh: null, // chương trình cho vật đặc và trong suốt
+  mask: null, // như trên, thêm `discard`; tách riêng vì `discard` tắt phép bỏ sớm điểm bị che
+  sprite: null,
+  white: null,
+  unlit: null, // lightmap trung tính: bóng 1, cộng thêm 0
+  stream: { buffer: null, bytes: 0 },
+  sprites: { vao: null, buffer: null, bytes: 0, index: null, quads: 0 },
+  meshes: new Map(),
+  nextMesh: 2,
+  textures: new Map(),
+  nextTexture: 1,
+  uploads: [], // ảnh đã giải nén, chờ lên GPU
   materials: [],
-  batches: new Map(), // mesh -> { data, count, capacity, buffer }
-  camera: { eye: [0, 0, 5], target: [0, 0, 0], fov: Math.PI / 3 },
-  light: [0.4, -0.7, -0.5],
+  groups: new Map(),
+  nextGroup: 1,
+  buckets: new Map(), // vật động đặc/đục lỗ, theo (lưới, vật liệu, lật gương)
+  solidGroups: [], // `gfx.instances` đặc/đục lỗ chờ vẽ
+  ordered: { calls: 0, list: [], data: new Float32Array(16 * 64), count: 0 },
+  trash: [], // GL đã bị xoá trong lúc còn lệnh vẽ chờ
+  camera: { eye: [0, 0, 5], target: [0, 0, 0], fov: Math.PI / 3, near: 0.1, far: 100 },
+  light: { direction: [0.4, -0.7, -0.5], diffuse: [0.75, 0.75, 0.75], ambient: [0.25, 0.25, 0.25] },
+  fog: { color: [0, 0, 0], near: 0, far: 0 },
 };
 
-function gfxMat4Identity() {
-  return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+/// Số cộng dồn từ lúc mở trang, trừ hai số `*_bytes` là lượng đang giữ (texture của `gfx.texture`; lưới và nhóm của chương trình).
+globalThis.__flowGfxStats = {
+  flushes: 0, instances: 0, draw_calls: 0, triangles: 0, texture_bytes: 0, mesh_bytes: 0, cpu_ms: 0, frame_ms: 0, frame_count: 0,
+};
+
+const gfxNormalize = (v) => {
+  const length = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / length, v[1] / length, v[2] / length];
+};
+const gfxCross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const gfxDot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+/// Trục và ma trận nhìn-chiếu (theo cột) của camera hiện tại, với tỉ lệ khung của canvas.
+function gfxView() {
+  const { eye, target, fov, near, far } = gfxState.camera;
+  const aspect = canvas.clientHeight ? canvas.clientWidth / canvas.clientHeight || 16 / 9 : 16 / 9;
+  const back = gfxNormalize([eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]]);
+  let right = gfxCross([0, 1, 0], back);
+  // Nhìn thẳng đứng thì trục cao không cho biết đâu là bên phải: lấy trục x.
+  right = Math.hypot(...right) > 1e-9 ? gfxNormalize(right) : [1, 0, 0];
+  const up = gfxCross(back, right);
+  const focal = 1 / Math.tan(fov / 2);
+  const scaleZ = (far + near) / (near - far);
+  const moveZ = (2 * far * near) / (near - far);
+  const matrix = new Float32Array(16);
+  const rows = [right.map((v) => (v * focal) / aspect), up.map((v) => v * focal), back.map((v) => v * scaleZ), back.map((v) => -v)];
+  rows.forEach((row, index) => {
+    for (let column = 0; column < 3; column += 1) matrix[column * 4 + index] = row[column];
+    matrix[12 + index] = -gfxDot(row, eye) + (index === 2 ? moveZ : 0);
+  });
+  return { eye, right, up, forward: back.map((v) => -v), near, far, matrix };
 }
 
-function gfxMat4Mul(a, b) {
-  const out = new Float32Array(16);
-  for (let col = 0; col < 4; col += 1) {
-    for (let row = 0; row < 4; row += 1) {
-      let sum = 0;
-      for (let k = 0; k < 4; k += 1) sum += a[k * 4 + row] * b[col * 4 + k];
-      out[col * 4 + row] = sum;
+const GFX_FOG = `
+  uniform vec3 u_fogColor;
+  uniform vec2 u_fog;
+  vec3 fogged(vec3 color, float depth) {
+    return clamp(mix(color, u_fogColor, clamp((depth - u_fog.x) * u_fog.y, 0.0, 1.0)), 0.0, 1.0);
+  }`;
+
+const GFX_MESH_VERTEX = `#version 300 es
+  layout(location = 0) in vec3 a_position;
+  layout(location = 1) in vec3 a_normal;
+  layout(location = 2) in vec2 a_uv;
+  layout(location = 3) in vec2 a_uv2;
+  layout(location = 4) in vec4 a_color;
+  layout(location = ${GFX_MODEL}) in mat4 a_model;
+  uniform mat4 u_matrix;
+  uniform vec3 u_eye;
+  uniform vec3 u_forward;
+  uniform vec2 u_uv;
+  out vec3 v_normal;
+  out vec2 v_uv;
+  out vec2 v_uv2;
+  out vec4 v_color;
+  out float v_depth;
+  void main() {
+    vec4 world = a_model * vec4(a_position, 1.0);
+    // Nghịch đảo chuyển vị (sai khác một hệ số): đúng cả khi phóng không đều hoặc lật gương.
+    mat3 m = mat3(a_model);
+    mat3 cofactor = mat3(cross(m[1], m[2]), cross(m[2], m[0]), cross(m[0], m[1]));
+    vec3 normal = cofactor * a_normal * (dot(m[0], cofactor[0]) < 0.0 ? -1.0 : 1.0);
+    v_normal = normal / max(length(normal), 1e-30);
+    v_uv = a_uv + u_uv;
+    v_uv2 = a_uv2;
+    v_color = a_color;
+    v_depth = dot(world.xyz - u_eye, u_forward);
+    gl_Position = u_matrix * world;
+  }`;
+
+const gfxMeshFragment = (mask) => `#version 300 es
+  precision highp float;
+  in vec3 v_normal;
+  in vec2 v_uv;
+  in vec2 v_uv2;
+  in vec4 v_color;
+  in float v_depth;
+  uniform sampler2D u_texture;
+  uniform sampler2D u_lightmap;
+  uniform vec4 u_color;
+  uniform vec3 u_light;
+  uniform vec3 u_diffuse;
+  uniform vec3 u_ambient;
+  uniform float u_cutoff;
+  uniform float u_solid;
+  out vec4 outColor;
+  ${GFX_FOG}
+  void main() {
+    vec4 color = texture(u_texture, v_uv) * v_color * u_color;
+    ${mask ? 'if (color.a < u_cutoff) discard;' : ''}
+    vec3 normal = v_normal / max(length(v_normal), 1e-6);
+    float lambert = max(dot(gl_FrontFacing ? normal : -normal, u_light), 0.0);
+    color.rgb *= min(u_ambient + u_diffuse * lambert, 1.0);
+    vec4 baked = texture(u_lightmap, v_uv2);
+    color.rgb = color.rgb * baked.a + baked.rgb;
+    outColor = vec4(fogged(color.rgb, v_depth), max(color.a, u_solid));
+  }`;
+
+// Tấm hình song song với màn hình, nhưng độ sâu lấy của mặt đứng đi qua chân: nếu không, camera nhìn từ trên xuống làm đầu
+// nhân vật bị bức tường sau lưng cắt mất.
+const GFX_SPRITE_VERTEX = `#version 300 es
+  layout(location = 0) in vec3 a_at;
+  layout(location = 1) in vec2 a_offset;
+  layout(location = 2) in vec2 a_uv;
+  layout(location = 3) in vec4 a_color;
+  layout(location = 4) in float a_bias;
+  uniform mat4 u_matrix;
+  uniform vec3 u_eye;
+  uniform vec3 u_forward;
+  uniform vec3 u_right;
+  uniform vec3 u_up;
+  uniform vec2 u_range;
+  out vec2 v_uv;
+  out vec4 v_color;
+  out float v_depth;
+  void main() {
+    v_uv = a_uv;
+    v_color = a_color;
+    vec3 foot = a_at - u_eye;
+    float footDepth = dot(foot, u_forward);
+    v_depth = footDepth;
+    if (footDepth < u_range.x) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0); // chân ở sau lưng hoặc sát mắt: không vẽ
+      return;
     }
+    vec3 offset = u_right * a_offset.x + u_up * a_offset.y;
+    vec3 corner = foot + offset;
+    vec3 wall = cross(u_right, vec3(0.0, 1.0, 0.0));
+    float reach = dot(corner, wall);
+    float along = dot(foot, wall) / reach;
+    // Camera gần như nhìn thẳng xuống: tia không cắt mặt đứng, dùng độ sâu của chân.
+    if (abs(reach) > 1e-3 * length(corner) && along > 0.0) v_depth = along * dot(corner, u_forward);
+    float near = u_range.x;
+    float far = u_range.y;
+    float depth = max(v_depth - a_bias, near);
+    gl_Position = u_matrix * vec4(a_at + offset, 1.0);
+    gl_Position.z = ((far + near) - 2.0 * far * near / depth) / (far - near) * gl_Position.w;
+  }`;
+
+const GFX_SPRITE_FRAGMENT = `#version 300 es
+  precision highp float;
+  in vec2 v_uv;
+  in vec4 v_color;
+  in float v_depth;
+  uniform sampler2D u_texture;
+  out vec4 outColor;
+  ${GFX_FOG}
+  void main() {
+    vec4 color = texture(u_texture, v_uv) * v_color;
+    if (color.a <= 0.0) discard;
+    outColor = vec4(fogged(color.rgb, v_depth), color.a);
+  }`;
+
+/// Biên dịch một chương trình; trả `{ program, at }`, `at` là vị trí uniform theo tên.
+function gfxProgram(vertexSource, fragmentSource) {
+  const handle = gl.createProgram();
+  gl.attachShader(handle, compile(gl.VERTEX_SHADER, vertexSource));
+  gl.attachShader(handle, compile(gl.FRAGMENT_SHADER, fragmentSource));
+  gl.linkProgram(handle);
+  if (!gl.getProgramParameter(handle, gl.LINK_STATUS)) throw new Error('gfx: ' + gl.getProgramInfoLog(handle));
+  const at = {};
+  const count = gl.getProgramParameter(handle, gl.ACTIVE_UNIFORMS);
+  for (let index = 0; index < count; index += 1) {
+    const { name } = gl.getActiveUniform(handle, index);
+    at[name] = gl.getUniformLocation(handle, name);
   }
-  return out;
+  gl.useProgram(handle);
+  gl.uniform1i(at.u_texture, 0);
+  if (at.u_lightmap) gl.uniform1i(at.u_lightmap, 1);
+  return { handle, at };
 }
 
-function gfxPerspective(fov, aspect, near, far) {
-  const f = 1 / Math.tan(fov / 2);
-  const out = new Float32Array(16);
-  out[0] = f / aspect;
-  out[5] = f;
-  out[10] = (far + near) / (near - far);
-  out[11] = -1;
-  out[14] = (2 * far * near) / (near - far);
-  return out;
+function gfxPixel(red, green, blue, alpha) {
+  return makeTexture(1, 1, new Uint8Array([red, green, blue, alpha]), false);
 }
 
-function gfxLookAt(eye, target, up) {
-  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-  const norm = (v) => {
-    const len = Math.hypot(v[0], v[1], v[2]) || 1;
-    return [v[0] / len, v[1] / len, v[2] / len];
-  };
-  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  const z = norm(sub(eye, target));
-  const x = norm(cross(up, z));
-  const y = cross(z, x);
-  return new Float32Array([
-    x[0], y[0], z[0], 0,
-    x[1], y[1], z[1], 0,
-    x[2], y[2], z[2], 0,
-    -x[0] * eye[0] - x[1] * eye[1] - x[2] * eye[2],
-    -y[0] * eye[0] - y[1] * eye[1] - y[2] * eye[2],
-    -z[0] * eye[0] - z[1] * eye[1] - z[2] * eye[2],
-    1,
-  ]);
+/// Dựng chương trình ở lần dùng `gfx` đầu tiên: trang chỉ vẽ 2D không phải trả giá này.
+function gfxEnsure() {
+  if (gfxState.ready || !gl) return;
+  gfxState.ready = true;
+  gfxState.mesh = gfxProgram(GFX_MESH_VERTEX, gfxMeshFragment(false));
+  gfxState.mask = gfxProgram(GFX_MESH_VERTEX, gfxMeshFragment(true));
+  gfxState.sprite = gfxProgram(GFX_SPRITE_VERTEX, GFX_SPRITE_FRAGMENT);
+  gfxState.white = gfxPixel(255, 255, 255, 255);
+  gfxState.unlit = gfxPixel(0, 0, 0, 255);
+  gfxState.stream.buffer = gl.createBuffer();
+  const sprites = gfxState.sprites;
+  sprites.buffer = gl.createBuffer();
+  sprites.index = gl.createBuffer();
+  sprites.vao = gl.createVertexArray();
+  gl.bindVertexArray(sprites.vao);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, sprites.index);
+  gl.bindBuffer(gl.ARRAY_BUFFER, sprites.buffer);
+  const parts = [[3, gl.FLOAT, false, 0], [2, gl.FLOAT, false, 12], [2, gl.FLOAT, false, 20], [4, gl.UNSIGNED_BYTE, true, 28], [1, gl.FLOAT, false, 32]];
+  parts.forEach(([size, type, normalized, offset], location) => {
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location, size, type, normalized, GFX_SPRITE_BYTES, offset);
+  });
+  gl.bindVertexArray(null);
 }
 
-function gfxCompile(vertexSource, fragmentSource) {
-  const build = (type, source) => {
-    const shader = gl.createShader(type);
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      console.error('flow gfx: ' + gl.getShaderInfoLog(shader));
+// --- lưới
+
+/// Trỏ attribute của lưới vào VAO đang gắn. `offsets`: pos, normal, uv, uv2, color; -1 = không có (dùng hằng, xem `gfxBegin`).
+function gfxMeshAttributes(mesh) {
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.indexBuffer);
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vertexBuffer);
+  const parts = [[3, gl.FLOAT, false], [3, gl.BYTE, true], [2, gl.FLOAT, false], [2, gl.UNSIGNED_SHORT, true], [4, gl.UNSIGNED_BYTE, true]];
+  parts.forEach(([size, type, normalized], location) => {
+    if (mesh.offsets[location] < 0) return;
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location, size, type, normalized, mesh.stride, mesh.offsets[location]);
+  });
+}
+
+/// Trỏ ma trận của từng bản sao vào `buffer` đang gắn, bắt đầu từ bản sao `first`.
+function gfxModelAttributes(first) {
+  for (let column = 0; column < 4; column += 1) {
+    gl.vertexAttribPointer(GFX_MODEL + column, 4, gl.FLOAT, false, 64, first * 64 + column * 16);
+  }
+}
+
+function gfxEnableModel() {
+  for (let column = 0; column < 4; column += 1) {
+    gl.enableVertexAttribArray(GFX_MODEL + column);
+    gl.vertexAttribDivisor(GFX_MODEL + column, 1);
+  }
+}
+
+function gfxNewMesh(id, vertices, indices, stride, offsets, bounds) {
+  const mesh = { id, stride, offsets, bounds, count: indices.length / 4, bytes: vertices.length + indices.length, groups: new Set(), dead: false };
+  gfxState.meshes.set(id, mesh);
+  if (!gl) return mesh;
+  gfxEnsure();
+  mesh.vertexBuffer = gl.createBuffer();
+  mesh.indexBuffer = gl.createBuffer();
+  mesh.vao = gl.createVertexArray();
+  gl.bindVertexArray(mesh.vao);
+  gfxMeshAttributes(mesh);
+  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+  gfxEnableModel();
+  gl.bindVertexArray(null);
+  return mesh;
+}
+
+/// Lưới dựng sẵn: mỗi mặt bốn góc `[dưới trái, dưới phải, trên phải, trên trái]` nhìn từ ngoài, uv 0..1.
+function gfxBuiltinMesh(id) {
+  const faces =
+    id === 1
+      ? [{ n: [0, 127, 0], v: [[-5, 0, 5], [5, 0, 5], [5, 0, -5], [-5, 0, -5]] }]
+      : [
+          { n: [0, 0, 127], v: [[-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [0.5, 0.5, 0.5], [-0.5, 0.5, 0.5]] },
+          { n: [0, 0, -127], v: [[0.5, -0.5, -0.5], [-0.5, -0.5, -0.5], [-0.5, 0.5, -0.5], [0.5, 0.5, -0.5]] },
+          { n: [127, 0, 0], v: [[0.5, -0.5, 0.5], [0.5, -0.5, -0.5], [0.5, 0.5, -0.5], [0.5, 0.5, 0.5]] },
+          { n: [-127, 0, 0], v: [[-0.5, -0.5, -0.5], [-0.5, -0.5, 0.5], [-0.5, 0.5, 0.5], [-0.5, 0.5, -0.5]] },
+          { n: [0, 127, 0], v: [[-0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, -0.5], [-0.5, 0.5, -0.5]] },
+          { n: [0, -127, 0], v: [[-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], [0.5, -0.5, 0.5], [-0.5, -0.5, 0.5]] },
+        ];
+  const uv = [[0, 1], [1, 1], [1, 0], [0, 0]];
+  const vertices = new DataView(new ArrayBuffer(faces.length * 4 * 24));
+  const indices = new Uint32Array(faces.length * 6);
+  faces.forEach((face, index) => {
+    face.v.forEach((corner, k) => {
+      const at = (index * 4 + k) * 24;
+      corner.forEach((value, axis) => vertices.setFloat32(at + axis * 4, value, true));
+      face.n.forEach((value, axis) => vertices.setInt8(at + 12 + axis, value));
+      uv[k].forEach((value, axis) => vertices.setFloat32(at + 16 + axis * 4, value, true));
+    });
+    indices.set([0, 1, 2, 0, 2, 3].map((k) => index * 4 + k), index * 6);
+  });
+  const half = id === 1 ? 5 : 0.5;
+  const height = id === 1 ? 0 : 0.5;
+  const bounds = [-half, -height, -half, half, height, half];
+  return gfxNewMesh(id, new Uint8Array(vertices.buffer), new Uint8Array(indices.buffer), 24, [0, 12, 16, -1, -1], bounds);
+}
+
+const gfxFindMesh = (id) => gfxState.meshes.get(id) ?? (id === 0 || id === 1 ? gfxBuiltinMesh(id) : undefined);
+
+globalThis.__flowGfxMesh = (vertices, indices, stride, offsets, bounds) => {
+  const id = gfxState.nextMesh;
+  gfxState.nextMesh += 1;
+  // `offsets`, `bounds` là view vào bộ nhớ wasm: giữ lại thì phải chép.
+  const mesh = gfxNewMesh(id, vertices, indices, stride, [...offsets], [...bounds]);
+  globalThis.__flowGfxStats.mesh_bytes += mesh.bytes;
+  return id;
+};
+
+/// Xoá thứ thuộc GL. Còn lệnh vẽ chờ `gfx.flush` thì hoãn tới sau lần đó.
+function gfxDiscard(remove) {
+  if (!gl) return;
+  const { ordered, solidGroups, buckets, trash } = gfxState;
+  let waiting = ordered.list.length > 0 || solidGroups.length > 0;
+  for (const bucket of buckets.values()) waiting ||= bucket.count > 0;
+  if (waiting) trash.push(remove);
+  else remove();
+}
+
+globalThis.__flowGfxFreeMesh = (id) => {
+  const mesh = gfxState.meshes.get(id);
+  if (!mesh || id < 2) return false;
+  gfxState.meshes.delete(id);
+  mesh.dead = true;
+  globalThis.__flowGfxStats.mesh_bytes -= mesh.bytes;
+  // VAO của nhóm giữ buffer của lưới sống tiếp trên GPU, nên bỏ luôn; nhóm đó không vẽ được nữa.
+  for (const group of mesh.groups) {
+    globalThis.__flowGfxStats.mesh_bytes -= group.bytes;
+    group.bytes = 0;
+  }
+  gfxDiscard(() => {
+    for (const group of mesh.groups) gfxFreeRuns(group);
+    gl.deleteVertexArray(mesh.vao);
+    gl.deleteBuffer(mesh.vertexBuffer);
+    gl.deleteBuffer(mesh.indexBuffer);
+  });
+  return true;
+};
+
+// --- texture
+
+globalThis.__flowGfxTexture = (url, path, repeat, smooth, mipmap) => {
+  const id = gfxState.nextTexture;
+  gfxState.nextTexture += 1;
+  const record = { id, state: 'loading', tex: null, bytes: 0, repeat, smooth, mipmap, dead: false, cancel: new AbortController() };
+  gfxState.textures.set(id, record);
+  gfxLoadTexture(record, url).catch((error) => {
+    if (record.dead) return;
+    record.state = 'failed';
+    const name = path.length > 80 ? path.slice(0, 80) + '…' : path;
+    console.error(`flow: không nạp được texture ${name}: ${error.message}`);
+  });
+  return id;
+};
+
+async function gfxLoadTexture(record, url) {
+  if (!gl) throw new Error('không có WebGL2');
+  // Quyền xét trên URL này, nên không được đi tiếp sang URL khác.
+  const response = await fetch(url, { redirect: 'error', signal: record.cancel.signal });
+  if (!response.ok) throw new Error(`máy chủ trả ${response.status}`);
+  // Giải nén ngoài luồng chính. Giữ nguyên số trong file: không nhân alpha, không đổi không gian màu.
+  const bitmap = await createImageBitmap(await response.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+  if (record.dead) {
+    bitmap.close();
+    return;
+  }
+  const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+  if (bitmap.width > limit || bitmap.height > limit) {
+    const size = `${bitmap.width}x${bitmap.height}`;
+    bitmap.close();
+    throw new Error(`ảnh ${size} vượt cỡ lớn nhất của máy này (${limit})`);
+  }
+  gfxState.uploads.push({ record, bitmap });
+}
+
+function gfxUploadTextures() {
+  const { uploads } = gfxState;
+  let spent = 0;
+  while (uploads.length > 0) {
+    const { record, bitmap } = uploads[0];
+    const { width, height } = bitmap;
+    const bytes = width * height * 4;
+    if (!record.dead && spent > 0 && spent + bytes > GFX_UPLOAD_PER_FRAME) return;
+    uploads.shift();
+    if (!record.dead) {
+      spent += bytes;
+      const levels = record.mipmap ? Math.floor(Math.log2(Math.max(width, height))) + 1 : 1;
+      record.tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, record.tex);
+      gl.texStorage2D(gl.TEXTURE_2D, levels, gl.RGBA8, width, height);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+      if (levels > 1) gl.generateMipmap(gl.TEXTURE_2D);
+      const wrap = record.repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE;
+      const near = record.smooth ? gl.LINEAR : gl.NEAREST;
+      const small = record.smooth ? gl.LINEAR_MIPMAP_LINEAR : gl.NEAREST_MIPMAP_NEAREST;
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, near);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, levels > 1 ? small : near);
+      for (let level = 0; level < levels; level += 1) {
+        record.bytes += Math.max(1, width >> level) * Math.max(1, height >> level) * 4;
+      }
+      globalThis.__flowGfxStats.texture_bytes += record.bytes;
+      record.state = 'ready';
     }
-    return shader;
-  };
-  const program = gl.createProgram();
-  gl.attachShader(program, build(gl.VERTEX_SHADER, vertexSource));
-  gl.attachShader(program, build(gl.FRAGMENT_SHADER, fragmentSource));
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    console.error('flow gfx: ' + gl.getProgramInfoLog(program));
+    bitmap.close();
   }
-  return program;
 }
 
-function gfxMeshData(kind) {
-  // Hộp đơn vị (cạnh 1, tâm gốc): 36 đỉnh, mỗi đỉnh position + normal.
-  const box = [];
-  const faces = [
-    { n: [0, 0, 1], v: [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]] },
-    { n: [0, 0, -1], v: [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]] },
-    { n: [1, 0, 0], v: [[1, -1, 1], [1, -1, -1], [1, 1, -1], [1, 1, 1]] },
-    { n: [-1, 0, 0], v: [[-1, -1, -1], [-1, -1, 1], [-1, 1, 1], [-1, 1, -1]] },
-    { n: [0, 1, 0], v: [[-1, 1, 1], [1, 1, 1], [1, 1, -1], [-1, 1, -1]] },
-    { n: [0, -1, 0], v: [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1]] },
-  ];
-  for (const face of faces) {
-    for (const index of [0, 1, 2, 0, 2, 3]) {
-      const p = face.v[index].map((value) => value * 0.5);
-      box.push(p[0], p[1], p[2], face.n[0], face.n[1], face.n[2]);
-    }
-  }
-  if (kind === 1) {
-    // Mặt phẳng XZ 10x10, pháp tuyến +Y.
-    const plane = [];
-    for (const index of [0, 1, 2, 0, 2, 3]) {
-      const corners = [[-5, 0, -5], [5, 0, -5], [5, 0, 5], [-5, 0, 5]];
-      const p = corners[index];
-      plane.push(p[0], p[1], p[2], 0, 1, 0);
-    }
-    return new Float32Array(plane);
-  }
-  return new Float32Array(box);
-}
+globalThis.__flowGfxTextureState = (id) => gfxState.textures.get(id)?.state ?? 'failed';
 
-function gfxEnsureProgram() {
-  if (gfxState.program || !gl) return;
-  gfxState.program = gfxCompile(
-    `#version 300 es
-     layout(location = 0) in vec3 position;
-     layout(location = 1) in vec3 normal;
-     layout(location = 2) in mat4 model;
-     layout(location = 6) in vec3 color;
-     uniform mat4 view;
-     uniform mat4 projection;
-     out vec3 vNormal;
-     out vec3 vColor;
-     void main() {
-       vNormal = mat3(model) * normal;
-       vColor = color;
-       gl_Position = projection * view * model * vec4(position, 1.0);
-     }`,
-    `#version 300 es
-     precision mediump float;
-     in vec3 vNormal;
-     in vec3 vColor;
-     uniform vec3 lightDir;
-     out vec4 outColor;
-     void main() {
-       float lambert = max(dot(normalize(vNormal), normalize(-lightDir)), 0.0);
-       float ambient = 0.25;
-       outColor = vec4(vColor * (ambient + 0.75 * lambert), 1.0);
-     }`,
-  );
-  gfxState.vao = gl.createVertexArray();
-  gfxState.instanceBuffer = gl.createBuffer();
-}
+globalThis.__flowGfxFreeTexture = (id) => {
+  const record = gfxState.textures.get(id);
+  if (!record) return false;
+  gfxState.textures.delete(id);
+  record.dead = true;
+  record.cancel.abort();
+  globalThis.__flowGfxStats.texture_bytes -= record.bytes;
+  if (record.tex) gfxDiscard(() => gl.deleteTexture(record.tex));
+  return true;
+};
 
-function gfxMeshBuffer(kind) {
-  if (gfxState.meshes[kind]) return gfxState.meshes[kind];
-  const buffer = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-  gl.bufferData(gl.ARRAY_BUFFER, gfxMeshData(kind), gl.STATIC_DRAW);
-  gfxState.meshes[kind] = buffer;
-  return buffer;
-}
+// --- vật liệu, camera, đèn
+
+globalThis.__flowGfxMaterial = (red, green, blue, opacity, textureId, lightmapId, alpha, cutoff, doubleSided, lit) => {
+  const texture = gfxState.textures.get(textureId) ?? null;
+  const lightmap = gfxState.textures.get(lightmapId) ?? null;
+  if (textureId !== 0 && !texture) return -1;
+  if (lightmapId !== 0 && !lightmap) return -2;
+  const id = gfxState.materials.length;
+  gfxState.materials.push({ id, color: [red, green, blue, opacity], texture, lightmap, alpha, cutoff, doubleSided, lit, u: 0, v: 0 });
+  return id;
+};
+
+globalThis.__flowGfxMaterialUv = (id, u, v) => {
+  const material = gfxState.materials[id];
+  if (!material) return false;
+  // Chỉ phần lẻ có nghĩa khi lặp, và số nhỏ thì f32 của shader không mất độ chính xác khi trôi lâu.
+  const loops = !material.texture || material.texture.repeat;
+  material.u = loops ? u % 1 : u;
+  material.v = loops ? v % 1 : v;
+  return true;
+};
 
 globalThis.__flowGfxClear = (red, green, blue, alpha) => {
   if (!gl) return;
-  gfxEnsureProgram();
   gl.clearColor(red, green, blue, alpha);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 };
 
-globalThis.__flowGfxMesh = (kind) => kind;
-
-globalThis.__flowGfxMaterial = (red, green, blue) => {
-  gfxState.materials.push([red, green, blue]);
-  return gfxState.materials.length - 1;
+globalThis.__flowGfxCamera = (eyeX, eyeY, eyeZ, targetX, targetY, targetZ, fov, near, far) => {
+  gfxState.camera = { eye: [eyeX, eyeY, eyeZ], target: [targetX, targetY, targetZ], fov, near, far };
 };
 
-globalThis.__flowGfxCamera = (eyeX, eyeY, eyeZ, targetX, targetY, targetZ, fov) => {
-  gfxState.camera = { eye: [eyeX, eyeY, eyeZ], target: [targetX, targetY, targetZ], fov };
+globalThis.__flowGfxLight = (values) => {
+  const [x, y, z, ...rest] = values;
+  gfxState.light = { direction: [x, y, z], diffuse: rest.slice(0, 3), ambient: rest.slice(3) };
 };
 
-globalThis.__flowGfxLight = (x, y, z) => {
-  gfxState.light = [x, y, z];
+globalThis.__flowGfxFog = (red, green, blue, near, far) => {
+  gfxState.fog = { color: [red, green, blue], near, far };
 };
 
-// `gfx.draw` ghi **thẳng** vào buffer của mesh (19 float/instance: mat4 + màu) — không tạo object
-// trung gian và không gộp lại mỗi khung. Đo được: 100k instance 32,5 → 36 FPS chỉ nhờ dùng lại
-// Float32Array; bỏ luôn object/Map giúp phần còn lại (xem docs/perf.md).
-const GFX_STRIDE = 19;
+// --- ghi lệnh vẽ
 
-function gfxBatch(mesh) {
-  let batch = gfxState.batches.get(mesh);
-  if (!batch) {
-    batch = { data: new Float32Array(GFX_STRIDE * 256), count: 0, capacity: 0, buffer: gl.createBuffer() };
-    gfxState.batches.set(mesh, batch);
+/// Ma trận lật gương (định thức âm) đổi chiều tam giác trên màn hình.
+const gfxMirrored = (m, at) =>
+  m[at] * (m[at + 5] * m[at + 10] - m[at + 6] * m[at + 9]) -
+    m[at + 1] * (m[at + 4] * m[at + 10] - m[at + 6] * m[at + 8]) +
+    m[at + 2] * (m[at + 4] * m[at + 9] - m[at + 5] * m[at + 8]) <
+  0;
+
+/// Chỗ cho `extra` ma trận nữa ở cuối `store`, trả vị trí (float) bắt đầu ghi.
+function gfxReserve(store, extra) {
+  const at = store.count * 16;
+  const needed = at + extra * 16;
+  if (needed > store.data.length) {
+    const grown = new Float32Array(Math.max(store.data.length * 2, needed));
+    grown.set(store.data.subarray(0, at));
+    store.data = grown;
   }
-  return batch;
+  store.count += extra;
+  return at;
 }
 
-globalThis.__flowGfxDraw = (mesh, material, m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15) => {
-  if (!gl) return;
-  const batch = gfxBatch(mesh);
-  const at = batch.count * GFX_STRIDE;
-  if (at + GFX_STRIDE > batch.data.length) {
-    const grown = new Float32Array(batch.data.length * 2);
-    grown.set(batch.data.subarray(0, at));
-    batch.data = grown;
+let gfxLastBucket = null; // vòng lặp vẽ nhiều vật cùng loại hỏi đi hỏi lại một ngăn
+
+function gfxBucket(mesh, material, mirrored) {
+  const last = gfxLastBucket;
+  if (last && last.mesh === mesh && last.material === material && last.mirrored === mirrored) return last;
+  const key = (mesh.id * 2 ** 26 + material.id) * 2 + (mirrored ? 1 : 0);
+  let bucket = gfxState.buckets.get(key);
+  if (!bucket) {
+    bucket = { mesh, material, mirrored, data: new Float32Array(16 * 16), count: 0, first: 0, used: 0 };
+    gfxState.buckets.set(key, bucket);
   }
-  const data = batch.data;
-  data[at] = m0;
-  data[at + 1] = m1;
-  data[at + 2] = m2;
-  data[at + 3] = m3;
-  data[at + 4] = m4;
-  data[at + 5] = m5;
-  data[at + 6] = m6;
-  data[at + 7] = m7;
-  data[at + 8] = m8;
-  data[at + 9] = m9;
-  data[at + 10] = m10;
-  data[at + 11] = m11;
-  data[at + 12] = m12;
-  data[at + 13] = m13;
-  data[at + 14] = m14;
-  data[at + 15] = m15;
-  const color = gfxState.materials[material] ?? [0.8, 0.8, 0.8];
-  data[at + 16] = color[0];
-  data[at + 17] = color[1];
-  data[at + 18] = color[2];
-  batch.count += 1;
+  bucket.used = globalThis.__flowGfxStats.flushes;
+  gfxLastBucket = bucket;
+  return bucket;
+}
+
+/// Ghi `count` ma trận liền nhau của `source`, cùng chiều lật.
+function gfxRecord(mesh, material, mirrored, source, from, count) {
+  if (material.alpha < GFX_BLEND) {
+    const bucket = gfxBucket(mesh, material, mirrored);
+    const at = gfxReserve(bucket, count);
+    bucket.data.set(count * 16 === source.length ? source : source.subarray(from * 16, (from + count) * 16), at);
+    return;
+  }
+  const { ordered } = gfxState;
+  const first = ordered.count;
+  const at = gfxReserve(ordered, count);
+  ordered.data.set(source.subarray(from * 16, (from + count) * 16), at);
+  ordered.list.push({ call: ordered.calls, group: null, mesh, material, mirrored, first, count });
+}
+
+/// Các đoạn liền nhau cùng chiều lật: `[{ first, count, mirrored }]`.
+function gfxRuns(matrices) {
+  const runs = [];
+  const count = matrices.length / 16;
+  for (let first = 0; first < count; ) {
+    const mirrored = gfxMirrored(matrices, first * 16);
+    let end = first + 1;
+    while (end < count && gfxMirrored(matrices, end * 16) === mirrored) end += 1;
+    runs.push({ first, count: end - first, mirrored });
+    first = end;
+  }
+  return runs;
+}
+
+/// Kết thúc một lời gọi vẽ: 1 = vật đặc, 2 = vật vẽ theo thứ tự (Rust đếm số này để chen sprite đúng chỗ).
+function gfxRecorded(material) {
+  if (material.alpha < GFX_BLEND) return 1;
+  gfxState.ordered.calls += 1;
+  return 2;
+}
+
+const gfxOne = new Float32Array(16);
+let gfxFlat = new Float32Array(0);
+
+globalThis.__flowGfxDraw = (meshId, materialId, m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15) => {
+  const mesh = gfxFindMesh(meshId);
+  if (!mesh) return -1;
+  const material = gfxState.materials[materialId];
+  if (!material) return -2;
+  const m = gfxOne;
+  m[0] = m0;
+  m[1] = m1;
+  m[2] = m2;
+  m[3] = m3;
+  m[4] = m4;
+  m[5] = m5;
+  m[6] = m6;
+  m[7] = m7;
+  m[8] = m8;
+  m[9] = m9;
+  m[10] = m10;
+  m[11] = m11;
+  m[12] = m12;
+  m[13] = m13;
+  m[14] = m14;
+  m[15] = m15;
+  gfxRecord(mesh, material, gfxMirrored(m, 0), m, 0, 1);
+  return gfxRecorded(material);
 };
 
-globalThis.__flowGfxStats = { flushes: 0, instances: 0, cpu_ms: 0, frame_ms: 0, frame_count: 0 };
-globalThis.__flowGfxFlush = () => {
-  // Đo **thời gian CPU** của một khung (dựng buffer + gọi GL + submit), không phải FPS: FPS bị chặn
-  // bởi `requestAnimationFrame` (60) nên không nói được còn dư bao nhiêu. `cpu_ms` là số thật để so
-  // sánh sau mỗi lần tối ưu (docs/perf.md mục "CPU mỗi khung").
+// Ghi **N** bản sao trong một lời gọi: `flat` là 16 float mỗi bản sao (nối tiếp). Đây là API cần dùng khi vẽ hàng nghìn vật
+// mỗi khung — chi phí wasm→JS cho mỗi `gfx.draw` là nghẽn thật (docs/perf.md).
+globalThis.__flowGfxDrawBatch = (meshId, materialId, flat) => {
+  const mesh = gfxFindMesh(meshId);
+  if (!mesh) return -1;
+  const material = gfxState.materials[materialId];
+  if (!material) return -2;
+  // Đổi sang f32 một lượt trước: đọc từng số của view f64 vào bộ nhớ wasm chậm hơn nhiều.
+  if (gfxFlat.length < flat.length) gfxFlat = new Float32Array(flat.length);
+  gfxFlat.set(flat);
+  const matrices = gfxFlat.subarray(0, flat.length);
+  for (const run of gfxRuns(matrices)) gfxRecord(mesh, material, run.mirrored, matrices, run.first, run.count);
+  return gfxRecorded(material);
+};
+
+/// Hộp bao của cả nhóm: hộp của lưới đi qua từng ma trận.
+function gfxGroupBounds(bounds, matrices) {
+  const center = [0, 1, 2].map((axis) => (bounds[axis] + bounds[axis + 3]) / 2);
+  const half = [0, 1, 2].map((axis) => (bounds[axis + 3] - bounds[axis]) / 2);
+  const out = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (let at = 0; at < matrices.length; at += 16) {
+    for (let axis = 0; axis < 3; axis += 1) {
+      const m0 = matrices[at + axis];
+      const m1 = matrices[at + 4 + axis];
+      const m2 = matrices[at + 8 + axis];
+      const middle = m0 * center[0] + m1 * center[1] + m2 * center[2] + matrices[at + 12 + axis];
+      const reach = Math.abs(m0) * half[0] + Math.abs(m1) * half[1] + Math.abs(m2) * half[2];
+      out[axis] = Math.min(out[axis], middle - reach);
+      out[axis + 3] = Math.max(out[axis + 3], middle + reach);
+    }
+  }
+  return out;
+}
+
+globalThis.__flowGfxInstances = (meshId, materialId, flat) => {
+  const mesh = gfxFindMesh(meshId);
+  if (!mesh) return -1;
+  const material = gfxState.materials[materialId];
+  if (!material) return -2;
+  let matrices = new Float32Array(flat);
+  let runs = gfxRuns(matrices);
+  if (runs.length > 2 && material.alpha < GFX_BLEND) {
+    // Vật đặc vẽ thứ tự nào cũng được: dồn bản lật gương về cuối để còn hai lời gọi. Vật trong suốt phải giữ thứ tự.
+    const sorted = new Float32Array(matrices.length);
+    let at = 0;
+    for (const mirrored of [false, true]) {
+      for (const run of runs) {
+        if (run.mirrored !== mirrored) continue;
+        sorted.set(matrices.subarray(run.first * 16, (run.first + run.count) * 16), at);
+        at += run.count * 16;
+      }
+    }
+    matrices = sorted;
+    runs = gfxRuns(matrices);
+  }
+  const id = gfxState.nextGroup;
+  gfxState.nextGroup += 1;
+  const group = { mesh, material, runs, bounds: gfxGroupBounds(mesh.bounds, matrices), buffer: null, bytes: matrices.byteLength };
+  gfxState.groups.set(id, group);
+  mesh.groups.add(group);
+  globalThis.__flowGfxStats.mesh_bytes += group.bytes;
+  if (gl && runs.length > 0) {
+    group.buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, group.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, matrices, gl.STATIC_DRAW);
+    for (const run of runs) {
+      run.vao = gl.createVertexArray();
+      gl.bindVertexArray(run.vao);
+      gfxMeshAttributes(mesh);
+      gfxEnableModel();
+      gl.bindBuffer(gl.ARRAY_BUFFER, group.buffer);
+      gfxModelAttributes(run.first);
+    }
+    gl.bindVertexArray(null);
+  }
+  return id;
+};
+
+globalThis.__flowGfxDrawInstances = (id) => {
+  const group = gfxState.groups.get(id);
+  if (!group) return -3;
+  if (group.mesh.dead) return -1;
+  if (group.material.alpha < GFX_BLEND) gfxState.solidGroups.push(group);
+  else gfxState.ordered.list.push({ call: gfxState.ordered.calls, group });
+  return gfxRecorded(group.material);
+};
+
+function gfxFreeRuns(group) {
+  for (const run of group.runs) gl.deleteVertexArray(run.vao);
+  if (group.buffer) gl.deleteBuffer(group.buffer);
+  group.runs = [];
+  group.buffer = null;
+}
+
+globalThis.__flowGfxFreeInstances = (id) => {
+  const group = gfxState.groups.get(id);
+  if (!group) return false;
+  gfxState.groups.delete(id);
+  group.mesh.groups.delete(group);
+  globalThis.__flowGfxStats.mesh_bytes -= group.bytes;
+  gfxDiscard(() => gfxFreeRuns(group));
+  return true;
+};
+
+// --- vẽ
+
+globalThis.__flowGfxFlush = (spriteVerts, spriteBatches) => {
+  // Thời gian CPU của một khung (chuẩn bị buffer + gọi GL), không phải FPS: FPS bị `requestAnimationFrame` chặn ở 60 nên không
+  // nói được còn dư bao nhiêu (docs/perf.md mục "CPU mỗi khung").
   const cpuStart = performance.now();
   globalThis.__flowGfxStats.flushes += 1;
   try {
-    gfxFlushBody();
+    if (gl) gfxFlushBody(spriteVerts, spriteBatches);
   } finally {
+    const { ordered, solidGroups, buckets, trash } = gfxState;
+    for (const [key, bucket] of buckets) {
+      bucket.count = 0;
+      // Cặp (lưới, vật liệu) lâu không vẽ thì trả bộ nhớ.
+      if (bucket.mesh.dead || globalThis.__flowGfxStats.flushes - bucket.used > 600) buckets.delete(key);
+    }
+    gfxLastBucket = null;
+    ordered.calls = 0;
+    ordered.count = 0;
+    ordered.list.length = 0;
+    solidGroups.length = 0;
+    for (const remove of trash.splice(0)) remove();
     globalThis.__flowGfxStats.cpu_ms += performance.now() - cpuStart;
   }
 };
 
-function gfxFlushBody() {
-  if (!gl || gfxState.batches.size === 0) {
-    return;
+/// Texture của vật liệu: `null` = còn đang tải (chưa vẽ), `fallback` = không có, hỏng hoặc đã xoá.
+function gfxResolve(record, fallback) {
+  if (!record || record.dead || record.state === 'failed') return fallback;
+  return record.tex;
+}
+
+/// Sáu mặt của khung nhìn, dạng `[a, b, c, d]` với bên trong là `ax + by + cz + d >= 0`.
+function gfxFrustum(m) {
+  const planes = [];
+  for (let row = 0; row < 3; row += 1) {
+    for (const sign of [1, -1]) {
+      planes.push([0, 4, 8, 12].map((column) => m[column + 3] + sign * m[column + row]));
+    }
   }
-  gfxEnsureProgram();
-  const program = gfxState.program;
-  gl.useProgram(program);
+  return planes;
+}
 
-  const camera = gfxState.camera;
-  const aspect = canvas && canvas.clientHeight ? canvas.clientWidth / canvas.clientHeight : 16 / 9;
-  const view = gfxLookAt(camera.eye, camera.target, [0, 1, 0]);
-  const projection = gfxPerspective(camera.fov, aspect || 16 / 9, 0.1, 100);
-  gl.uniformMatrix4fv(gl.getUniformLocation(program, 'view'), false, view);
-  gl.uniformMatrix4fv(gl.getUniformLocation(program, 'projection'), false, projection);
-  gl.uniform3fv(gl.getUniformLocation(program, 'lightDir'), gfxState.light);
+const gfxVisible = (planes, b) =>
+  planes.every((p) => p[0] * (p[0] > 0 ? b[3] : b[0]) + p[1] * (p[1] > 0 ? b[4] : b[1]) + p[2] * (p[2] > 0 ? b[5] : b[2]) + p[3] >= 0);
 
+/// Uniform chung của một lần `flush`, đặt khi chương trình được dùng lần đầu trong lần đó.
+function gfxUse(pass, program) {
+  if (pass.program === program) return;
+  pass.program = program;
+  pass.material = null;
+  gl.useProgram(program.handle);
+  if (pass.prepared.has(program)) return;
+  pass.prepared.add(program);
+  const { view } = pass;
+  const { at } = program;
+  const { fog, light } = gfxState;
+  gl.uniformMatrix4fv(at.u_matrix, false, view.matrix);
+  gl.uniform3fv(at.u_eye, view.eye);
+  gl.uniform3fv(at.u_forward, view.forward);
+  gl.uniform3fv(at.u_fogColor, fog.color);
+  gl.uniform2f(at.u_fog, fog.near, fog.far > 0 ? 1 / (fog.far - fog.near) : 0);
+  if (program === gfxState.sprite) {
+    gl.uniform3fv(at.u_right, view.right);
+    gl.uniform3fv(at.u_up, view.up);
+    gl.uniform2f(at.u_range, view.near, view.far);
+  } else {
+    gl.uniform3fv(at.u_light, gfxNormalize(light.direction).map((value) => -value));
+  }
+}
+
+function gfxBindTexture(pass, slot, texture) {
+  if (pass.bound[slot] === texture) return;
+  pass.bound[slot] = texture;
+  gl.activeTexture(gl.TEXTURE0 + slot);
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+}
+
+function gfxCull(pass, on) {
+  if (pass.cull === on) return;
+  pass.cull = on;
+  if (on) gl.enable(gl.CULL_FACE);
+  else gl.disable(gl.CULL_FACE);
+}
+
+/// Cộng dồn (`add`) hay trộn thường; alpha của canvas luôn giữ nguyên là 1 để cảnh không lộ nền trang.
+function gfxBlend(pass, add) {
+  if (pass.add === add) return;
+  pass.add = add;
+  if (add) gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ZERO, gl.ONE);
+  else gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+}
+
+/// Đặt mọi trạng thái của vật liệu; `false` = texture của nó chưa tải xong.
+function gfxPaint(pass, material) {
+  if (pass.material === material) return true;
+  const texture = gfxResolve(material.texture, gfxState.white);
+  const lightmap = gfxResolve(material.lightmap, gfxState.unlit);
+  if (!texture || !lightmap) return false;
+  const program = material.alpha === GFX_MASK ? gfxState.mask : gfxState.mesh;
+  gfxUse(pass, program);
+  const { at } = program;
+  gfxBindTexture(pass, 0, texture);
+  gfxBindTexture(pass, 1, lightmap);
+  gfxCull(pass, !material.doubleSided);
+  const add = material.alpha === GFX_ADD;
+  if (material.alpha >= GFX_BLEND) gfxBlend(pass, add);
+  // Vật cộng sáng tan vào sương thì tắt dần, không cộng thêm màu sương.
+  gl.uniform3fv(at.u_fogColor, add ? [0, 0, 0] : gfxState.fog.color);
+  gl.uniform4fv(at.u_color, material.color);
+  gl.uniform3fv(at.u_diffuse, material.lit ? gfxState.light.diffuse : [0, 0, 0]);
+  gl.uniform3fv(at.u_ambient, material.lit ? gfxState.light.ambient : [1, 1, 1]);
+  gl.uniform2f(at.u_uv, material.u, material.v);
+  gl.uniform1f(at.u_solid, material.alpha < GFX_BLEND ? 1 : 0);
+  if (at.u_cutoff) gl.uniform1f(at.u_cutoff, material.cutoff);
+  pass.material = material;
+  return true;
+}
+
+function gfxDrawRun(pass, mesh, vao, mirrored, count) {
+  if (pass.mirrored !== mirrored) {
+    pass.mirrored = mirrored;
+    gl.frontFace(mirrored ? gl.CW : gl.CCW);
+  }
+  gl.bindVertexArray(vao);
+  gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0, count);
+  const stats = globalThis.__flowGfxStats;
+  stats.draw_calls += 1;
+  stats.instances += count;
+  stats.triangles += (mesh.count / 3) * count;
+}
+
+/// Vẽ `count` ma trận trong buffer chung, bắt đầu từ `first`.
+function gfxDrawMoving(pass, mesh, mirrored, first, count) {
+  gl.bindVertexArray(mesh.vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gfxState.stream.buffer);
+  gfxModelAttributes(first);
+  gfxDrawRun(pass, mesh, mesh.vao, mirrored, count);
+}
+
+function gfxDrawGroup(pass, group) {
+  if (!gfxVisible(pass.planes, group.bounds) || !gfxPaint(pass, group.material)) return;
+  for (const run of group.runs) gfxDrawRun(pass, group.mesh, run.vao, run.mirrored, run.count);
+}
+
+/// Buffer đủ `bytes`; chỉ cấp lại khi thiếu.
+function gfxGrow(target, store, bytes) {
+  gl.bindBuffer(target, store.buffer);
+  if (store.bytes >= bytes) return;
+  store.bytes = Math.max(bytes, store.bytes * 2);
+  gl.bufferData(target, store.bytes, gl.DYNAMIC_DRAW);
+}
+
+/// Đưa ma trận của mọi vật động lên một buffer; trả danh sách ngăn có vật.
+function gfxUploadMoving() {
+  const { buckets, ordered, stream } = gfxState;
+  const used = [];
+  let total = ordered.count;
+  for (const bucket of buckets.values()) {
+    if (bucket.count === 0) continue;
+    bucket.first = total;
+    total += bucket.count;
+    used.push(bucket);
+  }
+  if (total === 0) return used;
+  gfxGrow(gl.ARRAY_BUFFER, stream, total * 64);
+  if (ordered.count > 0) gl.bufferSubData(gl.ARRAY_BUFFER, 0, ordered.data, 0, ordered.count * 16);
+  for (const bucket of used) gl.bufferSubData(gl.ARRAY_BUFFER, bucket.first * 64, bucket.data, 0, bucket.count * 16);
+  return used;
+}
+
+function gfxUploadSprites(verts) {
+  const { sprites } = gfxState;
+  if (verts.length === 0) return;
+  const quads = verts.length / 36;
+  gfxGrow(gl.ARRAY_BUFFER, sprites, verts.byteLength);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, verts);
+  if (sprites.quads >= quads) return;
+  sprites.quads = Math.max(quads, sprites.quads * 2, 256);
+  const index = new Uint32Array(sprites.quads * 6);
+  for (let quad = 0; quad < sprites.quads; quad += 1) {
+    for (let k = 0; k < 6; k += 1) index[quad * 6 + k] = quad * 4 + [0, 1, 2, 0, 2, 3][k];
+  }
+  gl.bindVertexArray(sprites.vao);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, index, gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+}
+
+function gfxDrawSprites(pass, imageId, first, count) {
+  const record = textures[imageId];
+  if (!record || !record.tex) return;
+  gfxUse(pass, gfxState.sprite);
+  gfxBindTexture(pass, 0, record.tex);
+  gfxCull(pass, false); // hình lật ngược hoặc `scale` âm vẫn hiện
+  gfxBlend(pass, false);
+  gl.bindVertexArray(gfxState.sprites.vao);
+  gl.drawElements(gl.TRIANGLES, count * 6, gl.UNSIGNED_INT, first * 24);
+  globalThis.__flowGfxStats.draw_calls += 1;
+  globalThis.__flowGfxStats.triangles += count * 2;
+}
+
+/// Thứ tự vẽ vật đặc: đục lỗ sau, rồi gom theo thứ tốn công đổi nhất.
+function gfxCompare(a, b) {
+  const x = a.material;
+  const y = b.material;
+  return (
+    x.alpha - y.alpha || x.doubleSided - y.doubleSided || (x.texture?.id ?? 0) - (y.texture?.id ?? 0) ||
+    (x.lightmap?.id ?? 0) - (y.lightmap?.id ?? 0) || x.id - y.id || a.mesh.id - b.mesh.id
+  );
+}
+
+function gfxFlushBody(spriteVerts, spriteBatches) {
+  const { ordered, solidGroups } = gfxState;
+  gfxEnsure();
+  uploadAtlas(); // sprite có thể dùng ảnh vừa vào atlas
+  const moving = gfxUploadMoving();
+  if (moving.length === 0 && solidGroups.length === 0 && ordered.list.length === 0 && spriteBatches.length === 0) return;
+  gfxUploadSprites(spriteVerts);
+
+  const view = gfxView();
+  const pass = {
+    view, planes: gfxFrustum(view.matrix), prepared: new Set(), program: null, material: null,
+    bound: [null, null], cull: null, add: null, mirrored: null,
+  };
+  // Phần lưới không có thì lấy hằng: pháp tuyến hướng lên, uv 0, màu trắng.
+  gl.vertexAttrib3f(1, 0, 1, 0);
+  gl.vertexAttrib2f(2, 0, 0);
+  gl.vertexAttrib2f(3, 0, 0);
+  gl.vertexAttrib4f(4, 1, 1, 1, 1);
   gl.enable(gl.DEPTH_TEST);
-  gl.enable(gl.CULL_FACE);
-  gl.bindVertexArray(gfxState.vao);
-  for (const [mesh, batch] of gfxState.batches) {
-    if (batch.count === 0) continue;
-    globalThis.__flowGfxStats.instances += batch.count;
-    const buffer = gfxMeshBuffer(mesh);
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+  gl.disable(gl.BLEND);
 
-    const needed = batch.count * GFX_STRIDE;
-    gl.bindBuffer(gl.ARRAY_BUFFER, batch.buffer);
-    const viewData = batch.data.subarray(0, needed);
-    if (batch.capacity < needed) {
-      // Cấp đủ cho cả `data`, đúng bằng `capacity`: cấp thiếu thì `bufferSubData` khung sau bị từ chối.
-      gl.bufferData(gl.ARRAY_BUFFER, batch.data, gl.DYNAMIC_DRAW);
-      batch.capacity = batch.data.length;
-    } else {
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, viewData);
-    }
-    for (let column = 0; column < 4; column += 1) {
-      const location = 2 + column;
-      gl.enableVertexAttribArray(location);
-      gl.vertexAttribPointer(location, 4, gl.FLOAT, false, GFX_STRIDE * 4, column * 16);
-      gl.vertexAttribDivisor(location, 1);
-    }
-    gl.enableVertexAttribArray(6);
-    gl.vertexAttribPointer(6, 3, gl.FLOAT, false, GFX_STRIDE * 4, 64);
-    gl.vertexAttribDivisor(6, 1);
-
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, batch.count);
-    batch.count = 0;
+  for (const item of [...moving, ...solidGroups].sort(gfxCompare)) {
+    if (item.runs) gfxDrawGroup(pass, item);
+    else if (gfxPaint(pass, item.material)) gfxDrawMoving(pass, item.mesh, item.mirrored, item.first, item.count);
   }
+
+  gl.enable(gl.BLEND);
+  gl.depthMask(false);
+  let sprite = 0;
+  // Sprite ghi khi đã có `limit` lời gọi vật trong suốt trở xuống thì nằm trước lời gọi thứ `limit`.
+  const spritesUpTo = (limit) => {
+    const from = sprite;
+    for (; sprite < spriteBatches.length && spriteBatches[sprite + 3] <= limit; sprite += 4) {
+      gfxDrawSprites(pass, spriteBatches[sprite], spriteBatches[sprite + 1], spriteBatches[sprite + 2]);
+    }
+    return sprite > from;
+  };
+  for (let index = 0; index < ordered.list.length; index += 1) {
+    const item = ordered.list[index];
+    spritesUpTo(item.call);
+    if (item.group) {
+      gfxDrawGroup(pass, item.group);
+      continue;
+    }
+    let { count } = item;
+    // Các lời gọi liền nhau cùng lưới, cùng vật liệu, không có sprite chen giữa: một draw call.
+    for (; index + 1 < ordered.list.length; index += 1) {
+      const next = ordered.list[index + 1];
+      const joins = next.mesh === item.mesh && next.material === item.material && next.mirrored === item.mirrored;
+      if (!joins || (sprite < spriteBatches.length && spriteBatches[sprite + 3] <= next.call)) break;
+      count += next.count;
+    }
+    if (gfxPaint(pass, item.material)) gfxDrawMoving(pass, item.mesh, item.mirrored, item.first, count);
+  }
+  spritesUpTo(Infinity);
+
   // Trả lại trạng thái cho lớp 2D (`__flowWebFlush` vẽ cuối khung, dùng VAO mặc định và không xét chiều sâu).
   gl.bindVertexArray(null);
   gl.disable(gl.DEPTH_TEST);
   gl.disable(gl.CULL_FACE);
-};
-// Ghi **N** instance trong một lời gọi: `flat` là 16 float mỗi instance (nối tiếp). Đây là API cần
-// dùng khi vẽ hàng nghìn vật mỗi khung — chi phí wasm→JS cho mỗi `gfx.draw` là nghẽn thật (đo:
-// 100k instance bằng `gfx.draw` chỉ 47 FPS, xem docs/perf.md).
-globalThis.__flowGfxDrawBatch = (mesh, material, flat) => {
-  if (!gl) return;
-  const batch = gfxBatch(mesh);
-  const count = Math.floor(flat.length / 16);
-  const need = (batch.count + count) * GFX_STRIDE;
-  while (need > batch.data.length) {
-    const grown = new Float32Array(batch.data.length * 2);
-    grown.set(batch.data);
-    batch.data = grown;
-  }
-  const color = gfxState.materials[material] ?? [0.8, 0.8, 0.8];
-  const data = batch.data;
-  for (let index = 0; index < count; index += 1) {
-    const at = (batch.count + index) * GFX_STRIDE;
-    const from = index * 16;
-    for (let k = 0; k < 16; k += 1) data[at + k] = flat[from + k];
-    data[at + 16] = color[0];
-    data[at + 17] = color[1];
-    data[at + 18] = color[2];
-  }
-  batch.count += count;
-};
+  gl.frontFace(gl.CCW);
+  gl.depthMask(true);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.activeTexture(gl.TEXTURE0);
+}

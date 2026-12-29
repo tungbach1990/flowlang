@@ -1,0 +1,167 @@
+// Cảnh tự sinh cỡ một map lớn: 650 nhóm (70 mảnh đất, 580 nhóm mô hình), 47.040 tứ giác đất, 445.440 tam giác mô hình,
+// 1.200 sprite. Camera thấy hết, không nhóm nào được bỏ qua.
+//
+// Phím `t` nạp 100 texture 256 x 256 từ `assets/` (do `perf-map.mjs` sinh ra). Phím `o` cho sprite dùng 6 ảnh riêng thay
+// vì atlas chung: mỗi lớp hình của nhân vật là một draw call.
+
+use gfx
+use math
+
+record Map {
+    groups: list<int>,
+    textures: list<int>,
+    shared: list<int>,
+    own: list<int>,
+    apart: bool,
+    clock: float,
+}
+
+/// Mảnh đất 24 x 28 ô, có texture lặp và lightmap.
+fn ground() -> result<int, error> {
+    var v = bytes.new()
+    var i = bytes.new()
+    for z in list.range(0, 29) {
+        for x in list.range(0, 25) {
+            for value in [float(x), 0.3 * math.sin(float(x) * 0.7) * math.cos(float(z) * 0.5), float(z)] {
+                bytes.push_f32(v, value)?
+            }
+            bytes.push_u32(v, 32512)?                    // pháp tuyến (0, 127, 0)
+            bytes.push_f32(v, float(x) * 0.25)?
+            bytes.push_f32(v, float(z) * 0.25)?
+            bytes.push_u16(v, x * 2621)?
+            bytes.push_u16(v, z * 2340)?
+            bytes.push_u32(v, 4294967295)?
+        }
+    }
+    for z in list.range(0, 28) {
+        for x in list.range(0, 24) {
+            let at = z * 25 + x
+            for corner in [at, at + 25, at + 26, at, at + 26, at + 1] {
+                bytes.push_u32(i, corner)?
+            }
+        }
+    }
+    return gfx.mesh(v, i, layout: "pos normal uv uv2 color")
+}
+
+/// Trụ 12 cạnh, 4 tầng: 96 tam giác.
+fn tower(twist: float) -> result<int, error> {
+    var v = bytes.new()
+    var i = bytes.new()
+    for ring in list.range(0, 5) {
+        for side in list.range(0, 13) {
+            let turn = 0.5235987755982988 * float(side)
+            let wide = 1.0 + 0.3 * math.sin(float(ring) + twist)
+            for value in [wide * math.cos(turn), float(ring), wide * math.sin(turn)] {
+                bytes.push_f32(v, value)?
+            }
+            for part in [int(127.0 * math.cos(turn)), 0, int(127.0 * math.sin(turn)), 0] {
+                bytes.push(v, (part + 256) % 256)?
+            }
+            bytes.push_f32(v, float(side) / 3.0)?
+            bytes.push_f32(v, float(ring))?
+        }
+    }
+    for ring in list.range(0, 4) {
+        for side in list.range(0, 12) {
+            let at = ring * 13 + side
+            for corner in [at, at + 13, at + 14, at, at + 14, at + 1] {
+                bytes.push_u32(i, corner)?
+            }
+        }
+    }
+    return gfx.mesh(v, i)
+}
+
+fn add(inout out: list<float>, matrix: list<float>) {
+    for value in matrix {
+        list.push(out, value)
+    }
+}
+
+fn build(textures: list<int>) -> result<list<int>, error> {
+    var groups: list<int> = []
+    let patch = ground()?
+    for n in list.range(0, 70) {
+        let paint = gfx.material(1.0, 1.0, 1.0, texture: textures[n % len(textures)], lightmap: textures[0])?
+        list.push(groups, gfx.instances(patch, paint, math.mat4_translate(float(n % 10) * 24.0 - 120.0, 0.0, float(n / 10) * 28.0 - 98.0))?)
+    }
+    var towers: list<int> = []
+    for n in list.range(0, 60) {
+        list.push(towers, tower(float(n) * 0.1)?)
+    }
+    for n in list.range(0, 580) {
+        let texture = textures[(n * 7) % len(textures)]
+        var paint = gfx.material(1.0, 1.0, 1.0, texture: texture)?
+        if n % 3 == 0 {
+            paint = gfx.material(1.0, 1.0, 1.0, texture: texture, alpha: "mask", double_sided: true)?
+        }
+        var places: list<float> = []
+        for k in list.range(0, 8) {
+            let x = float((n * 37 + k * 11) % 230) - 115.0
+            let z = float((n * 53 + k * 29) % 190) - 95.0
+            add(inout places, math.mat4_mul(math.mat4_translate(x, 0.0, z), math.mat4_rotate_y(float(n + k)))?)
+        }
+        list.push(groups, gfx.instances(towers[n % 60], paint, places)?)
+    }
+    return ok(groups)
+}
+
+fn frame(map: Map, dt: float) -> result<Map, error> {
+    var m = map
+    m.clock += dt
+    if web.pressed("t") {
+        for n in list.range(0, 100) {
+            list.push(m.textures, gfx.texture("assets/" + str(n) + ".png")?)
+        }
+        print("đang nạp")
+    }
+    if web.pressed("o") {
+        m.apart = !m.apart
+        print("ảnh riêng " + str(m.apart))
+    }
+    if len(m.textures) == 100 {
+        var ready = true
+        for texture in m.textures {
+            ready = ready && gfx.texture_state(texture) == "ready"
+        }
+        if ready {
+            for group in m.groups {
+                gfx.free_instances(group)?
+            }
+            m.groups = build(m.textures)?
+            list.push(m.textures, 0)
+            print("nạp xong")
+        }
+    }
+    gfx.clear("#8fb4d8")?
+    gfx.camera([0.0, 120.0, 150.0], [0.0, 0.0, 10.0], 0.9, near: 1.0, far: 400.0)?
+    gfx.light([0.4, -1.0, -0.3], diffuse: [1.0, 1.0, 0.9], ambient: [0.3, 0.3, 0.35])?
+    gfx.fog("#8fb4d8", 150.0, 400.0)?
+    for group in m.groups {
+        gfx.draw_instances(group)?
+    }
+    for person in list.range(0, 200) {
+        let x = float(person % 20) * 10.0 - 95.0 + 3.0 * math.sin(m.clock + float(person))
+        let foot = [x, 0.5, float(person / 20) * 16.0 - 72.0]
+        for layer in list.range(0, 6) {
+            var image = m.shared[layer]
+            if m.apart {
+                image = m.own[layer]
+            }
+            gfx.sprite(image, foot, x: -16.0, y: -48.0 - float(layer) * 4.0, frame: person % 4, scale: 0.1, bias: 0.5)?
+        }
+    }
+    gfx.flush()?
+    web.text("650 nhóm, 1200 sprite", 16.0, 16.0, size: 20.0)?
+    return ok(m)
+}
+
+let first = gfx.texture("assets/0.png")?
+var shared: list<int> = []
+var own: list<int> = []
+for layer in list.range(0, 6) {
+    list.push(shared, web.image("assets/s" + str(layer) + ".png", cols: 4)?)
+    list.push(own, web.image("assets/s" + str(layer) + ".png", cols: 4, own: true)?)
+}
+web.loop(Map { groups: build([first])?, textures: [], shared: shared, own: own, apart: false, clock: 0.0 }, frame)?

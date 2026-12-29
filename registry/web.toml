@@ -247,15 +247,29 @@ dispatch = "registry"
 [[api]]
 id = "web.image"
 rust = "flow_std::web::image"
-description = "Nạp ảnh (hoặc sprite sheet cols x rows) và trả handle; tải bất đồng bộ"
+description = "Nạp ảnh (hoặc sprite sheet cols x rows) và trả handle; tải bất đồng bộ. own: true là không vào atlas chung"
 capabilities = ["web.canvas"]
 destructive = false
 params = [
   { name = "path", type = "string", pass = "ref" },
   { name = "cols", type = "int", default = 1 },
   { name = "rows", type = "int", default = 1 },
+  { name = "own", type = "bool", default = false },
 ]
 returns = "result<int, error>"
+errors = ["E4005"]
+dispatch = "registry"
+
+[[api]]
+id = "web.free_image"
+rust = "flow_std::web::free_image"
+description = "Xoá ảnh của web.image, đang tải thì huỷ; đã xoá hoặc không tồn tại là E4005"
+capabilities = ["web.canvas"]
+destructive = false
+params = [
+  { name = "image", type = "int" },
+]
+returns = "result<unit, error>"
 errors = ["E4005"]
 dispatch = "registry"
 
@@ -325,7 +339,7 @@ dispatch = "registry"
 [[api]]
 id = "web.file_open"
 rust = "flow_std::web::file_open"
-description = "Bắt đầu tải một file chữ UTF-8 (đường dẫn của trang hoặc URL http/https) và trả handle ngay"
+description = "Bắt đầu tải một file (đường dẫn của trang hoặc URL http/https) và trả handle ngay; lấy bằng web.file_text hoặc web.file_bytes"
 capabilities = ["network.http"]
 destructive = false
 params = [
@@ -345,6 +359,19 @@ params = [
   { name = "file", type = "int" },
 ]
 returns = "result<option<string>, error>"
+errors = ["E4001", "E4003"]
+dispatch = "registry"
+
+[[api]]
+id = "web.file_bytes"
+rust = "flow_std::web::file_bytes"
+description = "Byte của file đã tải, không kiểm UTF-8; lấy được một lần, chung handle với web.file_text; none = chưa xong"
+capabilities = []
+destructive = false
+params = [
+  { name = "file", type = "int" },
+]
+returns = "result<option<bytes>, error>"
 errors = ["E4001", "E4003"]
 dispatch = "registry"
 

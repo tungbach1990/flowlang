@@ -171,6 +171,9 @@ tên `record`/`enum` bạn khai (enum được đệ quy trực tiếp — xem �
 | `console.log` | `print(...)`; log có cấu trúc: `log.info("m", fields: {"k": "v"})` |
 | `db.query("... where id = " + id)` (SQL ghép chuỗi) | `pg.query("... where id = $1", [sql.int(id)])` — câu SQL **phải là string literal** (`E2020`), giá trị đi qua `params`; URL không chứa mật khẩu literal (`E2021`) |
 | game loop trên web | `web.loop(state, fn frame(game, dt) -> result<Game, error>)`; vẽ bằng `web.clear`/`web.rect`/`web.sprite`/`web.text`, đọc phím bằng `web.key`/`web.pressed`, lưu bằng `web.save`/`web.load` |
+| three.js / WebGL trên web | module `gfx` (§5.11b): `gfx.mesh`, `gfx.texture`, `gfx.material`, `gfx.instances`, `gfx.sprite`; không có shader tự viết |
+| `DataView` / `struct.pack` | `bytes.push_u16`/`push_u32`/`push_f32(data, n)?` để ghi, `bytes.u16`/`u32`/`f32(data, at)?` để đọc; luôn little-endian |
+| `fetch(url)` rồi `arrayBuffer()` trên web | `web.file_open(path)?` rồi mỗi khung hỏi `web.file_bytes(file)?` (§5.11) |
 | dùng package ngoài | `flow add github.com/<chủ>/<repo>@v1.2.0` (hoặc đường dẫn máy), rồi `use <pkg>.<mod>` ở đầu file và gọi `mod.f(...)` (`docs/packages.md`) |
 | kiểu của package | luôn viết kèm module: `mod.Type`, biến thể `mod.Enum.Variant` (cả trong `match`); tên trần không trỏ sang package khác |
 | hai module trùng tên gọi | `use a.util as util_a` và `use b.util as util_b` (bí danh chỉ có hiệu lực trong file đó) |
@@ -562,6 +565,61 @@ web.loop(App { file: web.file_open("assets/story.txt")?, story: "", name: "", zo
 - Nhận chữ thì dùng `web.text_field`, **đừng** ghép từ `web.pressed`: bộ gõ tiếng Việt và bàn phím điện thoại không gửi từng phím.
 - Đang gõ thì `web.key`/`web.pressed` không thấy phím chữ, chỉ `web.pressed` thấy `Enter`, `Escape`, `Tab`.
 - `web.file_open("assets/x.txt")` cần `"network.http" = ["self/assets/**"]`. Thư mục `assets/` cạnh `main.flow` được chép vào bản build.
+
+### 5.11b Cảnh 3D trên web (chỉ wasm, cần `"web.canvas" = true` và `"web.gpu" = true`)
+
+Tạo lưới, texture, vật liệu và nhóm **một lần** rồi giữ handle trong state; mỗi khung chỉ gọi `clear`, `camera`, các lệnh vẽ, `flush`:
+
+```flow
+use gfx
+use math
+
+record World { ground: int, crates: int, hero: int, clock: float }
+
+fn enter() -> result<World, error> {
+    let turf = gfx.texture("assets/grass.png")?                  // trả handle ngay, tải xong mới hiện
+    let grass = gfx.material(1.0, 1.0, 1.0, texture: turf)?
+    let wood = gfx.material(0.6, 0.45, 0.3)?
+    var places: list<float> = []
+    for n in list.range(0, 50) {
+        for value in math.mat4_translate(float(n % 10) * 2.0 - 9.0, 0.5, float(n / 10) * -2.0) {
+            list.push(places, value)                             // 16 số mỗi bản sao, nối tiếp
+        }
+    }
+    return ok(World {
+        ground: gfx.instances(gfx.mesh_plane()?, grass, math.mat4_scale(3.0, 1.0, 3.0))?,
+        crates: gfx.instances(gfx.mesh_box()?, wood, places)?,
+        hero: web.image("assets/hero.png", cols: 4)?,
+        clock: 0.0,
+    })
+}
+
+fn frame(world: World, dt: float) -> result<World, error> {
+    var w = world
+    w.clock += dt
+    gfx.clear("#9cc4e4")?
+    gfx.camera([0.0, 8.0, 12.0], [0.0, 0.0, 0.0], 0.8, near: 0.5, far: 200.0)?
+    gfx.light([0.4, -1.0, -0.3], diffuse: [0.9, 0.9, 0.8], ambient: [0.35, 0.35, 0.4])?
+    gfx.draw_instances(w.ground)?
+    gfx.draw_instances(w.crates)?
+    let foot = [3.0 * math.sin(w.clock), 0.0, 2.0]
+    gfx.sprite(w.hero, foot, x: -16.0, y: -48.0, frame: int(w.clock * 6.0), scale: 0.04)?   // bị thùng che đúng
+    gfx.flush()?
+    web.text("giao diện vẽ sau flush, luôn nằm trên", 16.0, 16.0)?
+    return ok(w)
+}
+
+web.loop(enter()?, frame)?
+```
+
+- Lưới riêng: ghi byte bằng `bytes.push_f32`/`push_u16`/`push_u32` rồi `gfx.mesh(vertices, indices, layout: "pos normal uv")`, hoặc tải file đã
+  xuất sẵn bằng `web.file_open` + `web.file_bytes`. Không đọc `.glb`. Bố cục từng phần: `specs/wasm.md` §12.1.
+- Vật đứng yên: `gfx.instances`. Vật chuyển động: `gfx.draw`, nhiều vật giống nhau thì `gfx.draw_batch`.
+- Lá, hàng rào: `alpha: "mask"`. Nước, kính: `"blend"`. Lửa, hào quang: `"add"`. Vật trong suốt và sprite vẽ **đúng thứ tự gọi**: gọi vật xa trước.
+- Đổi cảnh thì `gfx.free_instances`, `gfx.free_mesh`, `gfx.free_texture`, `web.free_image` mọi thứ của cảnh cũ. Dùng handle đã xoá là `E4005`.
+- Đừng tính màu mới cho `gfx.material` mỗi khung: mỗi bộ tham số khác nhau là một vật liệu không giải phóng được.
+- Lưới nhìn không thấy: thường là thứ tự đỉnh ngược (mặt trước phải ngược chiều kim đồng hồ) hoặc nằm ngoài `far` (mặc định 100).
+- Texture từ máy chủ khác cần `"network.http"`; ảnh của trang thì không. Mẫu đầy đủ: `demos/3d-scene`.
 
 ### 5.12 `inout` — hàm sửa tại chỗ (không clone)
 
@@ -1047,7 +1105,7 @@ log.info("đã xem trạng thái", fields: {"luc": luc, "dong": str(len(str.line
 |---|---|---|
 | `desktop`, `vision` | tìm cửa sổ, bấm, gõ phím, chụp và dò ảnh. Windows; trên Linux chỉ có `desktop` (X11), `vision` và `gui` trả `E2015` | `specs/platform.md`, `demos/window-automation` |
 | `clipboard` | `clipboard.get()`, `clipboard.put(s)` | `demos/clipboard-helper` |
-| `web`, `gfx`, `math` | game 2D/3D chạy trong trình duyệt; `math` chạy ở mọi nền | §5.11, `specs/wasm.md` §10–§12 |
+| `web`, `gfx`, `math` | game 2D/3D chạy trong trình duyệt; `math` chạy ở mọi nền | §5.11, §5.11b, `specs/wasm.md` §10–§12 |
 | `thread` | Web Worker, chỉ wasm | `specs/wasm.md` §7 |
 
 ### 5.21 Viết cho nhanh
@@ -1186,7 +1244,7 @@ Cột "Đo được": i7-14700K, Windows 11 x64, `--release` với gói 0.10.0 (
 | gán `map.get(...)`/`map.remove(...)`/`list.map(...)[i]`/`list.sort`/`list.slice` vào sai kiểu | `E2003` | `list.map` suy ra `list<kiểu lambda>`, `map.get`/`map.remove` suy ra `option<kiểu value>`, `list.sort`/`concat` ra `list<T>`, `list.slice` ra `result<list<T>,error>`; ép/khai báo đúng kiểu |
 | `list.map(xs, f)`, `list.filter(xs, f)`, `list.sort_by(xs, f)` với `f` là tên hàm hoặc biến hàm | `E2003` | viết lambda tại chỗ: `list.map(xs, x => f(x))` |
 | `list.sort` trên list<record>/list<enum>/opaque/function | `E2003` | `list.sort` cần phần tử có thứ tự tự nhiên: int/float/string/bool/bytes/duration/datetime hoặc list/map/option của chúng; dùng `list.sort_by(xs, x => key)` |
-| `list.push`/`list.pop`/`list.truncate`/`map.insert`/`map.remove`/`bytes.push` trên biến `let`/tham số/biểu thức tạm | `E2002` | API sửa tại chỗ cần place gốc `var` (`x`, `x.f`, `xs[i]`); đổi `let` thành `var` hoặc gán vào biến `var` |
+| `list.push`/`list.pop`/`list.truncate`/`map.insert`/`map.remove`/`bytes.push`/`bytes.push_*` trên biến `let`/tham số/biểu thức tạm | `E2002` | API sửa tại chỗ cần place gốc `var` (`x`, `x.f`, `xs[i]`); đổi `let` thành `var` hoặc gán vào biến `var` |
 | ép ngầm `int`/`float` ở `let`, gán, `return`, tham số, field record/enum, `list.push` (`let x: int = 1.0`) | `E2003` | đổi kiểu tường minh bằng `int(...)`/`float(...)`; không trộn số ở vị trí giá trị |
 | `if let`/`match` trên `none()` hoặc trên chuỗi `some`/`ok` bọc `none()` (kể cả lồng nhau), hoặc chuỗi đó bỏ làm statement | `E2003` | luôn sai/không suy ra kiểu; gán cho biến có kiểu cụ thể rồi dùng `if let`/`match`, hoặc bỏ statement |
 | lambda không có ngữ cảnh `fn(T)->U` (`let f = x => …`, `str(lambda)`) | `E2003` | gán vào biến/tham số có kiểu `fn(T)->U` trước khi dùng |
@@ -1466,7 +1524,7 @@ giờ, đường dẫn tuyệt đối, hay thứ tự phụ thuộc `parallel`.
 
 ## 10. Sử dụng Flow từ CLI đến build
 
-Trạng thái tài liệu hiện tại (v0.13.0): **21 module, 274 API, 19 capability, 76 mã lỗi**, 32 demo, 29 example.
+Trạng thái tài liệu hiện tại (v0.14.0): **21 module, 293 API, 19 capability, 76 mã lỗi**, 33 demo, 29 example.
 Phiên bản và bốn số đầu do `flow-tools check-m0` kiểm.
 
 ### 10.1 Bản đồ tài liệu
@@ -1476,7 +1534,7 @@ Phiên bản và bốn số đầu do `flow-tools check-m0` kiểm.
 | Cú pháp, mẫu viết code, lỗi hay mắc | file này (`docs/ai-guide.md`) |
 | **Kiểm chứng**: contract, property test, mẫu theo loại hàm | §7, `docs/formal.md` |
 | Chữ ký API, capability, lỗi | `docs/api-reference.md` (tự sinh từ `registry/*.toml`) |
-| Ví dụ cho **từng API** | `docs/api-examples.md` (257 mục) |
+| Ví dụ cho **từng API** | `docs/api-examples.md` |
 | Dùng, viết và phát hành package | `docs/packages.md` (luật đầy đủ: `specs/packages.md`) |
 | Ngôn ngữ, kiểu, move, ngữ pháp | `specs/language.md`, `specs/types.md`, `specs/grammar.pest` |
 | Viết cho nhanh, khi nào có bản chép | §5.21, `specs/language.md` §4.2 |

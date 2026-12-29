@@ -2907,12 +2907,6 @@ fn check_sdf(borrow exprs: list<Expr>, name: string, borrow args: list<Arg>) -> 
     return ok(())
 }
 
-/// API **sửa tại chỗ** đối số 0 (`mutates = "arg0"` trong `registry/core.toml`).
-/// Danh sách này phải khớp registry — `check-m0` kiểm (không để lệch âm thầm).
-fn mutates_arg0(name: string) -> bool {
-    return name == "list.push" || name == "map.insert" || name == "map.remove" || name == "bytes.push" || name == "list.pop" || name == "list.truncate"
-}
-
 /// Đích của kiểu hàm `fn(T)->U`: trả `some(U)`; `none()` nếu không phải kiểu hàm.
 fn fn_ret_ty(ty: string) -> option<string> {
     if !starts(clone(ty), "fn(") {
@@ -3205,7 +3199,7 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>, line: int) -> resul
         }
     }
     // API sửa tại chỗ đối số 0 mà list/map đó đang bị `for` mượn ⇒ E2016 (Rust báo E0502 lúc build).
-    if mutates_arg0(clone(name)) && len(args) > 0 {
+    if contract.mutates_arg0(name) && len(args) > 0 {
         let place = mut_place_probe(current, args[0].value)
         if len(place) == 0 {
             return err("E2002: '" + name + "' sửa tại chỗ đối số 1 nên cần biến var (x, x.f, xs[i]) — không nhận biểu thức tạm")

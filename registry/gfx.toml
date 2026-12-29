@@ -4,7 +4,7 @@
 
 module = "gfx"
 crate = "flow_std"
-version = "1.0.0"
+version = "1.1.0"
 
 [[api]]
 id = "gfx.clear"
@@ -12,14 +12,16 @@ rust = "flow_std::gfx::clear"
 description = "Xoá nền theo màu CSS (#rgb/#rrggbb/#rrggbbaa) rồi xoá depth buffer"
 capabilities = ["web.gpu"]
 dispatch = "registry"
-params = [{ name = "color", type = "string", pass = "ref" }]
+params = [
+  { name = "color", type = "string", pass = "ref" },
+]
 returns = "result<unit, error>"
 errors = ["E4005"]
 
 [[api]]
 id = "gfx.mesh_box"
 rust = "flow_std::gfx::mesh_box"
-description = "Mesh hộp đơn vị (cạnh 1, tâm ở gốc), trả handle để vẽ"
+description = "Lưới hộp dựng sẵn (cạnh 1, tâm ở gốc, uv 0..1 mỗi mặt), trả handle để vẽ"
 capabilities = ["web.gpu"]
 dispatch = "registry"
 params = []
@@ -29,7 +31,7 @@ errors = []
 [[api]]
 id = "gfx.mesh_plane"
 rust = "flow_std::gfx::mesh_plane"
-description = "Mesh mặt phẳng đơn vị trên mặt XZ (pháp tuyến +Y)"
+description = "Lưới mặt phẳng dựng sẵn 10 x 10 trên mặt XZ, tâm ở gốc, pháp tuyến +Y, uv 0..1"
 capabilities = ["web.gpu"]
 dispatch = "registry"
 params = []
@@ -37,62 +39,243 @@ returns = "result<int, error>"
 errors = []
 
 [[api]]
-id = "gfx.material"
-rust = "flow_std::gfx::material"
-description = "Vật liệu một màu, mỗi kênh trong 0..1; ngoài khoảng là E4005"
+id = "gfx.mesh"
+rust = "flow_std::gfx::mesh"
+description = "Lưới tam giác từ byte thô: layout là các tên pos normal uv uv2 color cách nhau một dấu cách, indices là u32; dữ liệu sai là E4005"
 capabilities = ["web.gpu"]
 dispatch = "registry"
-params = [{ name = "red", type = "float" }, { name = "green", type = "float" }, { name = "blue", type = "float" }]
+params = [
+  { name = "vertices", type = "bytes", pass = "ref" },
+  { name = "indices", type = "bytes", pass = "ref" },
+  { name = "layout", type = "string", pass = "ref", default = "pos normal uv" },
+]
 returns = "result<int, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "gfx.texture"
+rust = "flow_std::gfx::texture"
+description = "Nạp ảnh PNG/JPEG làm texture riêng, trả handle (từ 1) ngay; máy chủ khác cần quyền network.http"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = [
+  { name = "path", type = "string", pass = "ref" },
+  { name = "repeat", type = "bool", default = true },
+  { name = "smooth", type = "bool", default = true },
+  { name = "mipmap", type = "bool", default = true },
+]
+returns = "result<int, error>"
+errors = ["E3002", "E4005"]
+
+[[api]]
+id = "gfx.texture_state"
+rust = "flow_std::gfx::texture_state"
+description = "Trạng thái texture: loading, ready hoặc failed; handle đã xoá là failed"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = [
+  { name = "texture", type = "int" },
+]
+returns = "string"
+errors = []
+
+[[api]]
+id = "gfx.material"
+rust = "flow_std::gfx::material"
+description = "Vật liệu: màu 0..1, texture, lightmap, kiểu alpha opaque/mask/blend/add; cùng tham số trả cùng handle"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = [
+  { name = "red", type = "float" },
+  { name = "green", type = "float" },
+  { name = "blue", type = "float" },
+  { name = "texture", type = "int", default = 0 },
+  { name = "lightmap", type = "int", default = 0 },
+  { name = "alpha", type = "string", pass = "ref", default = "opaque", enum = ["opaque", "mask", "blend", "add"] },
+  { name = "cutoff", type = "float", default = 0.5 },
+  { name = "opacity", type = "float", default = 1.0 },
+  { name = "double_sided", type = "bool", default = false },
+  { name = "lit", type = "bool", default = true },
+]
+returns = "result<int, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "gfx.material_uv"
+rust = "flow_std::gfx::material_uv"
+description = "Dịch uv của mọi vật dùng vật liệu này, tính tại gfx.flush: nước chảy, texture trôi"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = [
+  { name = "material", type = "int" },
+  { name = "u", type = "float" },
+  { name = "v", type = "float" },
+]
+returns = "result<unit, error>"
 errors = ["E4005"]
 
 [[api]]
 id = "gfx.camera"
 rust = "flow_std::gfx::camera"
-description = "Đặt camera: nhìn từ eye tới target, fov theo radian (góc dọc)"
+description = "Đặt camera: nhìn từ eye tới target, fov theo radian (góc dọc), thấy từ near tới far"
 capabilities = ["web.gpu"]
 dispatch = "registry"
-params = [{ name = "eye", type = "list<float>", pass = "ref" }, { name = "target", type = "list<float>", pass = "ref" }, { name = "fov", type = "float" }]
+params = [
+  { name = "eye", type = "list<float>", pass = "ref" },
+  { name = "target", type = "list<float>", pass = "ref" },
+  { name = "fov", type = "float" },
+  { name = "near", type = "float", default = 0.1 },
+  { name = "far", type = "float", default = 100.0 },
+]
 returns = "result<unit, error>"
 errors = ["E4005"]
 
 [[api]]
 id = "gfx.light"
 rust = "flow_std::gfx::light"
-description = "Một đèn hướng cho toàn cảnh (vector 3, không cần chuẩn hoá)"
+description = "Một đèn hướng cho toàn cảnh; diffuse/ambient là 3 số từ 0 trở lên, bỏ trống là 0,75 và 0,25"
 capabilities = ["web.gpu"]
 dispatch = "registry"
-params = [{ name = "direction", type = "list<float>", pass = "ref" }]
+params = [
+  { name = "direction", type = "list<float>", pass = "ref" },
+  { name = "diffuse", type = "list<float>", pass = "ref", required = false },
+  { name = "ambient", type = "list<float>", pass = "ref", required = false },
+]
+returns = "result<unit, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "gfx.fog"
+rust = "flow_std::gfx::fog"
+description = "Sương mù tuyến tính theo độ sâu, từ near tới far; far <= 0 là tắt"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = [
+  { name = "color", type = "string", pass = "ref" },
+  { name = "near", type = "float" },
+  { name = "far", type = "float" },
+]
 returns = "result<unit, error>"
 errors = ["E4005"]
 
 [[api]]
 id = "gfx.draw"
 rust = "flow_std::gfx::draw"
-description = "Ghi một instance (mesh + material + mat4) vào batch của khung hình"
+description = "Ghi một bản sao (lưới + vật liệu + mat4) để gfx.flush vẽ"
 capabilities = ["web.gpu"]
 dispatch = "registry"
-params = [{ name = "mesh", type = "int" }, { name = "material", type = "int" }, { name = "matrix", type = "list<float>", pass = "ref" }]
+params = [
+  { name = "mesh", type = "int" },
+  { name = "material", type = "int" },
+  { name = "matrix", type = "list<float>", pass = "ref" },
+]
+returns = "result<unit, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "gfx.draw_batch"
+rust = "flow_std::gfx::draw_batch"
+description = "Ghi nhiều bản sao trong một lời gọi: `transforms` là 16 float mỗi bản sao, nối tiếp"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = [
+  { name = "mesh", type = "int" },
+  { name = "material", type = "int" },
+  { name = "transforms", type = "list<float>", pass = "ref" },
+]
+returns = "result<unit, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "gfx.instances"
+rust = "flow_std::gfx::instances"
+description = "Nhóm bản sao cố định, ma trận nằm sẵn trên GPU (16 float mỗi bản sao); trả handle"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = [
+  { name = "mesh", type = "int" },
+  { name = "material", type = "int" },
+  { name = "transforms", type = "list<float>", pass = "ref" },
+]
+returns = "result<int, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "gfx.draw_instances"
+rust = "flow_std::gfx::draw_instances"
+description = "Ghi cả nhóm bằng một lời gọi; nhóm nằm ngoài khung nhìn thì gfx.flush bỏ qua"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = [
+  { name = "instances", type = "int" },
+]
+returns = "result<unit, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "gfx.sprite"
+rust = "flow_std::gfx::sprite"
+description = "Hình 2D của web.image đứng trong cảnh 3D tại chân `at`: x, y tính bằng điểm ảnh, scale là đơn vị thế giới mỗi điểm ảnh"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = [
+  { name = "image", type = "int" },
+  { name = "at", type = "list<float>", pass = "ref" },
+  { name = "x", type = "float", default = 0.0 },
+  { name = "y", type = "float", default = 0.0 },
+  { name = "frame", type = "int", default = 0 },
+  { name = "scale", type = "float", default = 1.0 },
+  { name = "rotate", type = "float", default = 0.0 },
+  { name = "flip", type = "bool", default = false },
+  { name = "alpha", type = "float", default = 1.0 },
+  { name = "color", type = "string", pass = "ref", default = "#ffffff" },
+  { name = "bias", type = "float", default = 0.0 },
+]
 returns = "result<unit, error>"
 errors = ["E4005"]
 
 [[api]]
 id = "gfx.flush"
 rust = "flow_std::gfx::flush"
-description = "Vẽ mọi instance đã ghi bằng một draw call duy nhất (instanced)"
+description = "Vẽ mọi thứ đã ghi: vật đặc, vật đục lỗ, rồi vật trong suốt và sprite theo thứ tự gọi"
 capabilities = ["web.gpu"]
 dispatch = "registry"
 params = []
 returns = "result<unit, error>"
 errors = []
 
-
 [[api]]
-id = "gfx.draw_batch"
-rust = "flow_std::gfx::draw_batch"
-description = "Ghi nhiều instance trong một lời gọi: `transforms` là 16 float mỗi instance, nối tiếp"
+id = "gfx.free_mesh"
+rust = "flow_std::gfx::free_mesh"
+description = "Xoá lưới khỏi GPU; đã xoá, không tồn tại hoặc lưới dựng sẵn là E4005"
 capabilities = ["web.gpu"]
 dispatch = "registry"
-params = [{ name = "mesh", type = "int" }, { name = "material", type = "int" }, { name = "transforms", type = "list<float>", pass = "ref" }]
+params = [
+  { name = "mesh", type = "int" },
+]
+returns = "result<unit, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "gfx.free_texture"
+rust = "flow_std::gfx::free_texture"
+description = "Xoá texture, đang tải thì huỷ; vật liệu còn dùng nó vẽ bằng màu. Đã xoá hoặc không tồn tại là E4005"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = [
+  { name = "texture", type = "int" },
+]
+returns = "result<unit, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "gfx.free_instances"
+rust = "flow_std::gfx::free_instances"
+description = "Xoá nhóm bản sao khỏi GPU; đã xoá hoặc không tồn tại là E4005"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = [
+  { name = "instances", type = "int" },
+]
 returns = "result<unit, error>"
 errors = ["E4005"]

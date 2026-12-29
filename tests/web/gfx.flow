@@ -1,0 +1,412 @@
+// Mọi hành vi của `gfx` (specs/wasm.md §12) trên ảnh và lưới tự sinh. `tools/wasm/gfx.mjs` bấm `n` để sang cảnh sau, đọc điểm ảnh.
+//
+// Camera mặc định nhìn thẳng từ (0, 0, 10): mặt phẳng z = 0 cao đúng 10 đơn vị trên màn hình.
+
+use gfx
+use math
+use scene.shapes
+
+record Things {
+    white: int,
+    corners: int,
+    tiled: int,
+    clamped: int,
+    grey: int,
+    light: int,
+    holes: int,
+    halves: int,
+    png: int,
+    lost: int,
+    panel: int,
+    panel4: int,
+    tilted: int,
+    bare: int,
+    painted: int,
+    green: int,
+    red: int,
+    late: int,
+}
+
+record World {
+    things: Things,
+    scene: int,
+    age: int,
+    told: bool,
+    groups: list<int>,
+    loading: list<int>,
+    made: int,
+}
+
+fn codes(name: string, code: string) {
+    print("mã " + name + " " + code)
+}
+
+fn front() -> result<unit, error> {
+    gfx.clear("#000000")?
+    gfx.camera(math.vec3(0.0, 0.0, 10.0), math.vec3(0.0, 0.0, 0.0), 0.92729521800161)?
+    gfx.light([0.0, 0.0, -1.0])?
+    return ok(())
+}
+
+fn joined(parts: list<list<float>>) -> list<float> {
+    var out: list<float> = []
+    for part in parts {
+        for value in part {
+            list.push(out, value)
+        }
+    }
+    return out
+}
+
+fn setup() -> result<Things, error> {
+    let red = 4278190335
+    let green = 16711935
+    let blue = 65535
+    let white = 4294967295
+    let flat = shapes.panel(1.0, [0, 0, 127], white)?
+    let four = shapes.panel(4.0, [0, 0, 127], white)?
+    let lean = shapes.panel(1.0, [90, 0, 90], white)?
+    let tinted = shapes.panel(1.0, [0, 0, 127], 4286611584)?
+    // Chỉ có `pos`: pháp tuyến hướng lên, uv 0, màu trắng.
+    var alone = bytes.new()
+    for value in [-1.0, -1.0, 0.0, 1.0, -1.0, 0.0, 1.0, 1.0, 0.0, -1.0, 1.0, 0.0] {
+        bytes.push_f32(alone, value)?
+    }
+    let all = "pos normal uv uv2 color"
+    let quarters = shapes.picture(2, 2, [red, green, blue, white])?
+    return ok(Things {
+            white: gfx.texture(shapes.solid(white)?)?,
+            corners: gfx.texture(quarters, smooth: false, mipmap: false)?,
+            tiled: gfx.texture(shapes.picture(2, 1, [red, blue])?, smooth: false, mipmap: false)?,
+            clamped: gfx.texture(shapes.picture(2, 1, [red, blue])?, repeat: false, smooth: false, mipmap: false)?,
+            grey: gfx.texture(shapes.solid(3368601855)?)?,
+            light: gfx.texture(shapes.solid(336860288)?)?,
+            holes: gfx.texture(shapes.picture(2, 1, [4294967040, green])?, smooth: false, mipmap: false)?,
+            halves: gfx.texture(shapes.picture(2, 1, [red, green])?, smooth: false, mipmap: false)?,
+            png: gfx.texture("assets/nua-trong.png")?,
+            lost: gfx.texture("assets/khong-co.png")?,
+            panel: gfx.mesh(flat.vertices, flat.indices, layout: all)?,
+            panel4: gfx.mesh(four.vertices, four.indices, layout: all)?,
+            tilted: gfx.mesh(lean.vertices, lean.indices, layout: all)?,
+            bare: gfx.mesh(alone, flat.indices, layout: "pos")?,
+            painted: gfx.mesh(tinted.vertices, tinted.indices, layout: all)?,
+            green: web.image(shapes.picture(8, 16, list.map(list.range(0, 128), i => 16711935))?)?,
+            red: web.image(shapes.picture(128, 128, list.map(list.range(0, 16384), i => 4278190335))?)?,
+            late: gfx.texture("assets/lon.png")?,
+        })
+}
+
+// ---------------------------------------------------------------- các cảnh
+
+fn plane_from_above() -> result<unit, error> {
+    front()?
+    gfx.camera(math.vec3(0.0, 14.0, 0.0), math.vec3(0.0, 0.0, 0.0), 0.9)?
+    gfx.light([0.0, -1.0, 0.0])?
+    gfx.draw(gfx.mesh_plane()?, gfx.material(1.0, 0.5, 0.0)?, math.mat4_identity())?
+    return ok(())
+}
+
+fn textures(t: Things) -> result<unit, error> {
+    front()?
+    gfx.draw(t.panel, gfx.material(1.0, 1.0, 1.0, texture: t.corners)?, shapes.place(-5.0, 2.5, 0.0, 2.0, 2.0, 1.0)?)?
+    gfx.draw(t.panel4, gfx.material(1.0, 1.0, 1.0, texture: t.tiled)?, shapes.place(0.0, 2.5, 0.0, 2.0, 2.0, 1.0)?)?
+    gfx.draw(t.panel4, gfx.material(1.0, 1.0, 1.0, texture: t.clamped)?, shapes.place(5.0, 2.5, 0.0, 2.0, 2.0, 1.0)?)?
+    // 200 x 128/255 + 20 = 120.
+    let baked = gfx.material(1.0, 1.0, 1.0, texture: t.grey, lightmap: t.light, lit: false)?
+    gfx.draw(t.panel, baked, shapes.place(-5.0, -2.5, 0.0, 1.0, 1.0, 1.0)?)?
+    // PNG (200, 100, 50, alpha 128) trên nền đen: 100, 50, 25.
+    let glass = gfx.material(1.0, 1.0, 1.0, texture: t.png, lit: false, alpha: "blend")?
+    gfx.draw(t.panel, glass, shapes.place(-2.0, -2.5, 0.0, 1.0, 1.0, 1.0)?)?
+    // Texture 404: vẽ bằng màu.
+    let broken = gfx.material(0.0, 0.0, 1.0, texture: t.lost, lit: false)?
+    gfx.draw(t.panel, broken, shapes.place(1.0, -2.5, 0.0, 1.0, 1.0, 1.0)?)?
+    // Chỉ `pos`, đèn chiếu từ trước: pháp tuyến mặc định hướng lên nên chỉ còn 0,25.
+    gfx.draw(t.bare, gfx.material(1.0, 1.0, 1.0)?, shapes.place(4.0, -2.5, 0.0, 1.0, 1.0, 1.0)?)?
+    // Màu đỉnh 128.
+    gfx.draw(t.painted, gfx.material(1.0, 1.0, 0.0, lit: false)?, shapes.place(7.0, -2.5, 0.0, 1.0, 1.0, 1.0)?)?
+    return ok(())
+}
+
+fn masked(t: Things) -> result<unit, error> {
+    front()?
+    // Nửa trái là lỗ. Vật liệu đục lỗ vẽ sau vật đặc, nhưng `flush` thứ hai vẽ sau nó: phần đặc vẫn phải che.
+    let red = gfx.material(1.0, 0.0, 0.0, lit: false)?
+    let leaf = gfx.material(1.0, 1.0, 1.0, texture: t.holes, alpha: "mask", lit: false)?
+    gfx.draw(t.panel, leaf, shapes.place(0.0, 0.0, 0.0, 3.0, 3.0, 1.0)?)?
+    gfx.flush()?
+    gfx.draw(gfx.mesh_box()?, red, shapes.place(0.0, 0.0, -2.0, 4.0, 4.0, 1.0)?)?
+    return ok(())
+}
+
+fn shared_mesh(inout w: World) -> result<unit, error> {
+    front()?
+    let t = clone(w.things)
+    let one = gfx.material(1.0, 1.0, 1.0, texture: t.grey, lit: false)?
+    let two = gfx.material(1.0, 1.0, 1.0, texture: t.halves, lit: false)?
+    if len(w.groups) == 0 {
+        w.groups = [
+            gfx.instances(t.panel, two, joined([shapes.place(-2.0, 0.0, 0.0, 0.9, 0.9, 1.0)?, shapes.place(-2.0, 3.0, 0.0, 0.9, 0.9, 1.0)?]))?,
+            gfx.instances(t.panel, one, shapes.place(0.0, 0.0, 0.0, 0.9, 0.9, 1.0)?)?,
+        ]
+    }
+    gfx.draw(t.panel, one, shapes.place(-4.0, 0.0, 0.0, 0.9, 0.9, 1.0)?)?
+    gfx.draw_instances(w.groups[0])?
+    gfx.draw_instances(w.groups[1])?
+    gfx.draw(t.panel, two, shapes.place(2.0, 0.0, 0.0, 0.9, 0.9, 1.0)?)?
+    gfx.draw(t.panel, one, shapes.place(4.0, 0.0, 0.0, 0.9, 0.9, 1.0)?)?
+    return ok(())
+}
+
+fn mirrored(inout w: World) -> result<unit, error> {
+    front()?
+    // Đèn từ bên phải. Tấm nghiêng về phải: sáng; lật gương theo x thì nghiêng về trái: tối. Phóng không đều: 2 lần theo x.
+    gfx.light([-1.0, 0.0, 0.0])?
+    let t = clone(w.things)
+    let one = gfx.material(1.0, 1.0, 1.0)?
+    let both = gfx.material(1.0, 1.0, 1.0, double_sided: true)?
+    if len(w.groups) == 0 {
+        w.groups = [gfx.instances(t.tilted, one, joined([
+                        shapes.place(-3.0, -3.0, 0.0, -0.9, 0.9, 1.0)?,
+                        shapes.place(-1.0, -3.0, 0.0, 0.9, 0.9, 1.0)?,
+                        shapes.place(1.0, -3.0, 0.0, -0.9, 0.9, 1.0)?,
+                    ]))?]
+    }
+    gfx.draw(t.tilted, one, shapes.place(-4.0, 3.0, 0.0, 0.9, 0.9, 1.0)?)?
+    gfx.draw(t.tilted, one, shapes.place(-2.0, 3.0, 0.0, -0.9, 0.9, 1.0)?)?
+    gfx.draw(t.tilted, both, shapes.place(0.0, 3.0, 0.0, -0.9, 0.9, 1.0)?)?
+    gfx.draw(t.tilted, one, shapes.place(3.0, 3.0, 0.0, 1.8, 0.9, 1.0)?)?
+    // Quay lưng: một mặt thì không thấy, hai mặt thì pháp tuyến đảo chiều (-x, -z) -> (x', z) nên sáng.
+    let turned = math.mat4_rotate_y(3.14159265358979)
+    gfx.draw(t.tilted, one, math.mat4_mul(math.mat4_translate(-4.0, 0.0, 0.0), turned)?)?
+    gfx.draw(t.tilted, both, math.mat4_mul(math.mat4_translate(-1.0, 0.0, 0.0), turned)?)?
+    gfx.draw_batch(t.tilted, both, joined([shapes.place(2.0, 0.0, 0.0, 0.9, 0.9, -1.0)?, shapes.place(4.0, 0.0, 0.0, 0.9, 0.9, 1.0)?]))?
+    gfx.draw_instances(w.groups[0])?
+    return ok(())
+}
+
+fn sprites_and_box(t: Things) -> result<unit, error> {
+    front()?
+    let red = gfx.material(1.0, 0.0, 0.0, lit: false)?
+    gfx.draw(gfx.mesh_box()?, red, shapes.place(0.0, 0.0, 0.0, 8.0, 3.0, 1.0)?)?
+    gfx.sprite(t.green, [-2.0, 0.0, 1.0], x: -4.0, y: -16.0, scale: 0.1)?
+    gfx.sprite(t.green, [2.0, 0.0, -1.0], x: -4.0, y: -16.0, scale: 0.1)?
+    // `bias` kéo lại gần camera đủ để qua hộp; `color`, `alpha` nhân vào.
+    gfx.sprite(t.green, [0.0, 0.0, -1.0], x: -4.0, y: -16.0, scale: 0.1, bias: 2.0, color: "#ff8000", alpha: 0.5)?
+    return ok(())
+}
+
+fn sprite_by_wall(t: Things) -> result<unit, error> {
+    front()?
+    // Camera nghiêng 50 độ, tường sát sau lưng: đầu không được bị cắt. Sprite thứ hai đứng sau tường.
+    gfx.camera(math.vec3(0.0, 7.66044, 6.42788), math.vec3(0.0, 0.0, 0.0), 0.9)?
+    let brick = gfx.material(1.0, 0.0, 0.0, lit: false)?
+    gfx.draw(gfx.mesh_box()?, brick, shapes.place(0.0, 2.0, -0.3, 12.0, 4.0, 0.2)?)?
+    gfx.sprite(t.green, [-1.5, 0.0, 0.0], x: -4.0, y: -16.0, scale: 0.15)?
+    gfx.sprite(t.green, [1.5, 0.0, -0.8], x: -4.0, y: -16.0, scale: 0.15)?
+    return ok(())
+}
+
+fn call_order(t: Things) -> result<unit, error> {
+    front()?
+    let blue = gfx.material(0.0, 0.0, 1.0, lit: false, alpha: "blend", opacity: 0.5)?
+    let haze = gfx.material(1.0, 1.0, 1.0, lit: false, alpha: "blend", opacity: 0.5)?
+    let glow = gfx.material(0.2, 0.2, 0.2, lit: false, alpha: "add")?
+    gfx.draw(t.panel, blue, shapes.place(-5.0, 0.0, 0.0, 1.0, 1.0, 1.0)?)?
+    gfx.sprite(t.green, [-5.0, 0.0, 0.0], x: -4.0, y: -8.0, scale: 0.2)?
+    gfx.sprite(t.green, [-2.0, 0.0, 0.0], x: -4.0, y: -8.0, scale: 0.2)?
+    gfx.draw(t.panel, blue, shapes.place(-2.0, 0.0, 0.0, 1.0, 1.0, 1.0)?)?
+    // Hai lời gọi cùng lưới, cùng vật liệu, sprite ở giữa: không được gộp.
+    gfx.draw(t.panel, haze, shapes.place(2.0, 0.0, 0.0, 1.0, 1.0, 1.0)?)?
+    gfx.sprite(t.green, [2.0, 0.0, 0.0], x: -4.0, y: -8.0, scale: 0.2)?
+    gfx.draw(t.panel, haze, shapes.place(2.0, 0.0, 0.0, 1.0, 1.0, 1.0)?)?
+    gfx.sprite(t.green, [5.0, 0.0, 0.0], x: -4.0, y: -8.0, scale: 0.2)?
+    gfx.draw(t.panel, glow, shapes.place(5.0, 0.0, 0.0, 1.0, 1.0, 1.0)?)?
+    return ok(())
+}
+
+fn two_flushes(t: Things) -> result<unit, error> {
+    front()?
+    let red = gfx.material(1.0, 0.0, 0.0, lit: false)?
+    let blue = gfx.material(0.0, 0.0, 1.0, lit: false)?
+    gfx.draw(gfx.mesh_box()?, red, shapes.place(0.0, 0.0, 1.0, 2.0, 2.0, 1.0)?)?
+    gfx.sprite(t.green, [-3.0, 0.0, 0.0], x: -4.0, y: -8.0, scale: 0.2)?
+    gfx.flush()?
+    gfx.draw(gfx.mesh_box()?, blue, shapes.place(0.0, 0.0, -1.0, 6.0, 2.0, 1.0)?)?
+    return ok(())
+}
+
+fn behind_camera(inout w: World, z: float) -> result<unit, error> {
+    front()?
+    if len(w.groups) == 0 {
+        let red = gfx.material(1.0, 0.0, 0.0, lit: false)?
+        w.groups = [gfx.instances(gfx.mesh_box()?, red, joined([math.mat4_translate(-2.0, 0.0, z), math.mat4_translate(2.0, 0.0, z)]))?]
+    }
+    gfx.draw(gfx.mesh_box()?, gfx.material(0.0, 0.0, 1.0, lit: false)?, math.mat4_identity())?
+    gfx.draw_instances(w.groups[0])?
+    return ok(())
+}
+
+fn foggy(t: Things) -> result<unit, error> {
+    front()?
+    // Độ sâu 10 nằm giữa 5 và 15: nửa màu vật, nửa màu sương.
+    gfx.fog("#ffffff", 5.0, 15.0)?
+    let red = gfx.material(1.0, 0.0, 0.0, lit: false)?
+    gfx.draw(t.panel, red, math.mat4_translate(-3.0, 0.0, 0.0))?
+    gfx.sprite(t.green, [0.0, 0.0, 0.0], x: -4.0, y: -8.0, scale: 0.2)?
+    gfx.flush()?
+    gfx.fog("#ffffff", 0.0, 0.0)?
+    gfx.draw(t.panel, red, math.mat4_translate(3.0, 0.0, 0.0))?
+    // uv dịch nửa ảnh: đỏ và xanh lá đổi chỗ.
+    let slide = gfx.material(1.0, 1.0, 1.0, texture: t.halves, lit: false)?
+    gfx.material_uv(slide, 0.5, 0.0)?
+    gfx.draw(t.panel, slide, math.mat4_translate(6.0, 0.0, 0.0))?
+    gfx.flush()?
+    gfx.material_uv(slide, 0.0, 0.0)?
+    return ok(())
+}
+
+/// Atlas 2D bị chữ to làm đầy: mỗi khung một chữ mới, vẽ ngoài màn hình.
+fn full_atlas(w: World) -> result<unit, error> {
+    front()?
+    let letters = str.chars("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+    if w.age < 50 {
+        web.text(letters[w.age], 0.0, 5000.0, size: 700.0)?
+    }
+    web.sprite(w.things.red, 100.0, 100.0)?
+    web.rect(300.0, 100.0, 50.0, 50.0, "#00ff00")?
+    web.text("Hg", 400.0, 100.0, size: 40.0)?
+    gfx.sprite(w.things.green, [0.0, -3.0, 0.0], x: -4.0, y: -8.0, scale: 0.2)?
+    return ok(())
+}
+
+/// Tạo rồi xoá texture 1024 x 1024: nửa số xoá khi còn đang tải.
+fn churn(inout w: World) -> result<unit, error> {
+    front()?
+    var kept: list<int> = []
+    for texture in w.loading {
+        if gfx.texture_state(texture) == "loading" {
+            list.push(kept, texture)
+        } else {
+            gfx.free_texture(texture)?
+        }
+    }
+    for i in list.range(0, 4) {
+        if w.made < 200 {
+            let texture = gfx.texture("assets/lon.png")?
+            w.made += 1
+            if w.made % 2 == 0 {
+                gfx.free_texture(texture)?
+            } else {
+                list.push(kept, texture)
+            }
+        }
+    }
+    w.loading = kept
+    return ok(())
+}
+
+fn free_all(inout w: World) -> result<unit, error> {
+    front()?
+    let t = clone(w.things)
+    let paint = gfx.material(0.0, 0.0, 1.0, texture: t.white, lit: false)?
+    if w.age == 0 {
+        // Ghi rồi xoá ngay trong cùng khung: lần `flush` này vẫn vẽ.
+        let group = gfx.instances(t.panel, paint, math.mat4_identity())?
+        gfx.draw_instances(group)?
+        for texture in [t.white, t.corners, t.tiled, t.clamped, t.grey, t.light, t.holes, t.halves, t.png, t.lost, t.late] {
+            gfx.free_texture(texture)?
+        }
+        for mesh in [t.panel4, t.tilted, t.bare, t.painted] {
+            gfx.free_mesh(mesh)?
+        }
+        gfx.draw(t.panel, paint, math.mat4_identity())?
+        gfx.free_mesh(t.panel)?
+        web.free_image(t.green)?
+        try { gfx.draw(t.panel, paint, math.mat4_identity())? } catch e { codes("vẽ lưới đã xoá", e.code) }
+        try { gfx.draw_instances(group)? } catch e { codes("vẽ nhóm có lưới đã xoá", e.code) }
+        gfx.free_instances(group)?
+        try { gfx.draw_instances(group)? } catch e { codes("vẽ nhóm đã xoá", e.code) }
+        try { gfx.free_instances(group)? } catch e { codes("xoá nhóm lần hai", e.code) }
+        try { gfx.free_mesh(t.panel)? } catch e { codes("xoá lưới lần hai", e.code) }
+        try { gfx.free_mesh(gfx.mesh_box()?)? } catch e { codes("xoá lưới dựng sẵn", e.code) }
+        try { gfx.free_texture(t.white)? } catch e { codes("xoá texture lần hai", e.code) }
+        try { web.free_image(t.green)? } catch e { codes("xoá ảnh lần hai", e.code) }
+        try { gfx.sprite(t.green, [0.0, 0.0, 0.0])? } catch e { codes("sprite ảnh đã xoá", e.code) }
+        try { print(str(gfx.material(0.5, 1.0, 1.0, texture: t.white)?)) } catch e { codes("vật liệu mới với texture đã xoá", e.code) }
+        try { gfx.draw(gfx.mesh_box()?, 9999, math.mat4_identity())? } catch e { codes("vật liệu lạ", e.code) }
+        try { gfx.material_uv(9999, 0.0, 0.0)? } catch e { codes("dịch uv vật liệu lạ", e.code) }
+        try { print(str(gfx.texture("http://127.0.0.1:9/a.png")?)) } catch e { codes("texture máy khác", e.code) }
+        try { print(str(gfx.texture("file:///a.png")?)) } catch e { codes("texture sai kiểu", e.code) }
+        print("mã trạng thái đã xoá " + gfx.texture_state(t.white))
+        print("mã vật liệu trùng " + str(paint == gfx.material(0.0, 0.0, 1.0, texture: t.white, lit: false)?))
+    } else {
+        // Vật liệu có texture đã xoá: vẽ bằng màu.
+        gfx.draw(gfx.mesh_box()?, paint, math.mat4_identity())?
+    }
+    return ok(())
+}
+
+fn show(inout w: World) -> result<string, error> {
+    let t = clone(w.things)
+    if w.scene == 0 { plane_from_above()? return ok("mặt phẳng") }
+    if w.scene == 1 { textures(t)? return ok("texture") }
+    if w.scene == 2 { masked(t)? return ok("đục lỗ") }
+    if w.scene == 3 { shared_mesh(inout w)? return ok("chung lưới") }
+    if w.scene == 4 { mirrored(inout w)? return ok("lật gương") }
+    if w.scene == 5 { sprites_and_box(t)? return ok("sprite") }
+    if w.scene == 6 { sprite_by_wall(t)? return ok("sát tường") }
+    if w.scene == 7 { call_order(t)? return ok("thứ tự") }
+    if w.scene == 8 { two_flushes(t)? return ok("hai lần flush") }
+    if w.scene == 9 { behind_camera(inout w, 30.0)? return ok("sau lưng") }
+    if w.scene == 10 { behind_camera(inout w, 0.0)? return ok("trước mặt") }
+    if w.scene == 11 { foggy(t)? return ok("sương") }
+    if w.scene == 12 { full_atlas(w)? return ok("atlas") }
+    if w.scene == 13 { churn(inout w)? return ok("tạo xoá") }
+    free_all(inout w)?
+    return ok("dọn")
+}
+
+/// Khung thứ mấy của cảnh thì hình đã đứng yên.
+fn settled(w: World) -> bool {
+    if w.scene == 12 {
+        return w.age == 60
+    }
+    if w.scene == 13 {
+        return w.made == 200 && len(w.loading) == 0
+    }
+    return w.age == 3
+}
+
+fn frame(world: World, dt: float) -> result<World, error> {
+    var w = world
+    let t = clone(w.things)
+    for texture in [t.white, t.corners, t.tiled, t.clamped, t.grey, t.light, t.holes, t.halves, t.png, t.lost, t.late] {
+        if gfx.texture_state(texture) == "loading" {
+            return ok(w)
+        }
+    }
+    if !web.loaded() {
+        return ok(w)
+    }
+    if web.pressed("n") {
+        for group in w.groups {
+            gfx.free_instances(group)?
+        }
+        w.groups = []
+        w.scene += 1
+        w.age = 0
+        w.told = false
+    }
+    let name = show(inout w)?
+    gfx.flush()?
+    if !w.told && settled(w) {
+        print("cảnh " + name)
+        w.told = true
+    }
+    w.age += 1
+    return ok(w)
+}
+
+let things = setup()?
+print("texture hỏng sớm " + gfx.texture_state(things.lost))
+web.loop(World { things: things, scene: 0, age: 0, told: false, groups: [], loading: [], made: 0 }, frame)?

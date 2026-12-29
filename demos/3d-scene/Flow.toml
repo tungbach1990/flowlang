@@ -1,0 +1,11 @@
+# 3d-scene — cảnh 3D có texture, lightmap, nhà từ file lưới và nhân vật 2D bị nhà che.
+[project]
+name = "scene-3d"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"web.canvas" = true
+"web.gpu" = true
+"network.http" = ["self/assets/**"]
+"fs.write" = ["demos/3d-scene/assets/**"]

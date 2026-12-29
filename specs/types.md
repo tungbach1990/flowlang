@@ -204,6 +204,8 @@ qua `string` được. `bytes` là kiểu **move** (như `list`/`map`), engine g
 | `bytes.to_string(value)` | string; không phải UTF-8 hợp lệ → `E4005` |
 | `bytes.len(value)` | số **byte** (khác `len(string)` — đếm ký tự) |
 | `bytes.push(value, byte)` | thêm byte `0..255` tại chỗ; ngoài khoảng → `E4005` |
+| `bytes.push_u16(value, n)`, `push_u32`, `push_f32` | thêm số little-endian tại chỗ; ngoài khoảng của kiểu → `E4005`. `push_f32` làm tròn về f32 |
+| `bytes.u16(value, at)`, `u32`, `f32` | đọc số little-endian tại byte thứ `at` (không cần thẳng hàng); ra ngoài → `E4005` |
 | `bytes.concat(a, b)` | buffer mới, không sửa tham số |
 | `bytes.slice(value, start, end)` | `[start, end)`; biên sai → `E4005` |
 | `bytes.equal(a, b)` | so nội dung |

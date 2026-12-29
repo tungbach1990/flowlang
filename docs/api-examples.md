@@ -1280,7 +1280,17 @@ print("đã vẽ chữ")
 
 ```flow
 let hero = web.image("assets/hero.png", cols: 4, rows: 4)
-print(str(hero))
+// Ảnh to thì cho texture riêng, khỏi chiếm chỗ của chữ trong atlas.
+let backdrop = web.image("assets/sky.jpg", own: true)
+print(str(hero) + " " + str(backdrop))
+```
+
+## web.free_image
+
+```flow
+let hero = web.image("assets/hero.png")?
+web.free_image(hero)?                          // vẽ hay xoá lần nữa → E4005
+print("đã xoá")
 ```
 
 ## web.loaded
@@ -1363,6 +1373,54 @@ print(str(bytes.len(data)))
 var data = bytes.new()
 bytes.push(data, 65)?
 print(bytes.to_text(data))
+```
+
+## core.bytes.push_u16
+
+```flow
+var data = bytes.new()
+bytes.push_u16(data, 513)?
+print(bytes.to_hex(data))                     // 0102: byte thấp trước
+```
+
+## core.bytes.push_u32
+
+```flow
+var data = bytes.new()
+bytes.push_u32(data, 1)?
+print(bytes.to_hex(data))                     // 01000000
+```
+
+## core.bytes.push_f32
+
+```flow
+var data = bytes.new()
+bytes.push_f32(data, 1.5)?
+print(bytes.to_hex(data))                     // 0000c03f
+```
+
+## core.bytes.u16
+
+```flow
+var data = bytes.new()
+bytes.push_u16(data, 40000)?
+print(str(bytes.u16(data, 0)?))
+```
+
+## core.bytes.u32
+
+```flow
+var data = bytes.new()
+bytes.push_u32(data, 4000000000)?
+print(str(bytes.u32(data, 0)?))               // đọc quá cuối → E4005
+```
+
+## core.bytes.f32
+
+```flow
+var data = bytes.new()
+bytes.push_f32(data, 0.25)?
+print(str(bytes.f32(data, 0)?))
 ```
 
 ## core.bytes.concat
@@ -1570,7 +1628,80 @@ print(str(floor))
 
 ```flow
 let paint = gfx.material(0.35, 0.7, 0.95)?
-print(str(paint))
+let turf = gfx.texture("assets/grass.png")?
+let baked = gfx.texture("assets/light.png", repeat: false)?
+let ground = gfx.material(1.0, 1.0, 1.0, texture: turf, lightmap: baked)?
+let leaf = gfx.material(1.0, 1.0, 1.0, texture: turf, alpha: "mask", double_sided: true)?
+let water = gfx.material(0.3, 0.5, 0.9, alpha: "blend", opacity: 0.6)?
+print(str([paint, ground, leaf, water][0]))
+```
+
+## gfx.material_uv
+
+```flow
+let wave = gfx.texture("assets/water.png")?
+let water = gfx.material(1.0, 1.0, 1.0, texture: wave, alpha: "blend", opacity: 0.7)?
+let clock = 12.5                               // giây, cộng dồn từ dt
+gfx.material_uv(water, clock * 0.05, clock * 0.03)?
+print("ok")
+```
+
+## gfx.mesh
+
+```flow
+// Một tam giác: mỗi đỉnh là pos (3 f32) rồi uv (2 f32).
+var vertices = bytes.new()
+for value in [0.0, 0.0, 0.0, 0.0, 1.0,   1.0, 0.0, 0.0, 1.0, 1.0,   0.0, 1.0, 0.0, 0.0, 0.0] {
+    bytes.push_f32(vertices, value)?
+}
+var indices = bytes.new()
+for index in [0, 1, 2] {                       // ngược chiều kim đồng hồ
+    bytes.push_u32(indices, index)?
+}
+let triangle = gfx.mesh(vertices, indices, layout: "pos uv")?
+print(str(triangle))
+```
+
+## gfx.free_mesh
+
+```flow
+var vertices = bytes.new()
+for value in [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+    bytes.push_f32(vertices, value)?
+}
+var indices = bytes.new()
+for index in [0, 1, 2] {
+    bytes.push_u32(indices, index)?
+}
+let triangle = gfx.mesh(vertices, indices, layout: "pos")?
+gfx.free_mesh(triangle)?                       // lưới dựng sẵn hoặc đã xoá → E4005
+print("ok")
+```
+
+## gfx.texture
+
+```flow
+let grass = gfx.texture("assets/grass.png")?
+// Hình kiểu điểm ảnh: không làm mờ, không lặp.
+let pixels = gfx.texture("assets/tiles.png", repeat: false, smooth: false, mipmap: false)?
+print(str(grass) + " " + str(pixels))
+```
+
+## gfx.texture_state
+
+```flow
+let grass = gfx.texture("assets/grass.png")?
+if gfx.texture_state(grass) == "failed" {      // "loading", "ready" hoặc "failed"
+    print("thiếu ảnh cỏ, vẽ bằng màu")
+}
+```
+
+## gfx.free_texture
+
+```flow
+let grass = gfx.texture("assets/grass.png")?
+gfx.free_texture(grass)?                       // đang tải thì huỷ
+print("ok")
 ```
 
 ## gfx.camera
@@ -1578,6 +1709,8 @@ print(str(paint))
 ```flow
 use math
 gfx.camera(math.vec3(3.0, 2.0, 4.0), math.vec3(0.0, 0.0, 0.0), 0.9)?
+// Cảnh rộng: đặt far đủ xa, near đừng nhỏ quá mức cần.
+gfx.camera(math.vec3(0.0, 40.0, 40.0), math.vec3(0.0, 0.0, 0.0), 0.45, near: 1.0, far: 400.0)?
 print("ok")
 ```
 
@@ -1586,6 +1719,15 @@ print("ok")
 ```flow
 use math
 gfx.light(math.vec3(0.4, -1.0, -0.3))?
+gfx.light(math.vec3(0.4, -1.0, -0.3), diffuse: [0.9, 0.85, 0.75], ambient: [0.35, 0.38, 0.45])?
+print("ok")
+```
+
+## gfx.fog
+
+```flow
+gfx.fog("#9cc4e4", 20.0, 80.0)?                // cùng màu với gfx.clear
+gfx.fog("#9cc4e4", 0.0, 0.0)?                  // far <= 0: tắt
 print("ok")
 ```
 
@@ -1622,6 +1764,51 @@ for value in b {
     list.push(flat, value)
 }
 gfx.draw_batch(cube, paint, flat)?
+gfx.flush()?
+print("ok")
+```
+
+## gfx.instances
+
+```flow
+use math
+let cube = gfx.mesh_box()?
+let paint = gfx.material(0.6, 0.5, 0.4)?
+var places: list<float> = []                   // 16 số mỗi bản sao
+for x in list.range(0, 100) {
+    for value in math.mat4_translate(float(x) * 2.0, 0.5, 0.0) {
+        list.push(places, value)
+    }
+}
+let wall = gfx.instances(cube, paint, places)? // làm một lần lúc vào cảnh
+print(str(wall))
+```
+
+## gfx.draw_instances
+
+```flow
+use math
+let wall = gfx.instances(gfx.mesh_box()?, gfx.material(0.6, 0.5, 0.4)?, math.mat4_identity())?
+gfx.draw_instances(wall)?                      // mỗi khung một lời gọi, không chép lại ma trận
+gfx.flush()?
+print("ok")
+```
+
+## gfx.free_instances
+
+```flow
+use math
+let wall = gfx.instances(gfx.mesh_box()?, gfx.material(0.6, 0.5, 0.4)?, math.mat4_identity())?
+gfx.free_instances(wall)?
+print("ok")
+```
+
+## gfx.sprite
+
+```flow
+let hero = web.image("assets/hero.png", cols: 4)?
+// Ô 32 x 48 điểm ảnh, chân ở giữa cạnh dưới, mỗi điểm ảnh rộng 0,03 đơn vị.
+gfx.sprite(hero, [2.0, 0.0, -1.0], x: -16.0, y: -48.0, frame: 1, scale: 0.03, bias: 0.3)?
 gfx.flush()?
 print("ok")
 ```
@@ -2144,6 +2331,16 @@ let file = web.file_open("assets/map.txt")
 // Hỏi mỗi frame; `none` = chưa tải xong. Lấy được chữ rồi thì đừng gọi nữa.
 if let text = web.file_text(file) {
     print(str(len(str.split(text, "\n"))) + " dòng")
+}
+```
+
+## web.file_bytes
+
+```flow
+let file = web.file_open("assets/house.bin")
+// Như web.file_text nhưng không kiểm UTF-8. Chỉ lấy được một lần.
+if let data = web.file_bytes(file) {
+    print(bytes.to_text(data))
 }
 ```
 

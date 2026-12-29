@@ -7,6 +7,7 @@ use web
 record Load {
     name: string,
     file: int,
+    raw: bool,
 }
 
 record App {
@@ -17,9 +18,9 @@ record App {
     loads: list<Load>,
 }
 
-fn open(inout loads: list<Load>, name: string, path: string) {
+fn open(inout loads: list<Load>, name: string, path: string, raw: bool) {
     try {
-        list.push(loads, Load { name: name, file: web.file_open(path)? })
+        list.push(loads, Load { name: name, file: web.file_open(path)?, raw: raw })
     } catch e {
         print(name + " " + e.code)
     }
@@ -29,12 +30,27 @@ fn poll(inout loads: list<Load>) {
     for i in list.range(0, len(loads)) {
         if loads[i].file > 0 {
             try {
-                if let text = web.file_text(loads[i].file)? {
+                if loads[i].raw {
+                    if let data = web.file_bytes(loads[i].file)? {
+                        print(loads[i].name + " " + bytes.to_hex(data))
+                        try {
+                            web.file_text(loads[i].file)?
+                        } catch again {
+                            print(loads[i].name + " lần hai " + again.code)
+                        }
+                        loads[i].file = 0
+                    }
+                } else if let text = web.file_text(loads[i].file)? {
                     print(loads[i].name + " " + str.replace(text, "\n", "|"))
                     try {
                         web.file_text(loads[i].file)?
                     } catch again {
                         print(loads[i].name + " lần hai " + again.code)
+                    }
+                    try {
+                        web.file_bytes(loads[i].file)?
+                    } catch again {
+                        print(loads[i].name + " lấy byte sau chữ " + again.code)
                     }
                     loads[i].file = 0
                 }
@@ -105,13 +121,15 @@ fn frame(app: App, dt: float) -> result<App, error> {
 }
 
 var loads: list<Load> = []
-open(inout loads, "ok", "assets/chu.txt")
-open(inout loads, "tuyệt đối", "/assets/chu.txt")
-open(inout loads, "thiếu", "assets/khong-co.txt")
-open(inout loads, "hỏng", "assets/sai.txt")
-open(inout loads, "chuyển hướng", "assets/chuyen-huong.txt")
-open(inout loads, "ngoài quyền", "index.html")
-open(inout loads, "lách quyền", "assets/%2e%2e/index.html")
-open(inout loads, "máy khác", "http://127.0.0.1:9/assets/chu.txt")
-open(inout loads, "sai kiểu", "file:///etc/passwd")
+open(inout loads, "ok", "assets/chu.txt", false)
+open(inout loads, "tuyệt đối", "/assets/chu.txt", false)
+open(inout loads, "thiếu", "assets/khong-co.txt", false)
+open(inout loads, "hỏng", "assets/sai.txt", false)
+open(inout loads, "chuyển hướng", "assets/chuyen-huong.txt", false)
+open(inout loads, "ngoài quyền", "index.html", false)
+open(inout loads, "lách quyền", "assets/%2e%2e/index.html", false)
+open(inout loads, "máy khác", "http://127.0.0.1:9/assets/chu.txt", false)
+open(inout loads, "sai kiểu", "file:///etc/passwd", false)
+open(inout loads, "byte", "assets/sai.txt", true)
+open(inout loads, "byte thiếu", "assets/khong-co.bin", true)
 web.loop(App { text: "", shown: false, held: "", walking: false, loads: loads }, frame)?

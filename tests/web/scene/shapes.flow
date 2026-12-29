@@ -1,0 +1,63 @@
+// Ảnh và lưới tự sinh cho `tests/web/gfx.flow`.
+
+use math
+
+/// Ảnh BMP 32 bit có alpha dạng `data:`; mỗi điểm là `0xRRGGBBAA`, từ trái sang phải, trên xuống dưới.
+fn picture(width: int, height: int, pixels: list<int>) -> result<string, error> {
+    var b = bytes.new()
+    bytes.push_u16(b, 19778)?                           // "BM"
+    for value in [122 + 4 * len(pixels), 0, 122, 108, width, 4294967296 - height] {
+        bytes.push_u32(b, value)?
+    }
+    bytes.push_u16(b, 1)?
+    bytes.push_u16(b, 32)?
+    for value in [3, 4 * len(pixels), 2835, 2835, 0, 0, 4278190080, 16711680, 65280, 255, 1934772034] {
+        bytes.push_u32(b, value)?
+    }
+    for i in list.range(0, 12) {
+        bytes.push_u32(b, 0)?
+    }
+    for pixel in pixels {
+        bytes.push_u32(b, pixel)?
+    }
+    return ok("data:image/bmp;base64," + bytes.to_base64(b))
+}
+
+fn solid(pixel: int) -> result<string, error> {
+    return picture(2, 2, [pixel, pixel, pixel, pixel])
+}
+
+record Shape {
+    vertices: bytes,
+    indices: bytes,
+}
+
+/// Tấm vuông cạnh 2 quanh gốc, mặt trước nhìn về +Z. uv chạy 0..`tiles`, uv2 là 0..1, pháp tuyến là `normal` (i8).
+fn panel(tiles: float, normal: list<int>, color: int) -> result<Shape, error> {
+    var v = bytes.new()
+    for corner in [[-1, -1], [1, -1], [1, 1], [-1, 1]] {
+        let right = (corner[0] + 1) / 2
+        let down = (1 - corner[1]) / 2
+        for value in [float(corner[0]), float(corner[1]), 0.0] {
+            bytes.push_f32(v, value)?
+        }
+        for part in normal {
+            bytes.push(v, (part + 256) % 256)?
+        }
+        bytes.push(v, 0)?
+        bytes.push_f32(v, tiles * float(right))?
+        bytes.push_f32(v, tiles * float(down))?
+        bytes.push_u16(v, 65535 * right)?
+        bytes.push_u16(v, 65535 * down)?
+        bytes.push_u32(v, color)?
+    }
+    var i = bytes.new()
+    for index in [0, 1, 2, 0, 2, 3] {
+        bytes.push_u32(i, index)?
+    }
+    return ok(Shape { vertices: v, indices: i })
+}
+
+fn place(x: float, y: float, z: float, sx: float, sy: float, sz: float) -> result<list<float>, error> {
+    return math.mat4_mul(math.mat4_translate(x, y, z), math.mat4_scale(sx, sy, sz))
+}

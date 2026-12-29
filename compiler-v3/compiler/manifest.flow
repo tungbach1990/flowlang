@@ -59,7 +59,7 @@ record Manifest {
 
 /// Phiên bản compiler — **một nguồn** cho `--version` và so với `min_flow` (E5007).
 fn flow_version() -> string {
-    return "0.13.0"
+    return "0.14.0"
 }
 
 /// `a.b.c` → `[a, b, c]` số; phần không phải số tính 0.

@@ -128,6 +128,9 @@ mod host {
     pub fn file_text(_file: i64) -> FlowResult<Option<String>> {
         Err(off_platform())
     }
+    pub fn file_bytes(_file: i64) -> FlowResult<Option<Vec<u8>>> {
+        Err(off_platform())
+    }
     pub fn r#loop<T: 'static>(_state: T, _update: FrameHandler<T>) -> FlowResult<()> {
         Err(off_platform())
     }
@@ -153,7 +156,11 @@ mod host {
         Err(off_platform())
     }
 
-    pub fn image(_path: &str, _cols: i64, _rows: i64) -> FlowResult<i64> {
+    pub fn image(_path: &str, _cols: i64, _rows: i64, _own: bool) -> FlowResult<i64> {
+        Err(off_platform())
+    }
+
+    pub fn free_image(_image: i64) -> FlowResult<()> {
         Err(off_platform())
     }
 
@@ -363,7 +370,7 @@ mod wasm {
         js_focused(id)
     }
 
-    // ------------------------------------------------------------ file chữ
+    // ------------------------------------------------------------ file
 
     #[wasm_bindgen::prelude::wasm_bindgen]
     extern "C" {
@@ -372,47 +379,88 @@ mod wasm {
         fn js_file_resolve(path: &str) -> Vec<String>;
         #[wasm_bindgen(js_name = __flowWebFileOpen)]
         fn js_file_open(url: &str) -> f64;
-        /// `[trạng thái, chữ hoặc lý do lỗi]`.
+        /// `[trạng thái, chữ hoặc lý do lỗi]`; chữ chỉ lấy được một lần.
         #[wasm_bindgen(js_name = __flowWebFileText)]
         fn js_file_text(id: f64) -> Vec<String>;
+        /// `[trạng thái, lý do lỗi]`, không lấy nội dung.
+        #[wasm_bindgen(js_name = __flowWebFileState)]
+        fn js_file_state(id: f64) -> Vec<String>;
+        /// Lấy nội dung (một lần); chỉ gọi khi trạng thái là `ready`.
+        #[wasm_bindgen(js_name = __flowWebFileBytes)]
+        fn js_file_bytes(id: f64) -> Vec<u8>;
+    }
+
+    fn need_http(key: &str) -> FlowResult<()> {
+        if flow_core::grants::allows("network.http", key) {
+            return Ok(());
+        }
+        Err(FlowError::new(
+            "E3002",
+            format!("network.http: '{key}' ngoài scope được cấp trong Flow.toml"),
+        ))
+    }
+
+    fn resolve(what: &str, path: &str) -> FlowResult<(String, String)> {
+        match <[String; 2]>::try_from(js_file_resolve(path)) {
+            Ok([key, target]) => Ok((key, target)),
+            Err(_) => Err(FlowError::new(
+                "E4005",
+                format!("{what}: '{path}' không phải đường dẫn hay URL http(s)"),
+            )),
+        }
     }
 
     /// Bắt đầu tải rồi trả về ngay. Quyền xét trên URL trình duyệt đã chuẩn hoá, như `ws_open`.
     pub fn file_open(path: &str) -> FlowResult<i64> {
-        let resolved = js_file_resolve(path);
-        let [key, target] = resolved.as_slice() else {
-            return Err(FlowError::new(
-                "E4005",
-                format!("web.file_open: '{path}' không phải đường dẫn hay URL http(s)"),
-            ));
-        };
-        if !flow_core::grants::allows("network.http", key) {
-            return Err(FlowError::new(
-                "E3002",
-                format!("network.http: '{key}' ngoài scope được cấp trong Flow.toml"),
-            ));
+        let (key, target) = resolve("web.file_open", path)?;
+        need_http(&key)?;
+        Ok(js_file_open(&target) as i64)
+    }
+
+    /// URL để tải ảnh của `gfx.texture`. Ảnh của chính trang và `data:image/…` đi theo quyền vẽ; máy chủ khác là gọi mạng
+    /// ra ngoài nên phải có `network.http`.
+    pub(crate) fn image_url(what: &str, path: &str) -> FlowResult<String> {
+        if path.starts_with("data:image/") {
+            return Ok(path.to_string());
         }
-        Ok(js_file_open(target) as i64)
+        let (key, target) = resolve(what, path)?;
+        if !key.starts_with("self/") {
+            need_http(&key)?;
+        }
+        Ok(target)
+    }
+
+    /// `true` = tải xong, `false` = chưa; hỏng hoặc đã lấy thì là lỗi.
+    fn file_ready(what: &str, file: i64, state: &str, reason: &str) -> FlowResult<bool> {
+        match state {
+            "loading" => Ok(false),
+            "ready" => Ok(true),
+            "offline" => {
+                let mut error = FlowError::new("E4003", format!("{what}: {reason}"));
+                error.retryable = true;
+                Err(error)
+            }
+            "failed" => Err(FlowError::new("E4001", format!("{what}: {reason}"))),
+            _ => Err(FlowError::new(
+                "E4001",
+                format!("{what}: file {file} đã đọc xong hoặc không tồn tại"),
+            )),
+        }
     }
 
     pub fn file_text(file: i64) -> FlowResult<Option<String>> {
         let mut answer = js_file_text(file as f64).into_iter();
         let state = answer.next().unwrap_or_default();
         let text = answer.next().unwrap_or_default();
-        match state.as_str() {
-            "loading" => Ok(None),
-            "ready" => Ok(Some(text)),
-            "offline" => {
-                let mut error = FlowError::new("E4003", format!("web.file_text: {text}"));
-                error.retryable = true;
-                Err(error)
-            }
-            "failed" => Err(FlowError::new("E4001", format!("web.file_text: {text}"))),
-            _ => Err(FlowError::new(
-                "E4001",
-                format!("web.file_text: file {file} đã đọc xong hoặc không tồn tại"),
-            )),
-        }
+        Ok(file_ready("web.file_text", file, &state, &text)?.then_some(text))
+    }
+
+    pub fn file_bytes(file: i64) -> FlowResult<Option<Vec<u8>>> {
+        let mut answer = js_file_state(file as f64).into_iter();
+        let state = answer.next().unwrap_or_default();
+        let reason = answer.next().unwrap_or_default();
+        let ready = file_ready("web.file_bytes", file, &state, &reason)?;
+        Ok(ready.then(|| js_file_bytes(file as f64)))
     }
 
     /// Lưu state + handler rồi nhờ trình duyệt gọi `frame(dt)` mỗi frame.
@@ -537,12 +585,19 @@ mod wasm {
 
     #[wasm_bindgen::prelude::wasm_bindgen]
     extern "C" {
-        /// `[u0, v0, u1, v1, advance, width]` của một ký tự ở cỡ chữ; ô trống có width 0.
+        /// Đầu khung hình: dọn ảnh đã xoá, đưa texture tải xong lên GPU, dựng lại atlas nếu khung trước đầy.
+        /// `true` = atlas vừa dựng lại, mọi uv đã nhớ đều sai.
+        #[wasm_bindgen(js_name = __flowWebFrameBegin)]
+        fn js_frame_begin() -> bool;
+        /// `[u0, v0, u1, v1, advance, width]` của một ký tự ở cỡ chữ; ô trống có width 0. Có số thứ bảy = atlas đầy,
+        /// khung sau hỏi lại.
         #[wasm_bindgen(js_name = __flowWebGlyph)]
         fn js_glyph(ch: u32, size: f64) -> Vec<f64>;
         /// Bắt đầu tải ảnh, trả id (>= 2).
         #[wasm_bindgen(js_name = __flowWebImage)]
-        fn js_image(path: &str) -> f64;
+        fn js_image(path: &str, own: bool) -> f64;
+        #[wasm_bindgen(js_name = __flowWebFreeImage)]
+        fn js_free_image(id: f64);
         /// `[tex, u0, v0, u1, v1, w, h]`; toàn số 0 khi chưa tải xong.
         #[wasm_bindgen(js_name = __flowWebImageInfo)]
         fn js_image_info(id: f64) -> Vec<f64>;
@@ -575,7 +630,6 @@ mod wasm {
         /// Cache số đo glyph theo (ký tự, cỡ chữ).
         static GLYPH_CACHE: RefCell<BTreeMap<(u32, i64), [f64; 6]>> =
             const { RefCell::new(BTreeMap::new()) };
-        static NEXT_IMAGE: RefCell<i64> = const { RefCell::new(2) };
     }
 
     /// Thêm một quad (4 góc + 4 uv) vào lô của `texture`.
@@ -636,8 +690,8 @@ mod wasm {
         Ok(())
     }
 
-    pub fn image(path: &str, cols: i64, rows: i64) -> FlowResult<i64> {
-        let id = js_image(path) as i64;
+    pub fn image(path: &str, cols: i64, rows: i64, own: bool) -> FlowResult<i64> {
+        let id = js_image(path, own) as i64;
         if id < 2 {
             return Err(FlowError::new(
                 "E4005",
@@ -649,6 +703,25 @@ mod wasm {
             images.borrow_mut().entry(id).or_insert([0.0; 7]);
         });
         Ok(id)
+    }
+
+    pub fn free_image(image: i64) -> FlowResult<()> {
+        if SHEETS
+            .with(|sheets| sheets.borrow_mut().remove(&image))
+            .is_none()
+        {
+            return Err(unknown_image("web.free_image", image));
+        }
+        IMAGES.with(|images| images.borrow_mut().remove(&image));
+        js_free_image(image as f64);
+        Ok(())
+    }
+
+    fn unknown_image(what: &str, image: i64) -> FlowError {
+        FlowError::new(
+            "E4005",
+            format!("{what}: ảnh {image} chưa được nạp bằng web.image hoặc đã xoá"),
+        )
     }
 
     /// `[tex, u0, v0, u1, v1, w, h]` của ảnh, cache tới khi tải xong.
@@ -675,6 +748,57 @@ mod wasm {
         ids.iter().all(|id| js_image_ready(*id as f64))
     }
 
+    /// Một ô của sprite sheet: texture, uv bốn góc (từ trên trái, theo chiều kim đồng hồ) và cỡ theo điểm ảnh.
+    pub(crate) struct Cell {
+        pub texture: i64,
+        pub uv: [(f64, f64); 4],
+        pub width: f64,
+        pub height: f64,
+    }
+
+    /// Ô `frame` của ảnh; `None` khi ảnh chưa tải xong (bỏ qua khung này, không phải lỗi).
+    pub(crate) fn sheet_cell(
+        what: &str,
+        image: i64,
+        frame: i64,
+        flip: bool,
+    ) -> FlowResult<Option<Cell>> {
+        let (cols, rows) = SHEETS
+            .with(|sheets| sheets.borrow().get(&image).copied())
+            .ok_or_else(|| unknown_image(what, image))?;
+        let Some([texture, au0, av0, au1, av1, w, h]) = image_info(image) else {
+            return Ok(None);
+        };
+        let frame = frame.rem_euclid(cols * rows);
+        let col = frame % cols;
+        let row = frame / cols;
+        // uv của ô nằm **trong** vùng ảnh của atlas.
+        let span_u = au1 - au0;
+        let span_v = av1 - av0;
+        let u0 = au0 + span_u * col as f64 / cols as f64;
+        let u1 = au0 + span_u * (col + 1) as f64 / cols as f64;
+        let v0 = av0 + span_v * row as f64 / rows as f64;
+        let v1 = av0 + span_v * (row + 1) as f64 / rows as f64;
+        let (u0, u1) = if flip { (u1, u0) } else { (u0, u1) };
+        Ok(Some(Cell {
+            texture: texture as i64,
+            uv: unit_uv(u0, v0, u1, v1),
+            width: w / cols as f64,
+            height: h / rows as f64,
+        }))
+    }
+
+    /// Bốn góc của ô đặt tại `(x, y)`, quay quanh tâm ô.
+    pub(crate) fn cell_corners(x: f64, y: f64, w: f64, h: f64, rotate: f64) -> [(f64, f64); 4] {
+        if rotate == 0.0 {
+            return axis_rect(x, y, w, h);
+        }
+        let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+        let (sin, cos) = rotate.sin_cos();
+        axis_rect(-w / 2.0, -h / 2.0, w, h)
+            .map(|(px, py)| (cx + px * cos - py * sin, cy + px * sin + py * cos))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn sprite(
         image: i64,
@@ -686,52 +810,13 @@ mod wasm {
         alpha: f64,
         flip: bool,
     ) -> FlowResult<()> {
-        let (cols, rows) = SHEETS
-            .with(|sheets| sheets.borrow().get(&image).copied())
-            .ok_or_else(|| {
-                FlowError::new("E4005", format!("ảnh {image} chưa được nạp bằng web.image"))
-            })?;
-        // Ảnh chưa tải xong: bỏ qua frame này, không phải lỗi.
-        let Some([tex, au0, av0, au1, av1, w, h]) = image_info(image) else {
+        let Some(cell) = sheet_cell("web.sprite", image, frame, flip)? else {
             return Ok(());
-        };
-        if w <= 0.0 || h <= 0.0 {
-            return Ok(());
-        }
-        let cell_w = w / cols as f64 * scale;
-        let cell_h = h / rows as f64 * scale;
-        let total = cols * rows;
-        let frame = if total > 0 {
-            frame.rem_euclid(total)
-        } else {
-            0
-        };
-        let col = frame % cols;
-        let row = frame / cols;
-        // uv của ô nằm **trong** vùng ảnh của atlas.
-        let span_u = au1 - au0;
-        let span_v = av1 - av0;
-        let u0 = au0 + span_u * col as f64 / cols as f64;
-        let u1 = au0 + span_u * (col + 1) as f64 / cols as f64;
-        let v0 = av0 + span_v * row as f64 / rows as f64;
-        let v1 = av0 + span_v * (row + 1) as f64 / rows as f64;
-        let (u0, u1) = if flip { (u1, u0) } else { (u0, u1) };
-        let corners = if rotate == 0.0 {
-            axis_rect(x, y, cell_w, cell_h)
-        } else {
-            let (cx, cy) = (x + cell_w / 2.0, y + cell_h / 2.0);
-            let (sin, cos) = rotate.sin_cos();
-            let mut out = [(0.0, 0.0); 4];
-            let base = axis_rect(-cell_w / 2.0, -cell_h / 2.0, cell_w, cell_h);
-            for (index, (px, py)) in base.iter().enumerate() {
-                out[index] = (cx + px * cos - py * sin, cy + px * sin + py * cos);
-            }
-            out
         };
         push_quad(
-            tex as i64,
-            corners,
-            unit_uv(u0, v0, u1, v1),
+            cell.texture,
+            cell_corners(x, y, cell.width * scale, cell.height * scale, rotate),
+            cell.uv,
             (1.0, 1.0, 1.0, alpha.clamp(0.0, 1.0)),
         );
         Ok(())
@@ -751,7 +836,9 @@ mod wasm {
                     for (index, value) in raw.iter().take(6).enumerate() {
                         out[index] = *value;
                     }
-                    GLYPH_CACHE.with(|cache| cache.borrow_mut().insert(key, out));
+                    if raw.len() == 6 {
+                        GLYPH_CACHE.with(|cache| cache.borrow_mut().insert(key, out));
+                    }
                     out
                 });
             let [u0, v0, u1, v1, advance, width] = metrics;
@@ -811,8 +898,25 @@ mod wasm {
         let batches = BATCHES.with(|batches| std::mem::take(&mut *batches.borrow_mut()));
         js_flush(&verts, &batches);
     }
+    /// Atlas vừa dựng lại: quên mọi uv đã nhớ, kể cả của đỉnh gom từ trước mà chưa vẽ.
+    fn forget_atlas() {
+        GLYPH_CACHE.with(|cache| cache.borrow_mut().clear());
+        IMAGES.with(|images| {
+            images
+                .borrow_mut()
+                .values_mut()
+                .for_each(|info| *info = [0.0; 7])
+        });
+        VERTS.with(|verts| verts.borrow_mut().clear());
+        BATCHES.with(|batches| batches.borrow_mut().clear());
+        crate::gfx::forget_sprites();
+    }
+
     /// Gọi một frame. Trả `Err` thì vòng lặp dừng (JS in lỗi ra console).
     pub fn frame(dt: f64) -> FlowResult<()> {
+        if js_frame_begin() {
+            forget_atlas();
+        }
         // Tab bị ẩn rồi quay lại: `dt` có thể là vài giây, nhân vật sẽ nhảy cóc.
         let dt = if dt.is_finite() {
             dt.clamp(0.0, 0.1)
@@ -862,6 +966,9 @@ mod tests {
         assert_eq!(clear("#fff").unwrap_err().code, "E2015");
         assert_eq!(r#loop(0i64, |n, _| Ok(n)).unwrap_err().code, "E2015");
         assert_eq!(frame(0.016).unwrap_err().code, "E2015");
+        assert_eq!(file_bytes(1).unwrap_err().code, "E2015");
+        assert_eq!(image("a.png", 1, 1, true).unwrap_err().code, "E2015");
+        assert_eq!(free_image(2).unwrap_err().code, "E2015");
         assert!(!key("a"));
         assert_eq!(width(), 0);
     }

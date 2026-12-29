@@ -795,6 +795,23 @@ fn build_purity(borrow entry: Program, borrow units: list<Unit>) -> Purity {
 }
 
 /// Vì sao điều kiện không dùng được trong contract ("" = được).
+/// API **sửa tại chỗ** đối số 0 (`mutates = "arg0"` trong `registry/core.toml`).
+/// Danh sách này phải khớp registry: `check-m0` đọc thân hàm này để so.
+fn mutates_arg0(borrow name: string) -> bool {
+    return match name {
+        "list.push" => true,
+        "list.pop" => true,
+        "list.truncate" => true,
+        "map.insert" => true,
+        "map.remove" => true,
+        "bytes.push" => true,
+        "bytes.push_u16" => true,
+        "bytes.push_u32" => true,
+        "bytes.push_f32" => true,
+        _ => false,
+    }
+}
+
 fn clause_problem(borrow exprs: list<Expr>, cond: int, borrow purity: Purity) -> string {
     for id in expr_closure(exprs, [cond]) {
         let kind = clone(exprs[id].kind)
@@ -803,7 +820,7 @@ fn clause_problem(borrow exprs: list<Expr>, cond: int, borrow purity: Purity) ->
         if reason != "" {
             return reason
         }
-        if name == "list.push" || name == "map.insert" || name == "map.remove" || name == "bytes.push" || name == "list.pop" || name == "list.truncate" {
+        if mutates_arg0(name) {
             return "'" + name + "' sửa đối số"
         }
         if name == "" {

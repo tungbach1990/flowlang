@@ -3,3 +3,8 @@ text = AB
 slice = <bytes 1>
 concat = <bytes 4>
 equal = true
+hex = 01ffffffffffff000000bf
+u16 = 65535, u32 = 4294967295, f32 = -0.5
+ghi: E4005
+đọc: E4005
+vẫn 11 byte
