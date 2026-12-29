@@ -5,6 +5,9 @@
 //! đòi: (a) không có lỗi console, (b) có lời gọi `gfx.flush` (đếm trong JS), (c) hai khung khác
 //! nhau > 1 % byte — tức vòng lặp frame đang vẽ và cảnh đang quay.
 //!
+//! Sau đó build `tests/web/layers.flow` và đọc điểm ảnh (`tools/wasm/layers.mjs`): lớp 2D còn trên cảnh 3D, vật thể
+//! thêm sau khung đầu vẫn hiện, chuột phải không tính là `web.clicked`.
+//!
 //! Cần: node + Chrome (script tự tìm, đặt `CHROME` để chỉ định). Không có thì FAIL kèm hướng dẫn.
 
 use std::path::Path;
@@ -32,6 +35,20 @@ pub fn run(root: &Path) -> bool {
     for line in stdout.lines().filter(|line| !line.trim().is_empty()) {
         println!("  {line}");
     }
-    println!("PASS: gfx-check (3d-cube vẽ được, khung hình thay đổi)");
+    let Some(stdout) = common::browser_demo_gate(
+        root,
+        &binary,
+        "gfx-check-layers",
+        "tests/web/layers.flow",
+        "--min-size",
+        "tools/wasm/layers.mjs",
+        &[],
+    ) else {
+        return false;
+    };
+    for line in stdout.lines().filter(|line| line.starts_with("OK")) {
+        println!("  {line}");
+    }
+    println!("PASS: gfx-check (3d-cube vẽ được, khung hình thay đổi, lớp 2D và chuột đúng)");
     true
 }

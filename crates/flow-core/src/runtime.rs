@@ -616,7 +616,8 @@ impl Runtime {
         let mut wake = lock(&self.state.wake);
         loop {
             self.heartbeat();
-            if signal::requested() {
+            // Cờ signal không tự hạ: đã yêu cầu dừng rồi thì đi tiếp xuống drain, không quay lại đây.
+            if signal::requested() && !self.cancelled() {
                 drop(wake);
                 self.request_shutdown("signal");
                 wake = lock(&self.state.wake);
@@ -1506,7 +1507,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 ///
 /// Handler chỉ set một `AtomicBool` (async-signal-safe). Việc đổi cờ thành
 /// shutdown request do coordinator/supervise làm ở thread thường, nên không có
-/// lock nào bị lấy trong signal context.
+/// lock nào bị lấy trong signal context. Tín hiệu lần hai kết thúc tiến trình ngay (exit 2).
 ///
 /// ponytail: FFI tối thiểu, không dependency. Mục tiêu đã duyệt là dùng thư viện
 /// signal đa nền tảng (`ctrlc`); M1 chưa fetch được crate đó nên giữ đường này,
@@ -1520,8 +1521,9 @@ pub mod signal {
         STOP_REQUESTED.load(Ordering::Acquire)
     }
 
-    fn mark_stop() {
-        STOP_REQUESTED.store(true, Ordering::Release);
+    /// `true` nếu đây là tín hiệu lần hai trở đi.
+    fn mark_stop() -> bool {
+        STOP_REQUESTED.swap(true, Ordering::AcqRel)
     }
 
     #[cfg(unix)]
@@ -1530,9 +1532,13 @@ pub mod signal {
         // phát bộ nhớ. SIGINT/SIGTERM là hằng số POSIX ổn định (2 và 15).
         unsafe extern "C" {
             fn signal(signum: i32, handler: usize) -> usize;
+            fn _exit(code: i32) -> !;
         }
         extern "C" fn on_signal(_signum: i32) {
-            mark_stop();
+            if mark_stop() {
+                // SAFETY: `_exit` là async-signal-safe, không chạy atexit nên không chờ lock nào.
+                unsafe { _exit(super::EXIT_FORCED) };
+            }
         }
         const SIGINT: i32 = 2;
         const SIGTERM: i32 = 15;
@@ -1554,12 +1560,21 @@ pub mod signal {
                 handler: Option<extern "system" fn(u32) -> i32>,
                 add: i32,
             ) -> i32;
+            fn GetCurrentProcess() -> isize;
+            fn TerminateProcess(process: isize, code: u32) -> i32;
         }
+        /// Windows giết tiến trình 5 s sau khi gửi sự kiện đóng cửa sổ, hoặc ngay khi handler trả về.
+        const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_millis(4_800);
         extern "system" fn on_ctrl(kind: u32) -> i32 {
-            mark_stop();
-            // CTRL_CLOSE/LOGOFF/SHUTDOWN: đặt cờ rồi để OS xử lý (không giữ process).
+            let again = mark_stop();
+            // CTRL_CLOSE/LOGOFF/SHUTDOWN: giữ thread này để runtime kịp drain; drain xong thì tiến trình tự thoát.
             if kind == 2 || kind == 5 || kind == 6 {
+                std::thread::sleep(CLOSE_WAIT);
                 return 0;
+            }
+            if again {
+                // SAFETY: kết thúc chính tiến trình này, không chờ lock của thread đang drain.
+                unsafe { TerminateProcess(GetCurrentProcess(), super::EXIT_FORCED as u32) };
             }
             // CTRL_C/CTRL_BREAK: nhận xử lý, runtime drain rồi thoát.
             1

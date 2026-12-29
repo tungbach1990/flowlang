@@ -81,7 +81,7 @@ Build web + serve + theo dõi file + `Page.reload` qua CDP (đo: build 0,86–1,
 
 ## 3. Phiên bản & artifact
 
-- `flow --version` = **0.10.0** (version workspace trong `Cargo.toml`).
+- `flow --version` = **0.10.1** (version workspace trong `Cargo.toml`).
 - Toolchain: xem `rust-toolchain.toml` (pin, không dùng latest).
 - Artifact: `release/flow` trong target dir của cargo (mặc định `target/release/flow`,
   đổi được bằng `build.target-dir` trong `.cargo/config.toml`).
@@ -306,6 +306,13 @@ Gồm việc của `learngo.md` và đợt sửa theo [neon-review.md](neon-revi
 - **Giới hạn**: property test là thử nhiều ca, không phải chứng minh; `flow verify` (SMT) chưa làm (`formal.md` §8). Khoá lạ trong
   khối `service` (gõ sai tên) vẫn bị bỏ qua im lặng. Mã nguồn và gói Windows ở
   <https://github.com/tungbach1990/flowlang>; chưa có gói cho Linux.
+
+## Flow v0.10.1 — sửa lỗi tắt server và lớp vẽ web
+
+- **Server dừng được bằng Ctrl+C / SIGTERM.** Từ 0.10.0 trở về trước, service đóng xong nhưng tiến trình không thoát và chiếm trọn một
+  nhân CPU. Tín hiệu thứ hai thoát ngay (mã 2); đóng cửa sổ console trên Windows có chờ drain (tối đa khoảng 5 giây).
+- **Web**: vẽ `web.*` cùng `gfx` không mất lớp nào; số vật thể `gfx` tăng giữa chừng vẫn hiện; chuột phải không còn là `web.clicked`.
+- Ai chạy `service` nên nâng cấp. Không đổi cú pháp hay API; chương trình dùng chuột phải như chuột trái sẽ thấy khác.
 
 ## Flow v0.10.0 — JSON ↔ record, `service` ổn định
 

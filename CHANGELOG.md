@@ -46,6 +46,18 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 - 2026-12-25 — §5: `result` ở `for`/`if let`/`parallel`/`match`, gốc của `x[i]` và đối số generic bắt viết `?` (`E2003`) → nay tự unwrap như mọi chỗ khác.
 - 2026-12-25 — §5: `process.run("x").stdout` (field trên lời gọi trả `result`) qua `check` sạch rồi build hỏng (`E5003`) → nay tự unwrap, chạy được.
 
+## 0.10.1 — 2026-12-29
+
+### Sửa lỗi
+
+- **Chương trình có service không dừng được bằng Ctrl+C / SIGTERM**: service đóng xong nhưng tiến trình quay vòng mãi, chiếm trọn một nhân
+  CPU, phải giết bằng tay. Nay drain rồi thoát mã 0 (`crates/flow-core/tests/stop_signal.rs`, tín hiệu thật trên Windows và Linux).
+- **Tín hiệu dừng lần hai** thoát ngay với mã 2 như `specs/runtime.md` §8 đã ghi; trước đây không có tác dụng.
+- **Đóng cửa sổ console trên Windows** giết chương trình trước khi kịp drain. Nay chờ drain, tối đa khoảng 5 giây (trần của Windows).
+- **Lớp 2D `web.*` biến mất khi vẽ cùng `gfx`** trong một khung.
+- **Vật thể `gfx` biến mất** khi một khung vẽ nhiều vật hơn khung đầu tiên.
+- **Chuột phải và chuột giữa bị tính là `web.clicked` / `web.mouse_down`**: nay chỉ nút trái (và chạm).
+
 ## 0.10.0 — 2026-12-29
 
 ### Thêm

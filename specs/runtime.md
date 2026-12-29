@@ -205,7 +205,11 @@ thời gian còn lại.
 - `[runtime] keepalive_idle` (mặc định `30s`) là thời gian giữ kết nối HTTP rảnh; khi shutdown,
   kết nối rảnh được đánh thức và đóng ngay thay vì chờ hết thời gian này (specs/api-server.md §3.1).
 - Trigger: SIGINT/SIGTERM, sự kiện đóng ứng dụng của GUI, critical failure, hết hạn drain.
-- Signal lần hai: thoát ngay, exit 2.
+- Signal lần hai: thoát ngay, exit 2, không chờ drain.
+- Đóng cửa sổ console, đăng xuất hoặc tắt máy (Windows): drain như signal, nhưng Windows giết tiến trình sau khoảng 5 s dù
+  `shutdown_timeout` dài hơn. Việc phải lưu lâu hơn thì lưu định kỳ, đừng dồn tới lúc tắt.
+- Kiểm bằng tín hiệu thật: `cargo test -p flow-core --test stop_signal`. Đóng cửa sổ console: kiểm tay 2026-12-29 (service cần 1,5 s để
+  drain lưu xong rồi thoát mã 0).
 - **Watchdog độc lập**: thread riêng chỉ đọc atomics và deadline, **không lấy lock của
   người dùng**, hết hạn thì kết thúc process. Đây là cơ chế bảo đảm deadline vẫn hiệu lực
   khi cleanup bị block hoặc khi một thread giữ lock.

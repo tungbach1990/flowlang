@@ -156,6 +156,11 @@ if (canvas) {
     held.clear();
     mouse.down = false;
   });
+  // Nút đang giữ. Bấm thêm nút khi đã giữ nút khác không có `pointerdown`, chỉ có `pointermove` với `buttons` mới.
+  const trackButtons = (event) => {
+    mouse.down = (event.buttons & 1) !== 0;
+    if (mouse.down && event.button === 0) clickedThisFrame = true;
+  };
   // Pointer = chuột + cảm ứng trên cùng một đường (Pointer Events).
   const trackPointer = (event) => {
     const rect = canvas.getBoundingClientRect();
@@ -164,15 +169,18 @@ if (canvas) {
   };
   canvas.addEventListener('pointerdown', (event) => {
     trackPointer(event);
-    mouse.down = true;
-    clickedThisFrame = true;
+    trackButtons(event);
     // Cảm ứng: chặn scroll/zoom để không cướp thao tác chơi.
     if (event.pointerType !== 'mouse') event.preventDefault();
     if (canvas.setPointerCapture) canvas.setPointerCapture(event.pointerId);
   });
-  canvas.addEventListener('pointermove', trackPointer);
-  addEventListener('pointerup', () => {
-    mouse.down = false;
+  canvas.addEventListener('pointermove', (event) => {
+    trackPointer(event);
+    // `button` là -1 khi chỉ di chuyển, >= 0 khi một nút vừa đổi trạng thái.
+    if (event.button >= 0) trackButtons(event);
+  });
+  addEventListener('pointerup', (event) => {
+    if (event.button === 0) mouse.down = false;
   });
   addEventListener('pointercancel', () => {
     mouse.down = false;
@@ -852,8 +860,6 @@ function gfxEnsureProgram() {
   );
   gfxState.vao = gl.createVertexArray();
   gfxState.instanceBuffer = gl.createBuffer();
-  gl.enable(gl.DEPTH_TEST);
-  gl.enable(gl.CULL_FACE);
 }
 
 function gfxMeshBuffer(kind) {
@@ -964,6 +970,8 @@ function gfxFlushBody() {
   gl.uniformMatrix4fv(gl.getUniformLocation(program, 'projection'), false, projection);
   gl.uniform3fv(gl.getUniformLocation(program, 'lightDir'), gfxState.light);
 
+  gl.enable(gl.DEPTH_TEST);
+  gl.enable(gl.CULL_FACE);
   gl.bindVertexArray(gfxState.vao);
   for (const [mesh, batch] of gfxState.batches) {
     if (batch.count === 0) continue;
@@ -979,7 +987,8 @@ function gfxFlushBody() {
     gl.bindBuffer(gl.ARRAY_BUFFER, batch.buffer);
     const viewData = batch.data.subarray(0, needed);
     if (batch.capacity < needed) {
-      gl.bufferData(gl.ARRAY_BUFFER, viewData, gl.DYNAMIC_DRAW);
+      // Cấp đủ cho cả `data`, đúng bằng `capacity`: cấp thiếu thì `bufferSubData` khung sau bị từ chối.
+      gl.bufferData(gl.ARRAY_BUFFER, batch.data, gl.DYNAMIC_DRAW);
       batch.capacity = batch.data.length;
     } else {
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, viewData);
@@ -997,6 +1006,10 @@ function gfxFlushBody() {
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, batch.count);
     batch.count = 0;
   }
+  // Trả lại trạng thái cho lớp 2D (`__flowWebFlush` vẽ cuối khung, dùng VAO mặc định và không xét chiều sâu).
+  gl.bindVertexArray(null);
+  gl.disable(gl.DEPTH_TEST);
+  gl.disable(gl.CULL_FACE);
 };
 // Ghi **N** instance trong một lời gọi: `flat` là 16 float mỗi instance (nối tiếp). Đây là API cần
 // dùng khi vẽ hàng nghìn vật mỗi khung — chi phí wasm→JS cho mỗi `gfx.draw` là nghẽn thật (đo:

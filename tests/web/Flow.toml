@@ -1,0 +1,9 @@
+# Chương trình của gate `flow-tools gfx-check`, phần lớp vẽ và nút chuột (specs/wasm.md §12).
+[project]
+name = "web-check"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"web.canvas" = true
+"web.gpu" = true

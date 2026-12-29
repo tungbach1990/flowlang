@@ -1,0 +1,38 @@
+// Lớp 2D vẽ cùng khung với `gfx`, số vật thể tăng dần, và chuột trái/phải. `tools/wasm/layers.mjs` đọc điểm ảnh.
+//
+// - Khung đầu vẽ 1 hộp ngoài màn hình, các khung sau thêm hộp đỏ giữa màn hình: buffer phải lớn theo.
+// - Ô xanh lá 2D ở góc trái trên: `gfx` không được làm mất lớp 2D.
+// - Ô xanh dương ở góc phải trên hiện sau một lần `web.clicked`: chuột phải không được tính.
+
+use math
+use gfx
+
+record World {
+    frames: int,
+    clicks: int,
+}
+
+fn frame(world: World, dt: float) -> result<World, error> {
+    gfx.clear("#000000")?
+    gfx.camera(math.vec3(0.0, 0.0, 5.0), math.vec3(0.0, 0.0, 0.0), 0.9)?
+    gfx.light(math.vec3(0.0, 0.0, -1.0))?
+    let cube = gfx.mesh_box()?
+    let red = gfx.material(1.0, 0.0, 0.0)?
+    gfx.draw(cube, red, math.mat4_translate(100.0, 0.0, 0.0))?
+    if world.frames > 5 {
+        gfx.draw(cube, red, math.mat4_translate(0.0, 0.0, 0.0))?
+    }
+    gfx.flush()?
+
+    web.rect(10.0, 10.0, 60.0, 60.0, "#00ff00")?
+    var clicks = world.clicks
+    if web.clicked() {
+        clicks += 1
+    }
+    if clicks > 0 {
+        web.rect(float(web.width()) - 70.0, 10.0, 60.0, 60.0, "#0000ff")?
+    }
+    return ok(World { frames: world.frames + 1, clicks: clicks })
+}
+
+web.loop(World { frames: 0, clicks: 0 }, frame)?

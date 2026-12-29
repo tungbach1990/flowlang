@@ -4903,7 +4903,7 @@ fn registry_data__all() -> Vec<ApiInfo> {
 
 fn manifest__flow_version() -> flow_core::FlowString {
     flow_core::runtime::checkpoint();
-    return flow_core::FlowString::from_static("0.10.0");
+    return flow_core::FlowString::from_static("0.10.1");
 }
 
 fn manifest__version_parts(text: flow_core::FlowString) -> Vec<i64> {

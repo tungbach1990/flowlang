@@ -314,8 +314,8 @@ chụp, không gọi JS.
 |---|---|
 | `web.key(name)` / `web.pressed(name)` | phím đang giữ / vừa nhấn trong frame (edge) |
 | `web.mouse_x()` / `web.mouse_y()` | toạ độ con trỏ trong canvas (CSS px); trên cảm ứng là điểm chạm |
-| `web.mouse_down()` | đang giữ chuột/ngón tay |
-| `web.clicked()` | **vừa** bấm/chạm trong frame này (edge) — dùng cho "tap để bắt đầu"/bắn từng phát |
+| `web.mouse_down()` | đang giữ chuột **trái**/ngón tay |
+| `web.clicked()` | **vừa** bấm chuột trái/chạm trong frame này (edge) — dùng cho "tap để bắt đầu"/bắn từng phát |
 
 Trang có `<meta name="viewport">` + `touch-action:none` + `overscroll-behavior:none` nên cảm
 ứng không scroll/zoom; `pointerdown` trên cảm ứng được `preventDefault()`.
@@ -464,6 +464,9 @@ kiến trúc với renderer 2D, nhờ vậy wasm không kéo `web-sys` WebGL bin
 | `gfx.draw(mesh, material, mat4)` | ghi một instance vào batch |
 | `gfx.flush()` | **một** draw call instanced cho mọi instance của khung |
 
+**Vẽ 2D cùng khung**: gọi `gfx.clear` … `gfx.flush` trước, rồi `web.rect`/`web.sprite`/`web.text`; lớp 2D luôn nằm trên cảnh 3D. Đừng gọi
+`web.clear` trong khung có `gfx` (xoá luôn cảnh 3D).
+
 Chi tiết cài đặt: mỗi instance là 16 float ma trận + 3 float màu (stride 19 float); vertex
 attribute 0/1 là position/normal, 2..5 là bốn cột mat4, 6 là màu — tất cả `vertexAttribDivisor=1`.
 Gộp theo mesh nên nhiều mesh khác nhau = nhiều draw call, cùng mesh = một.
@@ -480,7 +483,8 @@ nên **không** viết `?` sau `math.vec3`/`mat4_rotate_y`/`mat4_translate`/`mat
 
 Gate `flow-tools gfx-check`: build `demos/3d-cube` → chụp hai khung bằng CDP (`tools/wasm/shot.mjs`)
 → đòi (a) không lỗi console, (b) `gfx.flush` có chạy (đếm trong JS qua `__flowGfxStats`), (c) hai
-khung khác nhau > 1 % byte.
+khung khác nhau > 1 % byte. Rồi build `tests/web/layers.flow` và đọc điểm ảnh (`tools/wasm/layers.mjs`): lớp 2D còn trên `gfx`, vật
+thể thêm sau khung đầu vẫn hiện, chuột phải không tính là `web.clicked`.
 
 Đo được: **89 flush / 178 instance** trong ~1,8 s (2 instance mỗi khung: hộp + sàn), hai khung
 khác **93,3 %** byte, ảnh `target/gfx-check.png` cho thấy hộp lập phương có đổ sáng (mặt trên sáng

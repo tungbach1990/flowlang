@@ -742,7 +742,7 @@ dependencies = [
 
 [[package]]
 name = "flow-cli"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "clap",
  "toml",
@@ -750,7 +750,7 @@ dependencies = [
 
 [[package]]
 name = "flow-core"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "chrono",
  "croner",
@@ -761,7 +761,7 @@ dependencies = [
 
 [[package]]
 name = "flow-std"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "flow-core",
  "futures-util",
@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "flow-tools"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "clap",
  "serde_json",
