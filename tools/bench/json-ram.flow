@@ -1,0 +1,16 @@
+// Đọc một văn bản JSON khoảng 30 MB vào list record: đo thời gian ở đây, đo RAM cao nhất từ ngoài.
+use json
+
+record Unit { id: int, name: string, x: int, y: int, hp: int }
+
+var body = "["
+for i in list.range(0, 500000) {
+    if i > 0 { body += "," }
+    body += "{\"id\":" + str(i) + ",\"name\":\"unit so " + str(i) + "\",\"x\":" + str(i) + ",\"y\":5,\"hp\":100}"
+}
+body += "]"
+print("MB\t" + str(len(body) / 1000000))
+let t = int(now())
+let units: list<Unit> = json.decode(body)?
+print("decode ms\t" + str(int(now()) - t))
+print("so record\t" + str(len(units)))

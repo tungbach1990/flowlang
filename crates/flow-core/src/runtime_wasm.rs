@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::{FlowError, FlowResult};
 
-pub const RUNTIME_CONTRACT_VERSION: u32 = 8;
+pub const RUNTIME_CONTRACT_VERSION: u32 = 9;
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_FAILURE: i32 = 1;
 pub const EXIT_FORCED: i32 = 2;
@@ -78,6 +78,13 @@ pub fn from_panic(_payload: Box<dyn std::any::Any + Send>) -> FlowResult<()> {
 }
 
 pub fn checkpoint() {}
+
+/// Checkpoint ở đầu vòng lặp và đầu thân hàm; wasm không có tín hiệu dừng và chưa đo stack nên cả hai rỗng.
+#[inline(always)]
+pub fn tick() {}
+
+#[inline(always)]
+pub fn enter() {}
 
 /// Wasm không có thread stack lớn: chạy thẳng `f` (trần stack chưa đo trên wasm, `specs/runtime.md`).
 pub fn run_large_stack<F, R>(f: F) -> R

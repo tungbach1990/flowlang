@@ -22,30 +22,30 @@ struct User {
 }
 
 fn get_user(id: i64) -> flow_core::FlowResult<flow_core::FlowString> {
-    flow_core::runtime::checkpoint();
+    flow_core::runtime::enter();
     __FLOW_LINE.with(|c| c.set(18));
     return flow_core::ok(flow_core::concat(&["user ", &*flow_core::show(&(id))]));
 }
 
 fn search(q: flow_core::FlowString, limit: i64) -> flow_core::FlowResult<flow_core::FlowString> {
-    flow_core::runtime::checkpoint();
+    flow_core::runtime::enter();
     __FLOW_LINE.with(|c| c.set(23));
     return flow_core::ok(flow_core::concat(&[&*q, ":", &*flow_core::show(&(limit))]));
 }
 
 fn profile(id: i64) -> flow_core::FlowResult<User> {
-    flow_core::runtime::checkpoint();
+    flow_core::runtime::enter();
     return flow_core::ok(User { id: id, name: flow_core::FlowString::from_static("an") });
 }
 
 fn create_user(user: &User) -> flow_core::FlowResult<flow_core::FlowString> {
-    flow_core::runtime::checkpoint();
+    flow_core::runtime::enter();
     __FLOW_LINE.with(|c| c.set(33));
     return flow_core::ok(flow_core::concat(&[&*user.name, ":", &*flow_core::show(&(user.id))]));
 }
 
 fn chat(conn: flow_std::ws::WsConn) -> flow_core::FlowResult<()> {
-    flow_core::runtime::checkpoint();
+    flow_core::runtime::enter();
     return flow_core::ok(());
 }
 
@@ -128,7 +128,7 @@ fn __flow_api_bindings() -> Vec<flow_std::api::BoundRoute> {
     ]
 }
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 8);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 9);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
@@ -163,6 +163,12 @@ impl flow_std::json::FromJson for User {
             name: fields.get("name")?,
         })
     }
+
+    fn read_json<'de, __FlowSource: flow_std::json::Deserializer<'de>>(source: __FlowSource) -> Result<Self, __FlowSource::Error> {
+        flow_std::json::read_fields(source)
+    }
 }
+
+flow_std::read_record!(User { "id" => id, "name" => name });
 
 

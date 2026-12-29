@@ -742,7 +742,7 @@ dependencies = [
 
 [[package]]
 name = "flow-cli"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "clap",
  "toml",
@@ -750,7 +750,7 @@ dependencies = [
 
 [[package]]
 name = "flow-core"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "chrono",
  "croner",
@@ -761,7 +761,7 @@ dependencies = [
 
 [[package]]
 name = "flow-std"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "flow-core",
  "futures-util",
@@ -771,6 +771,7 @@ dependencies = [
  "redis",
  "reqwest",
  "rustls",
+ "serde",
  "serde_json",
  "tokio",
  "tokio-postgres",
@@ -783,7 +784,7 @@ dependencies = [
 
 [[package]]
 name = "flow-tools"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "clap",
  "serde_json",

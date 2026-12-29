@@ -210,6 +210,9 @@ pub fn bad_request(field: &str) -> HttpResponse {
 /// Body JSON của request vào kiểu của tham số handler; sai thì response 422 nêu trường sai.
 #[cfg(feature = "http")]
 pub fn body_json<T: crate::json::FromJson>(request: &HttpRequest) -> Result<T, HttpResponse> {
+    if let Some(value) = crate::json::from_text(&request.body) {
+        return Ok(value);
+    }
     let value = crate::json::parse(&request.body).map_err(|_| bad_request("body"))?;
     T::from_json(&value).map_err(|error| {
         reply(

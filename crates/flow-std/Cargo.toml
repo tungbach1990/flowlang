@@ -45,6 +45,9 @@ flow-core = { workspace = true }
 # Đo 2026-12-11: thử bỏ nó khỏi dependency bắt buộc (feature `json`) **không** làm binary
 # nhỏ hơn — linker đã bỏ code không dùng. Giữ nguyên cho đơn giản.
 serde_json = "1"
+# `json.decode` đọc thẳng text vào record, không dựng cây (0.13.0). Có trong danh sách đã duyệt ở PLAN §14 và
+# đã nằm sẵn trong Cargo.lock; chỉ dùng trait, không dùng derive.
+serde = { version = "1", default-features = false, features = ["std"] }
 # HTTP/1.x request parser cho `http.serve` (M3). Đã có sẵn trong Cargo.lock qua
 # reqwest; dùng trực tiếp thay vì tự viết parser (PLAN §19.1 #9).
 httparse = "1"

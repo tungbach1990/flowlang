@@ -1130,3 +1130,42 @@ Máy: i7-14700K, Windows x64, `flowc` `--release`, `FLOW_TIMINGS=1`. Hai dòng �
 - RAM lúc cao nhất không đổi: game khoảng 270 MB. Mã Rust sinh ra cho game giống hệt từng byte.
 - Gate: `flow-tools perf-check` sinh dự án 120 và 240 module, tỉ lệ thời gian phải ≤ 2,6 (0.12.0: 4,0; 0.12.1: 2,0).
 - Linux: **chưa đo**.
+
+## Checkpoint nhanh, `json.decode` đọc thẳng (2026-12-29, bản 0.13.0)
+
+Máy: i7-14700K, Rust 1.101; Linux là container Debian 12 trên cùng máy (WSL2). `flow build tools/bench/loops.flow --release`, 0.12.1 và
+0.13.0 chạy xen kẽ, trung vị 7 lần (ms):
+
+| Việc | Windows 0.12.1 | Windows 0.13.0 | Linux 0.12.1 | Linux 0.13.0 |
+|---|---:|---:|---:|---:|
+| `fib(38)`: 126 triệu lời gọi hàm | 302 | 167 | 296 | 118 |
+| nhân ma trận 300×300 | 54 | 19 | 53 | 18 |
+| sàng số nguyên tố tới 20 triệu | 186 | 86 | 189 | 134 |
+| sửa tại chỗ `list<record>`, 20 triệu lượt | 37 | 15 | 34 | 14 |
+| `json.decode` + `json.stringify`, 20 lần 20 nghìn record | 301 | 75 | 220 | 72 |
+
+`tools/bench/json-ram.flow`: văn bản 31 MB vào `list` 500 nghìn record, trung vị 5 lần:
+
+| | Windows 0.12.1 | Windows 0.13.0 | Linux 0.12.1 | Linux 0.13.0 |
+|---|---:|---:|---:|---:|
+| thời gian `json.decode` | 327 ms | 44 ms | 292 ms | 44 ms |
+| RAM cao nhất của process (gồm cả văn bản) | 435 MB | 59 MB | 470 MB | 54 MB |
+
+- **Checkpoint**: trước đây mỗi vòng lặp và mỗi lời gọi hàm đều gọi một hàm đo stack rồi xét cờ dừng. Nay vòng lặp chỉ đọc một cờ, hàm
+  thêm một phép so (`specs/runtime.md` §4).
+- **`json.decode`** từ `string` không dựng cây `JsonValue`. Text có lỗi thì bị đọc hai lần, lần sau để viết thông báo. `json.parse` không đổi.
+- **Không nhanh hơn**: `map.get`, nối và tách chuỗi, `list.map`/`list.filter`, server HTTP trả một dòng chữ, và server game 161 nghìn dòng với
+  200 client (CPU 12–14 % một nhân, p99 19,5 ms) đều chênh trong mức nhiễu.
+- File `--release` to thêm khoảng 60 KB (`loops.flow` 368 → 431 KB, Windows).
+- Wasm: **chưa đo**.
+
+**LTO đã thử và không bật** cho `--release` (`lto = "fat"`, `codegen-units = 1`, Windows). Tốc độ không đổi đáng kể ở mọi phép đo trên:
+
+| | không LTO | LTO |
+|---|---:|---:|
+| `demos/api-server`: kích thước | 1.005 KB | 642 KB |
+| `demos/api-server`: sửa một dòng rồi build lại | 0,7 s | 5,1 s |
+| server game 161 nghìn dòng: kích thước | 13,6 MB | 14,2 MB |
+| server game: build | 188 s | 279 s |
+
+Cần file nhỏ thì dùng `--min-size` (đã có LTO).

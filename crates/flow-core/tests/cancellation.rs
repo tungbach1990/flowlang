@@ -12,6 +12,8 @@ fn cancel_stops_loops_sleep_and_maps_to_clean_exit() {
     // Chưa cancel: checkpoint là no-op và sleep ngủ đủ.
     assert!(!runtime::cancelled());
     runtime::checkpoint();
+    runtime::tick();
+    runtime::enter();
     let started = Instant::now();
     runtime::sleep_interruptible(Duration::from_millis(40));
     assert!(
@@ -30,6 +32,21 @@ fn cancel_stops_loops_sleep_and_maps_to_clean_exit() {
         }
     });
     assert!(loop_outcome.is_err(), "checkpoint phải cắt vòng lặp");
+
+    // Hai bản nhanh mà code sinh ra dùng phải dừng y như checkpoint đầy đủ.
+    for fast in [runtime::tick as fn(), runtime::enter as fn()] {
+        let payload =
+            std::panic::catch_unwind(fast).expect_err("tick/enter phải dừng khi đã cancel");
+        assert!(
+            runtime::from_panic(payload).is_ok(),
+            "phải là tín hiệu cancel"
+        );
+    }
+    // Thread được che (`ws_hub`) chạy tiếp.
+    runtime::shield_thread(true);
+    runtime::tick();
+    runtime::enter();
+    runtime::shield_thread(false);
 
     // sleep dài bị cắt ngay thay vì đợi hết.
     let started = Instant::now();

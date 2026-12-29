@@ -1,0 +1,101 @@
+// Vòng lặp, lời gọi hàm và `json.decode`: số đo của 0.13.0 ở docs/perf.md.
+use json
+
+record P { x: float, y: float, vx: float, vy: float, hp: int }
+record Unit { id: int, name: string, x: int, y: int, hp: int }
+
+fn fib(n: int) -> int {
+    if n < 2 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+
+fn matmul(borrow a: list<list<float>>, borrow b: list<list<float>>, n: int) -> float {
+    var total = 0.0
+    var i = 0
+    while i < n {
+        var j = 0
+        while j < n {
+            var s = 0.0
+            var k = 0
+            while k < n {
+                s += a[i][k] * b[k][j]
+                k += 1
+            }
+            total += s
+            j += 1
+        }
+        i += 1
+    }
+    return total
+}
+
+fn sieve(n: int) -> int {
+    var marks: list<bool> = []
+    for i in list.range(0, n) { list.push(marks, true) }
+    var count = 0
+    var i = 2
+    while i < n {
+        if marks[i] {
+            count += 1
+            var j = i * i
+            while j < n {
+                marks[j] = false
+                j += i
+            }
+        }
+        i += 1
+    }
+    return count
+}
+
+fn step(inout ps: list<P>, n: int) {
+    for r in list.range(0, n) {
+        for i in list.range(0, len(ps)) {
+            ps[i].x += ps[i].vx * 0.01
+            ps[i].y += ps[i].vy * 0.01
+            if ps[i].x > 100.0 { ps[i].vx = 0.0 - ps[i].vx }
+            if ps[i].hp > 0 { ps[i].hp -= 1 }
+        }
+    }
+}
+
+/// Tên việc, thời gian (ms), kết quả để bộ dịch không bỏ mất phép tính.
+fn show(borrow what: string, start: int, check: int) {
+    print(what + "\t" + str(int(now()) - start) + "\t" + str(check))
+}
+
+var t = int(now())
+show("fib(38)", t, fib(38))
+
+var a: list<list<float>> = []
+for i in list.range(0, 300) {
+    var row: list<float> = []
+    for j in list.range(0, 300) { list.push(row, float(i + j) * 0.5) }
+    list.push(a, row)
+}
+t = int(now())
+show("matmul 300", t, int(matmul(a, a, 300) / 1000000.0))
+
+t = int(now())
+show("sieve 20M", t, sieve(20000000))
+
+var ps: list<P> = []
+for i in list.range(0, 10000) { list.push(ps, P { x: float(i), y: 0.0, vx: 1.0, vy: 2.0, hp: i }) }
+t = int(now())
+step(inout ps, 2000)
+show("list<record> 20M", t, ps[9999].hp)
+
+var body = "["
+for i in list.range(0, 20000) {
+    if i > 0 { body += "," }
+    body += "{\"id\":" + str(i) + ",\"name\":\"unit so " + str(i) + "\",\"x\":" + str(i) + ",\"y\":5,\"hp\":100}"
+}
+body += "]"
+t = int(now())
+var n = 0
+for r in list.range(0, 20) {
+    let us: list<Unit> = json.decode(body)?
+    n += len(us)
+    n += len(json.stringify(us))
+}
+show("json 20 x 20k record", t, n)

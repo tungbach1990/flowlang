@@ -46,6 +46,19 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 - 2026-12-25 — §5: `result` ở `for`/`if let`/`parallel`/`match`, gốc của `x[i]` và đối số generic bắt viết `?` (`E2003`) → nay tự unwrap như mọi chỗ khác.
 - 2026-12-25 — §5: `process.run("x").stdout` (field trên lời gọi trả `result`) qua `check` sạch rồi build hỏng (`E5003`) → nay tự unwrap, chạy được.
 
+## 0.13.0 — 2026-12-29
+
+### Nhanh hơn (số đo: `docs/perf.md`)
+
+- Vòng lặp và lời gọi hàm nhanh gấp 1,4–3 tuỳ việc: chỗ dừng chèn trong code chỉ còn một hai phép so. Ctrl+C vẫn cắt được vòng lặp vô tận, đệ quy
+  quá sâu vẫn là `E4005`.
+- `json.decode` từ `string` (và body JSON của `service`) đọc thẳng vào kiểu đích, không dựng cây: văn bản 31 MB từ 327 xuống 44 ms, RAM cao
+  nhất từ 435 xuống 59 MB. Kết quả và thông báo lỗi không đổi.
+
+### Đổi
+
+- `RUNTIME_CONTRACT_VERSION` 8 → 9. `flow-std` dùng trực tiếp `serde` (đã có sẵn trong lock file, danh sách duyệt ở PLAN §14).
+
 ## 0.12.1 — 2026-12-29
 
 ### Nhanh hơn (số đo: `docs/perf.md`)

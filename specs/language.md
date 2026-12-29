@@ -622,7 +622,10 @@ Luật đầy đủ, property test và giới hạn: [`docs/formal.md`](../docs/
 - Kiểu đích của `json.decode` lấy từ chỗ nhận: `let x: T = json.decode(s)`, `x = json.decode(s)` với `x` đã có kiểu, hoặc
   `return json.decode(s)`. Chỗ khác (kể cả làm đối số) → `E2003`.
 - Đọc nghiêm: sai kiểu, thiếu field không phải `option` → `E4005` nêu đường dẫn, ví dụ
-  `json.decode: items[2].gia: cần int, thấy string`; thông báo không chép dữ liệu. Khoá thừa bị bỏ qua.
+  `json.decode: items[2].gia: cần int, thấy string`; thông báo không chép dữ liệu. Khoá thừa bị bỏ qua;
+  khoá lặp thì giá trị sau thắng.
+- Nguồn là `string` thì đọc thẳng vào kiểu đích, không dựng cây `JsonValue`. Text có lỗi thì đọc lại qua cây để viết thông báo, nên
+  kết quả và thông báo giống hệt đọc từ `JsonValue`.
 - Test: `tests/suite/function/json-record`.
 
 ## 6. Concurrency và lập lịch

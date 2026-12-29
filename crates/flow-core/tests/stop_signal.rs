@@ -58,6 +58,25 @@ fn stop_self() {
     assert_ne!(unsafe { GenerateConsoleCtrlEvent(1, 0) }, 0);
 }
 
+/// Chương trình không có service, kẹt trong vòng lặp không bao giờ xong: chỉ `tick` ở đầu vòng cắt được nó.
+fn spin_until_stopped() -> ! {
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(200));
+        stop_self();
+    });
+    let result = runtime::run_large_stack(|| {
+        std::panic::catch_unwind(|| {
+            let mut rounds = 0u64;
+            loop {
+                runtime::tick();
+                rounds = rounds.wrapping_add(1);
+            }
+        })
+    });
+    let Err(payload) = result;
+    runtime::finish(runtime::finalize(runtime::from_panic(payload)));
+}
+
 /// Thân tiến trình con; chạy bình thường thì bỏ qua.
 #[test]
 fn child() {
@@ -67,6 +86,9 @@ fn child() {
     let twice = mode == "twice";
     runtime::init("stop-signal");
     runtime::begin_app();
+    if mode == "loop" {
+        spin_until_stopped();
+    }
     let drain = Duration::from_millis(if twice { 5_000 } else { 50 });
     runtime::register_service(Arc::new(Server { drain })).expect("đăng ký service");
     runtime::ready().expect("ready");
@@ -134,4 +156,11 @@ fn second_signal_exits_at_once_with_code_2() {
         "phải bỏ drain đang chạy: {took:?}"
     );
     assert!(!text.contains("da luu xong"), "{text}");
+}
+
+#[test]
+fn signal_stops_an_endless_loop() {
+    let (code, took, text) = wait(spawn("loop"), Duration::from_secs(8));
+    assert_eq!(code, Some(0), "{text}");
+    assert!(took < Duration::from_secs(4), "{took:?}");
 }

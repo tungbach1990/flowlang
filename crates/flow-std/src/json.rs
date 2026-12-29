@@ -3,10 +3,16 @@
 //! `JsonValue` là `serde_json::Value`; map mặc định của serde_json là `BTreeMap`
 //! nên key luôn theo thứ tự tăng dần — đúng yêu cầu của `json.stringify`.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::marker::PhantomData;
 
 use flow_core::{FlowError, FlowResult, FlowString};
+use serde::de::{DeserializeSeed, Error as _, SeqAccess, Visitor};
 use serde_json::Value;
+
+/// Hai trait mà code sinh ra cần nêu tên trong [`read_record`](crate::read_record).
+pub use serde::de::{Deserializer, MapAccess};
 
 pub type JsonValue = Value;
 
@@ -239,6 +245,13 @@ impl std::fmt::Display for DecodeError {
 pub trait FromJson: Sized {
     fn from_json(value: &JsonValue) -> Result<Self, DecodeError>;
 
+    /// Đọc thẳng từ text, không dựng cây `JsonValue`. Hai luật bắt buộc: nhận được thì giá trị phải giống hệt
+    /// `from_json`; không chắc thì trả lỗi, [`from_text`] sẽ đọc lại qua cây. Nội dung lỗi ở đây không ai thấy.
+    fn read_json<'de, D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        let value: Value = serde::Deserialize::deserialize(source)?;
+        Self::from_json(&value).map_err(D::Error::custom)
+    }
+
     /// Giá trị khi khoá không có trong object; chỉ `option` có.
     fn missing() -> Option<Self> {
         None
@@ -249,6 +262,10 @@ impl FromJson for JsonValue {
     fn from_json(value: &JsonValue) -> Result<Self, DecodeError> {
         Ok(value.clone())
     }
+
+    fn read_json<'de, D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        serde::Deserialize::deserialize(source)
+    }
 }
 
 impl FromJson for FlowString {
@@ -257,6 +274,10 @@ impl FromJson for FlowString {
             Value::String(text) => Ok(FlowString::from(text.as_str())),
             other => Err(DecodeError::wrong_type("string", other)),
         }
+    }
+
+    fn read_json<'de, D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        source.deserialize_str(TextReader)
     }
 }
 
@@ -269,6 +290,10 @@ impl FromJson for i64 {
             other => Err(DecodeError::wrong_type("int", other)),
         }
     }
+
+    fn read_json<'de, D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        source.deserialize_i64(IntReader)
+    }
 }
 
 impl FromJson for f64 {
@@ -277,6 +302,10 @@ impl FromJson for f64 {
             .as_f64()
             .ok_or_else(|| DecodeError::wrong_type("float", value))
     }
+
+    fn read_json<'de, D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        source.deserialize_f64(FloatReader)
+    }
 }
 
 impl FromJson for bool {
@@ -284,6 +313,10 @@ impl FromJson for bool {
         value
             .as_bool()
             .ok_or_else(|| DecodeError::wrong_type("bool", value))
+    }
+
+    fn read_json<'de, D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        serde::Deserialize::deserialize(source)
     }
 }
 
@@ -294,6 +327,10 @@ impl<T: FromJson> FromJson for Option<T> {
             return Ok(None);
         }
         T::from_json(value).map(Some)
+    }
+
+    fn read_json<'de, D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        source.deserialize_option(OptionReader(PhantomData))
     }
 
     fn missing() -> Option<Self> {
@@ -314,6 +351,10 @@ impl<T: FromJson> FromJson for Vec<T> {
             })
             .collect()
     }
+
+    fn read_json<'de, D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        source.deserialize_seq(ListReader(PhantomData))
+    }
 }
 
 impl<T: FromJson> FromJson for BTreeMap<FlowString, T> {
@@ -328,6 +369,10 @@ impl<T: FromJson> FromJson for BTreeMap<FlowString, T> {
                 Err(error) => Err(error.under(key)),
             })
             .collect()
+    }
+
+    fn read_json<'de, D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        source.deserialize_map(MapReader(PhantomData))
     }
 }
 
@@ -362,6 +407,303 @@ pub fn variant(value: &JsonValue, names: &[&str]) -> Result<usize, DecodeError> 
         .ok_or_else(|| DecodeError::new(format!("giá trị phải là một trong {}", names.join(", "))))
 }
 
+// ---------------------------------------------------------------- đọc thẳng từ text
+
+/// Đọc thẳng `text` vào kiểu đích. `None` khi có bất cứ gì không ổn: người gọi đọc lại qua cây `JsonValue`, chỗ
+/// duy nhất quyết định nhận hay từ chối và viết thông báo lỗi.
+pub(crate) fn from_text<T: FromJson>(text: &str) -> Option<T> {
+    let mut source = serde_json::Deserializer::from_str(text);
+    let value = T::read_json(&mut source).ok()?;
+    source.end().ok()?;
+    Some(value)
+}
+
+/// Bộ đọc giá trị kế tiếp của object/array vào kiểu `T`.
+struct Slot<T>(PhantomData<T>);
+
+impl<'de, T: FromJson> DeserializeSeed<'de> for Slot<T> {
+    type Value = T;
+
+    fn deserialize<D: Deserializer<'de>>(self, source: D) -> Result<T, D::Error> {
+        T::read_json(source)
+    }
+}
+
+struct TextReader;
+
+impl Visitor<'_> for TextReader {
+    type Value = FlowString;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("string")
+    }
+
+    fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<FlowString, E> {
+        Ok(FlowString::from(text))
+    }
+}
+
+struct IntReader;
+
+impl Visitor<'_> for IntReader {
+    type Value = i64;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("int")
+    }
+
+    fn visit_i64<E: serde::de::Error>(self, number: i64) -> Result<i64, E> {
+        Ok(number)
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, number: u64) -> Result<i64, E> {
+        i64::try_from(number).map_err(E::custom)
+    }
+}
+
+struct FloatReader;
+
+impl Visitor<'_> for FloatReader {
+    type Value = f64;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("float")
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, number: f64) -> Result<f64, E> {
+        Ok(number)
+    }
+
+    fn visit_i64<E: serde::de::Error>(self, number: i64) -> Result<f64, E> {
+        Ok(number as f64)
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, number: u64) -> Result<f64, E> {
+        Ok(number as f64)
+    }
+}
+
+struct OptionReader<T>(PhantomData<T>);
+
+impl<'de, T: FromJson> Visitor<'de> for OptionReader<T> {
+    type Value = Option<T>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("option")
+    }
+
+    fn visit_none<E: serde::de::Error>(self) -> Result<Option<T>, E> {
+        Ok(None)
+    }
+
+    fn visit_some<D: Deserializer<'de>>(self, source: D) -> Result<Option<T>, D::Error> {
+        T::read_json(source).map(Some)
+    }
+}
+
+struct ListReader<T>(PhantomData<T>);
+
+impl<'de, T: FromJson> Visitor<'de> for ListReader<T> {
+    type Value = Vec<T>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("array")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Vec<T>, A::Error> {
+        let mut out = Vec::new();
+        while let Some(item) = items.next_element_seed(Slot(PhantomData))? {
+            out.push(item);
+        }
+        Ok(out)
+    }
+}
+
+struct MapReader<T>(PhantomData<T>);
+
+impl<'de, T: FromJson> Visitor<'de> for MapReader<T> {
+    type Value = BTreeMap<FlowString, T>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut entries: A) -> Result<Self::Value, A::Error> {
+        let mut out = BTreeMap::new();
+        // Khoá lặp: giá trị sau thắng, như cây `JsonValue`.
+        while let Some(key) = entries.next_key_seed(Slot::<FlowString>(PhantomData))? {
+            out.insert(key, entries.next_value_seed(Slot(PhantomData))?);
+        }
+        Ok(out)
+    }
+}
+
+/// Tên khoá trong object; mượn thẳng từ text khi không có escape.
+struct KeyReader;
+
+impl<'de> DeserializeSeed<'de> for KeyReader {
+    type Value = Cow<'de, str>;
+
+    fn deserialize<D: Deserializer<'de>>(self, source: D) -> Result<Self::Value, D::Error> {
+        source.deserialize_str(self)
+    }
+}
+
+impl<'de> Visitor<'de> for KeyReader {
+    type Value = Cow<'de, str>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("khoá")
+    }
+
+    fn visit_borrowed_str<E: serde::de::Error>(self, key: &'de str) -> Result<Self::Value, E> {
+        Ok(Cow::Borrowed(key))
+    }
+
+    fn visit_str<E: serde::de::Error>(self, key: &str) -> Result<Self::Value, E> {
+        Ok(Cow::Owned(key.to_string()))
+    }
+}
+
+/// Bỏ qua một giá trị nhưng vẫn kiểm như khi dựng cây: số ngoài tầm, escape sai và lồng quá sâu đều là lỗi
+/// (`serde::de::IgnoredAny` cho qua những thứ đó).
+struct Skip;
+
+impl<'de> DeserializeSeed<'de> for Skip {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, source: D) -> Result<(), D::Error> {
+        source.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Skip {
+    type Value = ();
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("giá trị JSON")
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_unit<E>(self) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<(), A::Error> {
+        while items.next_element_seed(Skip)?.is_some() {}
+        Ok(())
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut entries: A) -> Result<(), A::Error> {
+        while entries.next_key_seed(KeyReader)?.is_some() {
+            entries.next_value_seed(Skip)?;
+        }
+        Ok(())
+    }
+}
+
+/// Một object đang đọc dở: các hàm mà [`read_record`](crate::read_record) cần, để macro ngắn và code sinh ra
+/// không nhắc tới `serde`.
+pub struct Entries<A>(A);
+
+impl<'de, A: MapAccess<'de>> Entries<A> {
+    pub fn key(&mut self) -> Result<Option<Cow<'de, str>>, A::Error> {
+        self.0.next_key_seed(KeyReader)
+    }
+
+    pub fn value<T: FromJson>(&mut self) -> Result<Option<T>, A::Error> {
+        self.0.next_value_seed(Slot(PhantomData)).map(Some)
+    }
+
+    pub fn skip(&mut self) -> Result<(), A::Error> {
+        self.0.next_value_seed(Skip)
+    }
+
+    /// Giá trị của một trường khi object đã hết; khoá không có thì theo [`FromJson::missing`].
+    pub fn need<T: FromJson>(&self, found: Option<T>) -> Result<T, A::Error> {
+        found
+            .or_else(T::missing)
+            .ok_or_else(|| A::Error::custom("thiếu trường bắt buộc"))
+    }
+}
+
+/// Record đọc được từng trường một; `impl` do [`read_record`](crate::read_record) sinh.
+pub trait ReadRecord: Sized {
+    fn read_entries<'de, A: MapAccess<'de>>(entries: Entries<A>) -> Result<Self, A::Error>;
+}
+
+struct RecordReader<T>(PhantomData<T>);
+
+impl<'de, T: ReadRecord> Visitor<'de> for RecordReader<T> {
+    type Value = T;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, entries: A) -> Result<T, A::Error> {
+        T::read_entries(Entries(entries))
+    }
+}
+
+/// `FromJson::read_json` của một record.
+pub fn read_fields<'de, T: ReadRecord, D: Deserializer<'de>>(source: D) -> Result<T, D::Error> {
+    source.deserialize_map(RecordReader(PhantomData))
+}
+
+/// `variant` cho đường đọc thẳng.
+pub fn read_variant<'de, D: Deserializer<'de>>(
+    source: D,
+    names: &[&str],
+) -> Result<usize, D::Error> {
+    let text = KeyReader.deserialize(source)?;
+    names
+        .iter()
+        .position(|name| *name == text)
+        .ok_or_else(|| D::Error::custom("tên variant lạ"))
+}
+
+/// `ReadRecord` của một record (gọi từ code sinh ra): mỗi khoá ứng với đúng một trường.
+#[macro_export]
+macro_rules! read_record {
+    // Tên tham số kiểu không được trùng tên record của người dùng (`record A`).
+    ($name:ident { $($key:literal => $field:ident),* $(,)? }) => {
+        impl $crate::json::ReadRecord for $name {
+            fn read_entries<'de, __FlowMap: $crate::json::MapAccess<'de>>(
+                mut entries: $crate::json::Entries<__FlowMap>,
+            ) -> Result<Self, __FlowMap::Error> {
+                $(let mut $field = None;)*
+                while let Some(key) = entries.key()? {
+                    match &*key {
+                        $($key => $field = entries.value()?,)*
+                        _ => entries.skip()?,
+                    }
+                }
+                Ok($name { $($field: entries.need($field)?),* })
+            }
+        }
+    };
+}
+
 /// Nguồn của `json.decode`: chuỗi JSON, hoặc cây `JsonValue` đã parse.
 pub trait JsonSource {
     fn read<T: FromJson>(&self) -> FlowResult<T>;
@@ -375,6 +717,10 @@ impl JsonSource for JsonValue {
 
 impl JsonSource for str {
     fn read<T: FromJson>(&self) -> FlowResult<T> {
+        if let Some(value) = from_text(self) {
+            return Ok(value);
+        }
+        // Sai chỗ nào đó: đọc lại qua cây để có đúng thông báo (đường dẫn trường, loại giá trị).
         let value: JsonValue = serde_json::from_str(self)
             .map_err(|e| FlowError::new("E4005", format!("json.decode: {e}")))?;
         value.read()
@@ -669,5 +1015,247 @@ mod decode_tests {
                 "{text:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod direct_tests {
+    use super::*;
+
+    #[derive(Debug, Clone, PartialEq)]
+    struct Line {
+        id: i64,
+        price: f64,
+        note: Option<FlowString>,
+        kind: usize,
+        parts: Vec<Line>,
+        tags: BTreeMap<FlowString, bool>,
+        raw: Option<JsonValue>,
+    }
+
+    struct Kind(usize);
+
+    const KINDS: [&str; 2] = ["moi", "cu"];
+
+    impl FromJson for Kind {
+        fn from_json(value: &JsonValue) -> Result<Self, DecodeError> {
+            variant(value, &KINDS).map(Kind)
+        }
+
+        fn read_json<'de, D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+            read_variant(source, &KINDS).map(Kind)
+        }
+    }
+
+    /// Như code sinh ra, chỉ khác là enum nằm trong `Kind` để test khỏi khai thêm kiểu.
+    struct Wire {
+        id: i64,
+        price: f64,
+        note: Option<FlowString>,
+        kind: Kind,
+        parts: Vec<Line>,
+        tags: BTreeMap<FlowString, bool>,
+        raw: Option<JsonValue>,
+    }
+
+    impl FromJson for Wire {
+        fn from_json(value: &JsonValue) -> Result<Self, DecodeError> {
+            let fields = fields(value)?;
+            Ok(Wire {
+                id: fields.get("id")?,
+                price: fields.get("price")?,
+                note: fields.get("note")?,
+                kind: fields.get("kind")?,
+                parts: fields.get("parts")?,
+                tags: fields.get("tags")?,
+                raw: fields.get("raw")?,
+            })
+        }
+
+        fn read_json<'de, D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+            read_fields(source)
+        }
+    }
+
+    crate::read_record!(Wire { "id" => id, "price" => price, "note" => note, "kind" => kind,
+            "parts" => parts, "tags" => tags, "raw" => raw });
+
+    impl From<Wire> for Line {
+        fn from(wire: Wire) -> Line {
+            Line {
+                id: wire.id,
+                price: wire.price,
+                note: wire.note,
+                kind: wire.kind.0,
+                parts: wire.parts,
+                tags: wire.tags,
+                raw: wire.raw,
+            }
+        }
+    }
+
+    impl FromJson for Line {
+        fn from_json(value: &JsonValue) -> Result<Self, DecodeError> {
+            Wire::from_json(value).map(Line::from)
+        }
+
+        fn read_json<'de, D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+            Wire::read_json(source).map(Line::from)
+        }
+    }
+
+    fn by_tree<T: FromJson>(text: &str) -> Option<T> {
+        T::from_json(&parse(text).ok()?).ok()
+    }
+
+    /// Đường thẳng nhận thì phải đúng bằng đường qua cây.
+    fn agrees<T: FromJson + PartialEq + std::fmt::Debug>(text: &str) -> bool {
+        let direct = from_text::<T>(text);
+        if direct.is_some() {
+            assert_eq!(direct, by_tree::<T>(text), "{text}");
+        }
+        direct.is_some()
+    }
+
+    const FULL: &str = r#"{"id": 1, "price": 2, "note": "a\n\u00e9", "kind": "cu", "parts": [
+        {"id": -7, "price": 1.5e3, "note": null, "kind": "moi", "parts": [], "tags": {}, "raw": [1, {"b": null}]}],
+        "tags": {"x": true, "a\u0062": false}, "raw": null}"#;
+
+    #[test]
+    fn valid_text_takes_the_direct_path() {
+        let small = r#"{"id":1,"price":0,"kind":"moi","parts":[],"tags":{}"#;
+        for tail in [
+            "}",
+            r#","la":[1,2.5,"x",{"y":[null,true]}],"nua":{}}"#,
+            r#","id":2,"tags":{"k":true},"tags":{"k":false,"k":true}}"#,
+            r#","\u0069d":9}"#,
+        ] {
+            assert!(agrees::<Line>(&format!("{small}{tail}")), "{tail}");
+        }
+        assert!(agrees::<Line>(FULL));
+        assert!(agrees::<Vec<Option<i64>>>("[1,null,9223372036854775807]"));
+        assert!(agrees::<Vec<f64>>(
+            "[1,-1,18446744073709551615,1e300,0.1,-0]"
+        ));
+        assert!(agrees::<JsonValue>(FULL));
+    }
+
+    #[test]
+    fn whatever_the_tree_refuses_is_refused() {
+        let line = |more: &str| {
+            format!(r#"{{"id":1,"price":0,"kind":"moi","parts":[],"tags":{{}},"la":{more}}}"#)
+        };
+        assert!(from_text::<Line>(&line("0")).is_some());
+        for bad in ["1e999", r#""\ud800""#, r#""\x""#, "01", "[1,]", "tru"] {
+            assert!(parse(&line(bad)).is_err(), "{bad}");
+            assert!(from_text::<Line>(&line(bad)).is_none(), "{bad}");
+        }
+        let nested = |levels: usize| line(&format!("{}{}", "[".repeat(levels), "]".repeat(levels)));
+        for levels in [100, 126, 127, 128, 200] {
+            let text = nested(levels);
+            assert_eq!(
+                from_text::<Line>(&text).is_some(),
+                parse(&text).is_ok(),
+                "lồng {levels}"
+            );
+        }
+        for bad in ["-0", "1.0", "9223372036854775808", "\"1\"", "1 2", ""] {
+            assert!(from_text::<i64>(bad).is_none(), "{bad}");
+        }
+    }
+
+    /// Khoá lặp mà lần đầu sai kiểu: đường thẳng bỏ cuộc, `json.decode` vẫn phải nhận như trước.
+    #[test]
+    fn duplicate_key_with_a_wrong_first_value_still_decodes() {
+        let text = r#"{"id":"x","id":5,"price":0,"kind":"moi","parts":[],"tags":{}}"#;
+        assert!(from_text::<Line>(text).is_none());
+        assert_eq!(decode::<Line, str>(text).expect("decode").id, 5);
+    }
+
+    #[test]
+    fn messages_are_unchanged() {
+        let error = decode::<Line, str>(&FULL.replace("1.5e3", "\"1\"")).expect_err("phải lỗi");
+        assert_eq!(
+            error.message,
+            "json.decode: parts[0].price: cần float, thấy string"
+        );
+        let error = decode::<Line, str>("{\"id\":1").expect_err("phải lỗi");
+        let tree = serde_json::from_str::<Value>("{\"id\":1").expect_err("phải lỗi");
+        assert_eq!(error.message, format!("json.decode: {tree}"));
+    }
+
+    /// Đổi ngẫu nhiên (seed cố định) từng mẩu của một văn bản đúng rồi so hai đường.
+    #[test]
+    fn random_edits_agree_with_the_tree() {
+        const PIECES: [&str; 22] = [
+            "null",
+            "true",
+            "0",
+            "-0",
+            "1.5",
+            "1e999",
+            "\"id\"",
+            "\"x\"",
+            "\"cu\"",
+            "[",
+            "]",
+            "{",
+            "}",
+            ",",
+            ":",
+            " ",
+            "\"",
+            "\\",
+            "\\u00e9",
+            "[]",
+            "{}",
+            "9223372036854775808",
+        ];
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = |bound: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % bound as u64) as usize
+        };
+        let (mut taken, mut refused) = (0, 0);
+        for _ in 0..40_000 {
+            let mut text = FULL.to_string();
+            for _ in 0..=next(2) {
+                let cut = |mut at: usize, text: &str| {
+                    while !text.is_char_boundary(at) {
+                        at -= 1;
+                    }
+                    at
+                };
+                let from = cut(next(text.len()), &text);
+                let to = cut((from + next(6)).min(text.len()), &text);
+                text.replace_range(from.min(to)..to.max(from), PIECES[next(PIECES.len())]);
+            }
+            if agrees::<Line>(&text) {
+                taken += 1;
+            } else {
+                refused += 1;
+            }
+            agrees::<JsonValue>(&text);
+            agrees::<BTreeMap<FlowString, JsonValue>>(&text);
+        }
+        assert!(taken > 1_000 && refused > 1_000, "{taken}/{refused}");
+    }
+
+    /// Kiểu tự lồng ở độ sâu lớn nhất JSON cho phép phải vừa stack 2 MiB của thread xử lý request.
+    #[test]
+    fn deepest_nesting_fits_a_request_thread() {
+        let mut text = r#"{"id":1,"price":0,"kind":"moi","parts":[],"tags":{}}"#.to_string();
+        for _ in 0..62 {
+            text = format!(r#"{{"id":1,"price":0,"kind":"moi","parts":[{text}],"tags":{{}}}}"#);
+        }
+        let deep = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || from_text::<Line>(&text).is_some())
+            .expect("spawn")
+            .join()
+            .expect("join");
+        assert!(deep);
     }
 }

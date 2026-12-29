@@ -237,7 +237,7 @@ fn impls(borrow records: list<RecordDecl>, borrow enums: list<EnumDecl>, borrow 
                 arms = arms + "            " + pattern + " => " + decl.name + "::" + variant.name + ",\n"
                 index += 1
             }
-            out = out + "impl flow_std::json::FromJson for " + decl.name + " {\n    fn from_json(value: &flow_std::json::JsonValue) -> Result<Self, flow_std::json::DecodeError> {\n        Ok(match flow_std::json::variant(value, &[" + str.join(names, ", ") + "])? {\n" + arms + "        })\n    }\n}\n\n"
+            out = out + "impl flow_std::json::FromJson for " + decl.name + " {\n    fn from_json(value: &flow_std::json::JsonValue) -> Result<Self, flow_std::json::DecodeError> {\n        Ok(match flow_std::json::variant(value, &[" + str.join(names, ", ") + "])? {\n" + arms + "        })\n    }\n\n    fn read_json<'de, __FlowSource: flow_std::json::Deserializer<'de>>(source: __FlowSource) -> Result<Self, __FlowSource::Error> {\n        Ok(match flow_std::json::read_variant(source, &[" + str.join(names, ", ") + "])? {\n" + arms + "        })\n    }\n}\n\n"
         }
     }
     for decl in records {
@@ -250,14 +250,27 @@ fn impls(borrow records: list<RecordDecl>, borrow enums: list<EnumDecl>, borrow 
         }
         if map.has(reads, decl.name) {
             var lines = ""
+            var keys: map<string, bool> = {}
+            var pairs: list<string> = []
             for field in decl.fields {
-                lines = lines + "            " + field.name + ": fields.get(\"" + key_of(field.name) + "\")?,\n"
+                let key = key_of(field.name)
+                lines = lines + "            " + field.name + ": fields.get(\"" + key + "\")?,\n"
+                map.insert(keys, key, true)
+                list.push(pairs, "\"" + key + "\" => " + field.name)
+            }
+            // Hai field chung một khoá (`a` và `a_`): đọc thẳng chỉ giao được giá trị cho một field, nên để
+            // `read_json` mặc định đi qua cây.
+            var direct = ""
+            var table = ""
+            if len(keys) == len(decl.fields) {
+                direct = "\n    fn read_json<'de, __FlowSource: flow_std::json::Deserializer<'de>>(source: __FlowSource) -> Result<Self, __FlowSource::Error> {\n        flow_std::json::read_fields(source)\n    }\n"
+                table = "flow_std::read_record!(" + decl.name + " { " + str.join(pairs, ", ") + " });\n\n"
             }
             var head = "let fields"
             if len(decl.fields) == 0 {
                 head = "let _"
             }
-            out = out + "impl flow_std::json::FromJson for " + decl.name + " {\n    fn from_json(value: &flow_std::json::JsonValue) -> Result<Self, flow_std::json::DecodeError> {\n        " + head + " = flow_std::json::fields(value)?;\n        Ok(" + decl.name + " {\n" + lines + "        })\n    }\n}\n\n"
+            out = out + "impl flow_std::json::FromJson for " + decl.name + " {\n    fn from_json(value: &flow_std::json::JsonValue) -> Result<Self, flow_std::json::DecodeError> {\n        " + head + " = flow_std::json::fields(value)?;\n        Ok(" + decl.name + " {\n" + lines + "        })\n    }\n" + direct + "}\n\n" + table
         }
     }
     return out

@@ -36,13 +36,13 @@ struct World {
 }
 
 fn cell(cells: &Vec<i64>, at: i64) -> i64 {
-    flow_core::runtime::checkpoint();
+    flow_core::runtime::enter();
     __FLOW_LINE.with(|c| c.set(24));
     return cells[at as usize];
 }
 
 fn hurt(mob: &mut Mob, by: i64) -> i64 {
-    flow_core::runtime::checkpoint();
+    flow_core::runtime::enter();
     __FLOW_LINE.with(|c| c.set(28));
     mob.hp -= by;
     mob.name.push_str(&flow_core::FlowString::from_static("*"));
@@ -50,7 +50,7 @@ fn hurt(mob: &mut Mob, by: i64) -> i64 {
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 8);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 9);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
@@ -61,12 +61,12 @@ fn main() {
             let key: flow_core::FlowString = flow_core::FlowString::from_static("b");
             let mut a: i64 = 0i64;
             while (a < (w.areas.len() as i64)) {
-                flow_core::runtime::checkpoint();
+                flow_core::runtime::tick();
                 __FLOW_LINE.with(|c| c.set(44));
                 w.tick += cell(&w.areas[a as usize].cells, 1i64);
                 __FLOW_LINE.with(|c| c.set(45));
                 for x in w.areas[a as usize].cells.iter().cloned() {
-                    flow_core::runtime::checkpoint();
+                    flow_core::runtime::tick();
                     __FLOW_LINE.with(|c| c.set(46));
                     w.tick += x;
                 }

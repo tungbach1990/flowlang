@@ -112,6 +112,15 @@ Checkpoint cooperative do codegen chèn: entrypoint, thân hàm người dùng, 
 `while`/`for`/`every`, mỗi lần dispatch `parallel`. Chưa cancel thì checkpoint không đổi thứ
 tự tác động nghiệp vụ; đã cancel thì thoát về finalizer, **không** chạy tiếp iteration.
 
+| Hàm trong `flow_core::runtime` | Chèn ở | Làm gì |
+|---|---|---|
+| `tick()` | đầu mỗi vòng `while`/`for`/`every` | đọc một cờ dùng chung của process; cờ tắt thì xong |
+| `enter()` | đầu thân hàm, job, nhánh `parallel` | đo stack bằng một phép so (§11 "Trần stack"), rồi `tick()` |
+| `checkpoint()` | đường đầy đủ, hai hàm trên rẽ vào | đo stack, xét yêu cầu dừng (và hạn giờ của property test) |
+
+Cờ được bật khi có yêu cầu dừng hoặc khi chạy property test, rồi giữ nguyên tới hết process; từ đó mọi checkpoint đi đường đầy đủ.
+Vòng lặp rỗng không bao giờ xong vẫn dừng được, kể cả bản `--release` (test `signal_stops_an_endless_loop`).
+
 Theo từng nhóm API blocking:
 
 | API | Cách hợp tác |
@@ -217,7 +226,7 @@ thời gian còn lại.
 
 ## 9. `runtime_contract_version`
 
-- `RUNTIME_CONTRACT_VERSION: u32 = 8` (V8, 0.12.0: `web::clicked`/`web::mouse_down` nhận tên nút; V7, 0.11.0: `ServiceConfig.max_ws_message`, `WsRoute.handler: WsEntry`, `flow_core::concat`/`show`, `shield_thread`, `obs::api_spans`; V6, 0.10.0: `ServiceConfig.schemas`, `Route.operation`, `ToJson::write_json`, `FromJson`, `TryExit`; V5, 0.9.1: hằng chuỗi phát `FlowString::from_static`; V4, 0.8.0: `ServiceConfig`/`BoundRoute`/`WsRoute`/`http::serve` đổi hình dạng, handler
+- `RUNTIME_CONTRACT_VERSION: u32 = 9` (V9, 0.13.0: `runtime::tick`/`enter`, `FromJson::read_json`, `json::ReadRecord`; V8, 0.12.0: `web::clicked`/`web::mouse_down` nhận tên nút; V7, 0.11.0: `ServiceConfig.max_ws_message`, `WsRoute.handler: WsEntry`, `flow_core::concat`/`show`, `shield_thread`, `obs::api_spans`; V6, 0.10.0: `ServiceConfig.schemas`, `Route.operation`, `ToJson::write_json`, `FromJson`, `TryExit`; V5, 0.9.1: hằng chuỗi phát `FlowString::from_static`; V4, 0.8.0: `ServiceConfig`/`BoundRoute`/`WsRoute`/`http::serve` đổi hình dạng, handler
   WebSocket trả future; V3: chữ ký generated↔runtime dùng `FlowString` — B7.1; V2: handler API trả future — transport async), độc lập với version ngôn ngữ và version
   registry API.
 - V1 yêu cầu **exact match**; không tự đoán tương thích.
@@ -274,15 +283,15 @@ RSS sandbox. Một string do handler tự tạo đã tiêu RAM trước khi runt
 
 ### Trần stack
 
-Mọi hàm Flow gọi `flow_core::runtime::checkpoint()` ở đầu; checkpoint đo stack đã dùng của
-thread. Thân chương trình (sync và async) chạy trên thread 32 MiB với trần 31 MiB
+Mọi hàm Flow gọi `flow_core::runtime::enter()` ở đầu; nó đo stack đã dùng của thread. Vòng lặp
+không đo vì không làm stack sâu thêm. Thân chương trình (sync và async) chạy trên thread 32 MiB với trần 31 MiB
 (`flow_core::runtime::run_large_stack`); thread khác (handler HTTP, `parallel`, job) dùng trần
 mặc định 768 KiB (`flow_core::runtime::set_stack_budget`).
 
 Vượt trần → lỗi runtime `E4005` "đệ quy quá sâu (stack đã dùng X KiB, trần Y KiB)" kèm
 `(dòng N)` như lỗi runtime khác; trong handler HTTP thành response 500, process không chết.
 Bản `--min-size` (`panic = "abort"`) vẫn dừng process nhưng in thông điệp `E4005` thay vì chết
-im lặng vì tràn stack. Wasm chưa đo stack (`checkpoint` rỗng trên wasm).
+im lặng vì tràn stack. Wasm chưa đo stack (`tick`, `enter` rỗng trên wasm).
 
 Giới hạn: đo theo địa chỉ stack, thread lạ dùng trần 768 KiB, wasm chưa có.
 

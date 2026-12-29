@@ -7,3 +7,6 @@ E4005 json.decode: cần object, thấy array
 E4005 json.decode: type: thiếu trường bắt buộc
 E4005 json.decode: mon[0].so_luong: cần int, thấy string
 E4005 json.decode: muc: giá trị phải là một trong Thap, Cao
+4 4
+{"ten":"bé","gia":2.0,"so_luong":1,"ghi_chu":null}
+{"entries":"D","key":[{"entries":"A","key":[],"source":null}],"source":"A"}

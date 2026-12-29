@@ -15,7 +15,7 @@ use crate::{FlowError, FlowResult};
 
 /// Version của interface generated-code ↔ runtime. V1 yêu cầu exact match.
 /// Bump khi đổi hình dạng code sinh ra gọi runtime (specs/runtime.md §9).
-pub const RUNTIME_CONTRACT_VERSION: u32 = 8;
+pub const RUNTIME_CONTRACT_VERSION: u32 = 9;
 
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_FAILURE: i32 = 1;
@@ -500,6 +500,7 @@ impl Runtime {
             }
         }
         self.state.cancelled.store(true, Ordering::Release);
+        raise_attention();
         let timeout = self.shutdown_timeout();
         let deadline_us = self.now_us() + timeout.as_micros() as u64;
         let _ = self.state.deadline_us.compare_exchange(
@@ -958,22 +959,39 @@ const DEFAULT_STACK_BUDGET: usize = 768 * 1024;
 /// Chừa lại dưới đáy stack để panic/unwind và in lỗi chạy được.
 const STACK_MARGIN: usize = 1024 * 1024;
 
+/// Mốc đo stack của một thread. Hai số nằm chung một chỗ để [`enter`] chỉ tìm vùng thread-local một lần.
+struct StackMark {
+    /// Địa chỉ cao nhất (nông nhất) từng thấy ở checkpoint trên thread này; 0 = chưa đo.
+    top: std::cell::Cell<usize>,
+    budget: std::cell::Cell<usize>,
+}
+
 thread_local! {
-    /// Địa chỉ cao nhất (nông nhất) từng thấy ở `checkpoint` trên thread này.
-    static STACK_TOP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static STACK_BUDGET: std::cell::Cell<usize> =
-        const { std::cell::Cell::new(DEFAULT_STACK_BUDGET) };
+    static STACK: StackMark = const {
+        StackMark {
+            top: std::cell::Cell::new(0),
+            budget: std::cell::Cell::new(DEFAULT_STACK_BUDGET),
+        }
+    };
+}
+
+/// Có việc cho checkpoint xét (đã yêu cầu dừng, hoặc đang chạy property test). Bật rồi thì giữ nguyên tới hết
+/// process: lúc đó mọi checkpoint đi đường đầy đủ, chậm hơn nhưng không bỏ sót.
+static ATTENTION: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn raise_attention() {
+    ATTENTION.store(true, Ordering::Release);
 }
 
 /// Đặt trần stack (byte) cho thread hiện tại; thread tự tạo với `stack_size(n)` gọi
 /// `set_stack_budget(n - STACK_MARGIN)`.
 pub fn set_stack_budget(bytes: usize) {
-    STACK_BUDGET.with(|budget| budget.set(bytes));
+    STACK.with(|stack| stack.budget.set(bytes));
 }
 
 /// Trần stack của thread hiện tại (property test đặt trần giả rồi trả lại).
 pub(crate) fn stack_budget() -> usize {
-    STACK_BUDGET.with(std::cell::Cell::get)
+    STACK.with(|stack| stack.budget.get())
 }
 
 #[inline(never)]
@@ -987,22 +1005,19 @@ fn stack_marker() -> usize {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn mark_stack_top() {
     let here = stack_marker();
-    STACK_TOP.with(|top| top.set(top.get().max(here)));
+    STACK.with(|stack| stack.top.set(stack.top.get().max(here)));
 }
 
-/// Stack đã dùng so với trần; vượt thì panic `E4005` (runtime đổi thành lỗi có mã, không chết process).
-fn check_stack() {
-    let here = stack_marker();
-    let used = STACK_TOP.with(|top| {
-        let current = top.get();
-        if here > current {
-            top.set(here);
-            0
-        } else {
-            current - here
+/// Stack đã dùng (tính tới địa chỉ `here`) so với trần; vượt thì panic `E4005` (runtime đổi thành lỗi có mã,
+/// không chết process).
+fn check_stack(here: usize) {
+    let (used, budget) = STACK.with(|stack| {
+        let top = stack.top.get();
+        if here > top {
+            stack.top.set(here);
         }
+        (top.saturating_sub(here), stack.budget.get())
     });
-    let budget = STACK_BUDGET.with(std::cell::Cell::get);
     if used > budget {
         // Property test đặt trần giả bằng 0 để đi vào đây ở mỗi checkpoint và tự kiểm hạn giờ; nhờ vậy
         // chương trình thường không tốn thêm phép so nào (docs/formal.md §4).
@@ -1019,7 +1034,7 @@ fn check_stack() {
 #[inline(never)]
 fn stack_exhausted(used: usize, budget: usize) -> ! {
     // Đặt lại đỉnh để lần đo sau (sau khi unwind) không báo nhầm.
-    STACK_TOP.with(|top| top.set(0));
+    STACK.with(|stack| stack.top.set(0));
     panic!(
         "E4005: đệ quy quá sâu (stack đã dùng {} KiB, trần {} KiB) — đổi đệ quy thành vòng lặp",
         used / 1024,
@@ -1027,16 +1042,51 @@ fn stack_exhausted(used: usize, budget: usize) -> ! {
     );
 }
 
-/// Checkpoint hợp tác, codegen chèn ở đầu mỗi vòng lặp và thân hàm người dùng.
+/// Checkpoint hợp tác đầy đủ: đo stack rồi xét yêu cầu dừng. Code sinh ra dùng [`tick`] và [`enter`], hai bản
+/// chỉ rẽ vào đây khi có việc.
 ///
-/// Chưa cancel thì chỉ là một atomic load. Đã cancel thì thoát về finalizer:
-/// unwind profile dùng panic payload nội bộ; `panic=abort` park thread gọi rồi
+/// Đã cancel thì thoát về finalizer: unwind profile dùng panic payload nội bộ; `panic=abort` park thread gọi rồi
 /// để coordinator drain (giới hạn ở `specs/runtime.md` §6.1).
 pub fn checkpoint() {
-    check_stack();
+    check_stack(stack_marker());
     if cancelled() {
         cancel_now();
     }
+}
+
+/// Checkpoint ở đầu mỗi vòng lặp: một lần đọc cờ dùng chung. Vòng lặp không làm stack sâu thêm nên không đo.
+#[inline(always)]
+pub fn tick() {
+    // Relaxed đủ dùng: thấy cờ muộn thì vòng sau thấy; thứ tự với `cancelled` do `checkpoint` lo.
+    if ATTENTION.load(Ordering::Relaxed) {
+        full_checkpoint();
+    }
+}
+
+/// Checkpoint ở đầu thân hàm (cả job và nhánh `parallel`): đo stack bằng một phép so, rồi [`tick`].
+///
+/// Phép trừ tràn thành số rất lớn khi khung này nông hơn đỉnh đã ghi (hoặc chưa ghi): rẽ vào `measure_stack` để
+/// ghi đỉnh mới, nên kết quả giống hệt đo đầy đủ.
+#[inline(always)]
+pub fn enter() {
+    let marker = 0u8;
+    let here = std::hint::black_box(&marker) as *const u8 as usize;
+    if STACK.with(|stack| stack.top.get().wrapping_sub(here) > stack.budget.get()) {
+        measure_stack(here);
+    }
+    tick();
+}
+
+#[cold]
+#[inline(never)]
+fn full_checkpoint() {
+    checkpoint();
+}
+
+#[cold]
+#[inline(never)]
+fn measure_stack(here: usize) {
+    check_stack(here);
 }
 
 fn cancel_now() -> ! {
@@ -1981,7 +2031,7 @@ mod tests {
                 // Cố ý đệ quy không đáy: checkpoint phải chặn trước khi tràn stack.
                 #[allow(unconditional_recursion)]
                 fn dive(n: u64) -> u64 {
-                    checkpoint();
+                    enter();
                     let pad = [n; 64];
                     std::hint::black_box(&pad);
                     dive(n + 1) + pad[0]
@@ -2001,6 +2051,7 @@ mod tests {
                     "payload phải mang mã E4005, nhận {message:?}"
                 );
                 // Sau unwind, đo lại từ đỉnh mới nên checkpoint không báo nhầm.
+                enter();
                 checkpoint();
             })
             .expect("spawn thread đệ quy");
@@ -2011,7 +2062,32 @@ mod tests {
     fn shallow_calls_do_not_trip() {
         for _ in 0..10 {
             checkpoint();
+            enter();
         }
+    }
+
+    #[test]
+    fn enter_raises_the_top_when_called_from_a_shallower_frame() {
+        #[inline(never)]
+        fn deep(levels: u32) {
+            let pad = [levels; 256];
+            std::hint::black_box(&pad);
+            if levels == 0 {
+                enter();
+            } else {
+                deep(levels - 1);
+            }
+            std::hint::black_box(&pad);
+        }
+        std::thread::spawn(|| {
+            deep(20);
+            let first = STACK.with(|stack| stack.top.get());
+            enter();
+            let second = STACK.with(|stack| stack.top.get());
+            assert!(first > 0 && second > first, "{first} rồi {second}");
+        })
+        .join()
+        .expect("thread đo stack");
     }
 
     #[test]

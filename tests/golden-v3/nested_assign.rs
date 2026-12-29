@@ -37,16 +37,16 @@ struct Wave {
 }
 
 fn spawn(name: flow_core::FlowString) -> Enemy {
-    flow_core::runtime::checkpoint();
+    flow_core::runtime::enter();
     return Enemy { pos: Vec2 { x: 0f64, y: 0f64 }, vx: 10f64, hp: 3i64, name: name.clone() };
 }
 
 fn step(wave: Wave, dt: f64) -> Wave {
-    flow_core::runtime::checkpoint();
+    flow_core::runtime::enter();
     let mut w: Wave = wave;
     let mut i: i64 = 0i64;
     while (i < (w.enemies.len() as i64)) {
-        flow_core::runtime::checkpoint();
+        flow_core::runtime::tick();
         __FLOW_LINE.with(|c| c.set(32));
         w.enemies[i as usize].pos.x += (w.enemies[i as usize].vx * dt);
         __FLOW_LINE.with(|c| c.set(33));
@@ -66,7 +66,7 @@ fn step(wave: Wave, dt: f64) -> Wave {
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 8);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 9);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
@@ -78,7 +78,7 @@ fn main() {
             __FLOW_LINE.with(|c| c.set(48));
             wave = step(wave, 0.5f64);
             for e in wave.enemies.iter() {
-                flow_core::runtime::checkpoint();
+                flow_core::runtime::tick();
                 __FLOW_LINE.with(|c| c.set(51));
                 { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::concat(&[&*e.name, " ", &*flow_core::show(&(e.pos.x)), " ", &*flow_core::show(&(e.pos.y)), " ", &*flow_core::show(&(e.hp))]))); flow_core::obs::end(__flow_span); };
             }

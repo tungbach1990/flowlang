@@ -554,6 +554,8 @@ fn execute(target: &Target, mut source: Source) -> Outcome {
     });
     runtime::mark_stack_top();
     runtime::set_stack_budget(0);
+    // Vòng lặp chỉ gọi `tick`: không bật cờ thì nó không bao giờ xét hạn giờ.
+    runtime::raise_attention();
     let result = catch_unwind(AssertUnwindSafe(|| (target.run)(&mut source)));
     runtime::set_stack_budget(stack);
     LIMIT.with(|limit| limit.set(None));
@@ -942,7 +944,7 @@ mod tests {
                 // Chặn 5 giây để hạn giờ có hỏng thì test đỏ chứ không treo.
                 let start = Instant::now();
                 while start.elapsed() < Duration::from_secs(5) {
-                    runtime::checkpoint();
+                    runtime::tick();
                 }
                 Case::Pass
             }),
@@ -965,7 +967,7 @@ mod tests {
     #[test]
     fn stack_limit_still_applies_inside_a_case() {
         fn dive(depth: u64) -> u64 {
-            runtime::checkpoint();
+            runtime::enter();
             if depth == u64::MAX {
                 return 0;
             }

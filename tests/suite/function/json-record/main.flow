@@ -51,3 +51,16 @@ for sai in ["{", "[]", "{\"id\":1}", str.replace(text, "\"so_luong\":2", "\"so_l
         print(e.code + " " + e.message)
     }
 }
+
+// Hai field chung một khoá JSON (`nhom_` cũng đọc khoá `nhom`); khoá lặp thì giá trị sau thắng, kể cả khi giá trị trước sai kiểu.
+record Chung { nhom: int, nhom_: int }
+let chung: Chung = json.decode("{\"nhom\":4}")
+print(str(chung.nhom) + " " + str(chung.nhom_))
+let lap: Mon = json.decode("{\"ten\":\"a\",\"gia\":\"x\",\"so_luong\":1,\"gia\":2,\"ten\":\"b\\u00e9\",\"la\":[1,{\"b\":null}]}")
+print(json.stringify(lap))
+
+// Tên kiểu một chữ cái và field trùng tên biến trong code sinh ra.
+enum D { A, D }
+record A { entries: D, key: list<A>, source: option<D> }
+let ten: A = json.decode("{\"entries\":\"D\",\"key\":[{\"entries\":\"A\",\"key\":[]}],\"source\":\"A\"}")
+print(json.stringify(ten))

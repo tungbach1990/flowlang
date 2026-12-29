@@ -235,6 +235,9 @@ try {
 - Phải viết kiểu đích: `let x: T = json.decode(s)` hoặc `return json.decode(s)`; thiếu → `E2003`.
 - `bytes`, `duration`, `datetime`, enum có dữ liệu, map khoá khác `string` không có dạng JSON → `E2003`. Bảng đầy đủ: `specs/language.md` §5.1.
 
+Biết hình dạng thì luôn khai `record` rồi `json.decode`: nó đọc thẳng vào record, không dựng cây (văn bản 31 MB: 44 ms, `docs/perf.md`).
+`json.parse` giữ cả cây trong RAM.
+
 Chưa biết hình dạng thì đi theo cây:
 
 ```flow
@@ -1059,6 +1062,7 @@ Viết thẳng ý trước, đo, rồi mới sửa chỗ chậm. Hai nguyên nh�
   `filter`/`sort_by`, miễn là sau đó không sửa hay lấy hẳn `row`, và không sửa `rows`/`m` trong khi còn dùng `row`.
 - **Sửa tại chỗ không chép:** `w.maps[m].mobs[i].hp -= 1`, `inout`, `list.push`/`pop`/`truncate`, `map.insert`/`remove`.
 - `for i in list.range(a, b)` không tạo list. `s += x`, `s = s + x` và `s = s + a + b` nối tại chỗ; `a + b + c` cấp phát một lần (0.11.0). Chép một `string` không chép nội dung.
+- Lời gọi hàm và mỗi vòng lặp chỉ tốn thêm một hai phép so để Ctrl+C và báo đệ quy quá sâu hoạt động (0.13.0). Cứ tách hàm nhỏ cho dễ đọc.
 - Nhánh `parallel` mượn chung biến ngoài, kể cả list hàng triệu phần tử (§5.18).
 
 **Bản chép chỉ xuất hiện khi bạn cần hẳn giá trị:** `var row = rows[i]` rồi sửa `row`, `return w.items`, đưa vào record/list trong khi còn
@@ -1462,7 +1466,7 @@ giờ, đường dẫn tuyệt đối, hay thứ tự phụ thuộc `parallel`.
 
 ## 10. Sử dụng Flow từ CLI đến build
 
-Trạng thái tài liệu hiện tại (v0.12.1): **21 module, 274 API, 19 capability, 76 mã lỗi**, 32 demo, 29 example.
+Trạng thái tài liệu hiện tại (v0.13.0): **21 module, 274 API, 19 capability, 76 mã lỗi**, 32 demo, 29 example.
 Phiên bản và bốn số đầu do `flow-tools check-m0` kiểm.
 
 ### 10.1 Bản đồ tài liệu

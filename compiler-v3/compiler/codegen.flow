@@ -4395,7 +4395,7 @@ fn emit_while(g: G, cond: int, body: list<int>, level: int) -> result<G, error> 
         cond_text = "{ " + set_line(line) + " " + cond_text + " }"
     }
     var current = append(cond_value.g, indent(level) + "while " + cond_text + " {\n")
-    current = append(current, indent(level) + "    flow_core::runtime::checkpoint();\n")
+    current = append(current, indent(level) + "    flow_core::runtime::tick();\n")
     current = emit_loop_body(current, body, level + 1)?
     current = append(current, indent(level) + "}\n")
     return ok(current)
@@ -4468,7 +4468,7 @@ fn emit_for(g: G, name: string, iter: int, body: list<int>, level: int) -> resul
         }
     }
     current = append(current, indent(level) + "for " + name + " in " + source + " {\n")
-    current = append(current, indent(level) + "    flow_core::runtime::checkpoint();\n")
+    current = append(current, indent(level) + "    flow_core::runtime::tick();\n")
     current.loops += 1
     current = emit_scope(current, name, elem, by_ref, body, level + 1)?
     current.loops -= 1
@@ -4805,7 +4805,7 @@ fn emit_every(g: G, interval: int, body: list<int>, level: int) -> result<G, err
     let value = emit_expr(g, interval)?
     let interval_text = value.text
     var current = append(value.g, indent(level) + "loop {\n")
-    current = append(current, indent(level) + "    flow_core::runtime::checkpoint();\n")
+    current = append(current, indent(level) + "    flow_core::runtime::tick();\n")
     current = emit_loop_body(current, body, level + 1)?
     current = append(current, indent(level) + "    flow_core::runtime::sleep_interruptible(" + interval_text + ");\n" + indent(level) + "}\n")
     return ok(current)
@@ -4956,7 +4956,7 @@ fn emit_parallel(g: G, var: string, iter: int, limit: int, body: list<int>, leve
             serial = append(serial, pad + "        let " + name + " = __flow_cap_" + name + ";\n")
         }
         serial = append(serial, pad + "        let __flow_result: FlowResult<()> = (|| -> FlowResult<()> {\n")
-        serial = append(serial, pad + "            flow_core::runtime::checkpoint();\n")
+        serial = append(serial, pad + "            flow_core::runtime::enter();\n")
         let previous_inouts = clone(serial.inouts)
         let previous_borrows = clone(serial.borrows)
         serial.inouts = {}
@@ -5008,7 +5008,7 @@ fn emit_parallel(g: G, var: string, iter: int, limit: int, body: list<int>, leve
     } else {
         current = append(current, pad + "                let __flow_result: FlowResult<()> = (|| -> FlowResult<()> {\n")
     }
-    current = append(current, pad + "                    flow_core::runtime::checkpoint();\n")
+    current = append(current, pad + "                    flow_core::runtime::enter();\n")
     // Trong thân, `inout` bên ngoài không còn sửa được: nó là bản mượn chỉ đọc hoặc bản chép riêng của nhánh.
     let previous_inouts = clone(current.inouts)
     let previous_borrows = clone(current.borrows)
@@ -5048,7 +5048,7 @@ fn emit_job_fn(g: G, decl: JobDecl) -> result<G, error> {
     var current = append(g, keyword + "job__" + decl.name + "() -> flow_core::FlowResult<()> {\n")
     current.in_async = job_async
     current.ret = "result<unit,error>"
-    current = append(current, "    flow_core::runtime::checkpoint();\n")
+    current = append(current, "    flow_core::runtime::enter();\n")
     current.env = {}
     current = emit_stmts(current, decl.body, 1)?
     current = append(current, "    flow_core::ok(())\n}\n\n")
@@ -5130,7 +5130,7 @@ fn emit_fn(g: G, decl: FnDecl) -> result<G, error> {
     current.in_async = fn_async
     current.ret = decl.ret
     // Checkpoint vào hàm: cancel giữa thân hàm cũng dừng được.
-    current = append(current, "    flow_core::runtime::checkpoint();\n")
+    current = append(current, "    flow_core::runtime::enter();\n")
     current.env = {}
     current.inouts = {}
     current.borrows = {}
@@ -5637,7 +5637,7 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
         g = emit_grpc_routes(g, clone(entry))?
     }
     g = append(g, "fn main() {\n")
-    g = append(g, "    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 8);\n")
+    g = append(g, "    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 9);\n")
     if !project.api_spans {
         g = append(g, "    flow_core::obs::api_spans(false);\n")
     }
