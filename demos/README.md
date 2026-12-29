@@ -46,6 +46,7 @@ cargo run -p flow-cli -- run demos/<tên>/main.flow
 | 15 | `game-web` | game 200 nhân vật trên wasm | `web.*` (19 API) |
 | 16 | `thread-pipeline` | xử lý song song có đo | `thread.*` (7 API) |
 | 17 | `web-chat-client` | client chat trên wasm nối tới `ws-chat-server` | `web.ws_*`, `web.*`, `thread.submit` |
+| 17b | `web-map` | bản đồ tải từ file, phóng to bằng bánh xe, kéo chuột phải, đặt tên ô | `web.file_open/file_text`, `web.wheel`, `web.double_clicked`, `web.text_field` |
 | 18 | `game-server` | server trạng thái game (HTTP + ws) trong bộ nhớ | `shared.*`, `ws.broadcast`, `service` |
 | 19 | `bench-harness` | đo hiệu năng bằng chính Flow | `now`, `sleep`, `thread.*`, `fs` |
 | 20 | `deploy-checker` | kiểm môi trường trước khi phát hành | `os.*`, `process.*`, `fs.*`, `http.get` |

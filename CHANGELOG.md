@@ -46,6 +46,21 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 - 2026-12-25 — §5: `result` ở `for`/`if let`/`parallel`/`match`, gốc của `x[i]` và đối số generic bắt viết `?` (`E2003`) → nay tự unwrap như mọi chỗ khác.
 - 2026-12-25 — §5: `process.run("x").stdout` (field trên lời gọi trả `result`) qua `check` sạch rồi build hỏng (`E5003`) → nay tự unwrap, chạy được.
 
+## 0.12.0 — 2026-12-29
+
+### Thêm (nền web)
+
+- `web.clicked(button: …)` và `web.mouse_down(button: …)`: `left` (mặc định, như trước), `right`, `middle`.
+- `web.wheel()`, `web.double_clicked()`.
+- `web.text_field`, `web.focus`, `web.focused`: ô nhập chữ trên canvas, gõ tiếng Việt bằng bộ gõ, dán, bàn phím điện thoại. Đang gõ thì phím
+  chữ không lọt vào `web.key`.
+- `web.file_open`, `web.file_text`: đọc file chữ của trang hoặc của máy chủ khác, xét quyền `network.http`, lỗi nói rõ lý do.
+- Demo `web-map`; `web-chat-client` gõ được tiếng Việt.
+
+### Sửa lỗi
+
+- Panic trong frame web chỉ hiện "unreachable" trên trang; nay hiện lý do, ví dụ chỉ số ngoài biên.
+
 ## 0.11.0 — 2026-12-29
 
 ### Thêm

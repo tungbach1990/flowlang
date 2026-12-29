@@ -82,10 +82,12 @@ dispatch = "registry"
 [[api]]
 id = "web.clicked"
 rust = "flow_std::web::clicked"
-description = "Vừa bấm/nhấn một lần (edge): true đúng frame có pointerdown, khác web.mouse_down() (đang giữ)"
+description = "Vừa bấm nút chuột trong frame này (`left` = cả chạm, `right`, `middle`); đang giữ thì dùng web.mouse_down"
 capabilities = ["web.canvas"]
 destructive = false
-params = []
+params = [
+  { name = "button", type = "string", pass = "ref", default = "left" },
+]
 returns = "bool"
 dispatch = "registry"
 [[api]]
@@ -111,12 +113,83 @@ dispatch = "registry"
 [[api]]
 id = "web.mouse_down"
 rust = "flow_std::web::mouse_down"
-description = "Nút trái chuột đang được giữ"
+description = "Nút chuột đang được giữ: `left` (cả ngón tay), `right`, `middle`"
+capabilities = ["web.canvas"]
+destructive = false
+params = [
+  { name = "button", type = "string", pass = "ref", default = "left" },
+]
+returns = "bool"
+dispatch = "registry"
+[[api]]
+id = "web.double_clicked"
+rust = "flow_std::web::double_clicked"
+description = "Vừa bấm chuột trái (hoặc chạm) hai lần liền trong frame này; web.clicked cũng đúng ở frame đó"
 capabilities = ["web.canvas"]
 destructive = false
 params = []
 returns = "bool"
+errors = []
 dispatch = "registry"
+
+[[api]]
+id = "web.wheel"
+rust = "flow_std::web::wheel"
+description = "Bánh xe chuột lăn trong frame này, điểm ảnh CSS; dương = lăn xuống, 0 = không lăn"
+capabilities = ["web.canvas"]
+destructive = false
+params = []
+returns = "float"
+errors = []
+dispatch = "registry"
+
+[[api]]
+id = "web.text_field"
+rust = "flow_std::web::text_field"
+description = "Ô nhập chữ của trình duyệt trên canvas (bộ gõ, dán, bàn phím ảo); gọi mỗi frame, trả chữ đang có. Không gọi thì mất"
+capabilities = ["web.canvas"]
+destructive = false
+params = [
+  { name = "id", type = "string", pass = "ref" },
+  { name = "value", type = "string", pass = "ref" },
+  { name = "x", type = "float" },
+  { name = "y", type = "float" },
+  { name = "width", type = "float" },
+  { name = "size", type = "float", default = 16.0 },
+  { name = "color", type = "string", pass = "ref", default = "#ffffff" },
+  { name = "max", type = "int", default = 200 },
+  { name = "secret", type = "bool", default = false },
+]
+returns = "result<string, error>"
+errors = ["E4005"]
+dispatch = "registry"
+
+[[api]]
+id = "web.focus"
+rust = "flow_std::web::focus"
+description = "Đưa con trỏ vào ô nhập `id` ở cuối frame này; chuỗi rỗng = rời ô đang gõ"
+capabilities = ["web.canvas"]
+destructive = false
+params = [
+  { name = "id", type = "string", pass = "ref" },
+]
+returns = "unit"
+errors = []
+dispatch = "registry"
+
+[[api]]
+id = "web.focused"
+rust = "flow_std::web::focused"
+description = "Con trỏ đang ở ô nhập `id`"
+capabilities = ["web.canvas"]
+destructive = false
+params = [
+  { name = "id", type = "string", pass = "ref" },
+]
+returns = "bool"
+errors = []
+dispatch = "registry"
+
 [[api]]
 id = "web.rect"
 rust = "flow_std::web::rect"
@@ -247,6 +320,32 @@ params = [
   { name = "key", type = "string", pass = "ref" },
 ]
 returns = "option<string>"
+dispatch = "registry"
+
+[[api]]
+id = "web.file_open"
+rust = "flow_std::web::file_open"
+description = "Bắt đầu tải một file chữ UTF-8 (đường dẫn của trang hoặc URL http/https) và trả handle ngay"
+capabilities = ["network.http"]
+destructive = false
+params = [
+  { name = "path", type = "string", pass = "ref" },
+]
+returns = "result<int, error>"
+errors = ["E3002", "E4005"]
+dispatch = "registry"
+
+[[api]]
+id = "web.file_text"
+rust = "flow_std::web::file_text"
+description = "Nội dung file đã tải, lấy được một lần; none = chưa xong. Tải hỏng thì E4001/E4003"
+capabilities = []
+destructive = false
+params = [
+  { name = "file", type = "int" },
+]
+returns = "result<option<string>, error>"
+errors = ["E4001", "E4003"]
 dispatch = "registry"
 
 [[api]]

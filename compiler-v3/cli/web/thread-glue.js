@@ -114,11 +114,14 @@ const gl = canvas ? canvas.getContext('webgl2') : null;
 const held = new Set();      // phím đang giữ
 const pendingDown = [];      // phím vừa nhấn, chờ frame kế tiếp
 const pressedThisFrame = new Set();
-const mouse = { x: 0, y: 0, down: false };
-// `web.clicked`: edge-triggered, đúng frame có pointerdown (khác `mouse_down` = đang giữ).
-let clickedThisFrame = false;
-let frameClicked = false;
+// `buttons`: nút đang giữ, bit như `PointerEvent.buttons` (1 trái, 2 phải, 4 giữa).
+const mouse = { x: 0, y: 0, buttons: 0 };
+// Việc chỉ đúng trong một frame: gom vào `pendingEdge`, đầu frame kế chuyển sang `edge`.
+const noEdge = () => ({ clicked: 0, double: false, wheel: 0 });
+let pendingEdge = noEdge();
+let edge = noEdge();
 let frameFn = null;
+let lastPanic = () => '';
 let lastFrame = 0;
 let running = false;
 let wantStart = false; // `web.loop` gọi trước installThreadPool (main chạy trong init)
@@ -142,10 +145,21 @@ function resizeCanvas() {
   if (gl) gl.viewport(0, 0, canvas.width, canvas.height);
 }
 
+const BUTTON_BITS = [1, 4, 2]; // `event.button` → bit trong `event.buttons`
+let lastTap = { x: 0, y: 0, at: -Infinity };
+// Phím của ô nhập mà chương trình vẫn thấy qua `web.pressed`.
+const FIELD_KEYS = new Set(['Enter', 'Escape', 'Tab']);
+
 if (canvas) {
   resizeCanvas();
   addEventListener('resize', resizeCanvas);
   addEventListener('keydown', (event) => {
+    if (isField(event.target)) {
+      // Đang gõ chữ: phím là của ô nhập, không phải của game. Bộ gõ đang ghép chữ thì Enter là chốt chữ, không phải gửi.
+      if (event.isComposing || event.keyCode === 229 || !FIELD_KEYS.has(event.key)) return;
+      pendingDown.push(event.key);
+      return;
+    }
     if (!held.has(event.key)) pendingDown.push(event.key);
     held.add(event.key);
     if (event.key === ' ' || event.key.startsWith('Arrow')) event.preventDefault();
@@ -154,12 +168,13 @@ if (canvas) {
   // Đổi tab / mất focus: nhả hết phím + chuột, nếu không nhân vật chạy mãi.
   addEventListener('blur', () => {
     held.clear();
-    mouse.down = false;
+    mouse.buttons = 0;
   });
   // Nút đang giữ. Bấm thêm nút khi đã giữ nút khác không có `pointerdown`, chỉ có `pointermove` với `buttons` mới.
   const trackButtons = (event) => {
-    mouse.down = (event.buttons & 1) !== 0;
-    if (mouse.down && event.button === 0) clickedThisFrame = true;
+    mouse.buttons = event.buttons;
+    const bit = BUTTON_BITS[event.button] ?? 0;
+    pendingEdge.clicked |= event.buttons & bit;
   };
   // Pointer = chuột + cảm ứng trên cùng một đường (Pointer Events).
   const trackPointer = (event) => {
@@ -171,7 +186,15 @@ if (canvas) {
     trackPointer(event);
     trackButtons(event);
     // Cảm ứng: chặn scroll/zoom để không cướp thao tác chơi.
-    if (event.pointerType !== 'mouse') event.preventDefault();
+    if (event.pointerType !== 'mouse') {
+      event.preventDefault();
+      // `preventDefault` bỏ luôn sự kiện chuột giả lập: tự nhả ô nhập và tự đếm chạm hai lần.
+      if (isField(document.activeElement)) document.activeElement.blur();
+      const near = Math.hypot(mouse.x - lastTap.x, mouse.y - lastTap.y) < 24;
+      const twice = near && event.timeStamp - lastTap.at < 400;
+      if (twice) pendingEdge.double = true;
+      lastTap = { x: mouse.x, y: mouse.y, at: twice ? -Infinity : event.timeStamp };
+    }
     if (canvas.setPointerCapture) canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener('pointermove', (event) => {
@@ -180,11 +203,27 @@ if (canvas) {
     if (event.button >= 0) trackButtons(event);
   });
   addEventListener('pointerup', (event) => {
-    if (event.button === 0) mouse.down = false;
+    mouse.buttons = event.buttons;
   });
   addEventListener('pointercancel', () => {
-    mouse.down = false;
+    mouse.buttons = 0;
   });
+  // `detail` đếm số lần bấm liền theo cài đặt của hệ điều hành; `pointerdown` không có số này.
+  canvas.addEventListener('mousedown', (event) => {
+    if (event.button === 0 && event.detail > 0 && event.detail % 2 === 0) pendingEdge.double = true;
+    if (event.button === 1) event.preventDefault(); // nút giữa: không bật cuộn tự động
+  });
+  canvas.addEventListener(
+    'wheel',
+    (event) => {
+      event.preventDefault();
+      trackPointer(event);
+      // Firefox báo theo dòng, vài thiết bị báo theo trang: quy hết về điểm ảnh.
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? logicalH : 1;
+      pendingEdge.wheel += event.deltaY * unit;
+    },
+    { passive: false },
+  );
   // Chuột phải không mở menu trình duyệt giữa lúc chơi.
   canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 }
@@ -199,8 +238,88 @@ globalThis.__flowWebClear = (red, green, blue, alpha) => {
 
 globalThis.__flowWebKey = (name) => held.has(name);
 globalThis.__flowWebPressed = (name) => pressedThisFrame.has(name);
-globalThis.__flowWebMouse = () => [mouse.x, mouse.y, mouse.down ? 1 : 0];
-globalThis.__flowWebClicked = () => frameClicked;
+globalThis.__flowWebMouse = () => [mouse.x, mouse.y, mouse.buttons];
+globalThis.__flowWebEdge = () => [edge.clicked, edge.double ? 1 : 0, edge.wheel];
+
+// --- ô nhập chữ (`web.text_field`)
+//
+// Là `<input>` thật đặt trên canvas, để bộ gõ, chọn chữ, dán và bàn phím ảo do trình duyệt lo. Kiểu "vẽ mỗi khung": khung nào
+// không gọi thì ô biến mất. `last` là chữ chương trình nhận lần trước: gửi lại đúng nó nghĩa là không sửa gì.
+const fields = new Map();
+let wantFocus = '';
+
+function isField(element) {
+  return Boolean(element && element.dataset && element.dataset.flowField !== undefined);
+}
+
+globalThis.__flowWebField = (id, value, x, y, width, size, color, max, secret) => {
+  let field = fields.get(id);
+  if (!field) {
+    const element = document.createElement('input');
+    element.dataset.flowField = id;
+    element.autocomplete = 'off';
+    element.autocapitalize = 'off';
+    element.spellcheck = false;
+    element.setAttribute('aria-label', id);
+    element.style.cssText =
+      'position:fixed;margin:0;padding:0;border:0;outline:0;background:transparent;font-family:system-ui,sans-serif;z-index:1;touch-action:auto';
+    element.value = value;
+    document.body.appendChild(element);
+    field = { element, last: value, style: '', seen: true };
+    fields.set(id, field);
+  }
+  const { element } = field;
+  field.seen = true;
+  const origin = canvas.getBoundingClientRect();
+  const style = [origin.left + x, origin.top + y, width, size, color, max, secret].join('|');
+  if (style !== field.style) {
+    field.style = style;
+    element.type = secret ? 'password' : 'text';
+    element.maxLength = max;
+    Object.assign(element.style, {
+      left: `${origin.left + x}px`,
+      top: `${origin.top + y}px`,
+      width: `${width}px`,
+      height: `${Math.ceil(size * 1.4)}px`,
+      lineHeight: `${Math.ceil(size * 1.4)}px`,
+      fontSize: `${size}px`,
+      color,
+      caretColor: color,
+    });
+  }
+  if (value !== field.last) element.value = value;
+  // `web.text` vẽ từng ký tự: chữ có dấu phải ở dạng dựng sẵn.
+  field.last = element.value.normalize('NFC');
+  return field.last;
+};
+
+globalThis.__flowWebFocus = (id) => {
+  wantFocus = id;
+  if (id === '' && isField(document.activeElement)) document.activeElement.blur();
+};
+globalThis.__flowWebFocused = (id) => {
+  const field = fields.get(id);
+  return Boolean(field) && document.activeElement === field.element;
+};
+
+// Cuối khung: bỏ ô không còn được gọi, đưa con trỏ vào ô được yêu cầu.
+function settleFields() {
+  for (const [id, field] of fields) {
+    if (field.seen) {
+      field.seen = false;
+    } else {
+      field.element.remove();
+      fields.delete(id);
+    }
+  }
+  const target = fields.get(wantFocus);
+  if (target) {
+    wantFocus = '';
+    target.element.focus({ preventScroll: true });
+    const end = target.element.value.length;
+    target.element.setSelectionRange(end, end);
+  }
+}
 
 // Banner lỗi trên trang (index.html có `#flow-error`): lỗi không được im lặng.
 globalThis.__flowFail = (text) => {
@@ -515,14 +634,20 @@ function stepFrame(now) {
   pressedThisFrame.clear();
   for (const key of pendingDown) pressedThisFrame.add(key);
   pendingDown.length = 0;
-  // `web.clicked` đúng trong frame này (edge-triggered, giống `pressed` cho phím).
-  frameClicked = clickedThisFrame;
-  clickedThisFrame = false;
+  edge = pendingEdge;
+  pendingEdge = noEdge();
   const dt = lastFrame === 0 ? 0 : (now - lastFrame) / 1000;
   lastFrame = now;
   // CPU **toàn khung** (wasm + glue flush) — khác cpu_ms của riêng gfx.flush;xem docs/perf.md.
   const frameStart = performance.now();
-  const error = frameFn(dt);
+  let error;
+  try {
+    error = frameFn(dt);
+  } catch (cause) {
+    // Panic trong wasm chỉ ném "unreachable"; lý do thật nằm ở hook panic của Rust.
+    error = lastPanic() || (cause && cause.message) || String(cause);
+  }
+  settleFields();
   // Đẩy khung hình đã gom xuống GPU: một draw call mỗi texture.
   if (renderFlush) renderFlush();
   globalThis.__flowGfxStats.frame_ms += performance.now() - frameStart;
@@ -546,6 +671,87 @@ globalThis.__flowWebStartLoop = () => {
   running = true;
   lastFrame = 0;
   requestAnimationFrame(stepFrame);
+};
+
+// ---------------------------------------------------------------- file chữ (web.file_*)
+const files = new Map();
+let nextFile = 1;
+const MAX_TEXT_FILE = 64 * 1024 * 1024;
+
+/// `[khoá quyền, URL chuẩn hoá]`. Đường dẫn tương đối tính từ thư mục của trang, nên quyền không đổi khi đặt trang vào thư mục con.
+globalThis.__flowWebFileResolve = (path) => {
+  let target;
+  try {
+    target = new URL(path, location.href);
+  } catch (error) {
+    return [];
+  }
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') return [];
+  if (target.username || target.password) return [];
+  if (/^[a-z][a-z0-9+.-]*:|^[\/\\]{2}/i.test(path) || target.origin !== location.origin) {
+    const port = target.port || (target.protocol === 'https:' ? '443' : '80');
+    return [target.hostname + ':' + port + target.pathname, target.href];
+  }
+  const home = new URL('.', location.href).pathname;
+  const inside = !path.startsWith('/') && target.pathname.startsWith(home);
+  return ['self/' + target.pathname.slice(inside ? home.length : 1), target.href];
+};
+
+async function loadText(url) {
+  let response;
+  try {
+    // Quyền xét trên URL này, nên không được đi tiếp sang URL khác.
+    response = await fetch(url, { redirect: 'error' });
+  } catch (error) {
+    const reason = 'không tải được (mất mạng, bị chuyển hướng, hoặc máy chủ không cho trang này đọc)';
+    throw Object.assign(new Error(reason), { offline: true });
+  }
+  if (!response.ok) throw new Error(`máy chủ trả ${response.status}`);
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let text = '';
+  let size = 0;
+  if (response.body) {
+    const reader = response.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_TEXT_FILE) {
+        await reader.cancel();
+        throw new Error('file lớn hơn 64 MiB');
+      }
+      text += decodeText(decoder, value, true);
+    }
+  }
+  return text + decodeText(decoder, undefined, false);
+}
+
+function decodeText(decoder, chunk, stream) {
+  try {
+    return decoder.decode(chunk, { stream });
+  } catch (error) {
+    throw new Error('file không phải chữ UTF-8');
+  }
+}
+
+globalThis.__flowWebFileOpen = (url) => {
+  const id = nextFile;
+  nextFile += 1;
+  const record = { state: 'loading', text: '' };
+  files.set(id, record);
+  loadText(url).then(
+    (text) => Object.assign(record, { state: 'ready', text }),
+    (error) => Object.assign(record, { state: error.offline ? 'offline' : 'failed', text: error.message }),
+  );
+  return id;
+};
+
+/// `[trạng thái, chữ hoặc lý do]`; đọc xong thì quên, để file lớn không nằm lại trong bộ nhớ.
+globalThis.__flowWebFileText = (id) => {
+  const record = files.get(id);
+  if (!record) return ['unknown', ''];
+  if (record.state === 'ready') files.delete(id);
+  return [record.state, record.text];
 };
 
 // ---------------------------------------------------------------- WebSocket (web.ws_*)
@@ -686,6 +892,7 @@ globalThis.__flowThreadFlush = () => {
 export function installThreadPool(wasm, module) {
   forward = wasm.__flow_thread_on_chunk;
   frameFn = wasm.__flow_loop_frame;
+  lastPanic = wasm.__flow_last_panic;
   renderFlush = wasm.__flow_render_flush;
   currentModule = module ?? null;
   if (wantStart) {

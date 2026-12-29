@@ -1,0 +1,117 @@
+// In mọi sự kiện nhập ra console; `tools/wasm/input.mjs` gửi chuột, phím, bộ gõ thật và so từng dòng.
+//
+// F2 hiện/ẩn ô nhập, F3 đưa con trỏ vào ô, F4 rời ô, F5 chương trình tự xoá chữ, F6 hỏi nút không tồn tại.
+
+use web
+
+record Load {
+    name: string,
+    file: int,
+}
+
+record App {
+    text: string,
+    shown: bool,
+    held: string,
+    walking: bool,
+    loads: list<Load>,
+}
+
+fn open(inout loads: list<Load>, name: string, path: string) {
+    try {
+        list.push(loads, Load { name: name, file: web.file_open(path)? })
+    } catch e {
+        print(name + " " + e.code)
+    }
+}
+
+fn poll(inout loads: list<Load>) {
+    for i in list.range(0, len(loads)) {
+        if loads[i].file > 0 {
+            try {
+                if let text = web.file_text(loads[i].file)? {
+                    print(loads[i].name + " " + str.replace(text, "\n", "|"))
+                    try {
+                        web.file_text(loads[i].file)?
+                    } catch again {
+                        print(loads[i].name + " lần hai " + again.code)
+                    }
+                    loads[i].file = 0
+                }
+            } catch e {
+                print(loads[i].name + " " + e.code + " " + e.message)
+                loads[i].file = 0
+            }
+        }
+    }
+}
+
+fn frame(app: App, dt: float) -> result<App, error> {
+    var a = app
+    poll(inout a.loads)
+    web.clear("#202020")?
+    var held = ""
+    for button in ["left", "middle", "right"] {
+        if web.clicked(button) {
+            print("clicked " + button)
+        }
+        if web.mouse_down(button) {
+            held += button + " "
+        }
+    }
+    if held != a.held {
+        a.held = held
+        print("held " + held)
+    }
+    if web.double_clicked() {
+        print("double")
+    }
+    if web.wheel() != 0.0 {
+        print("wheel " + str(web.wheel()))
+    }
+    if web.key("w") != a.walking {
+        a.walking = web.key("w")
+        print("walk " + str(a.walking))
+    }
+    for name in ["w", "Enter", "Escape"] {
+        if web.pressed(name) {
+            print("pressed " + name + " " + str(web.focused("chat")))
+        }
+    }
+    if web.pressed("F2") {
+        a.shown = !a.shown
+        print("shown " + str(a.shown))
+    }
+    if web.pressed("F3") {
+        web.focus("chat")
+    }
+    if web.pressed("F4") {
+        web.focus("")
+    }
+    if web.pressed("F5") {
+        a.text = ""
+    }
+    if web.pressed("F6") {
+        print(str(web.clicked("giua")))
+    }
+    if a.shown {
+        let text = web.text_field("chat", a.text, 40.0, 60.0, 300.0, size: 20.0, max: 30)?
+        if text != a.text {
+            a.text = text
+            print("text " + text)
+        }
+    }
+    return ok(a)
+}
+
+var loads: list<Load> = []
+open(inout loads, "ok", "assets/chu.txt")
+open(inout loads, "tuyệt đối", "/assets/chu.txt")
+open(inout loads, "thiếu", "assets/khong-co.txt")
+open(inout loads, "hỏng", "assets/sai.txt")
+open(inout loads, "chuyển hướng", "assets/chuyen-huong.txt")
+open(inout loads, "ngoài quyền", "index.html")
+open(inout loads, "lách quyền", "assets/%2e%2e/index.html")
+open(inout loads, "máy khác", "http://127.0.0.1:9/assets/chu.txt")
+open(inout loads, "sai kiểu", "file:///etc/passwd")
+web.loop(App { text: "", shown: false, held: "", walking: false, loads: loads }, frame)?

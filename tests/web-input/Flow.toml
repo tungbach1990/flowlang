@@ -1,0 +1,9 @@
+# Chương trình của gate `flow-tools game-check`, phần nhập liệu web (specs/wasm.md §10.2).
+[project]
+name = "web-input"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"web.canvas" = true
+"network.http" = ["self/assets/**"]

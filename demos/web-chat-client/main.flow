@@ -85,23 +85,6 @@ fn step(chat: Chat, dt: float) -> result<Chat, error> {
         }
     }
 
-    // Gõ chữ ASCII: mỗi phím một ký tự; Enter gửi; Backspace xoá.
-    var code = 65
-    while code <= 90 {
-        if web.pressed(char_of(code)) {
-            c.draft = c.draft + char_of(code)
-        } else if web.pressed(lower_of(code)) {
-            c.draft = c.draft + lower_of(code)
-        }
-        code += 1
-    }
-    if web.pressed(" ") {
-        c.draft = c.draft + " "
-    }
-    if web.pressed("Backspace") && len(c.draft) > 0 {
-        c.draft = str.substring(clone(c.draft), 0, len(c.draft) - 1)?
-    }
-
     if web.pressed("Enter") && len(c.draft) > 0 {
         let text = c.draft
         if c.status == "open" {
@@ -147,7 +130,15 @@ fn step(chat: Chat, dt: float) -> result<Chat, error> {
         row += 1
     }
     let draft_y = 34.0 + float(len(c.lines)) * 17.0
-    web.text("> " + c.draft + "_", 14.0, draft_y, size: 12.0, color: "#feca57")?
+    web.text(">", 14.0, draft_y, size: 12.0, color: "#feca57")?
+    // Ô nhập của trình duyệt: bộ gõ tiếng Việt, dán, bàn phím điện thoại đều chạy. Gọi mỗi frame, chữ do chương trình giữ.
+    c.draft = web.text_field("draft", c.draft, 26.0, draft_y - 2.0, 580.0, size: 12.0, color: "#feca57", max: 300)?
+    if c.frame == 1 {
+        web.focus("draft")
+    }
+    if web.focused("draft") {
+        web.rect(26.0, draft_y + 15.0, 580.0, 1.0, "#feca57")?
+    }
     web.text(c.note, 14.0, 330.0, size: 11.0, color: "#6c757d")?
     if web.loaded() {
         web.rect(610.0, 8.0, 18.0, 18.0, "#2a9d8f")?
@@ -157,25 +148,6 @@ fn step(chat: Chat, dt: float) -> result<Chat, error> {
         log.info("chat còn sống", fields: {"dòng": str(len(c.lines))})
     }
     return ok(c)
-}
-
-/// `char_of(65)` → "A": bảng chữ dựng sẵn, không cần API chuyển mã.
-fn char_of(code: int) -> string {
-    let table = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"]
-    let index = code - 65
-    if index < 0 || index >= len(table) {
-        return ""
-    }
-    return table[index]
-}
-
-fn lower_of(code: int) -> string {
-    let table = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"]
-    let index = code - 65
-    if index < 0 || index >= len(table) {
-        return ""
-    }
-    return table[index]
 }
 
 let ping = web.sound("assets/ping.wav")?

@@ -1,0 +1,9 @@
+# web-map — bản đồ ô vuông trên wasm: tải file chữ, phóng to bằng bánh xe, kéo bằng chuột phải.
+[project]
+name = "web-map"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"web.canvas" = true
+"network.http" = ["self/assets/**"]

@@ -54,7 +54,7 @@ native in `2,1,3` (thứ tự không xác định), wasm in `1,2,3` (tuần tự
 
 ## 5. Giới hạn hiện tại
 
-- `web.*` đã có **19 API** (vòng lặp, kích thước, vẽ, phím/chuột/pointer, ảnh, âm thanh, lưu) —
+- `web.*` (vòng lặp, kích thước, vẽ, phím/chuột/chạm, ô nhập chữ, ảnh, âm thanh, lưu, WebSocket, file chữ):
   xem `registry/web.toml` và §10. Canvas cấp pixel vật lý theo `devicePixelRatio` (kẹp ≤ 2) nhưng
   toạ độ Flow vẫn là CSS px. Còn thiếu: công cụ đóng gói atlas, gamepad.
 - `parallel` trên wasm chạy tuần tự (§2); việc song song thật đi qua `thread.submit` (§7).
@@ -303,7 +303,7 @@ web.loop(Game { x: 10.0, y: 10.0 }, frame)?
 | `web.key(name) -> bool` | phím đang được giữ; `name` theo `KeyboardEvent.key` (`"ArrowRight"`, `"a"`, `" "`) |
 | `web.pressed(name) -> bool` | phím vừa nhấn **trong frame này** |
 | `web.mouse_x() -> float`, `web.mouse_y() -> float` | toạ độ chuột trong canvas |
-| `web.mouse_down() -> bool` | nút trái đang được giữ |
+| `web.mouse_down(button: "left") -> bool` | nút đang được giữ |
 
 Trạng thái nhập được chụp một lần ở đầu mỗi frame; trong thân frame các API này chỉ đọc bản
 chụp, không gọi JS.
@@ -314,11 +314,57 @@ chụp, không gọi JS.
 |---|---|
 | `web.key(name)` / `web.pressed(name)` | phím đang giữ / vừa nhấn trong frame (edge) |
 | `web.mouse_x()` / `web.mouse_y()` | toạ độ con trỏ trong canvas (CSS px); trên cảm ứng là điểm chạm |
-| `web.mouse_down()` | đang giữ chuột **trái**/ngón tay |
-| `web.clicked()` | **vừa** bấm chuột trái/chạm trong frame này (edge) — dùng cho "tap để bắt đầu"/bắn từng phát |
+| `web.mouse_down(button: "left")` | đang giữ nút: `left` (cả ngón tay), `right`, `middle` |
+| `web.clicked(button: "left")` | **vừa** bấm nút đó trong frame này (edge) — dùng cho "tap để bắt đầu"/bắn từng phát |
+| `web.double_clicked()` | vừa bấm trái (hoặc chạm) lần thứ hai liền nhau; `web.clicked()` cũng đúng ở frame đó |
+| `web.wheel()` | quãng bánh xe lăn trong frame này, điểm ảnh CSS, dương = xuống; mỗi nấc chuột thường là 100–120 |
 
 Trang có `<meta name="viewport">` + `touch-action:none` + `overscroll-behavior:none` nên cảm
 ứng không scroll/zoom; `pointerdown` trên cảm ứng được `preventDefault()`.
+
+- Tên nút khác `left`/`right`/`middle` (không phân biệt hoa thường) dừng chương trình với lý do, không trả `false` lặng lẽ.
+- Kéo bằng chuột phải: giữ vị trí con trỏ của frame trước, trừ đi khi `web.mouse_down(button: "right")`; bỏ qua frame vừa bấm. Menu chuột
+  phải của trình duyệt đã tắt trên canvas. Ra ngoài canvas vẫn nhận chuột tới khi thả nút.
+- Bấm hai lần theo cài đặt của hệ điều hành; chạm hai lần: trong 400 ms, cách nhau dưới 24 điểm ảnh.
+- `Ctrl` + bánh xe (và chụm hai ngón trên bàn di chuột) cũng vào `web.wheel`, không phóng to trang khi con trỏ ở trên canvas.
+- Panic trong frame (ví dụ chỉ số ngoài biên) dừng vòng lặp và hiện lý do trên trang (từ 0.12.0; trước đó chỉ hiện "unreachable").
+
+### 10.2b Ô nhập chữ (từ 0.12.0)
+
+| API | Nghĩa |
+|---|---|
+| `web.text_field(id, value, x, y, width, size: 16.0, color: "#ffffff", max: 200, secret: false) -> result<string, error>` | hiện một ô nhập một dòng trên canvas, trả chữ đang có |
+| `web.focus(id)` | đưa con trỏ vào ô ở cuối frame này; ô chưa có thì chờ tới frame ô xuất hiện; `""` = rời ô |
+| `web.focused(id) -> bool` | con trỏ đang ở ô đó |
+
+```flow
+let typed = web.text_field("chat", app.draft, 20.0, 40.0, 300.0)?
+```
+
+- Là `<input>` thật của trình duyệt: bộ gõ tiếng Việt, chọn chữ, dán, bàn phím điện thoại đều chạy. Chữ trong suốt nền, không viền:
+  khung và nền thì tự vẽ bằng `web.rect`. Ô luôn nằm trên mọi thứ vẽ trên canvas.
+- **Gọi mỗi frame** ô còn cần hiện; frame không gọi thì ô biến mất. Chữ do chương trình giữ: truyền lại đúng chữ vừa nhận thì không đổi
+  gì, truyền chữ khác là đặt lại nội dung (ví dụ `""` sau khi gửi).
+- Đang gõ thì `web.key`/`web.pressed` **không** thấy phím chữ và mũi tên, chỉ `web.pressed` thấy `Enter`, `Escape`, `Tab`. `Enter` dùng để
+  chốt chữ của bộ gõ thì không tính.
+- Bấm hay chạm ra canvas là rời ô. Chữ trả về ở dạng NFC. `secret: true` là ô mật khẩu.
+- `max` (1..100000) đếm theo UTF-16: đa số chữ là 1, emoji là 2. `id` rỗng, `max` sai, cỡ không dương, màu sai → `E4005`.
+- iPhone chỉ mở bàn phím khi người dùng chạm thẳng vào ô, `web.focus` không mở được (luật của Safari). Safari và Firefox: **chưa kiểm**.
+- Chưa có: nhiều dòng, chọn font, căn lề.
+
+### 10.2c File chữ (từ 0.12.0)
+
+| API | Nghĩa |
+|---|---|
+| `web.file_open(path) -> result<int, error>` | bắt đầu tải, trả handle ngay |
+| `web.file_text(file) -> result<option<string>, error>` | `none` = chưa xong; có chữ thì **lấy được một lần**, gọi nữa là `E4001` |
+
+- Quyền `network.http`. Đường dẫn của trang xét theo khoá `self/<đường dẫn>`, tính từ thư mục chứa trang: `web.file_open("assets/map.txt")`
+  cần `"self/assets/**"`, kể cả khi trang nằm trong thư mục con. `"/x"` tính từ gốc máy chủ, khoá `self/x`. URL đầy đủ: `host:port/path`, và
+  máy chủ đó phải cho phép (CORS). `..` được chuẩn hoá trước khi xét. Ngoài quyền → `E3002`, không phải đường dẫn hay http(s) → `E4005`.
+- `E4003`: mất mạng, bị chuyển hướng (không đi theo, vì quyền chỉ xét URL đầu), hoặc CORS chặn. `E4001`: máy chủ trả mã khác 2xx, file không
+  phải UTF-8, hoặc quá 64 MiB.
+- Máy chủ trả `index.html` cho mọi đường dẫn lạ thì file thiếu vẫn "đọc được": kiểm nội dung trước khi dùng.
 ### 10.3 Cấu trúc sinh ra
 
 `flow build --target web` sinh thêm, cạnh `thread-glue.js`/`worker.js`:
@@ -405,7 +451,7 @@ Con số này là **chặn dưới** vì probe không đo được GPU thật (h
 mốc thời gian; §10.4 đã đo CPU-frame = 0,44 ms. Muốn số chính xác phải chạy trên máy có GPU và
 đọc `EXT_disjoint_timer_query` (ngoài phạm vi gate).
 
-**Chơi thật (gate):** `cargo run -p flow-tools -- game-check` — build demo web min-size rồi chơi
+**Chơi thật (gate; phần nhập liệu §10.2 là `tests/web-input` + `tools/wasm/input.mjs`):** `cargo run -p flow-tools -- game-check` — build demo web min-size rồi chơi
 bằng CDP (`tools/wasm/play.mjs`): script ra lệnh từng khung hình 1/60 giây; space → play, ba phát vào một con quái → `hit`, hết máu → `over`,
 space → `restart`. Chỉ PASS khi cả chuỗi marker xuất hiện và không có lỗi console.
 ### 10.7 Vòng phát triển (dev loop)

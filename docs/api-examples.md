@@ -1184,6 +1184,9 @@ if web.pressed(" ") {
 if web.clicked() {
     print("click")
 }
+if web.clicked(button: "right") {
+    print("chuột phải")
+}
 ```
 ## web.mouse_x
 
@@ -1202,6 +1205,52 @@ print(str(web.mouse_y()))
 ```flow
 if web.mouse_down() {
     print("đang giữ chuột trái")
+}
+if web.mouse_down(button: "right") {
+    print("đang kéo bằng chuột phải")
+}
+```
+
+## web.double_clicked
+
+```flow
+if web.double_clicked() {
+    print("bấm hai lần liền")
+}
+```
+
+## web.wheel
+
+```flow
+// Điểm ảnh CSS lăn trong frame này; dương = lăn xuống.
+var zoom = 1.0
+zoom -= web.wheel() / 1000.0
+print(str(zoom))
+```
+
+## web.text_field
+
+```flow
+// Gọi mỗi frame trong handler của `web.loop`; truyền lại chữ vừa nhận.
+var draft = ""
+draft = web.text_field("chat", draft, 20.0, 40.0, 300.0, size: 18.0, max: 120)
+let code = web.text_field("ma", "", 20.0, 80.0, 200.0, secret: true)
+print(str(len(draft) + len(code)))
+```
+
+## web.focus
+
+```flow
+if web.pressed("Enter") {
+    web.focus("chat")       // vào ô `web.text_field("chat", …)`; `web.focus("")` = rời ô
+}
+```
+
+## web.focused
+
+```flow
+if web.pressed("Enter") && web.focused("chat") {
+    print("gửi tin")
 }
 ```
 
@@ -2078,6 +2127,24 @@ print("gửi tới " + str(sent))
 
 ```flow
 print("đang có " + str(ws.count("sanh")))
+```
+
+## web.file_open
+
+```flow
+// Quyền: "network.http" = ["self/assets/**"]
+let file = web.file_open("assets/map.txt")
+print(str(file))
+```
+
+## web.file_text
+
+```flow
+let file = web.file_open("assets/map.txt")
+// Hỏi mỗi frame; `none` = chưa tải xong. Lấy được chữ rồi thì đừng gọi nữa.
+if let text = web.file_text(file) {
+    print(str(len(str.split(text, "\n"))) + " dòng")
+}
 ```
 
 ## web.ws_open

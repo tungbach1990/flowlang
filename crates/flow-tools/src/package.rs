@@ -260,6 +260,13 @@ fn copy_trees(c: &mut Copier, root: &Path, dest: &Path) {
             c.problems.push(format!("copy {tree}: {e}"));
         }
     }
+    // `examples/files.flow` ghi file này khi chạy gate `e2e`; nó không phải ví dụ.
+    let leftover = dest.join("examples").join("out.txt");
+    if leftover.exists() {
+        if let Err(e) = fs::remove_file(&leftover) {
+            c.problems.push(format!("bỏ examples/out.txt: {e}"));
+        }
+    }
 }
 
 /// Chép template của CLI, tài liệu người dùng và spec (trừ `INTERNAL_SPECS`).

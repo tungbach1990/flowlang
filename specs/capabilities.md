@@ -105,6 +105,7 @@ từ biến, đường dẫn từ `env.get`) được kiểm lúc chạy. Đây 
   - Gate `flow-tools check-m0` tự động đối chiếu từng API có capability trong `registry/*.toml` với lời kiểm quyền trong `crates/flow-std/src/<module>.rs`.
 - `ws.connect` dùng `network.http` với khoá `host:port/path`, cổng mặc định 80 (`ws://`) và 443 (`wss://`).
 - `web.ws_open` dùng `network.http` với khoá `host:port/path`, hoặc `self/path` cho URL cùng gốc (`specs/websocket.md` §5).
+- `web.file_open` dùng `network.http` với khoá `host:port/path`, hoặc `self/<đường dẫn>` tính từ thư mục của trang (`specs/wasm.md` §10.2c).
 - **Chỉ kiểm lúc check (`flow check` → `E3001`, không kiểm ở runtime `flow-std`):**
   - `web.canvas`, `web.gpu`: chỉ chạy trên wasm trong sandbox của trình duyệt.
   - `thread.spawn`: chỉ kiểm lúc check (`thread.submit` chạy worker wasm).

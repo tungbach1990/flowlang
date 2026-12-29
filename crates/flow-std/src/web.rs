@@ -92,11 +92,41 @@ mod host {
     pub fn mouse_y() -> f64 {
         0.0
     }
-    pub fn mouse_down() -> bool {
+    pub fn mouse_down(_button: &str) -> bool {
         false
     }
-    pub fn clicked() -> bool {
+    pub fn clicked(_button: &str) -> bool {
         false
+    }
+    pub fn double_clicked() -> bool {
+        false
+    }
+    pub fn wheel() -> f64 {
+        0.0
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_field(
+        _id: &str,
+        _value: &str,
+        _x: f64,
+        _y: f64,
+        _width: f64,
+        _size: f64,
+        _color: &str,
+        _max: i64,
+        _secret: bool,
+    ) -> FlowResult<String> {
+        Err(off_platform())
+    }
+    pub fn focus(_id: &str) {}
+    pub fn focused(_id: &str) -> bool {
+        false
+    }
+    pub fn file_open(_path: &str) -> FlowResult<i64> {
+        Err(off_platform())
+    }
+    pub fn file_text(_file: i64) -> FlowResult<Option<String>> {
+        Err(off_platform())
     }
     pub fn r#loop<T: 'static>(_state: T, _update: FrameHandler<T>) -> FlowResult<()> {
         Err(off_platform())
@@ -200,8 +230,9 @@ mod wasm {
         fn js_pressed(name: &str) -> bool;
         #[wasm_bindgen(js_name = __flowWebMouse)]
         fn js_mouse() -> Vec<f64>;
-        #[wasm_bindgen(js_name = __flowWebClicked)]
-        fn js_clicked() -> bool;
+        /// `[bit nút vừa bấm, bấm hai lần, bánh xe]` của frame này.
+        #[wasm_bindgen(js_name = __flowWebEdge)]
+        fn js_edge() -> Vec<f64>;
         #[wasm_bindgen(js_name = __flowWebStartLoop)]
         fn js_start_loop();
     }
@@ -242,13 +273,146 @@ mod wasm {
         js_mouse().get(1).copied().unwrap_or(0.0)
     }
 
-    pub fn mouse_down() -> bool {
-        js_mouse().get(2).copied().unwrap_or(0.0) != 0.0
+    /// Bit của nút trong `PointerEvent.buttons`. API trả `bool` nên tên sai phải dừng hẳn, không lặng lẽ `false`.
+    fn button_bit(operation: &str, button: &str) -> u32 {
+        match button.to_ascii_lowercase().as_str() {
+            "left" => 1,
+            "right" => 2,
+            "middle" => 4,
+            other => flow_core::runtime::fatal_fail(format!(
+                "{operation}: button phải là left/right/middle, thấy {other:?}"
+            )),
+        }
+    }
+
+    pub fn mouse_down(button: &str) -> bool {
+        let held = js_mouse().get(2).copied().unwrap_or(0.0) as u32;
+        held & button_bit("web.mouse_down", button) != 0
     }
 
     /// Vừa bấm/nhấn một lần trong frame này (edge-triggered).
-    pub fn clicked() -> bool {
-        js_clicked()
+    pub fn clicked(button: &str) -> bool {
+        let clicked = js_edge().first().copied().unwrap_or(0.0) as u32;
+        clicked & button_bit("web.clicked", button) != 0
+    }
+
+    pub fn double_clicked() -> bool {
+        js_edge().get(1).copied().unwrap_or(0.0) != 0.0
+    }
+
+    pub fn wheel() -> f64 {
+        js_edge().get(2).copied().unwrap_or(0.0)
+    }
+
+    // ------------------------------------------------------------ ô nhập chữ
+
+    #[wasm_bindgen::prelude::wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_name = __flowWebField)]
+        #[allow(clippy::too_many_arguments)]
+        fn js_field(
+            id: &str,
+            value: &str,
+            x: f64,
+            y: f64,
+            width: f64,
+            size: f64,
+            color: &str,
+            max: f64,
+            secret: bool,
+        ) -> String;
+        #[wasm_bindgen(js_name = __flowWebFocus)]
+        fn js_focus(id: &str);
+        #[wasm_bindgen(js_name = __flowWebFocused)]
+        fn js_focused(id: &str) -> bool;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_field(
+        id: &str,
+        value: &str,
+        x: f64,
+        y: f64,
+        width: f64,
+        size: f64,
+        color: &str,
+        max: i64,
+        secret: bool,
+    ) -> FlowResult<String> {
+        parse_color(color)?;
+        let bad = |reason: String| FlowError::new("E4005", format!("web.text_field: {reason}"));
+        if id.is_empty() {
+            return Err(bad("id rỗng".to_string()));
+        }
+        if !(1..=100_000).contains(&max) {
+            return Err(bad(format!("max phải trong 1..100000, thấy {max}")));
+        }
+        if ![x, y, width, size].iter().all(|n| n.is_finite()) || width <= 0.0 || size <= 0.0 {
+            return Err(bad("vị trí và cỡ phải là số dương hữu hạn".to_string()));
+        }
+        Ok(js_field(
+            id, value, x, y, width, size, color, max as f64, secret,
+        ))
+    }
+
+    pub fn focus(id: &str) {
+        js_focus(id);
+    }
+
+    pub fn focused(id: &str) -> bool {
+        js_focused(id)
+    }
+
+    // ------------------------------------------------------------ file chữ
+
+    #[wasm_bindgen::prelude::wasm_bindgen]
+    extern "C" {
+        /// `[khoá quyền, URL chuẩn hoá]`; rỗng khi không phải đường dẫn hay URL http(s).
+        #[wasm_bindgen(js_name = __flowWebFileResolve)]
+        fn js_file_resolve(path: &str) -> Vec<String>;
+        #[wasm_bindgen(js_name = __flowWebFileOpen)]
+        fn js_file_open(url: &str) -> f64;
+        /// `[trạng thái, chữ hoặc lý do lỗi]`.
+        #[wasm_bindgen(js_name = __flowWebFileText)]
+        fn js_file_text(id: f64) -> Vec<String>;
+    }
+
+    /// Bắt đầu tải rồi trả về ngay. Quyền xét trên URL trình duyệt đã chuẩn hoá, như `ws_open`.
+    pub fn file_open(path: &str) -> FlowResult<i64> {
+        let resolved = js_file_resolve(path);
+        let [key, target] = resolved.as_slice() else {
+            return Err(FlowError::new(
+                "E4005",
+                format!("web.file_open: '{path}' không phải đường dẫn hay URL http(s)"),
+            ));
+        };
+        if !flow_core::grants::allows("network.http", key) {
+            return Err(FlowError::new(
+                "E3002",
+                format!("network.http: '{key}' ngoài scope được cấp trong Flow.toml"),
+            ));
+        }
+        Ok(js_file_open(target) as i64)
+    }
+
+    pub fn file_text(file: i64) -> FlowResult<Option<String>> {
+        let mut answer = js_file_text(file as f64).into_iter();
+        let state = answer.next().unwrap_or_default();
+        let text = answer.next().unwrap_or_default();
+        match state.as_str() {
+            "loading" => Ok(None),
+            "ready" => Ok(Some(text)),
+            "offline" => {
+                let mut error = FlowError::new("E4003", format!("web.file_text: {text}"));
+                error.retryable = true;
+                Err(error)
+            }
+            "failed" => Err(FlowError::new("E4001", format!("web.file_text: {text}"))),
+            _ => Err(FlowError::new(
+                "E4001",
+                format!("web.file_text: file {file} đã đọc xong hoặc không tồn tại"),
+            )),
+        }
     }
 
     /// Lưu state + handler rồi nhờ trình duyệt gọi `frame(dt)` mỗi frame.
@@ -689,7 +853,7 @@ mod tests {
     fn clicked_is_false_on_host() {
         // Trên host không có canvas/pointer: `web.clicked()` trả `false` (không lỗi), giống
         // `web.key`/`web.mouse_down`.
-        assert!(!super::clicked());
+        assert!(!super::clicked("left"));
     }
 
     #[cfg(not(target_arch = "wasm32"))]

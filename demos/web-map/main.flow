@@ -1,0 +1,187 @@
+use json
+use log
+use web
+
+// web-map — xem bản đồ ô vuông đọc từ assets/map.txt.
+//
+//   flow build demos/web-map/main.flow --target web --out target/web-map
+//   npx serve target/web-map
+//
+// Bánh xe: phóng to quanh con trỏ. Kéo chuột phải: dời bản đồ. Bấm trái: chọn ô và đặt tên. Bấm hai lần: đưa ô ra giữa.
+
+record View {
+    zoom: float,        // điểm ảnh mỗi ô
+    left: float,        // chỗ của ô (0, 0) trên canvas
+    top: float,
+    last_x: float,      // con trỏ ở frame trước, để tính quãng kéo
+    last_y: float,
+}
+
+record App {
+    file: int,
+    rows: list<list<string>>,
+    note: string,
+    view: View,
+    names: map<string, string>,
+    picked: string,     // "cột,dòng"; rỗng = chưa chọn
+}
+
+/// Lấy file đã tải; chưa xong thì để frame sau hỏi lại.
+fn receive(inout app: App) {
+    try {
+        if let text = web.file_text(app.file)? {
+            for line in str.split(str.trim(text), "\n") {
+                list.push(app.rows, str.chars(line))
+            }
+            app.file = 0
+            app.note = "lăn để phóng to · kéo chuột phải để dời · bấm để đặt tên"
+        }
+    } catch e {
+        app.file = 0
+        app.note = "không đọc được bản đồ: " + e.message
+        log.error("không đọc được bản đồ", fields: {"code": e.code})
+    }
+}
+
+fn within(n: float, low: float, high: float) -> float {
+    if n < low {
+        return low
+    }
+    if n > high {
+        return high
+    }
+    return n
+}
+
+fn steer(inout view: View) {
+    let x = web.mouse_x()
+    let y = web.mouse_y()
+    // Frame vừa bấm chưa có quãng kéo: con trỏ có thể vừa nhảy từ chỗ khác tới.
+    if web.mouse_down(button: "right") && !web.clicked(button: "right") {
+        view.left += x - view.last_x
+        view.top += y - view.last_y
+    }
+    view.last_x = x
+    view.last_y = y
+    let roll = web.wheel()
+    if roll != 0.0 {
+        // Ô dưới con trỏ đứng yên khi đổi cỡ.
+        let next = within(view.zoom * (1.0 - within(roll / 600.0, -0.5, 0.5)), 6.0, 64.0)
+        view.left = x - (x - view.left) * next / view.zoom
+        view.top = y - (y - view.top) * next / view.zoom
+        view.zoom = next
+    }
+}
+
+fn cell_at(borrow app: App) -> string {
+    let x = (web.mouse_x() - app.view.left) / app.view.zoom
+    let y = (web.mouse_y() - app.view.top) / app.view.zoom
+    if x < 0.0 || y < 0.0 {
+        return ""                                   // `int` cắt về 0, nên số âm phải loại trước
+    }
+    let col = int(x)
+    let row = int(y)
+    if row < 0 || row >= len(app.rows) || col < 0 || col >= len(app.rows[row]) {
+        return ""
+    }
+    return str(col) + "," + str(row)
+}
+
+fn tile_color(borrow tile: string) -> string {
+    if tile == "~" {
+        return "#2a6f97"
+    }
+    if tile == "^" {
+        return "#6b705c"
+    }
+    if tile == "t" {
+        return "#2d6a4f"
+    }
+    if tile == "=" {
+        return "#c9a66b"
+    }
+    return "#74a57f"
+}
+
+fn draw(borrow app: App) -> result<unit, error> {
+    let size = app.view.zoom
+    for r in list.range(0, len(app.rows)) {
+        let y = app.view.top + float(r) * size
+        if y > 0.0 - size && y < float(web.height()) {
+            for c in list.range(0, len(app.rows[r])) {
+                let x = app.view.left + float(c) * size
+                if x > 0.0 - size && x < float(web.width()) {
+                    web.rect(x, y, size - 1.0, size - 1.0, tile_color(app.rows[r][c]))?
+                }
+            }
+        }
+    }
+    for key in map.keys(app.names) {
+        let at = str.split(key, ",")
+        let x = app.view.left + float(at[0]) * size
+        let y = app.view.top + float(at[1]) * size
+        web.rect(x, y, size - 1.0, 3.0, "#ffd166")?
+        if let name = map.get(app.names, key) {
+            web.text(name, x, y - 14.0, size: 12.0)?
+        }
+    }
+    return ok(())
+}
+
+fn frame(app: App, dt: float) -> result<App, error> {
+    var a = app
+    if a.file > 0 {
+        receive(inout a)
+    }
+    steer(inout a.view)
+    if web.clicked() {
+        a.picked = cell_at(a)
+        if a.picked != "" {
+            web.focus("ten")
+        }
+    }
+    if web.double_clicked() {
+        a.view.left += float(web.width()) / 2.0 - web.mouse_x()
+        a.view.top += float(web.height()) / 2.0 - web.mouse_y()
+    }
+
+    web.clear("#10151c")?
+    draw(a)?
+    web.rect(0.0, 0.0, float(web.width()), 30.0, "#10151ccc")?
+    if a.picked == "" {
+        web.text(a.note, 10.0, 8.0, size: 13.0, color: "#adb5bd")?
+    } else {
+        web.text("tên ô " + a.picked + ":", 10.0, 8.0, size: 13.0, color: "#ffd166")?
+        var name = ""
+        if let known = map.get(a.names, a.picked) {
+            name = known
+        }
+        web.rect(118.0, 4.0, 240.0, 22.0, "#ffffff22")?
+        // Ô nhập thật của trình duyệt: gõ tiếng Việt, dán, bàn phím điện thoại đều được.
+        let typed = web.text_field("ten", name, 124.0, 5.0, 228.0, size: 14.0, max: 40)?
+        if typed != name {
+            if typed == "" {
+                map.remove(a.names, a.picked)
+            } else {
+                map.insert(a.names, a.picked, typed)
+            }
+            web.save("web-map.names", json.stringify(a.names))?
+        }
+        if web.pressed("Enter") || web.pressed("Escape") {
+            a.picked = ""
+        }
+    }
+    return ok(a)
+}
+
+var names: map<string, string> = {}
+if let saved = web.load("web-map.names") {
+    try {
+        names = json.decode(saved)
+    } catch e {
+        log.warn("tên đã lưu bị hỏng, bỏ qua", fields: {"code": e.code})
+    }
+}
+let view = View { zoom: 18.0, left: 0.0, top: 34.0, last_x: 0.0, last_y: 0.0 }
+let file = web.file_open("assets/map.txt")?
+web.loop(App { file: file, rows: [], note: "đang tải bản đồ…", view: view, names: names, picked: "" }, frame)?

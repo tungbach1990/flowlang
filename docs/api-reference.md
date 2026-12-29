@@ -4,7 +4,7 @@
 > Sinh lại: `cargo run -q -p flow-tools -- api-doc`
 > Kiểm lệch: `check-m0`.
 
-Tổng: **267 API** trong **21 module**.
+Tổng: **274 API** trong **21 module**.
 
 ## Lưu ý khi viết code (đọc trước)
 
@@ -1363,7 +1363,7 @@ Ghi Frame ra file PNG
 
 - capability: `fs.write` · lỗi: `E4001`, `E4004` · **phá huỷ** (kiểm tra kỹ trước khi chạy) · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-## `web` (26 API)
+## `web` (33 API)
 
 ### `web.loop(state: any, update: string) -> result<unit, error>`
 
@@ -1401,9 +1401,9 @@ Phím vừa nhấn trong frame này
 
 - capability: `web.canvas`
 
-### `web.clicked() -> bool`
+### `web.clicked(button: string = "left") -> bool`
 
-Vừa bấm/nhấn một lần (edge): true đúng frame có pointerdown, khác web.mouse_down() (đang giữ)
+Vừa bấm nút chuột trong frame này (`left` = cả chạm, `right`, `middle`); đang giữ thì dùng web.mouse_down
 
 - capability: `web.canvas`
 
@@ -1419,9 +1419,39 @@ Toạ độ Y của chuột trong canvas
 
 - capability: `web.canvas`
 
-### `web.mouse_down() -> bool`
+### `web.mouse_down(button: string = "left") -> bool`
 
-Nút trái chuột đang được giữ
+Nút chuột đang được giữ: `left` (cả ngón tay), `right`, `middle`
+
+- capability: `web.canvas`
+
+### `web.double_clicked() -> bool`
+
+Vừa bấm chuột trái (hoặc chạm) hai lần liền trong frame này; web.clicked cũng đúng ở frame đó
+
+- capability: `web.canvas`
+
+### `web.wheel() -> float`
+
+Bánh xe chuột lăn trong frame này, điểm ảnh CSS; dương = lăn xuống, 0 = không lăn
+
+- capability: `web.canvas`
+
+### `web.text_field(id: string, value: string, x: float, y: float, width: float, size: float = 16.0, color: string = "#ffffff", max: int = 200, secret: bool = false) -> result<string, error>`
+
+Ô nhập chữ của trình duyệt trên canvas (bộ gõ, dán, bàn phím ảo); gọi mỗi frame, trả chữ đang có. Không gọi thì mất
+
+- capability: `web.canvas` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `web.focus(id: string) -> unit`
+
+Đưa con trỏ vào ô nhập `id` ở cuối frame này; chuỗi rỗng = rời ô đang gõ
+
+- capability: `web.canvas`
+
+### `web.focused(id: string) -> bool`
+
+Con trỏ đang ở ô nhập `id`
 
 - capability: `web.canvas`
 
@@ -1478,6 +1508,18 @@ Lưu một cặp khoá/giá trị vào localStorage của trang
 Đọc giá trị đã lưu; chưa có thì none
 
 - capability: `web.canvas`
+
+### `web.file_open(path: string) -> result<int, error>`
+
+Bắt đầu tải một file chữ UTF-8 (đường dẫn của trang hoặc URL http/https) và trả handle ngay
+
+- capability: `network.http` · lỗi: `E3002`, `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `web.file_text(file: int) -> result<option<string>, error>`
+
+Nội dung file đã tải, lấy được một lần; none = chưa xong. Tải hỏng thì E4001/E4003
+
+- capability: không cần · lỗi: `E4001`, `E4003` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
 ### `web.ws_open(url: string) -> result<int, error>`
 

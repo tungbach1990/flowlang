@@ -36,6 +36,10 @@ export function staticServer(root) {
   return http.createServer((req, res) => {
     const url = decodeURIComponent((req.url ?? '/').split('?')[0]);
     const relative = url === '/' ? 'index.html' : url.replace(/^\/+/, '');
+    if (url.endsWith('/chuyen-huong.txt')) {
+      res.writeHead(302, { location: '/index.html' }).end(); // tools/wasm/input.mjs: không được đi theo
+      return;
+    }
     const file = path.join(root, relative);
     if (!file.startsWith(root) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
       res.writeHead(404).end('not found');

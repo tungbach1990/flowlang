@@ -520,6 +520,46 @@ web.loop(Game { x: 10.0 }, frame)
 - Handler phải đúng `fn(T, float) -> result<T, error>`; sai là `E2003`.
 - Trả `err` trong handler ⇒ dừng vòng lặp và in lỗi ra console.
 - Trên host mọi `web.*` trả `E2015`; muốn chạy ở cả hai nền thì kiểm bằng `os.platform()`.
+
+Chuột phải, bánh xe, ô nhập chữ, đọc file (`specs/wasm.md` §10.2; mẫu đầy đủ `demos/web-map`):
+
+```flow
+use web
+
+record App { file: int, story: string, name: string, zoom: float }
+
+fn frame(app: App, dt: float) -> result<App, error> {
+    var a = app
+    if a.file > 0 {
+        if let text = web.file_text(a.file)? {     // none = chưa tải xong; chỉ lấy được một lần
+            a.story = text
+            a.file = 0
+        }
+    }
+    if web.wheel() != 0.0 {                        // dương = lăn xuống
+        a.zoom -= web.wheel() / 1000.0
+    }
+    web.clear("#101018")
+    if web.mouse_down(button: "right") {           // "left" (mặc định), "right", "middle"
+        web.text("đang kéo", web.mouse_x(), web.mouse_y())
+    }
+    web.text(a.story, 20.0, 80.0, size: 16.0 * a.zoom)
+    web.rect(20.0, 20.0, 300.0, 24.0, "#ffffff22")
+    a.name = web.text_field("ten", a.name, 24.0, 22.0, 290.0)?   // gọi mỗi frame, không gọi thì ô mất
+    if web.pressed("Enter") {
+        web.save("ten", a.name)
+        web.focus("")                              // rời ô
+    }
+    return ok(a)
+}
+
+web.loop(App { file: web.file_open("assets/story.txt")?, story: "", name: "", zoom: 1.0 }, frame)
+```
+
+- Nhận chữ thì dùng `web.text_field`, **đừng** ghép từ `web.pressed`: bộ gõ tiếng Việt và bàn phím điện thoại không gửi từng phím.
+- Đang gõ thì `web.key`/`web.pressed` không thấy phím chữ, chỉ `web.pressed` thấy `Enter`, `Escape`, `Tab`.
+- `web.file_open("assets/x.txt")` cần `"network.http" = ["self/assets/**"]`. Thư mục `assets/` cạnh `main.flow` được chép vào bản build.
+
 ### 5.12 `inout` — hàm sửa tại chỗ (không clone)
 
 Dùng khi hàm **cần sửa** giá trị của người gọi. Đọc thôi thì để tham số thường (engine tự
@@ -1421,7 +1461,7 @@ giờ, đường dẫn tuyệt đối, hay thứ tự phụ thuộc `parallel`.
 
 ## 10. Sử dụng Flow từ CLI đến build
 
-Trạng thái tài liệu hiện tại (v0.11.0): **21 module, 267 API, 19 capability, 76 mã lỗi**, 32 demo, 29 example.
+Trạng thái tài liệu hiện tại (v0.12.0): **21 module, 274 API, 19 capability, 76 mã lỗi**, 32 demo, 29 example.
 Phiên bản và bốn số đầu do `flow-tools check-m0` kiểm.
 
 ### 10.1 Bản đồ tài liệu
