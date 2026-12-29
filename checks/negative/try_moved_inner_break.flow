@@ -1,0 +1,28 @@
+// expect: E2004
+// flowc: E2004
+//
+// `break` của vòng lặp nằm trong thân `try` không rời khỏi `try`: biến đã giao đi trước nó vẫn là đã mất.
+
+record S {
+    xs: list<int>,
+}
+
+fn size(s: S) -> int {
+    var out = s
+    list.push(out.xs, 0)
+    return len(out.xs)
+}
+
+let s = S { xs: [1] }
+try {
+    for n in [1, 2, 3] {
+        if n == 2 {
+            print(str(size(s)))
+            break
+        }
+    }
+    print(str(int("5")?))
+} catch e {
+    print(e.message)
+}
+print(str(len(s.xs)))

@@ -314,7 +314,7 @@ Nguyên nhân đo được, theo thứ tự đóng góp:
 | `blocked_line`/`mark_place` | clone map mỗi lần đọc biến / mỗi lần move | trả sớm khi map rỗng; `mark_place` nhận quyền sở hữu |
 | ba nhánh rẽ | `clone(St)` cho nhánh `if`/`match`/vòng lặp | `Snap` (4 map nhỏ) + `PlaceProbe` (trả `St` lại) |
 
-Chốt chặn hồi quy: gate **`flow-tools perf-check`** — đo tỉ lệ 1 600/800 hàm (ngân sách ≤ 2,6;
+Chốt chặn hồi quy: gate **`flow-tools perf-check`** — đo tỉ lệ 1 600/800 hàm và 240/120 module (ngân sách ≤ 2,6;
 bậc hai sẽ ~4,0) và ngân sách `check` file CLI **0,18 ms/dòng** (sàn 1,0 s). Gate từ chối chạy nếu
 `flowc3` cũ hơn source.
 
@@ -1114,3 +1114,19 @@ Hub (`@svc.ws_hub`) đo bằng một server game thật chuyển sang: 200 clien
 - p50 của bản gom là thời gian chờ gom; người cần nhanh thì trả lời riêng ngay.
 - Gửi ngay với `api_spans = false`, Linux, mạng thật, và nhiều hơn 200 client: **chưa đo**. Server game không nằm trong repo; mẫu nhỏ để thử
   là `demos/ws-world`.
+
+## `flow check` dự án nhiều module (2026-12-29, bản 0.12.1)
+
+Máy: i7-14700K, Windows x64, `flowc` `--release`, `FLOW_TIMINGS=1`. Hai dòng đầu chạy 3 lần mỗi bản, dòng cuối 2 lần.
+
+| Dự án | 0.12.0 | 0.12.1 |
+|---|---:|---:|
+| tổng hợp 120 module, mỗi module 30 hàm và 12 `use` | 2,5–2,7 s | 0,3 s |
+| như trên, 240 module | 10,0–10,2 s | 0,5–0,6 s |
+| server game 161 nghìn dòng, 263 module | 29,8 s | 2,0–2,4 s |
+
+- Nguyên nhân: mỗi dòng `use` chép trạng thái nạp, trong đó có cây cú pháp của mọi module đã nạp (28,6 s trong 29,8 s của game). Nay sửa
+  tại chỗ qua `inout`. Bảng kiểu và hàm của cả dự án cũng thôi bị chép lại cho từng module.
+- RAM lúc cao nhất không đổi: game khoảng 270 MB. Mã Rust sinh ra cho game giống hệt từng byte.
+- Gate: `flow-tools perf-check` sinh dự án 120 và 240 module, tỉ lệ thời gian phải ≤ 2,6 (0.12.0: 4,0; 0.12.1: 2,0).
+- Linux: **chưa đo**.

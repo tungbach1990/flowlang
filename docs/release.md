@@ -81,7 +81,7 @@ Build web + serve + theo dõi file + `Page.reload` qua CDP (đo: build 0,86–1,
 
 ## 3. Phiên bản & artifact
 
-- `flow --version` = **0.12.0** (version workspace trong `Cargo.toml`).
+- `flow --version` = **0.12.1** (version workspace trong `Cargo.toml`).
 - Toolchain: xem `rust-toolchain.toml` (pin, không dùng latest).
 - Artifact: `release/flow` trong target dir của cargo (mặc định `target/release/flow`,
   đổi được bằng `build.target-dir` trong `.cargo/config.toml`).
@@ -306,6 +306,12 @@ Gồm việc của `learngo.md` và đợt sửa theo [neon-review.md](neon-revi
 - **Giới hạn**: property test là thử nhiều ca, không phải chứng minh; `flow verify` (SMT) chưa làm (`formal.md` §8). Khoá lạ trong
   khối `service` (gõ sai tên) vẫn bị bỏ qua im lặng. Mã nguồn và gói Windows ở
   <https://github.com/tungbach1990/flowlang>; chưa có gói cho Linux.
+
+## Flow v0.12.1 — `flow check` dự án lớn nhanh gấp 15
+
+- **`flow check` tuyến tính theo số module**: server game 161 nghìn dòng từ 30 s còn 2 s. Dự án một file hoặc vài module không thấy khác.
+- Dùng lại biến đã giao đi trong thân `try` nay báo `E2004` lúc `check` thay vì hỏng lúc `build`.
+- Chương trình build được bằng 0.12.0 không phải sửa gì.
 
 ## Flow v0.12.0 — nhập liệu cho web
 

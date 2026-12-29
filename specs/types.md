@@ -101,6 +101,10 @@ hay đã move".
 >   là đã move sau khối; nhánh luôn `return`/`break`/`continue` không tính. Vòng lặp
 >   `while`/`for`/`every` tính điểm bất động, rồi hợp nhất với trạng thái trước vòng lặp
 >   (vòng lặp có thể không chạy lần nào).
+> - Khối `try`: place của biến ngoài bị move trong thân `try`, kể cả đã gán lại sau đó, coi là đã move từ `catch` trở đi (từ
+>   0.12.1; trước đó `check` sạch rồi build hỏng). Thân có thể lỗi ngay sau chỗ move nên không chắc còn giá trị. Move trong
+>   khối con rời khỏi `try` bằng `return`/`break`/`continue` không tính. Viết thay cho `try { s = step(s)? } catch e {…}`: `s = step(clone(s))?`, hoặc hàm nhận
+>   `inout s`, hoặc `return step(s)?` trong một hàm riêng. Test: `checks/negative/try_reassign_moved.flow`, `ok_try_reassign.flow`.
 > - Biểu thức `match`: nhánh trả place kiểu move hoặc pattern bind (`ys => …`, khác `_`)
 >   trên scrutinee kiểu move đều tính là move (báo `E2004` nếu dùng lại sau `match`, hoặc
 >   `E2016` nếu place đang được mượn). Hai nhánh khác nhau cùng dùng một biến move là hợp lệ

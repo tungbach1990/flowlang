@@ -3733,7 +3733,7 @@ fn emit_stmts(g: G, ids: list<int>, level: int) -> result<G, error> {
     let outer_try = clone(g.try_outer)
     let outer_keep = g.keep_outer
     var current = g
-    current.keep_outer = outer_keep || (current.try_exit && block_leaves(current, ids))
+    current.keep_outer = outer_keep || (current.try_exit && block_leaves(current.stmt_nodes, ids))
     current = emit_each(current, ids, level)?
     current.env = outer
     current.borrows = outer_borrows
@@ -4549,13 +4549,13 @@ fn is_fail_kind(kind: ExprKind) -> bool {
 }
 
 /// `fail(...)` thay cho `return` trong hàm trả giá trị.
-fn fail_leaves(borrow g: G, value: int) -> bool {
-    return g.ret != "" && g.ret != "unit" && is_fail_kind(clone(g.exprs[value].kind))
+fn fail_leaves(borrow exprs: list<Expr>, ret: string, value: int) -> bool {
+    return ret != "" && ret != "unit" && is_fail_kind(clone(exprs[value].kind))
 }
 
 fn emit_expr_stmt(g: G, value: int, level: int) -> result<G, error> {
     var prefix = ""
-    if fail_leaves(g, value) {
+    if fail_leaves(g.exprs, g.ret, value) {
         prefix = "return "
         if g.try_exit {
             let failing = emit_expr(g, value)?
@@ -4620,20 +4620,21 @@ fn loop_exits(inner: Exits) -> Exits {
     return Exits { leaves: inner.leaves, breaks: false, continues: false }
 }
 
-fn block_exits(borrow g: G, borrow ids: list<int>) -> Exits {
+/// `ret` là kiểu trả của hàm chứa khối.
+fn block_exits(borrow exprs: list<Expr>, borrow nodes: list<Stmt>, ret: string, borrow ids: list<int>) -> Exits {
     var out = no_exits()
     for id in ids {
-        let found = match g.stmt_nodes[id].kind {
+        let found = match nodes[id].kind {
             StmtKind.Return(_) => Exits { leaves: true, breaks: false, continues: false },
             StmtKind.Break => Exits { leaves: false, breaks: true, continues: false },
             StmtKind.Continue => Exits { leaves: false, breaks: false, continues: true },
-            StmtKind.ExprStmt(value) => Exits { leaves: fail_leaves(g, value), breaks: false, continues: false },
-            StmtKind.If(_, then, otherwise) => both_exits(block_exits(g, then), block_exits(g, otherwise)),
-            StmtKind.IfLet(_, _, then, otherwise) => both_exits(block_exits(g, then), block_exits(g, otherwise)),
-            StmtKind.Try(body, _, catch_body) => both_exits(block_exits(g, body), block_exits(g, catch_body)),
-            StmtKind.While(_, body) => loop_exits(block_exits(g, body)),
-            StmtKind.For(_, _, body) => loop_exits(block_exits(g, body)),
-            StmtKind.Every(_, body) => loop_exits(block_exits(g, body)),
+            StmtKind.ExprStmt(value) => Exits { leaves: fail_leaves(exprs, ret, value), breaks: false, continues: false },
+            StmtKind.If(_, then, otherwise) => both_exits(block_exits(exprs, nodes, ret, then), block_exits(exprs, nodes, ret, otherwise)),
+            StmtKind.IfLet(_, _, then, otherwise) => both_exits(block_exits(exprs, nodes, ret, then), block_exits(exprs, nodes, ret, otherwise)),
+            StmtKind.Try(body, _, catch_body) => both_exits(block_exits(exprs, nodes, ret, body), block_exits(exprs, nodes, ret, catch_body)),
+            StmtKind.While(_, body) => loop_exits(block_exits(exprs, nodes, ret, body)),
+            StmtKind.For(_, _, body) => loop_exits(block_exits(exprs, nodes, ret, body)),
+            StmtKind.Every(_, body) => loop_exits(block_exits(exprs, nodes, ret, body)),
             _ => no_exits(),
         }
         out = both_exits(out, found)
@@ -4661,23 +4662,23 @@ fn block_always_returns(borrow g: G, borrow ids: list<int>) -> bool {
 
 /// Câu cuối của khối rời khỏi khối (cùng luật với `checker.block_diverges`): checker không tính move trong
 /// khối như vậy, nên codegen không được để closure giữ biến vì nó.
-fn block_leaves(borrow g: G, borrow ids: list<int>) -> bool {
+fn block_leaves(borrow nodes: list<Stmt>, borrow ids: list<int>) -> bool {
     if len(ids) == 0 {
         return false
     }
-    return match g.stmt_nodes[ids[len(ids) - 1]].kind {
+    return match nodes[ids[len(ids) - 1]].kind {
         StmtKind.Return(_) => true,
         StmtKind.Break => true,
         StmtKind.Continue => true,
-        StmtKind.If(_, then, otherwise) => block_leaves(g, then) && block_leaves(g, otherwise),
-        StmtKind.IfLet(_, _, then, otherwise) => block_leaves(g, then) && block_leaves(g, otherwise),
-        StmtKind.Try(body, catch_name, catch_body) => block_leaves(g, body) && (catch_name == "" || block_leaves(g, catch_body)),
+        StmtKind.If(_, then, otherwise) => block_leaves(nodes, then) && block_leaves(nodes, otherwise),
+        StmtKind.IfLet(_, _, then, otherwise) => block_leaves(nodes, then) && block_leaves(nodes, otherwise),
+        StmtKind.Try(body, catch_name, catch_body) => block_leaves(nodes, body) && (catch_name == "" || block_leaves(nodes, catch_body)),
         _ => false,
     }
 }
 
 fn emit_try_stmt(g: G, body: list<int>, catch_name: string, catch_body: list<int>, level: int) -> result<G, error> {
-    let exits = block_exits(g, body)
+    let exits = block_exits(g.exprs, g.stmt_nodes, g.ret, body)
     if exits.leaves || exits.breaks || exits.continues {
         return emit_try_exits(g, body, catch_name, catch_body, exits, level)
     }

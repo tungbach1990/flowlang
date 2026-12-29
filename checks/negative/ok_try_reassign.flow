@@ -1,0 +1,69 @@
+// expect: ok
+// flowc: ok
+//
+// Các cách viết đúng quanh `try_reassign_moved`: giao bản sao, nhận kết quả qua `return`, `inout`, binding cục bộ trùng tên, và giao
+// biến đi ngay trước khi `return` khỏi `try`.
+
+record S { xs: list<int> }
+
+fn step(s: S, n: int) -> result<S, error> {
+    if n > 2 {
+        return err("lớn quá")
+    }
+    var out = s
+    list.push(out.xs, n)
+    return ok(out)
+}
+
+fn add(inout s: S, n: int) -> result<unit, error> {
+    if n > 2 {
+        return err("lớn quá")
+    }
+    list.push(s.xs, n)
+    return ok(())
+}
+
+fn step_or_empty(s: S, n: int) -> S {
+    try {
+        return step(s, n)?
+    } catch e {
+        print(e.message)
+    }
+    return S { xs: [] }
+}
+
+fn early(flag: bool) -> int {
+    let s = S { xs: [1, 2, 3] }
+    try {
+        if flag {
+            return total(s.xs)
+        }
+        print(str(int("x")?))
+    } catch e {
+        print("catch " + str(len(s.xs)))
+    }
+    return len(s.xs)
+}
+
+fn total(xs: list<int>) -> int {
+    var out = xs
+    list.push(out, 0)
+    return len(out)
+}
+
+var s = S { xs: [] }
+let xs = [1, 2]
+let found = [3]
+try {
+    s = step(clone(s), 1)?
+    add(inout s, 2)?
+    let n = match found {
+        xs => total(xs),
+    }
+    print(str(n))
+} catch e {
+    print(e.message)
+}
+print(str(len(s.xs)) + " " + str(len(xs)))
+print(str(len(step_or_empty(s, 9).xs)))
+print(str(early(true)) + " " + str(early(false)))

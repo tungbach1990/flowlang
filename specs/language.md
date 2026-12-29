@@ -149,6 +149,8 @@ script `.flow` → binary native. Một chức năng chỉ có một cách chu�
   `try`). `return` rời **hàm**, `break`/`continue` tác động lên vòng lặp chứa khối `try`; `catch` không chạy. `return err(...)` cũng
   rời hàm, không rơi vào `catch` của chính khối đó: muốn vào `catch` thì để `?` hay một lời gọi có thể lỗi phát sinh nó.
   Hàm mà cả thân `try` lẫn `catch` đều `return` là đủ đường trả về. Test: `tests/suite/function/try-exits`.
+- Biến `list`/`map`/`record` bị move trong thân `try` thì không dùng lại được sau khối, kể cả khi thân có gán lại: `E2004`
+  (`specs/types.md` §4).
 - `match` trên `int`/`string`/`float` **phải** có nhánh `_` (`E2005`; Rust báo E0004). `bool` phải
   có **đủ** nhánh `true` và `false` (hoặc `_`/bind); hai nhánh `true` trùng vẫn thiếu `false` →
   `E2005`. `option` phủ bằng hai nhánh/wildcard là đủ.

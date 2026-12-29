@@ -31,11 +31,6 @@ record LoadState {
     dep_dirs: map<string, string>,
 }
 
-record Collected {
-    state: LoadState,
-    links: list<UseLink>,
-}
-
 /// Ngữ cảnh resolve `use` của một file: app (`pkg = ""`) hoặc một package.
 record LoadCtx {
     /// Thư mục chứa `Flow.toml` đã khai `[dependencies]` (gốc cho đường dẫn tương đối).
@@ -259,7 +254,7 @@ fn scoped_call(expr: Expr, callee: list<string>, args: list<Arg>, alias: string,
 }
 
 /// Đọc + kiểm `Flow.toml` của một dependency; trả ngữ cảnh của nó.
-fn load_dep(ctx: LoadCtx, name: string, rel: string, state: LoadState) -> result<LoadCtx, error> {
+fn load_dep(ctx: LoadCtx, name: string, rel: string, borrow state: LoadState) -> result<LoadCtx, error> {
     var root = ""
     if str.contains(clone(rel), "@") {
         // Package từ git: `cli/packages.flow` đã chọn phiên bản và tải; loader chỉ tra thư mục.
@@ -351,15 +346,16 @@ fn parse_module(path: string, source: string) -> result<Program, error> {
     return err(resolve.in_file(path, "E1001: không parse được module"))
 }
 
-fn collect_use(ctx: LoadCtx, use_decl: UseDecl, state: LoadState, links: list<UseLink>) -> result<Collected, error> {
+/// Nạp module của một dòng `use` vào `state` và ghi tên gọi của nó vào `links`. Cả hai sửa tại chỗ: `state` giữ cây
+/// cú pháp của mọi module đã nạp, chép nó cho từng dòng `use` làm `check` tăng theo bình phương (server game
+/// 161 nghìn dòng: 28,6 s).
+fn collect_use(borrow ctx: LoadCtx, borrow use_decl: UseDecl, inout state: LoadState, inout links: list<UseLink>) -> result<unit, error> {
     if len(use_decl.path) < 2 {
         if use_decl.alias != "" {
             return err("E1001: module dựng sẵn không đổi tên được bằng `as` tại dòng " + str(use_decl.line) + ":" + str(use_decl.column))
         }
-        return ok(Collected { state: state, links: links })
+        return ok(())
     }
-    var current = state
-    var out_links = links
     let first = clone(use_decl.path[0])
     var local_name = clone(use_decl.path[len(use_decl.path) - 1])
     if use_decl.alias != "" {
@@ -367,7 +363,7 @@ fn collect_use(ctx: LoadCtx, use_decl: UseDecl, state: LoadState, links: list<Us
     }
     var rest: list<string> = []
     var i = 1
-    while i < len(clone(use_decl.path)) {
+    while i < len(use_decl.path) {
         list.push(rest, clone(use_decl.path[i]))
         i += 1
     }
@@ -388,21 +384,21 @@ fn collect_use(ctx: LoadCtx, use_decl: UseDecl, state: LoadState, links: list<Us
         if clash {
             return err("E2018: tên module mơ hồ: '" + first + "' vừa là dependency vừa là thư mục trong src")
         }
-        sub = load_dep(clone(ctx), clone(first), clone(ctx.dep_rels[dep_at]), clone(current))?
+        sub = load_dep(clone(ctx), clone(first), clone(ctx.dep_rels[dep_at]), state)?
         let id = first + "=" + sub.mdir
-        if index_of(current.dep_ids, clone(id)) < 0 {
-            list.push(current.dep_ids, id)
+        if index_of(state.dep_ids, clone(id)) < 0 {
+            list.push(state.dep_ids, id)
         }
         parts = clone(rest)
         prefix = clone(first)
     }
     let path = norm_path(module_path(clone(sub.dir), clone(parts)))
-    if contains(current.active, clone(path)) {
-        return err("E2008: import vòng: " + str.join(clone(current.active), " -> ") + " -> " + path)
+    if contains(state.active, clone(path)) {
+        return err("E2008: import vòng: " + str.join(clone(state.active), " -> ") + " -> " + path)
     }
-    if !contains(current.visited, clone(path)) {
-        list.push(current.visited, clone(path))
-        list.push(current.active, clone(path))
+    if !contains(state.visited, clone(path)) {
+        list.push(state.visited, clone(path))
+        list.push(state.active, clone(path))
         // Thiếu file module là **lỗi module**, không phải lỗi fs thô (trước đây lộ
         // `E4001: fs.read_text … os error 3`).
         var source = ""
@@ -412,36 +408,31 @@ fn collect_use(ctx: LoadCtx, use_decl: UseDecl, state: LoadState, links: list<Us
             return err("E2007: không tìm thấy module '" + str.join(clone(parts), ".") + "' (thiếu " + path + ")")
         }
         let module_program = parse_module(clone(path), source)?
-        let child = collect(clone(sub), clone(module_program), current, clone(path))?
-        current = child.state
-        let target = pick_target(current.used_targets, clone(prefix), clone(parts), clone(path))
+        let child_links = collect(sub, module_program, inout state, clone(path))?
+        let target = pick_target(state.used_targets, clone(prefix), clone(parts), clone(path))
         var still: list<string> = []
-        for item in current.active {
+        for item in state.active {
             if item != path {
                 list.push(still, item)
             }
         }
-        current.active = still
-        var mod_targets = clone(current.module_targets)
-        map.insert(mod_targets, clone(path), clone(target))
-        current.module_targets = mod_targets
-        var used_targets = clone(current.used_targets)
-        map.insert(used_targets, clone(target), clone(path))
-        current.used_targets = used_targets
-        list.push(current.units, Unit {
+        state.active = still
+        map.insert(state.module_targets, clone(path), clone(target))
+        map.insert(state.used_targets, clone(target), clone(path))
+        list.push(state.units, Unit {
                 module_name: target,
                 program: module_program,
                 package: clone(prefix),
                 file: clone(path),
-                links: child.links,
+                links: child_links,
             })
     }
     var resolved_target = ""
-    if let found_target = map.get(current.module_targets, clone(path)) {
+    if let found_target = map.get(state.module_targets, clone(path)) {
         resolved_target = found_target
     }
     var duplicate_same = false
-    for existing in clone(out_links) {
+    for existing in links {
         if existing.name == local_name {
             if existing.target == resolved_target {
                 duplicate_same = true
@@ -451,7 +442,7 @@ fn collect_use(ctx: LoadCtx, use_decl: UseDecl, state: LoadState, links: list<Us
         }
     }
     if !duplicate_same {
-        list.push(out_links, UseLink {
+        list.push(links, UseLink {
                 name: local_name,
                 target: resolved_target,
                 package: clone(prefix),
@@ -460,17 +451,16 @@ fn collect_use(ctx: LoadCtx, use_decl: UseDecl, state: LoadState, links: list<Us
                 column: use_decl.column,
             })
     }
-    return ok(Collected { state: current, links: out_links })
+    return ok(())
 }
 
-fn collect(ctx: LoadCtx, program: Program, state: LoadState, file: string) -> result<Collected, error> {
-    var current = state
+/// Nạp mọi `use` của `program` (theo chiều sâu) vào `state`; trả tên gọi module của chính file này.
+fn collect(borrow ctx: LoadCtx, borrow program: Program, inout state: LoadState, file: string) -> result<list<UseLink>, error> {
     var links: list<UseLink> = []
     for use_decl in program.uses {
-        var step: option<Collected> = none()
         var failure = ""
         try {
-            step = some(collect_use(clone(ctx), clone(use_decl), clone(current), clone(links))?)
+            collect_use(ctx, use_decl, inout state, inout links)?
         } catch e {
             failure = e.message
         }
@@ -485,12 +475,8 @@ fn collect(ctx: LoadCtx, program: Program, state: LoadState, file: string) -> re
             }
             return err(msg)
         }
-        if let done = step {
-            current = done.state
-            links = done.links
-        }
     }
-    return ok(Collected { state: current, links: links })
+    return ok(links)
 }
 
 fn merge_enums(program: Program, units: list<Unit>) -> list<EnumDecl> {
@@ -813,9 +799,9 @@ fn load_project(entry_path: string, dep_dirs: map<string, string>) -> result<Pro
         dep_dirs: dep_dirs,
     }
     let entry_pkg = clone(ctx.pkg)
-    let collected = collect(ctx, clone(entry), state, "")?
-    let resolved = resolve.resolve(entry, clone(entry_pkg), clone(collected.links), entry_norm, collected.state.units)?
-    var project = finalize(resolved, entry_pkg, collected.links)?
+    let links = collect(ctx, entry, inout state, "")?
+    let resolved = resolve.resolve(entry, clone(entry_pkg), clone(links), entry_norm, state.units)?
+    var project = finalize(resolved, entry_pkg, links)?
     project.entry_dir = dir
     return ok(project)
 }

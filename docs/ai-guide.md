@@ -1228,6 +1228,7 @@ Cột "Đo được": i7-14700K, Windows 11 x64, `--release` với gói 0.10.0 (
 | `map<int, string>` (khoá ≠ string) | `E2003` | `map` chỉ nhận khoá `string`; cần khoá khác thì dùng `list<record { key, value }>` |
 | `xs.len()` / `s.trim()` (gọi method) | `E2003` | Flow không có method: `len(xs)`, `str.trim(s)`… ngoại lệ duy nhất là method của `WsConn` và `WsHub` (§5.17) |
 | dùng biến `list`/`map`/`record` sau khi đã chuyển cho hàm/`return`/field khác | `E2004` | `clone(x)` nếu thật cần hai bản; tên field (`r.f`) cũng là place |
+| `try { s = step(s)? } catch e {…}` rồi dùng `s` | `E2004` | thân `try` có thể lỗi sau khi `s` đã giao đi: `s = step(clone(s))?`, hoặc cho hàm nhận `inout s` |
 | move `r.f` rồi dùng cả `r` | `E2004` | dùng `r.g` thì được, dùng cả `r` thì không — như Rust |
 | cần tạo thư mục trước khi ghi file | `fs.mkdir(path, parents: true)?` | idempotent: đã có thì bỏ qua, không lỗi |
 | chờ một khoảng tính lúc chạy | `sleep(time.ms(n))`, `hub.next(time.ms(due - int(now())))` | `duration` không nhân, cộng được với `int`; số âm là 0; chiều ngược lại `int(d)` |
@@ -1461,7 +1462,7 @@ giờ, đường dẫn tuyệt đối, hay thứ tự phụ thuộc `parallel`.
 
 ## 10. Sử dụng Flow từ CLI đến build
 
-Trạng thái tài liệu hiện tại (v0.12.0): **21 module, 274 API, 19 capability, 76 mã lỗi**, 32 demo, 29 example.
+Trạng thái tài liệu hiện tại (v0.12.1): **21 module, 274 API, 19 capability, 76 mã lỗi**, 32 demo, 29 example.
 Phiên bản và bốn số đầu do `flow-tools check-m0` kiểm.
 
 ### 10.1 Bản đồ tài liệu

@@ -46,6 +46,18 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 - 2026-12-25 — §5: `result` ở `for`/`if let`/`parallel`/`match`, gốc của `x[i]` và đối số generic bắt viết `?` (`E2003`) → nay tự unwrap như mọi chỗ khác.
 - 2026-12-25 — §5: `process.run("x").stdout` (field trên lời gọi trả `result`) qua `check` sạch rồi build hỏng (`E5003`) → nay tự unwrap, chạy được.
 
+## 0.12.1 — 2026-12-29
+
+### Nhanh hơn (số đo: `docs/perf.md`)
+
+- `flow check` (và phần đầu của `build`, `run`, `test`) không còn chậm theo bình phương số module: server game 161 nghìn dòng, 263 module
+  30 → 2 s. Mã sinh ra giống hệt bản trước.
+
+### Sửa lỗi
+
+- Biến `list`/`map`/`record` bị giao đi trong thân `try` rồi dùng lại sau khối, ví dụ `try { s = step(s)? } catch e {…}` rồi đọc `s`, nay báo
+  `E2004` lúc `check`; trước đây `check` sạch rồi `build` hỏng (`E5003`). Cách viết đúng: `specs/types.md` §4.
+
 ## 0.12.0 — 2026-12-29
 
 ### Thêm (nền web)

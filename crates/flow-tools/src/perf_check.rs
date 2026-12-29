@@ -4,12 +4,14 @@
 //! nhưng "gấp đôi input thì thời gian gấp mấy lần" là thuộc tính của thuật toán. Ngân sách:
 //!
 //! 1. 1 600 hàm / 800 hàm ≤ **2,6** (tuyến tính ~2,0; bậc hai ~4,0).
-//! 2. `check compiler-v3/cli/main.flow` ≤ **0,18 ms/dòng** (sàn 1,0 s): ngân sách co theo
+//! 2. 240 module / 120 module ≤ **2,6**: mỗi module có 12 `use`, để bắt việc chép cả dự án theo từng dòng `use` hay
+//!    từng module (tới 0.12.0 tỉ lệ này là 4,0 và server game 263 module mất 30 s).
+//! 3. `check compiler-v3/cli/main.flow` ≤ **0,18 ms/dòng** (sàn 1,0 s): ngân sách co theo
 //!    kích thước input, vì file CLI lớn dần làm trần tuyệt đối 1,0 s cũ không còn ý nghĩa.
 //!
 //! Trước 0.3.3 hai số này là 3,2 và 1,52 s (move-check clone `St` mỗi phép gán).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::common;
@@ -24,6 +26,46 @@ fn synth(n: usize) -> String {
     }
     out.push_str("print(f0(1, \"x\"))\n");
     out
+}
+
+/// Số hàm trong mỗi module của [`synth_modules`].
+const MODULE_FNS: usize = 30;
+
+/// Sinh dự án `n` module trong `<dir>/src`; module `i` dùng 12 module đứng trước. Trả đường dẫn file entry.
+fn synth_modules(dir: &Path, n: usize) -> std::io::Result<PathBuf> {
+    let src = dir.join("src");
+    let parts = src.join("part");
+    std::fs::create_dir_all(&parts)?;
+    std::fs::write(
+        dir.join("Flow.toml"),
+        "[project]\nname = \"synth\"\nversion = \"0.1.0\"\nsrc = \"src\"\n",
+    )?;
+    let mut main = String::new();
+    for index in 0..n {
+        let mut text = String::new();
+        for back in 1..=12usize.min(index) {
+            text.push_str(&format!("use part.m{}\n", index - back));
+        }
+        text.push_str(&format!(
+            "\nrecord R{index} {{\n    id: int,\n    name: string,\n}}\n\n"
+        ));
+        for item in 0..MODULE_FNS {
+            let call = if index > 0 {
+                format!("m{}.f{}_{item}(a, b)", index - 1, index - 1)
+            } else {
+                "b".to_string()
+            };
+            text.push_str(&format!(
+                "fn f{index}_{item}(a: int, b: string) -> string {{\n    var out = b\n    if a > {item} {{\n        out = out + str(a)\n    }}\n    if a < 0 {{\n        out = {call}\n    }}\n    return out\n}}\n\n"
+            ));
+        }
+        std::fs::write(parts.join(format!("m{index}.flow")), text)?;
+        main.push_str(&format!("use part.m{index}\n"));
+    }
+    main.push_str("\nprint(m0.f0_0(1, \"x\"))\n");
+    let entry = src.join("main.flow");
+    std::fs::write(&entry, main)?;
+    Ok(entry)
 }
 
 /// Chạy `binary check <file>` và trả số giây (trung vị của `runs` lần).
@@ -98,6 +140,23 @@ pub fn run(root: &Path) -> bool {
     }
     let ratio = t_large / t_small;
 
+    let mut modules = [0.0; 2];
+    for (slot, count) in [120, 240].into_iter().enumerate() {
+        let entry = match synth_modules(&work.join(format!("modules{count}")), count) {
+            Ok(entry) => entry,
+            Err(error) => {
+                println!("FAIL: không ghi được dự án {count} module: {error}");
+                return false;
+            }
+        };
+        let Some(seconds) = time_check(&binary, root, &entry, 3) else {
+            println!("FAIL: `check {}` lỗi", entry.display());
+            return false;
+        };
+        modules[slot] = seconds;
+    }
+    let module_ratio = modules[1] / modules[0].max(f64::EPSILON);
+
     let cli_source = root.join("compiler-v3").join("cli").join("main.flow");
     let cli_lines = flow_lines(&root.join("compiler-v3")).max(1);
     let cli_budget = (cli_lines as f64 * 0.00018).max(1.0);
@@ -109,6 +168,10 @@ pub fn run(root: &Path) -> bool {
     println!(
         "800 hàm {:.3} s · 1 600 hàm {:.3} s · tỉ lệ {:.2} (ngân sách ≤ 2,6)",
         t_small, t_large, ratio
+    );
+    println!(
+        "120 module {:.3} s · 240 module {:.3} s · tỉ lệ {:.2} (ngân sách ≤ 2,6)",
+        modules[0], modules[1], module_ratio
     );
     println!(
         "check compiler-v3/cli/main.flow {:.2} s (ngân sách ≤ {:.2} s cho {cli_lines} dòng)",
@@ -135,6 +198,11 @@ pub fn run(root: &Path) -> bool {
     if ratio > 2.6 {
         failures.push(format!(
             "tỉ lệ 1 600/800 = {ratio:.2} > 2,6 — codegen/checker có chỗ bậc hai trở lại"
+        ));
+    }
+    if module_ratio > 2.6 {
+        failures.push(format!(
+            "tỉ lệ 240/120 module = {module_ratio:.2} > 2,6 — có chỗ chép cả dự án theo từng `use` hoặc từng module"
         ));
     }
     if t_cli > cli_budget {

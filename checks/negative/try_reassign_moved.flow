@@ -1,0 +1,23 @@
+// expect: E2004
+// flowc: E2004
+//
+// Thân `try` có thể lỗi ngay sau khi giao `s` cho hàm, lúc đó phép gán không chạy: sau khối `s` không chắc còn giá trị.
+
+record S { xs: list<int> }
+
+fn step(s: S, n: int) -> result<S, error> {
+    if n > 2 {
+        return err("lớn quá")
+    }
+    var out = s
+    list.push(out.xs, n)
+    return ok(out)
+}
+
+var s = S { xs: [] }
+try {
+    s = step(s, 1)?
+} catch e {
+    print(e.message)
+}
+print(str(len(s.xs)))
