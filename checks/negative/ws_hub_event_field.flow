@@ -1,0 +1,11 @@
+// expect: E2009
+// flowc: E2009
+//
+// Field của `WsEvent` được kiểm như record.
+
+fn turn(hub: WsHub) -> result<unit, error> {
+    for event in hub.next(50ms)? {
+        print(event.message)
+    }
+    return ok(())
+}

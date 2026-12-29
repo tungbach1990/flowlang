@@ -17,6 +17,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 
 use crate::http::{Headers, HttpRequest};
+use crate::ws_hub::{WsEvent, WsHub};
 
 pub const OP_CONTINUE: u8 = 0x0;
 pub const OP_TEXT: u8 = 0x1;
@@ -370,6 +371,20 @@ impl Shared {
             .store(self.born.elapsed().as_millis() as u64, Ordering::Release);
     }
 
+    pub(crate) fn id(&self) -> i64 {
+        self.id as i64
+    }
+
+    /// Chờ `work`, hoặc bỏ dở khi kết nối đang đóng (`None`).
+    pub(crate) async fn until_closing<F: std::future::Future>(&self, work: F) -> Option<F::Output> {
+        let closing = async {
+            while !self.is_closing() {
+                self.wake_reader.notified().await;
+            }
+        };
+        unless(work, closing).await
+    }
+
     fn silent_for(&self) -> Duration {
         self.born
             .elapsed()
@@ -382,7 +397,7 @@ impl Shared {
     }
 
     /// Đóng có trật tự: hàng đợi được gửi hết rồi mới tới close frame. Lần gọi đầu quyết định mã.
-    fn close(&self, code: u16) {
+    pub(crate) fn close(&self, code: u16) {
         {
             let mut out = lock(&self.out);
             if out.closing.is_none() {
@@ -675,6 +690,29 @@ fn too_big(operation: &str, length: usize) -> FlowResult<()> {
     Err(error)
 }
 
+fn many_frame(ids: &[i64], frame: Vec<u8>) -> i64 {
+    let frame = Arc::new(frame);
+    // Giữ khoá hub suốt vòng, như `broadcast_frame`.
+    let hub = hub();
+    ids.iter()
+        .filter_map(|id| hub.conns.get(&u64::try_from(*id).ok()?))
+        .filter(|conn| conn.offer(&frame))
+        .count() as i64
+}
+
+/// `ws.send_many` — gửi cùng một text tới các kết nối trong `ids`; đóng gói một lần, mọi kết nối dùng chung.
+/// Trả số kết nối đã nhận vào hàng đợi; id không còn thì bỏ qua.
+pub fn send_many(ids: &[i64], message: &str) -> FlowResult<i64> {
+    too_big("ws.send_many", message.len())?;
+    Ok(many_frame(ids, encode(OP_TEXT, message.as_bytes())))
+}
+
+/// `ws.send_many_bytes` — như [`send_many`] với message nhị phân.
+pub fn send_many_bytes(ids: &[i64], data: &[u8]) -> FlowResult<i64> {
+    too_big("ws.send_many_bytes", data.len())?;
+    Ok(many_frame(ids, encode(OP_BINARY, data)))
+}
+
 fn broadcast_frame(room: &str, frame: Vec<u8>, except: i64) -> i64 {
     let frame = Arc::new(frame);
     // Giữ khoá hub suốt vòng: mọi client trong phòng thấy các message theo cùng một thứ tự.
@@ -736,7 +774,7 @@ fn next_id() -> u64 {
 
 // ---------------------------------------------------------------- đọc
 
-enum Message {
+pub(crate) enum Message {
     Text(String),
     Binary(Vec<u8>),
 }
@@ -746,6 +784,8 @@ struct Reader {
     pending: Vec<u8>,
     /// Message đang gộp từ nhiều mảnh: opcode của mảnh đầu + dữ liệu đã có.
     partial: Option<(u8, Vec<u8>)>,
+    /// Message dài hơn thì đóng 1009 (`max_ws_message` của service).
+    limit: usize,
 }
 
 /// Chờ `first`, hoặc bỏ dở khi `second` xong trước. `None` = `second` thắng.
@@ -792,7 +832,7 @@ impl Reader {
             if shared.is_closing() {
                 return None;
             }
-            let room = MAX_MESSAGE - self.partial.as_ref().map_or(0, |(_, data)| data.len());
+            let room = self.limit - self.partial.as_ref().map_or(0, |(_, data)| data.len());
             let frame = match decode_from(&self.pending, room, !shared.client) {
                 Ok((frame, used)) => {
                     self.pending.drain(..used);
@@ -879,6 +919,17 @@ fn close_code(payload: &[u8]) -> u16 {
     }
 }
 
+/// Mã đóng do chương trình chọn.
+pub(crate) fn valid_close(operation: &str, code: i64) -> FlowResult<u16> {
+    u16::try_from(code)
+        .ok()
+        .filter(|code| (1000..=4999).contains(code) && !matches!(code, 1004..=1006 | 1015))
+        .ok_or_else(|| {
+            let detail = format!("mã {code} không hợp lệ (1000..=4999, trừ 1004–1006 và 1015)");
+            fail(operation, "E4005", detail)
+        })
+}
+
 // ---------------------------------------------------------------- WsConn
 
 /// Kết nối WebSocket: trao cho handler của server, hoặc do [`connect`] mở. Mọi method nhận `&self`,
@@ -955,18 +1006,7 @@ impl WsConn {
     }
 
     pub fn close(&self, code: i64) -> FlowResult<()> {
-        let valid = u16::try_from(code)
-            .ok()
-            .filter(|code| (1000..=4999).contains(code) && !matches!(code, 1004..=1006 | 1015));
-        let Some(code) = valid else {
-            let mut error = FlowError::new(
-                "E4005",
-                format!("ws.close: mã {code} không hợp lệ (1000..=4999, trừ 1004–1006 và 1015)"),
-            );
-            error.operation = "ws.close".to_string();
-            return Err(error);
-        };
-        self.shared.close(code);
+        self.shared.close(valid_close("ws.close", code)?);
         Ok(())
     }
 
@@ -1014,6 +1054,13 @@ pub type WsFuture = Pin<Box<dyn std::future::Future<Output = FlowResult<()>> + S
 /// Handler do codegen sinh cho một route `@svc.ws(...)`.
 pub type WsHandler = fn(WsConn) -> WsFuture;
 
+/// Ai phục vụ kết nối của một route: handler riêng cho từng kết nối, hoặc hub chung của cả route.
+#[derive(Clone)]
+pub(crate) enum Target {
+    Conn(WsHandler),
+    Hub(Arc<crate::ws_hub::Hub>),
+}
+
 /// Poll handler bên trong `block_in_place`: code Flow gọi API đồng bộ (`pg.*`, `fs.*`, `send` chờ
 /// client chậm…) thì tokio dời việc khác sang worker khác; lúc chờ `recv` thì không giữ thread nào.
 struct BlockingPoll(WsFuture);
@@ -1048,7 +1095,7 @@ struct Link {
     registered: Registered,
 }
 
-fn open(read: ReadHalf, write: WriteHalf, pending: Vec<u8>, shared: Shared) -> Link {
+fn open(read: ReadHalf, write: WriteHalf, pending: Vec<u8>, shared: Shared, limit: usize) -> Link {
     let shared = Arc::new(shared);
     hub().conns.insert(shared.id, Arc::clone(&shared));
     Link {
@@ -1058,6 +1105,7 @@ fn open(read: ReadHalf, write: WriteHalf, pending: Vec<u8>, shared: Shared) -> L
             half: read,
             pending,
             partial: None,
+            limit,
         })),
         shared,
     }
@@ -1088,12 +1136,22 @@ pub(crate) async fn run_connection(
     stream: TcpStream,
     request: HttpRequest,
     pending: Vec<u8>,
-    handler: WsHandler,
+    target: Target,
+    limit: usize,
     owner: u64,
     stopping: impl Fn() -> bool,
 ) {
     // Message nhỏ hai chiều: Nagle + delayed ACK cộng tới 40 ms mỗi lượt.
     let _ = stream.set_nodelay(true);
+    // Lúc tắt, hub lưu và gửi nốt rồi mới tự đóng kết nối của nó: không để service đóng trước.
+    let owner = match &target {
+        Target::Conn(_) => owner,
+        Target::Hub(_) => NO_OWNER,
+    };
+    let ip = stream
+        .peer_addr()
+        .map(|addr| addr.ip().to_string())
+        .unwrap_or_default();
     let (read_half, write_half) = stream.into_split();
     let Link {
         shared,
@@ -1105,7 +1163,36 @@ pub(crate) async fn run_connection(
         Box::new(write_half),
         pending,
         Shared::new(owner, false),
+        limit,
     );
+    let handler = match target {
+        Target::Conn(handler) => handler,
+        Target::Hub(hub) => {
+            // Trình duyệt tự trả pong nên im lặng quá `DEAD_AFTER` là đã đứt; hub luôn chờ đọc.
+            if let Some(budget) = hub.join(&shared, request, ip) {
+                loop {
+                    shared.touch();
+                    shared.reading.store(true, Ordering::Release);
+                    let message = reader.lock().await.message(&shared).await;
+                    // Chờ quota là chờ handler, không phải đầu kia im lặng.
+                    shared.reading.store(false, Ordering::Release);
+                    let Some(message) = message else {
+                        break;
+                    };
+                    if !hub.message(&shared, &budget, message).await {
+                        break;
+                    }
+                }
+                hub.leave(&shared);
+            } else {
+                shared.close(1001);
+            }
+            drop(registered);
+            shared.close(1000);
+            drain(writer, &reader).await;
+            return;
+        }
+    };
     if stopping() {
         shared.close(1001);
     }
@@ -1145,6 +1232,40 @@ pub(crate) async fn run_connection(
     drop(registered);
     shared.close(code);
     drain(writer, &reader).await;
+}
+
+// ---------------------------------------------------------------- hub (`ws.hub_*`, method của WsHub)
+
+/// `hub.next(wait)`: mọi sự kiện đang chờ, dậy ngay khi có; hết `wait` mà không có gì thì danh sách rỗng.
+pub fn hub_next(hub: &WsHub, wait: Duration) -> FlowResult<Vec<WsEvent>> {
+    hub.next(wait)
+}
+
+/// `hub.send(id, message)`: `false` = kết nối không còn. Id là chung cho cả chương trình nên không cần tới hub.
+pub fn hub_send(_hub: &WsHub, id: i64, message: &str) -> FlowResult<bool> {
+    Ok(send_many(&[id], message)? == 1)
+}
+
+pub fn hub_send_bytes(_hub: &WsHub, id: i64, data: &[u8]) -> FlowResult<bool> {
+    Ok(send_many_bytes(&[id], data)? == 1)
+}
+
+pub fn hub_send_many(_hub: &WsHub, ids: &[i64], message: &str) -> FlowResult<i64> {
+    send_many(ids, message)
+}
+
+pub fn hub_send_many_bytes(_hub: &WsHub, ids: &[i64], data: &[u8]) -> FlowResult<i64> {
+    send_many_bytes(ids, data)
+}
+
+/// `hub.close(id, code)`: gửi nốt tin đang chờ rồi đóng; kết nối không còn thì thôi.
+pub fn hub_close(hub: &WsHub, id: i64, code: i64) -> FlowResult<()> {
+    hub.close(id, code)
+}
+
+/// `hub.request(id)`: lời bắt tay (header, cookie, query) để xác thực; còn đọc được trong lượt nhận `close`.
+pub fn hub_request(hub: &WsHub, id: i64) -> Option<HttpRequest> {
+    hub.request(id)
 }
 
 // ---------------------------------------------------------------- client
@@ -1222,6 +1343,7 @@ pub async fn connect(url: &str, timeout: Duration, headers: &Headers) -> FlowRes
         Box::new(write_half),
         Vec::new(),
         Shared::new(NO_OWNER, true),
+        MAX_MESSAGE,
     );
     let (ending, last) = (Arc::clone(&shared), Arc::clone(&reader));
     tokio::spawn(async move {
@@ -1339,7 +1461,7 @@ fn accept_response(
     Ok(())
 }
 
-fn log_handler_error(path: &str, error: &FlowError) {
+pub(crate) fn log_handler_error(path: &str, error: &FlowError) {
     let mut fields = BTreeMap::new();
     fields.insert("code".to_string(), error.code.clone());
     fields.insert("operation".to_string(), format!("ws {path}"));

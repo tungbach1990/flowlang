@@ -16,7 +16,7 @@ fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 6);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 7);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
@@ -36,20 +36,20 @@ fn main() {
             for n in doubled.iter().cloned() {
                 flow_core::runtime::checkpoint();
                 __FLOW_LINE.with(|c| c.set(14));
-                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("doubled: "), flow_core::FlowString::from(format!("{}", n)))))); flow_core::obs::end(__flow_span); };
+                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::concat(&["doubled: ", &*flow_core::show(&(n))]))); flow_core::obs::end(__flow_span); };
             }
             for n in evens.iter().cloned() {
                 flow_core::runtime::checkpoint();
                 __FLOW_LINE.with(|c| c.set(18));
-                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("even: "), flow_core::FlowString::from(format!("{}", n)))))); flow_core::obs::end(__flow_span); };
+                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::concat(&["even: ", &*flow_core::show(&(n))]))); flow_core::obs::end(__flow_span); };
             }
             for n in sorted.iter().cloned() {
                 flow_core::runtime::checkpoint();
                 __FLOW_LINE.with(|c| c.set(22));
-                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("sorted: "), flow_core::FlowString::from(format!("{}", n)))))); flow_core::obs::end(__flow_span); };
+                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::concat(&["sorted: ", &*flow_core::show(&(n))]))); flow_core::obs::end(__flow_span); };
             }
             __FLOW_LINE.with(|c| c.set(25));
-            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("stack size = "), flow_core::FlowString::from(format!("{}", (stack.len() as i64))))))); flow_core::obs::end(__flow_span); };
+            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::concat(&["stack size = ", &*flow_core::show(&((stack.len() as i64)))]))); flow_core::obs::end(__flow_span); };
             flow_core::ok(())
         }),
     ) {

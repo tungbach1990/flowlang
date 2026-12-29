@@ -328,6 +328,16 @@ errors = ["E4003"]
 dispatch = "registry"
 
 [[api]]
+id = "core.time.ms"
+rust = "flow_core::core::time_ms"
+description = "Đổi số mili giây thành duration, để khoảng chờ tính lúc chạy; ngược với `int(duration)`. Số âm là 0"
+capabilities = []
+destructive = false
+params = [{ name = "value", type = "int" }]
+returns = "duration"
+dispatch = "registry"
+
+[[api]]
 id = "core.path.join"
 rust = "flow_core::core::path_join"
 description = "Ghép các phần đường dẫn bằng separator của nền đang chạy; phần rỗng bỏ qua; phần đầu tuyệt đối (`/tmp`) thì kết quả tuyệt đối"

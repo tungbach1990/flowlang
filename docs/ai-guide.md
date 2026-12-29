@@ -685,7 +685,7 @@ fn tao(item: Item) -> result<Item, error> {
 }
 ```
 
-Cần `"net.listen" = ["127.0.0.1:8080"]`. Method: `get`, `post`, `put`, `patch`, `delete`, `ws`, `grpc`.
+Cần `"net.listen" = ["127.0.0.1:8080"]`. Method: `get`, `post`, `put`, `patch`, `delete`, `ws`, `ws_hub`, `grpc`.
 
 | Tham số của handler | Lấy từ |
 |---|---|
@@ -707,7 +707,7 @@ Cần `"net.listen" = ["127.0.0.1:8080"]`. Method: `get`, `post`, `put`, `patch`
 - Cần status hay header tuỳ ý: khai `-> result<HttpResponse, error>` rồi trả
   `http.response(status: …, body: json.stringify(...), headers: …)`. `err(...)` luôn là 500, nên 404 hay 401 cũng trả theo cách này.
 - `GET /health` có sẵn. `docs true` thêm `/docs` và `/openapi.json`, chỉ trên loopback.
-- Khoá trong khối `service`: `address`, `docs`, `max_body`, `ws_origins`, `max_ws_connections` (và `threads`, không còn tác dụng). Khoá lạ hoặc viết hai lần → `E6014`.
+- Khoá trong khối `service`: `address`, `docs`, `max_body`, `ws_origins`, `max_ws_connections`, `max_ws_message` (và `threads`, không còn tác dụng). Khoá lạ hoặc viết hai lần → `E6014`.
 - `max_body`: `"512KiB"`, `"2MiB"` hoặc số byte, tối đa 8MiB; request lớn hơn nhận 413.
 - `docs true`: OpenAPI sinh từ chữ ký handler và các `record`, không phải viết tay.
 - Ổn định từ 0.10.0; riêng `@grpc` còn `experimental`. Luật đầy đủ: `specs/api-server.md`.
@@ -772,7 +772,70 @@ fn room(conn: WsConn) -> result<unit, error> {
 - `ws.broadcast(phòng, tin, except: conn.id())`, `ws.broadcast_bytes`, `ws.count` gọi được từ route HTTP và `job`.
 - Kết nối rảnh không giữ thread. Client đọc quá chậm bị ngắt, không làm chậm phòng.
 - Trang web khác gốc bị từ chối 403 nếu không khai `ws_origins`. Xác thực bằng `conn.request()` (cookie, header, query).
+- `ws.send_many(ids, tin)`, `ws.send_many_bytes` gửi theo danh sách id, gọi được từ mọi nơi; frame dựng một lần cho cả danh sách.
 - Server chưa có TLS (`wss`): đặt sau reverse proxy. Đầy đủ: `specs/websocket.md`.
+- **Mọi người cùng sửa một trạng thái (game, bảng vẽ): dùng hub**, một handler cho mọi kết nối, trạng thái là biến cục bộ, không khoá
+  (thử nghiệm; `specs/websocket.md` §1.3, mẫu đầy đủ `demos/ws-world`):
+
+```flow
+use log
+use ws
+
+service game {
+    address "127.0.0.1:8092"
+    max_ws_message "4KiB"                      // message client gửi lên dài hơn → đóng 1009
+}
+
+record World {
+    online: list<int>,
+    ticks: int,
+}
+
+fn handle(borrow hub: WsHub, inout world: World, event: WsEvent) -> result<unit, error> {
+    if event.kind == "open" {
+        list.push(world.online, event.id)      // event.ip; header/cookie: hub.request(event.id)
+    } else if event.kind == "text" {
+        hub.send(event.id, "nhận: " + event.text)?   // trả false nếu người đó vừa rời
+    } else if event.kind == "close" {
+        let id = event.id
+        world.online = list.filter(world.online, other => other != id)
+    }
+    return ok(())
+}
+
+@game.ws_hub("/ws")
+fn play(hub: WsHub) -> result<unit, error> {
+    var world = World { online: [], ticks: 0 }
+    var due = int(now()) + 50
+    while true {
+        for event in hub.next(time.ms(due - int(now())))? {   // dậy ngay khi có tin, hoặc đúng giờ hẹn
+            if event.kind == "stop" {
+                return ok(())                  // Ctrl+C: lưu ở đây rồi return
+            }
+            try {
+                handle(hub, inout world, event)?
+            } catch e {
+                log.error("lệnh lỗi", fields: {"code": e.code, "message": e.message})
+            }
+        }
+        if int(now()) >= due {
+            due = int(now()) + 50
+            world.ticks += 1
+            hub.send_many(world.online, "nhịp " + str(world.ticks))?
+        }
+    }
+    return ok(())
+}
+```
+
+- `event.kind`: `open`, `text` (`event.text`), `bytes` (`event.data`), `close`, `stop`. Method: `next`, `send`, `send_bytes`,
+  `send_many`, `send_many_bytes`, `close(id, code: …)`, `request(id)`.
+- Handler trả `ok` thì **cả chương trình tắt**; trả `err` thì thoát mã 1. Lỗi của một lệnh phải `try` như trên.
+- Gộp mọi dòng của một người trong một nhịp thành **một** `send` (`str.join`): mỗi message là một lần ghi socket. Đông người thì để
+  tin cho người ngoài cuộc chờ thêm 10–20 ms rồi gửi chung, còn người vừa ra lệnh được trả lời ngay. Hub không tự gom: chỉ chương
+  trình biết tin nào chờ được.
+- Server gọi API dày: đặt `api_spans = false` trong `[observability]` (§6). Game 200 người, 5.200 tin/s: CPU 30–47 % → 13–18 % một
+  nhân (`docs/perf.md`, bản 0.11.0).
 - Client trên Windows/Linux là `ws.connect` (`ws://`, `wss://`), trả `WsConn` dùng như trong handler. Cần
   `"network.http" = ["app.example.com:443/**"]`. Không tự nối lại; mẫu đầy đủ ở `demos/ws-bot`:
 
@@ -955,7 +1018,7 @@ Viết thẳng ý trước, đo, rồi mới sửa chỗ chậm. Hai nguyên nh�
 - **Biến chỉ đọc cũng không chép** (từ 0.10.0): `let row = rows[i]`, `if let row = map.get(m, k)`, `for row in rows`, lambda của `list.map`/
   `filter`/`sort_by`, miễn là sau đó không sửa hay lấy hẳn `row`, và không sửa `rows`/`m` trong khi còn dùng `row`.
 - **Sửa tại chỗ không chép:** `w.maps[m].mobs[i].hp -= 1`, `inout`, `list.push`/`pop`/`truncate`, `map.insert`/`remove`.
-- `for i in list.range(a, b)` không tạo list. `s += x` và `s = s + x` nối tại chỗ. Chép một `string` không chép nội dung.
+- `for i in list.range(a, b)` không tạo list. `s += x`, `s = s + x` và `s = s + a + b` nối tại chỗ; `a + b + c` cấp phát một lần (0.11.0). Chép một `string` không chép nội dung.
 - Nhánh `parallel` mượn chung biến ngoài, kể cả list hàng triệu phần tử (§5.18).
 
 **Bản chép chỉ xuất hiện khi bạn cần hẳn giá trị:** `var row = rows[i]` rồi sửa `row`, `return w.items`, đưa vào record/list trong khi còn
@@ -964,7 +1027,7 @@ dùng biến gốc (`clone`). Với số, `bool`, `string` thì rẻ; với list
 | Chậm | Nhanh | Đo được |
 |---|---|---|
 | `var row = rows[r]`, sửa, rồi `rows[r] = row` | `rows[r][i] = v`, hoặc `f(inout rows[r])` | 20.000 lần, dòng 10.000 ô: 23 → 0–1 ms |
-| `map<string, list<T>>` rồi `map.get(m, k)`, sửa và `map.insert` lại (chép cả list mỗi lần) | để dữ liệu trong `list`, map chỉ giữ **vị trí**: `rows[r][i] = v` | 20.000 lần, list 10.000 ô: 23 → 0 ms |
+| `map<string, list<T>>` rồi `map.get(m, k)`, sửa và `map.insert` lại (chép cả list mỗi lần) | để dữ liệu trong `list`, map chỉ giữ **vị trí**: `rows[r][i] = v` | 20.000 lần, list 10.000 ô: 23 → 0 ms (có lần 90 ms, tuỳ vị trí vùng nhớ) |
 | `for` lồng `for` để tìm theo id | dựng `map<string, int>` id → vị trí một lần | 5.000 × 5.000: 13–14 → 2 ms |
 | `list.contains(seen, id)` trong vòng lặp | `map<string, bool>` + `map.has` | 10.000 id: 79–83 → 7 ms |
 | `str.char_at(s, i)`, `str.substring(s, i, i + 1)` trong vòng lặp (đếm lại từ đầu chuỗi) | `let cs = str.chars(s)` một lần, rồi `cs[i]` hoặc `for c in cs` | 20.000 ký tự: 8–9 → 2 ms |
@@ -1123,10 +1186,11 @@ Cột "Đo được": i7-14700K, Windows 11 x64, `--release` với gói 0.10.0 (
 | gọi API không có trong registry | `E2015` | đọc `registry/*.toml`; không đoán tên |
 | record tự chứa, hoặc chu trình kiểu (enum chéo, record chéo, enum↔record, `option<Self>`) | `E2015` | enum tự trỏ **trực tiếp** được phép (Box) — `enum Tree { Leaf, Node(left: Tree) }`; gián tiếp dùng `list<Self>`/`map<string, Self>`; record dùng `list<Self>` + arena |
 | `map<int, string>` (khoá ≠ string) | `E2003` | `map` chỉ nhận khoá `string`; cần khoá khác thì dùng `list<record { key, value }>` |
-| `xs.len()` / `s.trim()` (gọi method) | `E2003` | Flow không có method: `len(xs)`, `str.trim(s)`… ngoại lệ duy nhất là method của `WsConn` (§5.17) |
+| `xs.len()` / `s.trim()` (gọi method) | `E2003` | Flow không có method: `len(xs)`, `str.trim(s)`… ngoại lệ duy nhất là method của `WsConn` và `WsHub` (§5.17) |
 | dùng biến `list`/`map`/`record` sau khi đã chuyển cho hàm/`return`/field khác | `E2004` | `clone(x)` nếu thật cần hai bản; tên field (`r.f`) cũng là place |
 | move `r.f` rồi dùng cả `r` | `E2004` | dùng `r.g` thì được, dùng cả `r` thì không — như Rust |
 | cần tạo thư mục trước khi ghi file | `fs.mkdir(path, parents: true)?` | idempotent: đã có thì bỏ qua, không lỗi |
+| chờ một khoảng tính lúc chạy | `sleep(time.ms(n))`, `hub.next(time.ms(due - int(now())))` | `duration` không nhân, cộng được với `int`; số âm là 0; chiều ngược lại `int(d)` |
 | đặt tên file/báo cáo theo ngày | `time.format(now(), "%Y-%m-%d")` | `datetime` là ms Unix **UTC**; `time.parse` để đọc lại |
 | đặt tên biến/hàm/field trùng từ khoá Rust (`where`, `impl`, `type`, `pub`, `box`, `move`, …) hoặc bắt đầu `__flow_` | **không được** — `E1001` | đổi tên (`data`, `kind`, `visible`, …); segment của lời gọi như `desktop.move` thì hợp lệ |
 | đặt tên hàm `main` (người dùng) | **không được** — `E2006` (trùng `fn main()` codegen sinh) | đổi tên, ví dụ `run` |
@@ -1229,7 +1293,7 @@ Bảng ở trên theo triệu chứng; bảng này để tra ngược từ mã. 
 | `E5007`, `E5008` | package cần Flow mới hơn / xung đột phiên bản, tag bị dời | `docs/packages.md` §3 |
 | `E6001`, `E6002` | trùng route / path sai (`/x/{id}`, bắt đầu bằng `/`) | sửa path |
 | `E6003`, `E6004` | tham số path thiếu hoặc sai kiểu / kiểu body, response không hỗ trợ | §5.16 |
-| `E6005`, `E6006`, `E6007` | decorator sai chỗ / service không tồn tại / method lạ | `@<tên service>.<get\|post\|put\|patch\|delete\|ws\|grpc>("/…")` ngay trên `fn` |
+| `E6005`, `E6006`, `E6007` | decorator sai chỗ / service không tồn tại / method lạ | `@<tên service>.<get\|post\|put\|patch\|delete\|ws\|ws_hub\|grpc>("/…")` ngay trên `fn` |
 | `E6008`, `E6009`, `E6010` | trùng `address` / tổng `threads` quá 64 / trùng tên service | sửa khối `service` |
 | `E6011`, `E6012` | handler WebSocket / gRPC sai chữ ký | §5.17 |
 | `E6013` | khoá của `service` sai giá trị, hoặc thiếu `address` | gốc dạng `https://host[:cổng]` hoặc `*`; `max_ws_connections` 1..65536; `max_body` tối đa `"8MiB"`; `docs true`/`false` |
@@ -1357,7 +1421,7 @@ giờ, đường dẫn tuyệt đối, hay thứ tự phụ thuộc `parallel`.
 
 ## 10. Sử dụng Flow từ CLI đến build
 
-Trạng thái tài liệu hiện tại (v0.10.1): **21 module, 257 API, 19 capability, 76 mã lỗi**, 32 demo, 29 example.
+Trạng thái tài liệu hiện tại (v0.11.0): **21 module, 267 API, 19 capability, 76 mã lỗi**, 32 demo, 29 example.
 Phiên bản và bốn số đầu do `flow-tools check-m0` kiểm.
 
 ### 10.1 Bản đồ tài liệu
@@ -1468,6 +1532,7 @@ max_workers = 4                         # Web Worker, chỉ wasm
 [observability]                         # mặc định tắt; chỉ loopback
 http = true
 address = "127.0.0.1:9801"              # cần thêm vào "net.listen"
+api_spans = true                        # false: không đo từng lời gọi API (server gọi API rất dày)
 ```
 
 - Quyền bật/tắt còn lại: `window.manage`, `input.mouse`, `input.keyboard`, `screen.capture`, `ui.show`, `clipboard.read`,

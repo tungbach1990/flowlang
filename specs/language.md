@@ -115,7 +115,7 @@ script `.flow` → binary native. Một chức năng chỉ có một cách chu�
 
 - Chỉ số list `xs[i]` (đọc hoặc gán) phải là `int`; float/string → `E2003` (Rust báo E0605 hoặc
   ép kiểu ngầm). Lấy `xs[i]` làm giá trị là chép phần tử (khi nào bản chép được bỏ: §4.2), nên phần tử phải `Clone`;
-  `list<WsConn>` hay list record chứa `WsConn` → `E2003` (rustc E0599).
+  `list<WsConn>` hay list record chứa `WsConn` → `E2003` (rustc E0599). `WsHub` cũng vậy.
 - Phần tử của list literal và value của map literal phải **cùng kiểu**; `int`/`float` không trộn
   được (`E2003`, Rust E0308). `result` tự unwrap và `unknown` (ví dụ `some(1)`/`none()`) vẫn được
   phép như `compat`.
@@ -186,7 +186,7 @@ script `.flow` → binary native. Một chức năng chỉ có một cách chu�
 |---|---|---|
 | `record Node2 { next: Node2 }` — hoặc chu trình record/enum (chéo, enum↔record, `option<Self>`) | `E2015` | Kích thước vô hạn. Riêng **enum** tự trỏ **trực tiếp** được phép (codegen bọc `Box`, `specs/language.md` §4.1c); dùng `list<Self>`/`map<string, Self>` khi cần gián tiếp |
 | `map<int, string>` (khoá ≠ `string`) | `E2003` | `map` chỉ nhận khoá `string` (`specs/types.md` §1) |
-| `xs.len()` (method trên giá trị) | `E2003` | Không có method resolution; API là hàm phẳng `len(xs)`. Ngoại lệ duy nhất: method của `WsConn` (`specs/websocket.md` §1.1) |
+| `xs.len()` (method trên giá trị) | `E2003` | Không có method resolution; API là hàm phẳng `len(xs)`. Ngoại lệ duy nhất: method của `WsConn` và `WsHub` (`specs/websocket.md` §1.1, §1.3) |
 
 Luật áp cho khai báo `record`/`enum`, `let`, tham số và kiểu trả về của `fn`. Khai báo trùng tên
 record/enum (cùng file hoặc giữa các file) → `E2006` (kiểu dùng tên trần trong cả app hoặc cả package). Record/enum
@@ -413,7 +413,7 @@ trên list, `list.map`/`list.filter`/`list.sort`/`list.sort_by`/`list.concat`/`l
 value — cần phần tử/value `Clone` → `E2003` (WsConn hoặc record chứa nó).
 Thân `parallel` **dùng** một biến ngoài non-Clone (`WsConn` hoặc record chứa nó) → `E2003`; có trong scope mà không dùng thì không
 sao (từ 0.9.2; trước đó chỉ cần có trong scope là lỗi).
-`clone(x)` cần kiểu `Clone`: opaque khai `clone_ok = false` trong `registry/types.toml` (`WsConn`),
+`clone(x)` cần kiểu `Clone`: opaque khai `clone_ok = false` trong `registry/types.toml` (`WsConn`, `WsHub`),
 hoặc record/enum/container chứa nó → `E2003`.
 
 Luật mượn áp cho **mọi kiểu chứa container** ở bất kỳ độ sâu nào (`option<list<T>>` thành `&Option<Vec<T>>`
@@ -486,7 +486,8 @@ print(str(total(boxed)))   // OK — không move
 Số `.clone()` của mã sinh ra được ghim ở `tests/golden-v3/clones.txt` (gate `golden`).
 
 `WsConn`: method sửa trạng thái kết nối (mọi method trừ `id`/`request`) gọi trên tham số `borrow` là `E2016`. Nhận theo
-giá trị hoặc `inout`. Test: `checks/negative/ws_borrow_send.flow`, `ok_ws_handle_params.flow`.
+giá trị hoặc `inout`. `WsHub` chỉ là tay cầm nên `borrow` gọi được mọi method, trừ `next`. Dùng sau khi đã truyền theo giá trị vào
+hàm khác là `E2004`, kể cả gọi method (từ 0.11.0; trước đó `check` sạch rồi build hỏng). Test: `checks/negative/ws_borrow_send.flow`, `ok_ws_handle_params.flow`.
 
 ### 4.3 Kiểm move của tham số `borrow`
 
@@ -744,7 +745,7 @@ let total = shared.update(hits, add, 2)
   có function value tổng quát.
 - `http.response(status, body, headers)` tạo `HttpResponse`, kiểm status và
   header; runtime giữ `Content-Length`/`Connection`.
-- Instrumentation, span và metrics là **bắt buộc**, không tắt được; chi tiết
+- Instrumentation, span và metrics là **bắt buộc**; chỉ tắt được span của từng lời gọi API (`api_spans = false`). Chi tiết
   định dạng và redaction ở `specs/observability.md`.
 - Cổng giám sát là tùy chọn (`[observability]`), chỉ loopback ở V1.
 
@@ -816,6 +817,7 @@ Trước 1.0, bản phụ (`0.N` → `0.N+1`) được phép phá vỡ, nhưng p
 **Thử nghiệm (`experimental`)** — được đổi hoặc bỏ ở bất kỳ bản phụ nào, không cần báo trước một bản:
 
 - `@grpc` (`specs/api-server.md`).
+- `@<service>.ws_hub`, `WsHub`, `WsEvent` (`specs/websocket.md` §1.3), từ 0.11.0.
 
 `service` và `@app.<method>`/`@get`/`@ws` rời danh sách này từ 0.10.0: cú pháp, luật chọn tham số, mã trạng thái, dạng JSON của
 record và dạng body lỗi 422/500 trong `specs/api-server.md` theo chính sách chung ở bảng trên. Nội dung chữ của `detail` và phần mô tả

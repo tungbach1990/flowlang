@@ -118,6 +118,7 @@ Theo từng nhóm API blocking:
 |---|---|
 | `sleep`, scheduler wait, GUI wait | wait interruptible hoặc có timeout ngắn |
 | socket read/write (server) | non-blocking + deadline tuyệt đối |
+| `hub.next` (`@svc.ws_hub`) | trả sự kiện `stop` thay cho ngắt: từ lần `next` đầu tiên, thread của handler (và nhánh `parallel` nó mở) không bị checkpoint cắt ngang; hạn chót vẫn là `shutdown_timeout` |
 | `process.run` | kiểm token; chỉ thu hồi child do runtime sở hữu |
 | `http.*` client | timeout hữu hạn + kiểm token trước/sau |
 | fs syscall, native modal call | **không hứa** dừng giữa syscall |
@@ -216,7 +217,7 @@ thời gian còn lại.
 
 ## 9. `runtime_contract_version`
 
-- `RUNTIME_CONTRACT_VERSION: u32 = 6` (V6, 0.10.0: `ServiceConfig.schemas`, `Route.operation`, `ToJson::write_json`, `FromJson`, `TryExit`; V5, 0.9.1: hằng chuỗi phát `FlowString::from_static`; V4, 0.8.0: `ServiceConfig`/`BoundRoute`/`WsRoute`/`http::serve` đổi hình dạng, handler
+- `RUNTIME_CONTRACT_VERSION: u32 = 7` (V7, 0.11.0: `ServiceConfig.max_ws_message`, `WsRoute.handler: WsEntry`, `flow_core::concat`/`show`, `shield_thread`, `obs::api_spans`; V6, 0.10.0: `ServiceConfig.schemas`, `Route.operation`, `ToJson::write_json`, `FromJson`, `TryExit`; V5, 0.9.1: hằng chuỗi phát `FlowString::from_static`; V4, 0.8.0: `ServiceConfig`/`BoundRoute`/`WsRoute`/`http::serve` đổi hình dạng, handler
   WebSocket trả future; V3: chữ ký generated↔runtime dùng `FlowString` — B7.1; V2: handler API trả future — transport async), độc lập với version ngôn ngữ và version
   registry API.
 - V1 yêu cầu **exact match**; không tự đoán tương thích.

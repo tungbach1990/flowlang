@@ -1,0 +1,10 @@
+// expect: E2016
+// flowc: E2016
+//
+// `next` lấy sự kiện ra khỏi hàng đợi: tham số `borrow` không gọi được.
+
+fn turn(borrow hub: WsHub) -> result<unit, error> {
+    let events = hub.next(50ms)?
+    print(str(len(events)))
+    return ok(())
+}

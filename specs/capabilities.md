@@ -71,11 +71,12 @@ shutdown_timeout = "10s"      # deadline chung cho pha 6
 [observability]               # mặc định tắt
 http    = false
 address = "127.0.0.1:9801"
+api_spans = true              # false: không đo từng lời gọi API (specs/observability.md §1.1)
 ```
 
 - Key lạ → E5004 (gồm cả key lạ trong `[limits]`, `[runtime]`, `[observability]`).
 - `[limits]` sai cú pháp (không phải int/bool đúng kiểu) → E5004 lúc build.
-- `[observability]`: `http` phải bool, `address` phải chuỗi `host:port` loopback; `http = true`
+- `[observability]`: `http`, `api_spans` phải bool, `address` phải chuỗi `host:port` loopback; `http = true`
   mà thiếu `address`, địa chỉ không loopback, hoặc `net.listen` không phủ địa chỉ đó →
   E5004/E3001 lúc build, E3002 lúc chạy.
 - `[runtime] shutdown_timeout` phải là duration literal; sai → E5004.

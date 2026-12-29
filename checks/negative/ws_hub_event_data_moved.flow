@@ -1,0 +1,13 @@
+// expect: E2004
+// flowc: E2004
+//
+// `event.data` là `bytes`: đưa vào list là move.
+
+fn turn(hub: WsHub) -> result<unit, error> {
+    var kept: list<bytes> = []
+    for event in hub.next(50ms)? {
+        list.push(kept, event.data)
+        hub.send_bytes(event.id, event.data)?
+    }
+    return ok(())
+}

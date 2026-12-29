@@ -1,0 +1,19 @@
+// expect: E6001
+// flowc: E6001
+//
+// `ws` và `ws_hub` cùng nhận GET nâng cấp nên không chung path được.
+
+service game {
+    address "127.0.0.1:18098"
+    docs false
+}
+
+@game.ws_hub("/ws")
+fn play(hub: WsHub) -> result<unit, error> {
+    return ok(())
+}
+
+@game.ws("/ws")
+fn one(conn: WsConn) -> result<unit, error> {
+    return ok(())
+}

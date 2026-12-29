@@ -15,7 +15,7 @@ use crate::{FlowError, FlowResult};
 
 /// Version của interface generated-code ↔ runtime. V1 yêu cầu exact match.
 /// Bump khi đổi hình dạng code sinh ra gọi runtime (specs/runtime.md §9).
-pub const RUNTIME_CONTRACT_VERSION: u32 = 6;
+pub const RUNTIME_CONTRACT_VERSION: u32 = 7;
 
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_FAILURE: i32 = 1;
@@ -930,8 +930,26 @@ pub struct FatalSignal {
     pub message: String,
 }
 
-/// Runtime đã yêu cầu dừng? `false` khi chưa `init` (unit test/thư viện nhúng).
+thread_local! {
+    static SHIELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Thread đang được che khỏi cancellation: handler giữ trạng thái (`ws_hub`) phải chạy nốt phần lưu khi tắt,
+/// nó tự dừng khi nhận sự kiện `stop`. Watchdog vẫn áp deadline (specs/runtime.md §4).
+pub fn shield_thread(on: bool) {
+    SHIELD.with(|shield| shield.set(on));
+}
+
+/// Cờ của [`shield_thread`]; thread con của `parallel` nhận lại từ thread cha.
+pub fn shielded() -> bool {
+    SHIELD.with(std::cell::Cell::get)
+}
+
+/// Runtime đã yêu cầu dừng? `false` khi chưa `init` (unit test/thư viện nhúng) hoặc thread đang được che.
 pub fn cancelled() -> bool {
+    if shielded() {
+        return false;
+    }
     current().is_some_and(|runtime| runtime.cancelled())
 }
 

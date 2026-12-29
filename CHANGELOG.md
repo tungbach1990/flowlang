@@ -46,6 +46,32 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 - 2026-12-25 — §5: `result` ở `for`/`if let`/`parallel`/`match`, gốc của `x[i]` và đối số generic bắt viết `?` (`E2003`) → nay tự unwrap như mọi chỗ khác.
 - 2026-12-25 — §5: `process.run("x").stdout` (field trên lời gọi trả `result`) qua `check` sạch rồi build hỏng (`E5003`) → nay tự unwrap, chạy được.
 
+## 0.11.0 — 2026-12-29
+
+### Thêm
+
+- **Hub WebSocket (thử nghiệm)**: `@svc.ws_hub("/ws")`, một handler giữ trạng thái cho mọi kết nối, nhận sự kiện bằng `hub.next(wait)`
+  (`open`/`text`/`bytes`/`close`/`stop`), gửi bằng `hub.send`/`send_many`, có dịp lưu trước khi tắt. Client gửi dồn thì server ngừng đọc,
+  không bỏ tin. `specs/websocket.md` §1.3, mẫu `demos/ws-world`.
+- `ws.send_many(ids, tin)` và `ws.send_many_bytes`: gửi theo danh sách id, trả số kết nối đã nhận.
+- `max_ws_message` trong `service`: trần cỡ message nhận vào.
+- `time.ms(n)`: đổi số mili giây tính lúc chạy thành `duration`; trước đây chỉ viết được literal như `50ms`.
+- `[observability] api_spans = false`: không ghi span cho từng lời gọi API. Log, lỗi, trace của request và job vẫn đủ.
+
+### Nhanh hơn (số đo: `docs/perf.md`)
+
+- Ghép chuỗi bằng `+` cấp phát một lần: nhanh gấp 6. `x = x + a + b` nối tại chỗ, không còn chép cả chuỗi mỗi vòng.
+- `str.substring` trên chuỗi ASCII nhanh gấp 10; biến `string` nhỏ còn 16 byte.
+- `flow check` một chương trình lớn nhanh hơn 30 %.
+
+### Sửa lỗi
+
+- Dùng `WsConn` sau khi đã giao cho hàm khác nay báo `E2004` lúc `check`; trước đây `check` sạch rồi `build` hỏng.
+
+### Cần để ý khi nâng cấp
+
+- `WsHub` và `WsEvent` là tên kiểu dựng sẵn: chương trình có `record`/`enum` trùng tên phải đổi tên.
+
 ## 0.10.1 — 2026-12-29
 
 ### Sửa lỗi

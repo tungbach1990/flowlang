@@ -1,0 +1,11 @@
+// expect: E6013
+// flowc: E6013
+//
+// `max_ws_message` trong 1..8MiB như `max_body`.
+
+service game {
+    address "127.0.0.1:18098"
+    max_ws_message "9MiB"
+}
+
+print("x")

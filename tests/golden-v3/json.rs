@@ -16,7 +16,7 @@ fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 6);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 7);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
@@ -29,14 +29,14 @@ fn main() {
             __FLOW_LINE.with(|c| c.set(8));
             if let Some(name) = flow_core::obs::call_value("json.get_at", || flow_std::json::get_at(&doc, &flow_core::FlowString::from_static("name"))) {
                 __FLOW_LINE.with(|c| c.set(9));
-                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("name = "), flow_core::FlowString::from(flow_std::json::to_str(&name)))))); flow_core::obs::end(__flow_span); };
+                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::concat(&["name = ", &*flow_core::FlowString::from(flow_std::json::to_str(&name))]))); flow_core::obs::end(__flow_span); };
             }
             __FLOW_LINE.with(|c| c.set(12));
             if let Some(version) = flow_core::obs::call_value("json.get_at", || flow_std::json::get_at(&doc, &flow_core::FlowString::from_static("version"))) {
                 __FLOW_LINE.with(|c| c.set(13));
-                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("version = "), flow_core::FlowString::from(format!("{}", flow_std::json::to_int(&version)?)))))); flow_core::obs::end(__flow_span); };
+                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::concat(&["version = ", &*flow_core::show(&(flow_std::json::to_int(&version)?))]))); flow_core::obs::end(__flow_span); };
                 __FLOW_LINE.with(|c| c.set(14));
-                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("json lại = "), flow_core::obs::call_value("json.stringify", || flow_std::json::stringify(&version)).to_flow())))); flow_core::obs::end(__flow_span); };
+                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::concat(&["json lại = ", &*flow_core::obs::call_value("json.stringify", || flow_std::json::stringify(&version)).to_flow()]))); flow_core::obs::end(__flow_span); };
             }
             flow_core::ok(())
         }),

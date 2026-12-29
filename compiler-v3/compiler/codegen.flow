@@ -85,6 +85,20 @@ fn async_api(name: string) -> bool {
     return name == "sleep" || name == "http.get" || name == "http.post" || name == "http.post_bytes" || name == "ws.connect" || name == "process.run"
 }
 
+/// Kiểu field của `WsEvent` (`flow_std::ws_hub::WsEvent`, đã là kiểu Flow nên đọc thẳng); rỗng = không có field đó.
+fn ws_event_field(name: string) -> string {
+    if name == "kind" || name == "text" || name == "ip" {
+        return "string"
+    }
+    if name == "id" {
+        return "int"
+    }
+    if name == "data" {
+        return "bytes"
+    }
+    return ""
+}
+
 /// Method của `WsConn` phải chờ đầu kia.
 fn ws_waits(method: string) -> bool {
     return method == "next" || method == "recv" || method == "next_bytes"
@@ -730,6 +744,9 @@ fn record_map(records: list<RecordDecl>) -> map<string, string> {
             map.insert(out, decl.name + "." + field.name, field.ty)
         }
     }
+    for name in ["kind", "id", "text", "data", "ip"] {
+        map.insert(out, "WsEvent." + name, ws_event_field(name))
+    }
     return out
 }
 
@@ -1125,35 +1142,27 @@ fn join_path(parts: list<string>) -> string {
 record ConcatPiece {
     text: string,
     ty: string,
+    /// Khác rỗng = biểu thức là phép nối chuỗi, gồm các đoạn này theo thứ tự.
     parts: list<string>,
-    safe: bool,
     g: G,
 }
 
-fn concat_parts_text(parts: list<string>) -> string {
-    var placeholders = ""
-    var args = ""
-    var index = 0
-    for part in parts {
-        placeholders = placeholders + "{}"
-        if index > 0 {
-            args = args + ", "
-        }
-        args = args + part
-        index += 1
-    }
-    return "flow_core::FlowString::from(format!(\"" + placeholders + "\", " + args + "))"
+/// Các đoạn của phép nối thành `&[&str]`; mọi đoạn được tính xong trước khi nối.
+fn concat_slice(borrow parts: list<string>) -> string {
+    return "&[" + str.join(parts, ", ") + "]"
 }
 
-fn add_atom_safe(borrow g: G, id: int) -> bool {
-    return match g.exprs[id].kind {
-        ExprKind.StrLit(_) => true,
-        ExprKind.Call(_, _) => true,
-        ExprKind.IntLit(_) => true,
-        ExprKind.FloatLit(_) => true,
-        ExprKind.BoolLit(_) => true,
-        _ => false,
+/// Một toán hạng của phép nối chuỗi, dạng `&str`.
+fn concat_part(text: string, ty: string) -> result<string, error> {
+    if ty == "string" {
+        // Hằng chuỗi đứng thẳng trong lát, không dựng `FlowString`.
+        let literal = "flow_core::FlowString::from_static("
+        if starts(text, literal) {
+            return str.substring(text, len(literal), len(text) - 1)
+        }
+        return ok("&*" + text)
     }
+    return ok("&*flow_core::show(&(" + text + "))")
 }
 
 /// Toán hạng `id` là place mà một biểu thức tính sau nó (`later`) sửa hoặc move: `f.name + str(take(f))`.
@@ -1171,25 +1180,22 @@ fn changed_later(borrow g: G, id: int, borrow later: list<int>) -> bool {
 }
 
 fn emit_add_atom(g: G, id: int, later: list<int>) -> result<ConcatPiece, error> {
-    let safe = add_atom_safe(g, id)
     let hold = changed_later(g, id, later)
     var value = unwrap_value(emit_ref(g, id)?)?
     if hold {
         value.text = value.text + ".clone()"
     }
-    var parts: list<string> = []
-    list.push(parts, clone(value.text))
-    return ok(ConcatPiece { text: value.text, ty: value.ty, parts: parts, safe: safe, g: value.g })
+    return ok(ConcatPiece { text: value.text, ty: value.ty, parts: [], g: value.g })
 }
 
 fn emit_add_piece(g: G, id: int, later: list<int>) -> result<ConcatPiece, error> {
-    let kind = clone(g.exprs[id].kind)
-    return match kind {
+    return match g.exprs[id].kind {
         ExprKind.Binary(op, left, right) => emit_add_if_plus(g, id, op, left, right, later),
         _ => emit_add_atom(g, id, later),
     }
 }
 
+/// `a + b + c` trên string gộp thành một lời gọi `concat`, dù viết bằng biến, field hay lời gọi hàm.
 fn emit_add_if_plus(g: G, id: int, op: string, left: int, right: int, later: list<int>) -> result<ConcatPiece, error> {
     if op != "+" {
         return emit_add_atom(g, id, later)
@@ -1200,33 +1206,18 @@ fn emit_add_if_plus(g: G, id: int, op: string, left: int, right: int, later: lis
     let rp = emit_add_piece(lp.g, right, later)?
     let ty = binary_ty("+", lp.ty, rp.ty)
     if ty != "string" {
-        let text = "(" + lp.text + " + " + rp.text + ")"
-        var parts: list<string> = []
-        list.push(parts, clone(text))
-        return ok(ConcatPiece { text: text, ty: ty, parts: parts, safe: true, g: rp.g })
+        return ok(ConcatPiece { text: "(" + lp.text + " + " + rp.text + ")", ty: ty, parts: [], g: rp.g })
     }
-    if !lp.safe || !rp.safe {
-        let text = "flow_core::FlowString::from(format!(\"{}{}\", " + lp.text + ", " + rp.text + "))"
-        var parts: list<string> = []
-        list.push(parts, clone(text))
-        return ok(ConcatPiece { text: text, ty: "string", parts: parts, safe: false, g: rp.g })
+    let parts = list.concat(piece_parts(lp.text, lp.ty, lp.parts)?, piece_parts(rp.text, rp.ty, rp.parts)?)
+    return ok(ConcatPiece { text: "flow_core::concat(" + concat_slice(parts) + ")", ty: "string", parts: parts, g: rp.g })
+}
+
+/// Đoạn đã tách của một vế; vế không phải phép nối thì là một đoạn.
+fn piece_parts(text: string, ty: string, parts: list<string>) -> result<list<string>, error> {
+    if len(parts) > 0 {
+        return ok(parts)
     }
-    var parts: list<string> = []
-    if lp.ty == "string" && lp.safe {
-        for part in lp.parts {
-            list.push(parts, clone(part))
-        }
-    } else {
-        list.push(parts, clone(lp.text))
-    }
-    if rp.ty == "string" && rp.safe {
-        for part in rp.parts {
-            list.push(parts, clone(part))
-        }
-    } else {
-        list.push(parts, clone(rp.text))
-    }
-    return ok(ConcatPiece { text: concat_parts_text(clone(parts)), ty: "string", parts: parts, safe: true, g: rp.g })
+    return ok([concat_part(text, ty)?])
 }
 
 fn emit_binary(g: G, op: string, left: int, right: int) -> result<EE, error> {
@@ -3058,6 +3049,22 @@ fn emit_ws_method(g: G, conn: string, method: string, args: list<Arg>) -> result
     return ok(EE { text: conn + "." + method + "(&" + value + ")", ty: ty, g: rendered.g })
 }
 
+/// `hub.next(…)` = API `ws.hub_next(hub, …)`: phát theo bảng registry, đủ quan sát như mọi API khác.
+fn emit_hub_method(g: G, hub: string, method: string, args: list<Arg>) -> result<EE, error> {
+    let name = "ws.hub_" + method
+    var cur = g
+    list.push(cur.exprs, Expr { kind: ExprKind.Path([hub]), line: 0, column: 0 })
+    var all = [Arg { name: "", value: len(cur.exprs) - 1, ref_mut: false }]
+    for arg in args {
+        list.push(all, arg)
+    }
+    if let spec = map.get(cur.api_specs, name) {
+        let set = emit_args(cur, name, all)?
+        return ok(EE { text: emit_registry_call(set, spec), ty: spec.returns, g: set.g })
+    }
+    return err("E2003: không có method '" + method + "' trên WsHub")
+}
+
 /// `static` giữ ô nhớ của hàm `cell`.
 fn shared_static(cell: string) -> string {
     return "__flow_shared_" + cell
@@ -3172,6 +3179,9 @@ fn emit_call(g: G, callee: list<string>, args: list<Arg>) -> result<EE, error> {
         if let base_ty = map.get(cur.env, callee[0]) {
             if base_ty == "WsConn" {
                 return emit_ws_method(cur, clone(callee[0]), clone(callee[1]), args)
+            }
+            if base_ty == "WsHub" {
+                return emit_hub_method(cur, callee[0], callee[1], args)
             }
         }
     }
@@ -3360,7 +3370,7 @@ fn emit_call(g: G, callee: list<string>, args: list<Arg>) -> result<EE, error> {
         if first_ty == "duration" {
             return ok(EE { text: "flow_core::FlowString::from(format!(\"{:?}\", " + ref0 + "))", ty: "string", g: current })
         }
-        return ok(EE { text: "flow_core::FlowString::from(format!(\"{}\", " + ref0 + "))", ty: "string", g: current })
+        return ok(EE { text: "flow_core::show(&(" + ref0 + "))", ty: "string", g: current })
     }
     if name == "int" || name == "float" || name == "bool" {
         var text = "flow_core::ok(" + rendered[0] + ")"
@@ -4130,6 +4140,57 @@ fn push_str_target(borrow g: G, place: Place, op: string, value: int, borrow hol
     }
 }
 
+/// `x = x + a + b…` ⇒ các toán hạng sau `x`; rỗng nếu biểu thức không có dạng đó hoặc một toán hạng
+/// đọc/sửa chính `x`.
+fn append_tail(borrow g: G, place: Place, value: int) -> list<int> {
+    let key = assign_key(clone(place))
+    if key == "" {
+        return []
+    }
+    var tail: list<int> = []
+    var at = value
+    while at >= 0 {
+        let step = match g.exprs[at].kind {
+            ExprKind.Binary(op, left, right) => plus_sides(op, left, right),
+            _ => [],
+        }
+        if len(step) == 0 {
+            if place_key(g, at) == key {
+                return list.reverse(tail)
+            }
+            return []
+        }
+        if expr_mentions(g, step[1], key) || expr_touches(g, step[1], key, "ref") {
+            return []
+        }
+        list.push(tail, step[1])
+        at = step[0]
+    }
+    return []
+}
+
+fn plus_sides(op: string, left: int, right: int) -> list<int> {
+    if op == "+" {
+        return [left, right]
+    }
+    return []
+}
+
+fn emit_append(g: G, place: Place, tail: list<int>, level: int) -> result<G, error> {
+    let target = place_text(g, place, false)?
+    var cur = target.g
+    var parts: list<string> = []
+    var index = 0
+    for id in tail {
+        index += 1
+        // `x + a + b` là `(x + a) + b`: mỗi toán hạng nối riêng, `a + b` số học bên trong giữ nguyên.
+        let piece = emit_add_piece(cur, id, list.slice(tail, index, len(tail))?)?
+        parts = list.concat(parts, piece_parts(piece.text, piece.ty, piece.parts)?)
+        cur = piece.g
+    }
+    return ok(append(cur, indent(level) + target.text + ".push_all(" + concat_slice(parts) + ");\n"))
+}
+
 /// Vế phải của `x = x + e`: đúng `x` và phép `+` thì trả id vế phải.
 fn append_rhs(borrow g: G, place: Place, field: string, binary_op: string, left: int, right: int) -> option<int> {
     if binary_op != "+" {
@@ -4195,6 +4256,12 @@ fn emit_assign(g: G, place: Place, op: string, value: int, level: int) -> result
     // Rust mượn cả list khi ghi qua chỉ số: chỉ số có lời gọi hoặc đọc chính biến gốc, và vế phải của
     // `push_str` đọc biến gốc, phải tính ra biến tạm trước.
     let hoist = assign_needs_let(g, clone(place))
+    if target_ty == "string" && op == "=" && !hoist && !has_index_step(clone(place)) {
+        let tail = append_tail(g, place, value)
+        if len(tail) > 1 {
+            return emit_append(g, place, tail, level)
+        }
+    }
     if let target_id = push_str_target(g, clone(place), clone(op), value, target_ty) {
         let key = assign_key(clone(place))
         let through_index = has_index_step(clone(place))
@@ -4914,6 +4981,7 @@ fn emit_parallel(g: G, var: string, iter: int, limit: int, body: list<int>, leve
     current = append(current, pad + "    let __flow_cancelled = std::sync::atomic::AtomicBool::new(false);\n")
     current = append(current, pad + "    let __flow_cancelled_ref = &__flow_cancelled;\n")
     current = append(current, pad + "    let __flow_ctx = flow_core::obs::current_ctx();\n")
+    current = append(current, pad + "    let __flow_shield = flow_core::runtime::shielded();\n")
     current = append(current, pad + "    std::thread::scope(|__flow_scope| {\n")
     current = append(current, pad + "        for (__flow_index, __flow_item) in __flow_items" + each + ".enumerate() {\n")
     current = append(current, pad + "            if __flow_cancelled_ref.load(std::sync::atomic::Ordering::Relaxed) { break; }\n")
@@ -4925,6 +4993,7 @@ fn emit_parallel(g: G, var: string, iter: int, limit: int, body: list<int>, leve
     current = append(current, pad + "            let __flow_item_ctx = __flow_ctx.clone();\n")
     current = append(current, pad + "            __flow_scope.spawn(move || {\n")
     current = append(current, pad + "                if let Some(__flow_ctx) = &__flow_item_ctx { flow_core::obs::adopt(__flow_ctx); }\n")
+    current = append(current, pad + "                flow_core::runtime::shield_thread(__flow_shield);\n")
     current = append(current, pad + "                let _flow_permit = __flow_permit;\n")
     current = append(current, pad + "                let " + var + " = __flow_item;\n")
     for name in captures.names {
@@ -5186,7 +5255,7 @@ fn emit_api_config(g: G, program: Program, borrow records: list<RecordDecl>, bor
                 target = program.services[0].name
             }
             var operation = ""
-            if annotation.method != "ws" && annotation.method != "grpc" {
+            if annotation.method != "ws" && annotation.method != "ws_hub" && annotation.method != "grpc" {
                 let sources = handler_sources(decl, annotation.path, record_names)?
                 let payload = handler_payload(decl.ret)?
                 operation = json_types.operation(decl, sources, payload)
@@ -5237,7 +5306,11 @@ fn emit_api_config(g: G, program: Program, borrow records: list<RecordDecl>, bor
         if max_ws == "" {
             max_ws = "1024"
         }
-        out = out + "        flow_std::api::ServiceConfig { name: \"" + escape_str(svc.name) + "\".to_string(), address: \"" + escape_str(address) + "\".to_string(), docs: " + str(docs) + ", threads: " + str(threads) + "i64, max_body: \"" + escape_str(max_body) + "\".to_string(), ws_origins: vec![" + str.join(origins, ", ") + "], max_ws_connections: " + max_ws + "i64, schemas: \"" + escape_str(json_types.schemas(records, enums, used)) + "\" },\n"
+        var max_message = setting_value(clone(svc.settings), "max_ws_message")
+        if max_message == "" {
+            max_message = "8MiB"
+        }
+        out = out + "        flow_std::api::ServiceConfig { name: \"" + escape_str(svc.name) + "\".to_string(), address: \"" + escape_str(address) + "\".to_string(), docs: " + str(docs) + ", threads: " + str(threads) + "i64, max_body: \"" + escape_str(max_body) + "\".to_string(), ws_origins: vec![" + str.join(origins, ", ") + "], max_ws_connections: " + max_ws + "i64, max_ws_message: \"" + escape_str(max_message) + "\".to_string(), schemas: \"" + escape_str(json_types.schemas(records, enums, used)) + "\" },\n"
     }
     out = out + "    ]\n}\n"
     out = out + "\nfn __flow_api_routes() -> Vec<flow_std::api::Route> {\n    vec![\n"
@@ -5314,7 +5387,7 @@ fn emit_api_bindings(g: G, program: Program, borrow records: list<RecordDecl>) -
     var route_index = 0
     for decl in program.fns {
         for annotation in decl.annotations {
-            if annotation.method == "ws" {
+            if annotation.method == "ws" || annotation.method == "ws_hub" {
                 // `borrow conn` → handler nhận `&WsConn` (specs/language.md §4.4), `inout conn` → `&mut WsConn`.
                 var amp = ""
                 if len(decl.params) > 0 {
@@ -5332,8 +5405,14 @@ fn emit_api_bindings(g: G, program: Program, borrow records: list<RecordDecl>) -
                 if target == "" && len(program.services) == 1 {
                     target = program.services[0].name
                 }
-                ws_wrappers = ws_wrappers + "\nfn __flow_ws_" + str(ws_index) + "(mut conn: flow_std::ws::WsConn) -> flow_std::ws::WsFuture {\n    Box::pin(async move { " + call + " })\n}\n"
-                ws_entries = ws_entries + "        flow_std::api::WsRoute { service: \"" + escape_str(target) + "\".to_string(), path: \"" + escape_str(annotation.path) + "\".to_string(), handler: __flow_ws_" + str(ws_index) + " },\n"
+                var ty = "flow_std::ws::WsConn"
+                var entry = "Conn"
+                if annotation.method == "ws_hub" {
+                    ty = "flow_std::ws_hub::WsHub"
+                    entry = "Hub"
+                }
+                ws_wrappers = ws_wrappers + "\nfn __flow_ws_" + str(ws_index) + "(mut conn: " + ty + ") -> flow_std::ws::WsFuture {\n    Box::pin(async move { " + call + " })\n}\n"
+                ws_entries = ws_entries + "        flow_std::api::WsRoute { service: \"" + escape_str(target) + "\".to_string(), path: \"" + escape_str(annotation.path) + "\".to_string(), handler: flow_std::api::WsEntry::" + entry + "(__flow_ws_" + str(ws_index) + ") },\n"
                 ws_index = ws_index + 1
                 route_index = route_index + 1
                 continue
@@ -5557,7 +5636,10 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
         g = emit_grpc_routes(g, clone(entry))?
     }
     g = append(g, "fn main() {\n")
-    g = append(g, "    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 6);\n")
+    g = append(g, "    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 7);\n")
+    if !project.api_spans {
+        g = append(g, "    flow_core::obs::api_spans(false);\n")
+    }
     g = append(g, "    flow_core::runtime::init(env!(\"CARGO_PKG_NAME\"));\n")
     // Luôn nhúng grants, kể cả rỗng: rỗng = **deny-all** lúc chạy. Phát literal đã parse
     // (capability + scope), không để runtime parse lại TOML của manifest.
@@ -5603,7 +5685,7 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
         var has_grpc = false
         for decl in entry.fns {
             for annotation in decl.annotations {
-                if annotation.method == "ws" {
+                if annotation.method == "ws" || annotation.method == "ws_hub" {
                     has_ws = true
                 }
                 if annotation.method == "grpc" {

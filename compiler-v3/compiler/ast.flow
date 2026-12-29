@@ -250,6 +250,8 @@ record Project {
     limits_text: string,
     /// Địa chỉ cổng giám sát (`FLOW_OBS=<addr>`): rỗng = không bật (specs/observability.md).
     obs_address: string,
+    /// `[observability] api_spans` (mặc định true).
+    api_spans: bool,
     /// Hàm cần chạy property test; khác rỗng thì codegen phát chương trình kiểm contract (docs/formal.md §4).
     property_fns: list<string>,
 }

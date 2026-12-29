@@ -26,6 +26,7 @@ fn opaque_types_can_be_borrowed_across_parallel_branches() {
         flow_std::process::ProcessResult,
         flow_std::http::HttpResponse,
         flow_std::http::HttpRequest,
+        flow_std::ws_hub::WsEvent,
         flow_std::json::JsonValue,
         flow_std::desktop::Window,
         flow_std::desktop::WindowInfo,

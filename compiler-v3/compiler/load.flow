@@ -681,7 +681,7 @@ fn finalize(resolved: Resolved, entry_pkg: string, entry_links: list<UseLink>) -
         let kept = keep_ensures_params(unit.program, borrow_ctx, sigs)
         list.push(inferred, Unit { module_name: unit.module_name, program: apply_borrow(kept, sigs), package: unit.package, file: unit.file, links: unit.links })
     }
-    return ok(Project { entry: apply_borrow(entry_program, sigs), units: inferred, entry_dir: "", grants_text: "", grant_caps: [], grant_scopes: [], limit_keys: [], limit_values: [], limits_text: "", obs_address: "", property_fns: [] })
+    return ok(Project { entry: apply_borrow(entry_program, sigs), units: inferred, entry_dir: "", grants_text: "", grant_caps: [], grant_scopes: [], limit_keys: [], limit_values: [], limits_text: "", obs_address: "", api_spans: true, property_fns: [] })
 }
 
 /// Thư mục gốc để resolve module: `<manifest_dir>/<src>` theo Flow.toml gần nhất.

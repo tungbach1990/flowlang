@@ -408,7 +408,7 @@ fn std_features_text(flags: FeatureFlags) -> string {
 fn core_features_text(flags: FeatureFlags) -> string {
     var out: list<string> = []
     for api in flags.apis {
-        if starts_with(clone(api), "core.time.") {
+        if starts_with(clone(api), "core.time.") && api != "core.time.ms" {
             out = feature_add(out, "time")
         }
     }
@@ -600,6 +600,7 @@ fn load_project_for_check(file: string, obs_address: string) -> result<Project, 
     var limit_values: list<string> = []
     var limits = ""
     var obs_from_manifest = ""
+    var api_spans = true
     if len(manifest_path) > 0 {
         let text = fs.read_text(clone(manifest_path))?
         let parsed = manifest.parse(text)?
@@ -609,6 +610,7 @@ fn load_project_for_check(file: string, obs_address: string) -> result<Project, 
         limit_keys = clone(parsed.limit_keys)
         limit_values = clone(parsed.limit_values)
         obs_from_manifest = clone(parsed.obs_address)
+        api_spans = parsed.api_spans
         // Nhúng **mọi** key `[runtime]` (keepalive_idle, shutdown_timeout, max_concurrency, …) — trước
         // đây chỉ giữ `max_concurrency`, nên binary mất các giá trị khác (crates/flow-cli/tests/cli.rs
         // `runtime_durations_are_embedded`).
@@ -625,6 +627,7 @@ fn load_project_for_check(file: string, obs_address: string) -> result<Project, 
     project.limit_keys = limit_keys
     project.limit_values = limit_values
     project.limits_text = limits
+    project.api_spans = api_spans
     if len(str.trim(clone(obs_address))) > 0 {
         project.obs_address = obs_address
     } else {

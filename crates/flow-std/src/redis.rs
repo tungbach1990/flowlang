@@ -422,8 +422,8 @@ fn with_conn<T>(
     }
     let target = lookup(op, name)?;
     // Chỉ tên kết nối và tên lệnh vào span; không bao giờ có key hay value.
-    flow_core::obs::note_current("conn", name);
-    flow_core::obs::note_current("op", op.trim_start_matches("redis."));
+    flow_core::obs::note_api("conn", name);
+    flow_core::obs::note_api("op", op.trim_start_matches("redis."));
     // Gauge `inflight` bọc **cả** thời gian chờ mutex (đó chính là phần đang muốn đo), và tự giảm khi lỗi.
     let _flight = InFlight::new(target.clone());
     // Đường nhanh khi có kết nối phụ: không chạm mutex của kết nối chính, nên các lệnh song song thật sự

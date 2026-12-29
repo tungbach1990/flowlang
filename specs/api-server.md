@@ -37,16 +37,16 @@ fn create_user(body: User) -> result<User, error> {
 Quy tắc:
 - `service` là **keyword mới** (không dùng `app1 { }` trần để tránh nhập nhằng với record literal).
 - Tối đa **8 service**/chương trình; tên service duy nhất trong một namespace top-level.
-- Decorator: `@<service>.<method>("path")`, method ∈ {get, post, put, patch, delete, ws}.
+- Decorator: `@<service>.<method>("path")`, method ∈ {get, post, put, patch, delete, ws, ws_hub}.
 - Chương trình chỉ có **một** service được phép viết `@get(...)` (thiếu tên service).
-- Khoá hợp lệ: `address` (bắt buộc), `docs`, `threads`, `max_body`, `ws_origins`, `max_ws_connections`; giá trị là literal.
+- Khoá hợp lệ: `address` (bắt buộc), `docs`, `threads`, `max_body`, `ws_origins`, `max_ws_connections`, `max_ws_message`; giá trị là literal.
   Khoá lạ hoặc viết hai lần → `E6014` kèm gợi ý tên gần nhất (trước 0.8.1 bị bỏ qua im lặng).
 - `max_body`: trần body một request, kể cả gRPC, viết `"512KiB"`, `"2MiB"` hoặc số byte, trong 1..8MiB (mặc định 8 MiB). Vượt →
   **413**, xét theo `Content-Length` trước khi đọc body. Trước 0.8.1 khoá này không có tác dụng.
 - `docs` là `true`/`false`. `docs`, `max_body` sai giá trị hoặc thiếu `address` → `E6013`.
 - `threads` ∈ 1..64 và
   `sum(threads) ≤ 64`. Từ 0.8.0 `threads` không còn tác dụng lúc chạy (mọi thứ async), giữ lại để code cũ không hỏng.
-- `ws_origins`, `max_ws_connections`: `specs/websocket.md` §1–§2; sai giá trị → `E6013`.
+- `ws_origins`, `max_ws_connections`, `max_ws_message`: `specs/websocket.md` §1–§2; sai giá trị → `E6013`.
 - Trùng `address` giữa hai service là lỗi compile.
 - `http.serve` được phép song song với service (khác address).
 
@@ -134,7 +134,8 @@ Quy tắc:
 
 ## 5. WebSocket
 
-`@app1.ws("/chat")` trên `fn chat(conn: WsConn) -> result<unit, error>`: `specs/websocket.md`.
+`@app1.ws("/chat")` trên `fn chat(conn: WsConn) -> result<unit, error>`, `@app1.ws_hub("/ws")` trên `fn play(hub: WsHub) ->
+result<unit, error>`: `specs/websocket.md`.
 
 ## 6. Mã lỗi compile (E6xxx)
 
@@ -151,7 +152,7 @@ Quy tắc:
 | E6009 | Tổng `threads` vượt trần 64 |
 | E6010 | Tên service trùng |
 | E6011 | WebSocket signature sai |
-| E6013 | `ws_origins`, `max_ws_connections`, `max_body`, `docs` sai giá trị, hoặc thiếu `address` |
+| E6013 | `ws_origins`, `max_ws_connections`, `max_ws_message`, `max_body`, `docs` sai giá trị, hoặc thiếu `address` |
 | E6014 | Khoá lạ hoặc viết hai lần trong khối `service` |
 
 ## 7. Nghiệm thu

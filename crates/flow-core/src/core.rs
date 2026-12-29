@@ -6,8 +6,8 @@
 use crate::{FlowError, FlowResult};
 
 /// Tách string thành từng scalar Unicode, mỗi phần tử là 1 string.
-pub fn str_chars(text: &str) -> Vec<String> {
-    text.chars().map(|c| c.to_string()).collect()
+pub fn str_chars(text: &str) -> Vec<crate::FlowString> {
+    text.chars().map(crate::FlowString::from).collect()
 }
 
 // ---------------------------------------------------------------- `bytes` (PLAN P4.6)
@@ -66,11 +66,24 @@ mod tests {
         assert_eq!(str_chars("hé"), vec!["h".to_string(), "é".to_string()]);
         assert!(str_chars("").is_empty());
     }
+
+    #[test]
+    fn time_ms_clamps_the_past_to_zero() {
+        assert_eq!(time_ms(1500), std::time::Duration::from_millis(1500));
+        assert_eq!(time_ms(0), std::time::Duration::ZERO);
+        assert_eq!(time_ms(-7), std::time::Duration::ZERO);
+        assert_eq!(time_ms(i64::MIN), std::time::Duration::ZERO);
+    }
 }
 
 // `core.time.*` — uỷ quyền cho module `time` (feature "time").
 #[cfg(feature = "time")]
 pub use crate::time::{format as time_format, parse as time_parse};
+
+/// `time.ms(value)`: khoảng chờ tính lúc chạy; số âm (giờ hẹn đã qua) là 0.
+pub fn time_ms(value: i64) -> std::time::Duration {
+    std::time::Duration::from_millis(u64::try_from(value).unwrap_or(0))
+}
 
 /// `path.join(parts)` — ghép đường dẫn bằng separator của nền đang chạy, bỏ phần rỗng. Phần đầu tuyệt đối thì kết quả
 /// tuyệt đối.

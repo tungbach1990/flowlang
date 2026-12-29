@@ -50,7 +50,7 @@ fn hurt(mob: &mut Mob, by: i64) -> i64 {
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 6);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 7);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
@@ -75,7 +75,7 @@ fn main() {
                     __FLOW_LINE.with(|c| c.set(49));
                     if let Some(m) = w.areas[a as usize].index.get(&key).cloned() {
                         __FLOW_LINE.with(|c| c.set(50));
-                        { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}", ({ let __flow_v1 = w.areas[a as usize].cells[0i64 as usize]; hurt(&mut w.areas[a as usize].mobs[m as usize], __flow_v1) }))), flow_core::FlowString::from_static(" "))), w.areas[a as usize].mobs[m as usize].name)))); flow_core::obs::end(__flow_span); };
+                        { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::concat(&[&*flow_core::show(&(({ let __flow_v1 = w.areas[a as usize].cells[0i64 as usize]; hurt(&mut w.areas[a as usize].mobs[m as usize], __flow_v1) }))), " ", &*w.areas[a as usize].mobs[m as usize].name]))); flow_core::obs::end(__flow_span); };
                     }
                 }
                 __FLOW_LINE.with(|c| c.set(53));
@@ -88,7 +88,7 @@ fn main() {
             __FLOW_LINE.with(|c| c.set(58));
             if let Some(last) = flow_core::obs::call_value("core.list.pop", || flow_core::core::list_pop(&mut w.areas[0i64 as usize].mobs[0i64 as usize].path)) {
                 __FLOW_LINE.with(|c| c.set(59));
-                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}{}", flow_core::FlowString::from(format!("{}", last)), flow_core::FlowString::from_static(" "), flow_core::FlowString::from(format!("{}", (w.areas[0i64 as usize].mobs[0i64 as usize].path.len() as i64))))))); flow_core::obs::end(__flow_span); };
+                { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::concat(&[&*flow_core::show(&(last)), " ", &*flow_core::show(&((w.areas[0i64 as usize].mobs[0i64 as usize].path.len() as i64)))]))); flow_core::obs::end(__flow_span); };
             }
             flow_core::ok(())
         }),

@@ -1,0 +1,14 @@
+# ws-world — thế giới nhiều người chơi, một handler giữ toàn bộ trạng thái.
+[project]
+name = "ws-world"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"net.listen" = ["127.0.0.1:8092"]
+"fs.read" = ["save/**"]
+"fs.write" = ["save/**"]
+
+# Server gọi hàng trăm nghìn API mỗi giây: tắt span từng lời gọi, còn trace mỗi lượt xử lý, log và lỗi.
+[observability]
+api_spans = false

@@ -1,0 +1,11 @@
+// expect: E2003
+// flowc: E2003
+//
+// Method của hub không gọi dạng hàm.
+
+use ws
+
+fn turn(hub: WsHub) -> result<unit, error> {
+    ws.hub_send(hub, 1, "a")?
+    return ok(())
+}

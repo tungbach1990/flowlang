@@ -1,0 +1,6 @@
+// expect: E2003
+// flowc: E2003
+//
+// `time.ms` nhận int.
+
+sleep(time.ms("50"))

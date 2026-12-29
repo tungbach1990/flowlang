@@ -357,9 +357,9 @@ fn sql_op(sql: &str) -> String {
 }
 
 fn note_statement(conn: &str, sql: &str) {
-    flow_core::obs::note_current("conn", conn);
-    flow_core::obs::note_current("op", sql_op(sql));
-    flow_core::obs::note_current("stmt", stmt_hash(sql));
+    flow_core::obs::note_api("conn", conn);
+    flow_core::obs::note_api("op", sql_op(sql));
+    flow_core::obs::note_api("stmt", stmt_hash(sql));
 }
 
 fn label(name: &str) -> String {
@@ -1223,7 +1223,7 @@ pub fn query(
         })
         .await
     })?;
-    flow_core::obs::note_current("rows", rows.len().to_string());
+    flow_core::obs::note_api("rows", rows.len().to_string());
     Ok(rows)
 }
 
@@ -1245,7 +1245,7 @@ pub fn execute(sql: &str, params: &[SqlValue], conn: &str, timeout: Duration) ->
         })
         .await
     })?;
-    flow_core::obs::note_current("rows", n.to_string());
+    flow_core::obs::note_api("rows", n.to_string());
     Ok(n)
 }
 
@@ -1335,9 +1335,9 @@ pub fn transaction<T>(
         ));
     }
     let t2 = target.clone();
-    flow_core::obs::note_current("conn", conn);
-    flow_core::obs::note_current("op", "TRANSACTION");
-    flow_core::obs::note_current("isolation", isolation);
+    flow_core::obs::note_api("conn", conn);
+    flow_core::obs::note_api("op", "TRANSACTION");
+    flow_core::obs::note_api("isolation", isolation);
     let (permit, client, stmts) = run(OP, async move {
         if t2.slots.available_permits() == 0 {
             t2.stats.tx_waits.fetch_add(1, Ordering::Relaxed);
@@ -1527,7 +1527,7 @@ pub fn tx_query(
         .await
     })
     .inspect_err(|e| mark_taint(&taint, e))?;
-    flow_core::obs::note_current("rows", rows.len().to_string());
+    flow_core::obs::note_api("rows", rows.len().to_string());
     Ok(rows)
 }
 
@@ -1555,7 +1555,7 @@ pub fn tx_execute(tx: &PgTx, sql: &str, params: &[SqlValue], timeout: Duration) 
         .await
     })
     .inspect_err(|e| mark_taint(&taint, e))?;
-    flow_core::obs::note_current("rows", n.to_string());
+    flow_core::obs::note_api("rows", n.to_string());
     Ok(n)
 }
 

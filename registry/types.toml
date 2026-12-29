@@ -38,6 +38,19 @@ move = true
 clone_ok = false
 
 [[type]]
+name = "WsHub"
+rust = "flow_std::ws_hub::WsHub"
+module = "ws"
+move = true
+clone_ok = false
+
+[[type]]
+name = "WsEvent"
+rust = "flow_std::ws_hub::WsEvent"
+module = "ws"
+move = true
+
+[[type]]
 name = "JsonValue"
 rust = "flow_std::json::JsonValue"
 module = "json"

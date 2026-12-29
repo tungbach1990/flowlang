@@ -53,11 +53,13 @@ record Manifest {
     /// `[observability]` (specs/observability.md §6).
     obs_http: bool,
     obs_address: string,
+    /// `api_spans = false`: tắt span của từng lời gọi API.
+    api_spans: bool,
 }
 
 /// Phiên bản compiler — **một nguồn** cho `--version` và so với `min_flow` (E5007).
 fn flow_version() -> string {
-    return "0.10.1"
+    return "0.11.0"
 }
 
 /// `a.b.c` → `[a, b, c]` số; phần không phải số tính 0.
@@ -216,6 +218,7 @@ fn parse(text: string) -> result<Manifest, error> {
         dep_paths: [],
         obs_http: false,
         obs_address: "",
+        api_spans: true,
     }
     for entry in entries {
         if entry.section == "dependencies" {
@@ -275,6 +278,11 @@ fn parse(text: string) -> result<Manifest, error> {
                 } else {
                     return err("E5004: Flow.toml: [observability] http phải true/false, thấy " + value)
                 }
+            } else if key == "api_spans" {
+                if value != "true" && value != "false" {
+                    return err("E5004: Flow.toml: [observability] api_spans phải true/false, thấy " + value)
+                }
+                manifest.api_spans = value == "true"
             } else if key == "address" {
                 let address = unquote(clone(value))
                 if len(clone(address)) == 0 {
@@ -286,7 +294,7 @@ fn parse(text: string) -> result<Manifest, error> {
                 }
                 manifest.obs_address = address
             } else {
-                return err("E5004: Flow.toml: [observability] key lạ '" + key + "' (chỉ http, address)")
+                return err("E5004: Flow.toml: [observability] key lạ '" + key + "' (chỉ http, address, api_spans)")
             }
         } else if entry.section == "limits" || entry.section == "runtime" {
             if !known_limit_key(clone(entry.section), clone(entry.key)) {

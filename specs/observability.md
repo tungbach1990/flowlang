@@ -5,7 +5,8 @@ Chuẩn dữ liệu và chính sách quan sát của Flow. Đổi hành vi ở �
 Hai câu chốt, không có ngoại lệ:
 
 1. **Instrumentation là bắt buộc; *xuất ra stderr* là tuỳ chọn.** Span, metrics và ring buffer
-   **luôn** được cập nhật (không cờ tắt, không sampling cho collector). Nhưng việc **in dòng
+   **luôn** được cập nhật (không sampling cho collector); ngoại lệ duy nhất là span của **từng lời gọi API**, tắt được bằng
+   `api_spans = false` (§1.1). Việc **in dòng
    span ra stderr** chỉ bật khi `FLOW_OBS=stderr` (hoặc `flow run --trace`): vòng lặp nóng
    (game, server) sinh ~10^5 span/giây, đo được **9,4 GB stderr trong 60 giây (≈156 MB/s)** —
    console/pipe phình ngay trong khi RAM chương trình vẫn phẳng. `log.*` và lỗi top-level
@@ -29,6 +30,7 @@ tự động, không cần script khai báo.
 |---|---|---|
 | HTTP (`http.serve`, `service`) | application đọc được **byte đầu tiên** của request | ghi response xong, hoặc disconnect/timeout |
 | Job | trigger được phát | invocation kết thúc |
+| Hub WebSocket (`@svc.ws_hub`) | `hub.next` trả về (note `events` = số sự kiện) | lần `hub.next` kế tiếp, hoặc handler kết thúc |
 | Desktop/GUI | người dùng bấm button, tại native event dispatch | handler xong / quay lại chờ event |
 | Script | entrypoint runtime | finalize |
 
@@ -48,6 +50,24 @@ Ghi chú bắt buộc:
 - Span có `parent` và start/end monotonic.
 - Thứ tự dòng trên stderr là **thứ tự hoàn tất**, không phải thứ tự thực thi. Waterfall dùng
   timestamp + parent để dựng lại; **không** cộng latency các nhánh song song thành tổng.
+
+### 1.1 Tắt span của từng lời gọi API
+
+```toml
+[observability]
+api_spans = false
+```
+
+Cho chương trình gọi hàng trăm nghìn API mỗi giây (server game). Số đo: `docs/perf.md`.
+
+| Còn | Mất |
+|---|---|
+| trace `run`, `request`, `job`, `gui`, `ws_hub` với thời lượng, trạng thái, mã lỗi | span con `fs.read_text`, `pg.query`… trong waterfall |
+| `log.*`, lỗi top-level, span `phase` của HTTP (§2.2) | bảng `apis` (số lần gọi, p50/p95 từng API), field của API (`rows`, `op`) |
+
+- Mặc định `true`. Giá trị khác `true`/`false` → `E5004`. Nhúng vào file chạy lúc build.
+- `FLOW_OBS=stderr` hoặc `flow run --trace` bật lại cho lần chạy đó.
+- Quyền và mã lỗi không phụ thuộc công tắc này.
 
 ## 2. Span
 

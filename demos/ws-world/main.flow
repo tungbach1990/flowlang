@@ -1,0 +1,196 @@
+use fs
+use json
+use lifecycle
+use log
+use shared
+use ws
+
+// ws-world — server game nhỏ: mọi kết nối vào một handler, handler giữ cả thế giới trong biến cục bộ.
+//
+//   flow run demos/ws-world/main.flow
+//   # nối tới ws://127.0.0.1:8092/ws?name=an rồi gửi: left, right, up, down, who, quit
+//
+// Trạng thái chỉ một nơi sửa nên không cần khoá. Ctrl+C: handler nhận sự kiện `stop`, lưu rồi mới thoát.
+
+service world {
+    address "127.0.0.1:8092"
+    docs false
+    max_ws_connections 2000
+    max_ws_message "4KiB"
+}
+
+record Player {
+    name: string,
+    x: int,
+    y: int,
+}
+
+record World {
+    players: map<string, Player>,
+    /// Chỗ đứng lần trước của từng tên, đọc lại khi khởi động.
+    seats: map<string, Player>,
+    changed: bool,
+}
+
+/// Khoảng cách giữa hai nhịp thế giới, mili giây.
+fn beat() -> int {
+    return 50
+}
+
+fn save_file() -> string {
+    return "save/world.json"
+}
+
+/// Id đang nối, để route HTTP gửi được cho mọi người.
+fn online() -> list<int> {
+    return []
+}
+
+fn ids_of(borrow world: World) -> result<list<int>, error> {
+    var out: list<int> = []
+    for id in map.keys(world.players) {
+        list.push(out, int(id))
+    }
+    return ok(out)
+}
+
+fn name_of(borrow request: HttpRequest) -> string {
+    for pair in str.split(request.query, "&") {
+        if str.starts_with(pair, "name=") && len(pair) > 5 {
+            return str.replace(pair, "name=", "")
+        }
+    }
+    return ""
+}
+
+/// Người vừa nối: xác thực ở đây (header, cookie, query); không hợp lệ thì đóng.
+fn enter(borrow hub: WsHub, inout world: World, id: int) -> result<unit, error> {
+    var name = ""
+    if let request = hub.request(id) {
+        name = name_of(request)
+    }
+    if name == "" {
+        hub.close(id, code: 4001)?
+        return ok(())
+    }
+    var player = Player { name: name, x: 0, y: 0 }
+    if let seat = map.get(world.seats, name) {
+        player = seat
+    }
+    map.insert(world.players, str(id), player)
+    world.changed = true
+    hub.send(id, "chào " + name)?
+    return ok(())
+}
+
+fn act(borrow hub: WsHub, inout world: World, id: int, command: string) -> result<unit, error> {
+    if command == "quit" {
+        hub.close(id)?
+        return ok(())
+    }
+    if command == "who" {
+        hub.send(id, str(len(world.players)) + " người")?
+        return ok(())
+    }
+    if let found = map.get(world.players, str(id)) {
+        var player = found
+        if command == "left" {
+            player.x -= 1
+        } else if command == "right" {
+            player.x += 1
+        } else if command == "up" {
+            player.y -= 1
+        } else if command == "down" {
+            player.y += 1
+        } else {
+            hub.send(id, "không hiểu: " + command)?
+        }
+        map.insert(world.players, str(id), player)
+        world.changed = true
+    }
+    return ok(())
+}
+
+fn leave(inout world: World, id: int) {
+    if let player = map.get(world.players, str(id)) {
+        map.insert(world.seats, player.name, player)
+        map.remove(world.players, str(id))
+        world.changed = true
+    }
+}
+
+/// Bảng vị trí gửi cho mọi người: chữ để đọc, kèm một message nhị phân (số người) cho client vẽ nhanh.
+fn publish(borrow hub: WsHub, borrow world: World) -> result<unit, error> {
+    var rows: list<string> = []
+    for id in map.keys(world.players) {
+        if let player = map.get(world.players, id) {
+            list.push(rows, player.name + " " + str(player.x) + "," + str(player.y))
+        }
+    }
+    let ids = ids_of(world)?
+    hub.send_many(ids, str.join(rows, "\n"))?
+    hub.send_many_bytes(ids, bytes.from_string(str(len(ids))))?
+    shared.set(online, ids)
+    return ok(())
+}
+
+fn load() -> result<map<string, Player>, error> {
+    if !fs.exists(save_file())? {
+        return ok({})
+    }
+    let seats: map<string, Player> = json.decode(fs.read_text(save_file())?)?
+    return ok(seats)
+}
+
+fn save(inout world: World) -> result<unit, error> {
+    for id in ids_of(world)? {
+        leave(inout world, id)
+    }
+    fs.mkdir("save")?
+    fs.write_text(save_file(), json.stringify(world.seats), overwrite: true)?
+    log.info("đã lưu", fields: {"players": str(len(world.seats))})
+    return ok(())
+}
+
+@world.ws_hub("/ws")
+fn play(hub: WsHub) -> result<unit, error> {
+    var world = World { players: {}, seats: load()?, changed: false }
+    var due = int(now()) + beat()
+    while true {
+        // Dậy ngay khi có tin, hoặc đúng lúc tới nhịp kế.
+        for event in hub.next(time.ms(due - int(now())))? {
+            if event.kind == "open" {
+                enter(hub, inout world, event.id)?
+            } else if event.kind == "text" {
+                act(hub, inout world, event.id, event.text)?
+            } else if event.kind == "bytes" {
+                hub.send_bytes(event.id, event.data)?
+            } else if event.kind == "close" {
+                leave(inout world, event.id)
+            } else if event.kind == "stop" {
+                return save(inout world)
+            }
+        }
+        if int(now()) >= due {
+            due = int(now()) + beat()
+            if world.changed {
+                world.changed = false
+                publish(hub, world)?
+            }
+        }
+    }
+    return ok(())
+}
+
+/// Gửi từ ngoài hub: route HTTP, `job` hay handler khác đều gọi được `ws.send_many`.
+@world.post("/say/{text}")
+fn say(text: string) -> result<int, error> {
+    return ws.send_many(shared.get(online), "[thông báo] " + text)
+}
+
+@world.post("/push")
+fn push(data: bytes) -> result<int, error> {
+    return ws.send_many_bytes(shared.get(online), data)
+}
+
+lifecycle.ready()

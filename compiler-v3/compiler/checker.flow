@@ -800,6 +800,12 @@ fn field_ty(borrow records: map<string, string>, base: string, name: string) -> 
     if base == "error" && (name == "code" || name == "message") {
         return "string"
     }
+    if base == "WsEvent" {
+        let ty = codegen.ws_event_field(name)
+        if ty != "" {
+            return ty
+        }
+    }
     return "unknown"
 }
 
@@ -969,8 +975,12 @@ fn pattern_enum_name(pattern: Pattern) -> string {
     }
 }
 
-/// `ty` là record người dùng đã khai báo (tra O(log n) trên `globals.record_names`).
+/// Mọi field của `ty` đều biết kiểu: record người dùng khai báo (tra O(log n) trên `globals.record_names`)
+/// hoặc `WsEvent` dựng sẵn.
 fn record_known(borrow record_names: map<string, bool>, ty: string) -> bool {
+    if ty == "WsEvent" {
+        return true
+    }
     return map.get(record_names, ty) != none()
 }
 
@@ -1917,7 +1927,7 @@ fn check_expr_inner(st: St, id: int) -> result<ExprResult, error> {
         ExprKind.Path(parts) => check_path(st, parts, id),
         ExprKind.Binary(op, left, right) => check_binary(st, op, left, right),
         ExprKind.Unary(op, inner) => check_unary(st, op, inner),
-        ExprKind.Call(callee, args) => check_call(st, callee, args),
+        ExprKind.Call(callee, args) => check_call(st, callee, args, st.exprs[id].line),
         ExprKind.ListLit(items) => check_list(st, items),
         ExprKind.MapLit(keys, values) => check_map_lit(st, values),
         ExprKind.RecordLit(name, fields) => check_record_lit(st, name, fields),
@@ -2204,6 +2214,9 @@ fn check_map_lit(st: St, values: list<int>) -> result<ExprResult, error> {
 }
 
 fn check_record_lit(st: St, name: string, fields: list<Init>) -> result<ExprResult, error> {
+    if name == "WsEvent" {
+        return err("E2003: WsEvent do `hub.next(…)` trả về, chương trình không tự tạo được")
+    }
     var current = st
     var seen_fields: list<string> = []
     for field in fields {
@@ -2902,7 +2915,7 @@ fn check_decode(st: St, args: list<Arg>) -> result<ExprResult, error> {
     return ok(ExprResult { ty: "result<" + want + ",error>", st: current })
 }
 
-fn check_call(st: St, callee: list<string>, args: list<Arg>) -> result<ExprResult, error> {
+fn check_call(st: St, callee: list<string>, args: list<Arg>, line: int) -> result<ExprResult, error> {
     let callee_len = len(callee)
     var callee_first = ""
     var callee_last = ""
@@ -2919,8 +2932,9 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>) -> result<ExprResul
     }
     if callee_len == 2 {
         if let base_ty = map.get(st.env, clone(callee_first)) {
-            if base_ty == "WsConn" {
-                return check_ws_method(st, callee_first, callee_last, args)
+            if base_ty == "WsConn" || base_ty == "WsHub" {
+                let alive = ensure_alive(st, clone(callee_first), line)?
+                return check_ws_method(alive, callee_first, base_ty, callee_last, args)
             }
         } else if callee_first == "shared" {
             return check_shared_call(st, name, args)
@@ -2928,6 +2942,9 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>) -> result<ExprResul
             if let params = map.get(st.globals.api_params, clone(name)) {
                 if len(params) > 0 && params[0].ty == "WsConn" {
                     return err("E2003: '" + name + "' là method — gọi trên biến kết nối: `conn." + callee_last + "(…)`")
+                }
+                if len(params) > 0 && params[0].ty == "WsHub" {
+                    return err("E2003: '" + name + "' là method — gọi trên biến hub: `hub." + str.replace(callee_last, "hub_", "") + "(…)`")
                 }
             }
         }
@@ -3451,9 +3468,14 @@ fn signature_ret(signature: string) -> string {
     return str.trim(clone(parts[len(parts) - 1]))
 }
 
-/// Method trên `WsConn`: tham số và kiểu trả về lấy từ `registry/ws.toml`, bỏ tham số đầu `conn`.
-fn check_ws_method(st: St, conn: string, method: string, args: list<Arg>) -> result<ExprResult, error> {
-    let api = "ws." + method
+/// Method trên `WsConn` (`ws.<tên>`) và `WsHub` (`ws.hub_<tên>`): tham số và kiểu trả về lấy từ
+/// `registry/ws.toml`, bỏ tham số đầu.
+fn check_ws_method(st: St, conn: string, owner: string, method: string, args: list<Arg>) -> result<ExprResult, error> {
+    let hub = owner == "WsHub"
+    var api = "ws." + method
+    if hub {
+        api = "ws.hub_" + method
+    }
     let shown = conn + "." + method
     var params: list<ApiParamInfo> = []
     var is_method = false
@@ -3461,19 +3483,27 @@ fn check_ws_method(st: St, conn: string, method: string, args: list<Arg>) -> res
         var index = 0
         for param in all {
             if index == 0 {
-                is_method = param.ty == "WsConn"
+                is_method = param.ty == owner
             } else {
                 list.push(params, clone(param))
             }
             index += 1
         }
     }
+    if !is_method && hub {
+        return err("E2003: không có method '" + shown + "' trên WsHub — có next, send/send_bytes, send_many/send_many_bytes, close, request")
+    }
     if !is_method {
         return err("E2003: không có method '" + shown + "' trên WsConn — có next/recv/next_bytes, send/send_bytes, close, join/leave, id, request")
     }
-    // `id`/`request` chỉ đọc; các method khác đổi trạng thái kết nối nên tham số `borrow` không gọi được.
-    if method != "id" && method != "request" && contains(st.borrowed, clone(conn)) {
-        return err("E2016: " + conn + " đang được mượn (tham số `borrow` hoặc vòng `for`) — `" + shown + "` sửa kết nối; bỏ `borrow` hoặc khai `inout`")
+    // Tham số `borrow` không gọi được method đổi trạng thái: với kết nối là mọi method trừ `id`/`request`;
+    // với hub chỉ có `next` (lấy sự kiện ra khỏi hàng đợi).
+    var changes = method != "id" && method != "request"
+    if hub {
+        changes = method == "next"
+    }
+    if changes && contains(st.borrowed, clone(conn)) {
+        return err("E2016: " + conn + " đang được mượn (tham số `borrow` hoặc vòng `for`) — `" + shown + "` đổi trạng thái của nó; bỏ `borrow` hoặc khai `inout`")
     }
     var current = st
     var arg_types: list<string> = []
@@ -5027,7 +5057,7 @@ fn body_limit_ok(text: string) -> bool {
 
 /// Khoá lạ hoặc viết hai lần trong khối `service`: bỏ qua im lặng thì người viết tưởng cấu hình đã có tác dụng.
 fn check_service_keys(borrow svc: ServiceDecl) -> result<unit, error> {
-    let known = ["address", "docs", "max_body", "ws_origins", "max_ws_connections", "threads"]
+    let known = ["address", "docs", "max_body", "ws_origins", "max_ws_connections", "max_ws_message", "threads"]
     var seen: list<string> = []
     for setting in svc.settings {
         if !contains(known, clone(setting.key)) {
@@ -5040,8 +5070,8 @@ fn check_service_keys(borrow svc: ServiceDecl) -> result<unit, error> {
         if setting.key == "docs" && setting.value != "true" && setting.value != "false" {
             return err("E6013: docs của service '" + svc.name + "' phải là true hoặc false, thấy '" + setting.value + "'")
         }
-        if setting.key == "max_body" && !body_limit_ok(clone(setting.value)) {
-            return err("E6013: max_body của service '" + svc.name + "' phải trong 1..8MiB, viết như \"512KiB\" hoặc \"2MiB\", thấy '" + setting.value + "'")
+        if (setting.key == "max_body" || setting.key == "max_ws_message") && !body_limit_ok(clone(setting.value)) {
+            return err("E6013: " + setting.key + " của service '" + svc.name + "' phải trong 1..8MiB, viết như \"512KiB\" hoặc \"2MiB\", thấy '" + setting.value + "'")
         }
     }
     if !contains(seen, "address") {
@@ -5125,7 +5155,7 @@ fn check_api_surface(project: Project) -> result<unit, error> {
             if map.get(names, target) == none() {
                 return err("E6006: decorator trỏ service '" + target + "' không tồn tại")
             }
-            if !(annotation.method == "get" || annotation.method == "post" || annotation.method == "put" || annotation.method == "patch" || annotation.method == "delete" || annotation.method == "ws" || annotation.method == "grpc") {
+            if !(annotation.method == "get" || annotation.method == "post" || annotation.method == "put" || annotation.method == "patch" || annotation.method == "delete" || annotation.method == "ws" || annotation.method == "ws_hub" || annotation.method == "grpc") {
                 return err("E6007: method '" + annotation.method + "' không hỗ trợ")
             }
             if !starts_with_slash(annotation.path) {
@@ -5170,10 +5200,16 @@ fn check_api_surface(project: Project) -> result<unit, error> {
                     return err("E6011: handler ws '" + decl.name + "' phải có đúng một tham số WsConn và trả result<unit, error>")
                 }
             }
-            if annotation.method != "ws" && annotation.method != "grpc" {
+            if annotation.method == "ws_hub" {
+                if len(decl.params) != 1 || decl.params[0].ty != "WsHub" || api_inner_result(clone(decl.ret)) != "unit" {
+                    return err("E6011: handler ws_hub '" + decl.name + "' phải có đúng một tham số WsHub và trả result<unit, error>")
+                }
+            }
+            if annotation.method != "ws" && annotation.method != "ws_hub" && annotation.method != "grpc" {
                 check_api_handler(decl, annotation.path, record_names, json_issues)?
             }
-            let key = target + " " + annotation.method + " " + annotation.path
+            // `ws` và `ws_hub` cùng nhận GET nâng cấp nên một path chỉ thuộc một loại.
+            let key = target + " " + str.replace(annotation.method, "ws_hub", "ws") + " " + annotation.path
             if map.get(routes, key) != none() {
                 return err("E6001: route " + annotation.method + " " + annotation.path + " bị khai báo trùng")
             }
@@ -5779,7 +5815,7 @@ fn check_project_run(project: Project, skip_lines: list<int>, collect: bool) -> 
     return ok(st.errors)
 }
 fn check_program(program: Program) -> result<unit, error> {
-    return check_project(Project { entry: program, units: [], entry_dir: "", grants_text: "", grant_caps: [], grant_scopes: [], limit_keys: [], limit_values: [], limits_text: "", obs_address: "", property_fns: [] }, [])
+    return check_project(Project { entry: program, units: [], entry_dir: "", grants_text: "", grant_caps: [], grant_scopes: [], limit_keys: [], limit_values: [], limits_text: "", obs_address: "", api_spans: true, property_fns: [] }, [])
 }
 
 /// Record có tồn tại ở entry **hoặc** ở module được `use` (message sinh từ `.proto` thường

@@ -24,13 +24,13 @@ struct User {
 fn get_user(id: i64) -> flow_core::FlowResult<flow_core::FlowString> {
     flow_core::runtime::checkpoint();
     __FLOW_LINE.with(|c| c.set(18));
-    return flow_core::ok(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("user "), flow_core::FlowString::from(format!("{}", id)))));
+    return flow_core::ok(flow_core::concat(&["user ", &*flow_core::show(&(id))]));
 }
 
 fn search(q: flow_core::FlowString, limit: i64) -> flow_core::FlowResult<flow_core::FlowString> {
     flow_core::runtime::checkpoint();
     __FLOW_LINE.with(|c| c.set(23));
-    return flow_core::ok(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", q, flow_core::FlowString::from_static(":"))), flow_core::FlowString::from(format!("{}", limit)))));
+    return flow_core::ok(flow_core::concat(&[&*q, ":", &*flow_core::show(&(limit))]));
 }
 
 fn profile(id: i64) -> flow_core::FlowResult<User> {
@@ -41,7 +41,7 @@ fn profile(id: i64) -> flow_core::FlowResult<User> {
 fn create_user(user: &User) -> flow_core::FlowResult<flow_core::FlowString> {
     flow_core::runtime::checkpoint();
     __FLOW_LINE.with(|c| c.set(33));
-    return flow_core::ok(flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from(format!("{}{}", user.name, flow_core::FlowString::from_static(":"))), flow_core::FlowString::from(format!("{}", user.id)))));
+    return flow_core::ok(flow_core::concat(&[&*user.name, ":", &*flow_core::show(&(user.id))]));
 }
 
 fn chat(conn: flow_std::ws::WsConn) -> flow_core::FlowResult<()> {
@@ -52,7 +52,7 @@ fn chat(conn: flow_std::ws::WsConn) -> flow_core::FlowResult<()> {
 
 fn __flow_api_services() -> Vec<flow_std::api::ServiceConfig> {
     vec![
-        flow_std::api::ServiceConfig { name: "app1".to_string(), address: "127.0.0.1:8080".to_string(), docs: true, threads: 2i64, max_body: "8MiB".to_string(), ws_origins: vec![], max_ws_connections: 1024i64, schemas: "{\"User\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"format\":\"int64\"},\"name\":{\"type\":\"string\"}},\"required\":[\"id\",\"name\"]}}" },
+        flow_std::api::ServiceConfig { name: "app1".to_string(), address: "127.0.0.1:8080".to_string(), docs: true, threads: 2i64, max_body: "8MiB".to_string(), ws_origins: vec![], max_ws_connections: 1024i64, max_ws_message: "8MiB".to_string(), schemas: "{\"User\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\",\"format\":\"int64\"},\"name\":{\"type\":\"string\"}},\"required\":[\"id\",\"name\"]}}" },
     ]
 }
 
@@ -115,7 +115,7 @@ fn __flow_ws_0(mut conn: flow_std::ws::WsConn) -> flow_std::ws::WsFuture {
 
 fn __flow_api_ws_routes() -> Vec<flow_std::api::WsRoute> {
     vec![
-        flow_std::api::WsRoute { service: "app1".to_string(), path: "/chat".to_string(), handler: __flow_ws_0 },
+        flow_std::api::WsRoute { service: "app1".to_string(), path: "/chat".to_string(), handler: flow_std::api::WsEntry::Conn(__flow_ws_0) },
     ]
 }
 
@@ -128,7 +128,7 @@ fn __flow_api_bindings() -> Vec<flow_std::api::BoundRoute> {
     ]
 }
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 6);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 7);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);

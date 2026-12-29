@@ -39,6 +39,8 @@ pub mod http;
 pub mod json;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 pub mod ws;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+pub mod ws_hub;
 // Cổng giám sát (M5): dùng lại HTTP/1 parser của module http nên cần feature đó.
 #[cfg(feature = "obs")]
 pub mod obs_http;

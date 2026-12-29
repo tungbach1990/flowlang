@@ -14,7 +14,7 @@ pub mod cpu;
 pub mod encoding;
 pub mod flow_string;
 mod flow_string_arc;
-pub use flow_string::FlowString;
+pub use flow_string::{concat, show, FlowString};
 pub mod grants;
 pub mod io;
 pub mod io_target;
@@ -157,15 +157,33 @@ pub fn to_float(text: &str) -> FlowResult<f64> {
 }
 
 /// Chuỗi con theo scalar Unicode; khớp `str.substring` trong registry.
-pub fn substring(text: &str, start: usize, end: usize) -> FlowResult<String> {
-    let chars: Vec<char> = text.chars().collect();
-    if start > end || end > chars.len() {
+pub fn substring(text: &str, start: usize, end: usize) -> FlowResult<FlowString> {
+    // Chữ ASCII thì vị trí ký tự là vị trí byte: không phải đếm từng ký tự.
+    let ascii = text.is_ascii();
+    let count = if ascii {
+        text.len()
+    } else {
+        text.chars().count()
+    };
+    if start > end || end > count {
         return Err(FlowError::new(
             "E4005",
-            format!("substring {start}..{end} vượt độ dài {}", chars.len()),
+            format!("substring {start}..{end} vượt độ dài {count}"),
         ));
     }
-    Ok(chars[start..end].iter().collect())
+    if ascii {
+        return Ok(FlowString::new(&text[start..end]));
+    }
+    let mut places = text
+        .char_indices()
+        .map(|(at, _)| at)
+        .chain(std::iter::once(text.len()));
+    let from = places.nth(start).unwrap_or(text.len());
+    let to = match end - start {
+        0 => from,
+        count => places.nth(count - 1).unwrap_or(text.len()),
+    };
+    Ok(FlowString::new(&text[from..to]))
 }
 
 pub fn to_bool(text: &str) -> FlowResult<bool> {

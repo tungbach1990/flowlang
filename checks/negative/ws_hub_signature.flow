@@ -1,0 +1,14 @@
+// expect: E6011
+// flowc: E6011
+//
+// Handler `ws_hub` phải nhận đúng một `WsHub`.
+
+service game {
+    address "127.0.0.1:18098"
+    docs false
+}
+
+@game.ws_hub("/ws")
+fn play(conn: WsConn) -> result<unit, error> {
+    return ok(())
+}

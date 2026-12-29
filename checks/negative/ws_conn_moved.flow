@@ -1,0 +1,16 @@
+// expect: E2004
+// flowc: E2004
+//
+// Gọi method sau khi kết nối đã truyền theo giá trị: trước 0.11.0 `check` sạch rồi build hỏng.
+
+fn take(conn: WsConn) -> result<unit, error> {
+    var c = conn
+    c.send("x")?
+    return ok(())
+}
+
+fn twice(conn: WsConn) -> result<unit, error> {
+    take(conn)?
+    conn.send("y")?
+    return ok(())
+}

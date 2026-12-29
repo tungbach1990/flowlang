@@ -1,0 +1,54 @@
+// expect: ok
+// flowc: ok
+//
+// Hub: `borrow`/`inout`, gửi `event.data` rồi mới lấy hẳn, trả sớm trong `for`.
+
+service game {
+    address "127.0.0.1:18098"
+    max_ws_message "64KiB"
+}
+
+record World {
+    seen: map<string, bytes>,
+    names: list<string>,
+}
+
+fn handle(borrow hub: WsHub, inout world: World, event: WsEvent) -> result<unit, error> {
+    if event.kind == "open" {
+        if let request = hub.request(event.id) {
+            list.push(world.names, event.ip + " " + request.path)
+        }
+    } else if event.kind == "bytes" {
+        hub.send_many_bytes([event.id, event.id + 1], event.data)?
+        map.insert(world.seen, str(event.id), event.data)
+    } else if event.kind == "text" && !hub.send(event.id, "nhận: " + event.text + " " + str(event.id))? {
+        hub.close(event.id)?
+    }
+    return ok(())
+}
+
+fn turn(inout hub: WsHub, inout world: World, due: int) -> result<bool, error> {
+    let events = hub.next(time.ms(due - int(now())))?
+    for event in events {
+        if event.kind == "stop" {
+            return ok(false)
+        }
+        handle(hub, inout world, event)?
+    }
+    hub.send_many([1, 2], message: "nhịp")?
+    return ok(true)
+}
+
+@game.ws_hub("/ws")
+fn play(hub: WsHub) -> result<unit, error> {
+    var mine = hub
+    var world = World { seen: {}, names: [] }
+    while turn(inout mine, inout world, int(now()) + 50)? {
+        hubless(world.names)
+    }
+    return ok(())
+}
+
+fn hubless(borrow names: list<string>) {
+    print(str.join(names, ","))
+}

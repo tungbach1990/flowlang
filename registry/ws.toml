@@ -1,6 +1,7 @@
 # Module ws — WebSocket: server và client Windows/Linux (specs/websocket.md). Client trong trình duyệt: `web.ws_*`.
 # API có tham số `conn` là METHOD trên biến kiểu WsConn: `conn.next()`, `conn.send("x")`.
-# `ws.broadcast`/`ws.broadcast_bytes`/`ws.count` là hàm module, gọi được từ mọi nơi (cần `use ws`).
+# API có tham số `hub` (`ws.hub_<tên>`) là METHOD trên biến kiểu WsHub, gọi bỏ tiền tố `hub_`: `hub.next(50ms)`.
+# `ws.broadcast`/`ws.send_many`/`ws.count`… là hàm module, gọi được từ mọi nơi (cần `use ws`).
 
 module = "ws"
 crate = "flow_std"
@@ -159,4 +160,126 @@ description = "Số kết nối đang ở trong phòng"
 capabilities = []
 params = [{ name = "room", type = "string", pass = "ref" }]
 returns = "int"
+dispatch = "registry"
+
+[[api]]
+id = "ws.send_many"
+rust = "flow_std::ws::send_many"
+description = "Gửi một text tới danh sách kết nối theo id (`conn.id()`, `event.id`); trả số kết nối đã nhận, bỏ qua id không còn"
+capabilities = []
+params = [
+  { name = "ids", type = "list<int>", pass = "ref" },
+  { name = "message", type = "string", pass = "ref" },
+]
+returns = "result<int, error>"
+errors = ["E6021"]
+dispatch = "registry"
+
+[[api]]
+id = "ws.send_many_bytes"
+rust = "flow_std::ws::send_many_bytes"
+description = "Như ws.send_many với message nhị phân"
+capabilities = []
+params = [
+  { name = "ids", type = "list<int>", pass = "ref" },
+  { name = "data", type = "bytes", pass = "ref" },
+]
+returns = "result<int, error>"
+errors = ["E6021"]
+dispatch = "registry"
+
+[[api]]
+id = "ws.hub_next"
+rust = "flow_std::ws::hub_next"
+description = "METHOD trên WsHub (`hub.next(50ms)`). Mọi sự kiện đang chờ, dậy ngay khi có; hết `wait` mà không có gì thì danh sách rỗng"
+capabilities = []
+params = [
+  { name = "hub", type = "WsHub", pass = "ref" },
+  { name = "wait", type = "duration" },
+]
+returns = "result<list<WsEvent>, error>"
+errors = []
+dispatch = "registry"
+
+[[api]]
+id = "ws.hub_send"
+rust = "flow_std::ws::hub_send"
+description = "METHOD trên WsHub (`hub.send(id, text)`). Gửi text cho một kết nối; false = kết nối không còn"
+capabilities = []
+params = [
+  { name = "hub", type = "WsHub", pass = "ref" },
+  { name = "id", type = "int" },
+  { name = "message", type = "string", pass = "ref" },
+]
+returns = "result<bool, error>"
+errors = ["E6021"]
+dispatch = "registry"
+
+[[api]]
+id = "ws.hub_send_bytes"
+rust = "flow_std::ws::hub_send_bytes"
+description = "METHOD trên WsHub (`hub.send_bytes(id, data)`). Gửi message nhị phân cho một kết nối; false = kết nối không còn"
+capabilities = []
+params = [
+  { name = "hub", type = "WsHub", pass = "ref" },
+  { name = "id", type = "int" },
+  { name = "data", type = "bytes", pass = "ref" },
+]
+returns = "result<bool, error>"
+errors = ["E6021"]
+dispatch = "registry"
+
+[[api]]
+id = "ws.hub_send_many"
+rust = "flow_std::ws::hub_send_many"
+description = "METHOD trên WsHub (`hub.send_many(ids, text)`). Như ws.send_many"
+capabilities = []
+params = [
+  { name = "hub", type = "WsHub", pass = "ref" },
+  { name = "ids", type = "list<int>", pass = "ref" },
+  { name = "message", type = "string", pass = "ref" },
+]
+returns = "result<int, error>"
+errors = ["E6021"]
+dispatch = "registry"
+
+[[api]]
+id = "ws.hub_send_many_bytes"
+rust = "flow_std::ws::hub_send_many_bytes"
+description = "METHOD trên WsHub (`hub.send_many_bytes(ids, data)`). Như ws.send_many_bytes"
+capabilities = []
+params = [
+  { name = "hub", type = "WsHub", pass = "ref" },
+  { name = "ids", type = "list<int>", pass = "ref" },
+  { name = "data", type = "bytes", pass = "ref" },
+]
+returns = "result<int, error>"
+errors = ["E6021"]
+dispatch = "registry"
+
+[[api]]
+id = "ws.hub_close"
+rust = "flow_std::ws::hub_close"
+description = "METHOD trên WsHub (`hub.close(id, code)`). Gửi nốt tin đang chờ rồi đóng một kết nối (1000 = bình thường)"
+capabilities = []
+params = [
+  { name = "hub", type = "WsHub", pass = "ref" },
+  { name = "id", type = "int" },
+  { name = "code", type = "int", default = 1000, min = 1000, max = 4999 },
+]
+returns = "result<unit, error>"
+errors = ["E4005"]
+dispatch = "registry"
+
+[[api]]
+id = "ws.hub_request"
+rust = "flow_std::ws::hub_request"
+description = "METHOD trên WsHub (`hub.request(id)`). Request bắt tay của một kết nối để đọc header/cookie/query; none = kết nối không còn"
+capabilities = []
+params = [
+  { name = "hub", type = "WsHub", pass = "ref" },
+  { name = "id", type = "int" },
+]
+returns = "option<HttpRequest>"
+errors = []
 dispatch = "registry"

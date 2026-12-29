@@ -37,6 +37,7 @@ fn start_services() {
                         max_body: "8MiB".to_string(),
                         ws_origins: Vec::new(),
                         max_ws_connections: 1024,
+                        max_ws_message: "8MiB".to_string(),
                         schemas: "{}",
                     },
                     ServiceConfig {
@@ -47,6 +48,7 @@ fn start_services() {
                         max_body: "8MiB".to_string(),
                         ws_origins: Vec::new(),
                         max_ws_connections: 1024,
+                        max_ws_message: "8MiB".to_string(),
                         schemas: "{}",
                     },
                 ],

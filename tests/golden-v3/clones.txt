@@ -1,5 +1,5 @@
 # Số `.clone()` trong mã Rust sinh ra (`flow-tools golden --write`). Tăng phải có lý do trong commit.
-bootstrap/flowc/main.rs 5719
+bootstrap/flowc/main.rs 5736
 api_framework 0
 nested_assign 1
 borrow_place 0

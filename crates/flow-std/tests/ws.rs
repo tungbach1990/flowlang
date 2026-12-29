@@ -6,14 +6,20 @@ use std::net::TcpStream;
 use std::sync::Once;
 use std::time::{Duration, Instant};
 
-use flow_std::api::{serve_all_with_ws, Route, ServiceConfig, WsRoute};
-use flow_std::ws::{WsConn, WsFuture, OP_BINARY, OP_CLOSE, OP_CONTINUE, OP_PING, OP_PONG, OP_TEXT};
+use flow_std::api::{serve_all_with_ws, Route, ServiceConfig, WsEntry, WsRoute};
+use flow_std::ws::{
+    self, WsConn, WsFuture, OP_BINARY, OP_CLOSE, OP_CONTINUE, OP_PING, OP_PONG, OP_TEXT,
+};
+
+use flow_std::ws_hub::WsHub;
 
 mod common;
 
 const PORT: u16 = 19888;
 /// Service riêng có trần 2 kết nối.
 const SMALL: u16 = 19887;
+/// Service có route hub, message nhận vào tối đa 256 KiB.
+const HUB: u16 = 19884;
 /// Cổng cho các test của `ws.connect`: nhận kết nối mà không trả lời, và trả lời sai.
 const SILENT: u16 = 19886;
 const FAKE: u16 = 19885;
@@ -78,11 +84,67 @@ fn blocking(conn: WsConn) -> WsFuture {
     })
 }
 
+/// Hub giữ trạng thái trong biến cục bộ: đếm người, chuyển tin, trả lời theo lệnh.
+fn world(hub: WsHub) -> WsFuture {
+    Box::pin(async move {
+        let mut online: Vec<i64> = Vec::new();
+        let mut late: Option<(i64, Instant)> = None;
+        loop {
+            let wait = Duration::from_millis(40);
+            for event in ws::hub_next(&hub, wait)? {
+                let id = event.id;
+                match event.kind.as_str() {
+                    "open" => {
+                        online.push(id);
+                        let query = ws::hub_request(&hub, id).expect("request còn").query;
+                        ws::hub_send(&hub, id, &format!("chao {} {query}", event.ip))?;
+                    }
+                    "text" => match event.text.as_str() {
+                        "dem" => {
+                            assert!(ws::hub_send(&hub, id, &format!("online {}", online.len()))?)
+                        }
+                        "dong" => ws::hub_close(&hub, id, 4002)?,
+                        "hen" => late = Some((id, Instant::now())),
+                        "ngu" => std::thread::sleep(Duration::from_millis(700)),
+                        text if text.starts_with("to ") => {
+                            let others: Vec<i64> = online
+                                .iter()
+                                .copied()
+                                .filter(|other| *other != id)
+                                .collect();
+                            let sent = ws::hub_send_many(&hub, &others, &text[3..])?;
+                            ws::hub_send(&hub, id, &format!("da gui {sent}"))?;
+                        }
+                        text => {
+                            ws::hub_send(&hub, id, &format!("nhan {}", text.len()))?;
+                        }
+                    },
+                    "bytes" => {
+                        ws::hub_send_bytes(&hub, id, &event.data)?;
+                    }
+                    "close" => {
+                        online.retain(|other| *other != id);
+                        assert!(!ws::hub_send(&hub, id, "con do khong")?, "kết nối đã đóng");
+                    }
+                    other => panic!("{other}"),
+                }
+            }
+            // Việc theo giờ chạy được cả khi không ai gửi gì.
+            if let Some((id, since)) = late {
+                if since.elapsed() >= Duration::from_millis(120) {
+                    ws::hub_send(&hub, id, "toi gio")?;
+                    late = None;
+                }
+            }
+        }
+    })
+}
+
 fn start() {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
         flow_core::grants::init_grants(&format!(
-            "\"net.listen\" = [\"127.0.0.1:{PORT}\", \"127.0.0.1:{SMALL}\"]\n\
+            "\"net.listen\" = [\"127.0.0.1:{PORT}\", \"127.0.0.1:{SMALL}\", \"127.0.0.1:{HUB}\"]\n\
              \"network.http\" = [\"127.0.0.1:{PORT}/**\", \"127.0.0.1:{SMALL}/**\", \"127.0.0.1:{SILENT}/**\", \"127.0.0.1:{FAKE}/**\", \"127.0.0.1:1/**\"]"
         ));
         let service = |name: &str, port: u16, limit: i64| ServiceConfig {
@@ -93,17 +155,21 @@ fn start() {
             max_body: "8MiB".to_string(),
             ws_origins: vec!["https://web.vn".to_string()],
             max_ws_connections: limit,
+            max_ws_message: "8MiB".to_string(),
             schemas: "{}",
         };
-        let handlers: [(&str, &str, flow_std::ws::WsHandler); 5] = [
-            ("app", "/echo", echo),
-            ("app", "/bytes", bytes),
-            ("app", "/room", room),
-            ("app", "/blocking", blocking),
-            ("small", "/only-small", echo),
+        let handlers: [(&str, &str, WsEntry); 6] = [
+            ("app", "/echo", WsEntry::Conn(echo)),
+            ("app", "/bytes", WsEntry::Conn(bytes)),
+            ("app", "/room", WsEntry::Conn(room)),
+            ("app", "/blocking", WsEntry::Conn(blocking)),
+            ("small", "/only-small", WsEntry::Conn(echo)),
+            ("hub", "/world", WsEntry::Hub(world)),
         ];
+        let mut hub = service("hub", HUB, 1024);
+        hub.max_ws_message = "256KiB".to_string();
         serve_all_with_ws(
-            vec![service("app", PORT, 1024), service("small", SMALL, 2)],
+            vec![service("app", PORT, 1024), service("small", SMALL, 2), hub],
             handlers
                 .iter()
                 .map(|(service, path, _)| Route {
@@ -126,6 +192,7 @@ fn start() {
         .expect("serve");
         common::wait_listening(PORT);
         common::wait_listening(SMALL);
+        common::wait_listening(HUB);
     });
 }
 
@@ -616,4 +683,80 @@ fn client_rejects_a_wrong_handshake() {
     assert_eq!(next(&conn), Some("ngay".to_string()));
     drop(conn);
     server.join().expect("server giả");
+}
+
+// ---------------------------------------------------------------- hub
+
+fn join_world(query: &str) -> Client {
+    let (mut client, head) = Client::raw(HUB, &format!("/world?{query}"), HANDSHAKE);
+    assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+    client.expect_text(&format!("chao 127.0.0.1 {query}"));
+    client
+}
+
+/// Một handler giữ trạng thái của mọi kết nối. Gộp vào một test vì cả hub dùng chung bộ đếm người.
+#[test]
+fn hub_serves_every_connection_from_one_handler() {
+    let mut first = join_world("ten=a");
+    let mut second = join_world("ten=b");
+    first.text("dem");
+    first.expect_text("online 2");
+
+    // Gửi theo danh sách id: người gửi không nhận, người kia nhận.
+    first.text("to xin chào");
+    first.expect_text("da gui 1");
+    second.expect_text("xin chào");
+    second.frame(0x80 | OP_BINARY, &[0, 159, 7]);
+    assert_eq!(second.next(), (OP_BINARY, vec![0, 159, 7]));
+
+    // Hẹn giờ chạy khi không có tin nào tới, và đúng giờ cỡ nhịp 40 ms.
+    let asked = Instant::now();
+    first.text("hen");
+    first.expect_text("toi gio");
+    let took = asked.elapsed();
+    assert!(took >= Duration::from_millis(115), "{took:?}");
+    assert!(took < Duration::from_millis(600), "{took:?}");
+
+    // Đóng theo id; người còn lại vẫn được phục vụ và số người giảm.
+    second.text("dong");
+    second.expect_close(4002);
+    drop(second);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        first.text("dem");
+        let (_, count) = first.next();
+        if count == b"online 1" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "kết nối đóng vẫn được đếm");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Gửi dồn 8 MB lúc handler đang ngủ: server ngừng đọc chứ không bỏ tin nào.
+    let mut fast = join_world("ten=c");
+    let mut writer = Client(fast.0.try_clone().expect("clone"));
+    let sender = std::thread::spawn(move || {
+        writer.text("ngu");
+        for _ in 0..80 {
+            writer.text(&"x".repeat(100_000));
+        }
+    });
+    for _ in 0..80 {
+        fast.expect_text("nhan 100000");
+    }
+    sender.join().expect("gửi hết");
+
+    // Quá `max_ws_message` của service thì đóng 1009; service khác vẫn nhận tới 8 MiB.
+    fast.text(&"x".repeat(300_000));
+    fast.expect_close(1009);
+}
+
+#[test]
+fn send_many_skips_unknown_ids() {
+    start();
+    let sent = flow_std::ws::send_many(&[-1, 0, i64::MAX], "x").expect("send_many");
+    assert_eq!(sent, 0);
+    let big = "x".repeat(9 * 1024 * 1024);
+    let error = flow_std::ws::send_many(&[1], &big).expect_err("quá 8 MiB");
+    assert_eq!(error.code, "E6021");
 }

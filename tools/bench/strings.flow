@@ -1,0 +1,42 @@
+// Việc chuỗi hay gặp ở server: ghép tin, cắt field, giữ nhiều chuỗi trong list. So hai bản Flow bằng cùng file này.
+// flow build tools/bench/strings.flow --release --out strings.exe
+
+fn row(id: int, borrow name: string, x: int, y: int) -> string {
+    return "MOVE\t" + str(id) + "\t" + name + "\t" + str(x) + "\t" + str(y)
+}
+
+fn show(borrow what: string, start: int, check: int) {
+    print(what + ": " + str(int(now()) - start) + " ms (" + str(check) + ")")
+}
+
+let name = "người chơi số một"
+
+var start = int(now())
+var total = 0
+for i in list.range(0, 2000000) {
+    total += len(row(i, name, i % 300, i % 200))
+}
+show("ghép 8 đoạn, 2 triệu lần", start, total)
+
+start = int(now())
+var text = ""
+for i in list.range(0, 100000) {
+    text = text + "x" + str(i % 10) + ";"
+}
+show("nối dài một chuỗi, 100 nghìn lần", start, len(text))
+
+let line = row(123456, "nguoi choi so mot", 150, 160)
+start = int(now())
+total = 0
+for i in list.range(0, 5000000) {
+    total += len(str.substring(line, 5, 11))
+}
+show("str.substring trên ASCII, 5 triệu lần", start, total)
+
+start = int(now())
+var rows: list<string> = []
+for i in list.range(0, 2000000) {
+    list.push(rows, str(i))
+}
+list.sort(rows)
+show("2 triệu chuỗi ngắn trong list rồi sắp xếp", start, len(rows))

@@ -13,6 +13,8 @@ pub struct ServiceConfig {
     pub ws_origins: Vec<String>,
     /// Trần kết nối WebSocket đồng thời của service.
     pub max_ws_connections: i64,
+    /// Cỡ message WebSocket lớn nhất nhận từ client (`"64KiB"`); lớn hơn thì đóng 1009.
+    pub max_ws_message: String,
     /// `components.schemas` của OpenAPI (object JSON) cho các kiểu mà route của service dùng.
     pub schemas: &'static str,
 }
@@ -23,7 +25,15 @@ pub struct ServiceConfig {
 pub struct WsRoute {
     pub service: String,
     pub path: String,
-    pub handler: crate::ws::WsHandler,
+    pub handler: WsEntry,
+}
+
+/// Handler của route WebSocket: `@svc.ws` chạy riêng cho từng kết nối, `@svc.ws_hub` chạy một lần cho cả route.
+#[cfg(feature = "http")]
+#[derive(Clone, Copy)]
+pub enum WsEntry {
+    Conn(crate::ws::WsHandler),
+    Hub(crate::ws_hub::HubHandler),
 }
 
 #[derive(Debug, Clone)]
@@ -243,7 +253,7 @@ struct Registry {
     services: Vec<ServiceConfig>,
     routes: Vec<Route>,
     bound: Vec<BoundRoute>,
-    ws: Vec<WsRoute>,
+    ws: Vec<(WsRoute, crate::ws::Target)>,
 }
 
 #[cfg(feature = "http")]
@@ -267,11 +277,11 @@ pub fn serve_all(
     serve_all_with_ws(services, routes, bound, Vec::new())
 }
 
-/// `max_body` của service: `"512KiB"`, `"2MiB"` hoặc số byte; tối đa trần của transport.
+/// Cỡ dữ liệu trong cấu hình service (`max_body`, `max_ws_message`): `"512KiB"`, `"2MiB"` hoặc số byte; tối đa `limit`.
 /// Checker đã chặn giá trị sai (`E6013`); kiểm lại vì sai mà bỏ qua là mất một lớp bảo vệ.
 #[cfg(feature = "http")]
-fn body_limit(service: &ServiceConfig) -> FlowResult<usize> {
-    let text = service.max_body.trim();
+fn size_limit(service: &str, key: &str, text: &str, limit: usize) -> FlowResult<usize> {
+    let text = text.trim();
     let (digits, unit) = match (text.strip_suffix("KiB"), text.strip_suffix("MiB")) {
         (Some(digits), _) => (digits, 1024),
         (_, Some(digits)) => (digits, 1024 * 1024),
@@ -282,14 +292,11 @@ fn body_limit(service: &ServiceConfig) -> FlowResult<usize> {
         .parse::<usize>()
         .ok()
         .and_then(|count| count.checked_mul(unit))
-        .filter(|bytes| (1..=crate::http::MAX_BODY_BYTES).contains(bytes))
+        .filter(|bytes| (1..=limit).contains(bytes))
         .ok_or_else(|| {
             FlowError::new(
                 "E6013",
-                format!(
-                    "max_body của service '{}' phải trong 1..8MiB, thấy '{text}'",
-                    service.name
-                ),
+                format!("{key} của service '{service}' phải trong 1..8MiB, thấy '{text}'"),
             )
         })
 }
@@ -311,11 +318,36 @@ pub fn serve_all_with_ws(
             Ok(crate::api_async::Listener {
                 name: service.name.clone(),
                 address: service.address.clone(),
-                max_body: body_limit(service)?,
+                max_body: size_limit(
+                    &service.name,
+                    "max_body",
+                    &service.max_body,
+                    crate::http::MAX_BODY_BYTES,
+                )?,
+                max_ws_message: size_limit(
+                    &service.name,
+                    "max_ws_message",
+                    &service.max_ws_message,
+                    crate::ws::MAX_MESSAGE,
+                )?,
                 max_ws_connections: usize::try_from(service.max_ws_connections).unwrap_or(0),
             })
         })
         .collect::<FlowResult<Vec<_>>>()?;
+    let mut hubs = Vec::new();
+    let mut targets = Vec::new();
+    for route in ws {
+        let target = match route.handler {
+            WsEntry::Conn(handler) => crate::ws::Target::Conn(handler),
+            WsEntry::Hub(handler) => {
+                let hub = crate::ws_hub::register(&route.path, handler)?;
+                hubs.push(std::sync::Arc::clone(&hub));
+                crate::ws::Target::Hub(hub)
+            }
+        };
+        targets.push((route, target));
+    }
+    let ws = targets;
     let registry = Registry {
         services,
         routes,
@@ -330,13 +362,17 @@ pub fn serve_all_with_ws(
             "api: bảng service đã được đăng ký, chỉ gọi được một lần",
         ));
     }
-    crate::api_async::serve_all_async(listeners, dispatch_all_boxed)
+    crate::api_async::serve_all_async(listeners, dispatch_all_boxed)?;
+    for hub in hubs {
+        flow_core::runtime::register_service(std::sync::Arc::new(crate::ws_hub::HubService(hub)))?;
+    }
+    Ok(())
 }
 
 /// Kết quả xét một request xin nâng cấp WebSocket.
 #[cfg(feature = "http")]
 pub(crate) enum WsDecision {
-    Accept(crate::ws::WsHandler),
+    Accept(crate::ws::Target),
     Reject(HttpResponse),
     /// Path không phải route `ws` của service: xử lý như HTTP thường.
     NotWs,
@@ -374,7 +410,7 @@ pub(crate) fn decide_ws(request: &HttpRequest) -> WsDecision {
     let Some(service) = select_service(&registry.services, &listener) else {
         return WsDecision::NotWs;
     };
-    let Some(route) = registry.ws.iter().find(|route| {
+    let Some((_, target)) = registry.ws.iter().find(|(route, _)| {
         route.service == service.name && route_path_matches(&route.path, &request.path)
     }) else {
         return WsDecision::NotWs;
@@ -396,7 +432,7 @@ pub(crate) fn decide_ws(request: &HttpRequest) -> WsDecision {
     if !origin_allowed(header("origin"), header("host"), &service.ws_origins) {
         return ws_reject(403, "E6020", "Origin không được phép mở WebSocket");
     }
-    WsDecision::Accept(route.handler)
+    WsDecision::Accept(target.clone())
 }
 
 /// Trình duyệt **không** áp same-origin cho WebSocket và vẫn gửi kèm cookie, nên server phải tự
@@ -743,6 +779,7 @@ mod tests {
                 max_body: "8MiB".to_string(),
                 ws_origins: Vec::new(),
                 max_ws_connections: 1024,
+                max_ws_message: "8MiB".to_string(),
                 schemas: "{}",
             }],
             vec![Route {
@@ -755,7 +792,7 @@ mod tests {
             vec![WsRoute {
                 service: "ws-denied".to_string(),
                 path: "/ws".to_string(),
-                handler: dummy_ws,
+                handler: WsEntry::Conn(dummy_ws),
             }],
         )
         .unwrap_err();

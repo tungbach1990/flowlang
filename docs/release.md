@@ -81,7 +81,7 @@ Build web + serve + theo dõi file + `Page.reload` qua CDP (đo: build 0,86–1,
 
 ## 3. Phiên bản & artifact
 
-- `flow --version` = **0.10.1** (version workspace trong `Cargo.toml`).
+- `flow --version` = **0.11.0** (version workspace trong `Cargo.toml`).
 - Toolchain: xem `rust-toolchain.toml` (pin, không dùng latest).
 - Artifact: `release/flow` trong target dir của cargo (mặc định `target/release/flow`,
   đổi được bằng `build.target-dir` trong `.cargo/config.toml`).
@@ -306,6 +306,14 @@ Gồm việc của `learngo.md` và đợt sửa theo [neon-review.md](neon-revi
 - **Giới hạn**: property test là thử nhiều ca, không phải chứng minh; `flow verify` (SMT) chưa làm (`formal.md` §8). Khoá lạ trong
   khối `service` (gõ sai tên) vẫn bị bỏ qua im lặng. Mã nguồn và gói Windows ở
   <https://github.com/tungbach1990/flowlang>; chưa có gói cho Linux.
+
+## Flow v0.11.0 — hub WebSocket, chuỗi nhanh hơn
+
+- **Hub WebSocket (thử nghiệm)**: `@svc.ws_hub` cho game, bảng vẽ chung, đấu giá: một handler, trạng thái là biến cục bộ, không khoá.
+- **Ghép chuỗi nhanh gấp 6**, `str.substring` trên ASCII nhanh gấp 10, nối dài chuỗi trong vòng lặp hết chậm theo bình phương.
+- **`api_spans = false`** cho server gọi API dày: một server game 200 người giảm CPU từ 37–47 % còn 13–18 % một nhân.
+- Thêm `ws.send_many`, `max_ws_message`, `time.ms`.
+- `WsHub`, `WsEvent` thành tên kiểu dựng sẵn; `WsConn` đã giao đi mà còn dùng thì báo `E2004`.
 
 ## Flow v0.10.1 — sửa lỗi tắt server và lớp vẽ web
 

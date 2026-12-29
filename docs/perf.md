@@ -1083,3 +1083,34 @@ Kích thước file `--release` (cùng gói; 0.10.0 bỏ bảng ký hiệu bằn
 - `.clone()` trong mã Rust của chính compiler: cùng mã nguồn 0.10.0, codegen 0.9.9 sinh 5.729, codegen 0.10.0 sinh 5.712. Compiler đã
   viết theo kiểu đọc qua chỉ số nên gần như không được lợi. Số ghim trong `clones.txt` tăng 5.508 → 5.719 là do compiler có thêm mã.
 - Linux và wasm: **chưa đo**.
+
+## Chuỗi, hub WebSocket và `api_spans` (2026-12-29, bản 0.11.0)
+
+Máy: i7-14700K, Windows x64. Gói 0.10.1 và bản 0.11.0 chạy xen kẽ, 3 lần mỗi bản, cùng Rust 1.101 `windows-gnu`.
+`flow build tools/bench/strings.flow --release --out strings.exe`:
+
+| Việc | 0.10.1 | 0.11.0 |
+|---|---:|---:|
+| ghép 8 đoạn chữ và số bằng `+`, 2 triệu lần | 1.534–1.601 ms | 249–262 ms |
+| `text = text + "x" + str(n) + ";"`, 100 nghìn lần | 4.953–5.177 ms | 3–4 ms |
+| `str.substring` trên chuỗi ASCII, 5 triệu lần | 790–823 ms | 76–79 ms |
+| 2 triệu chuỗi ngắn trong list rồi `list.sort` | 189–191 ms | 94–95 ms |
+
+- Dòng hai trước đây tăng theo bình phương: mỗi vòng chép cả chuỗi. Nay `x = x + a + b` nối tại chỗ như `x += …`.
+- `a + b + c` cấp phát một lần, `str(n)` ghi thẳng vào chỗ đó. Biến `string` 16 byte thay 24.
+- `flow check` một chương trình lớn (server game, hai bản chạy cùng lúc): 47,9 → 33,6 s.
+
+Hub (`@svc.ws_hub`) đo bằng một server game thật chuyển sang: 200 client Node trên cùng máy, mỗi client khoảng một lệnh một giây kèm một
+`PING` để đo trễ, 14 giây, 2 lần mỗi bản. "Gom" là chương trình Flow để tin của người ngoài cuộc chờ tối đa 15 ms rồi gửi chung.
+
+| Bản | tin/s | p50 | p99 | CPU (% một nhân) |
+|---|---:|---:|---:|---:|
+| gửi ngay, `api_spans = true` | 16.300–17.000 | 1,5 ms | 6,3–6,8 ms | 58 |
+| gom, `api_spans = true` | 5.200–5.400 | 16,5–16,7 ms | 23,6–24,4 ms | 37–47 |
+| gom, `api_spans = false` | 5.300 | 16,0 ms | 19,7–19,8 ms | 13–18 |
+
+- Phần lớn CPU của dòng hai là ghi span cho từng `hub.send`: thread `flow-observer` tốn gần bằng thread của game. `FLOW_OBS=off` chỉ tắt
+  việc xuất, không tắt việc ghi.
+- p50 của bản gom là thời gian chờ gom; người cần nhanh thì trả lời riêng ngay.
+- Gửi ngay với `api_spans = false`, Linux, mạng thật, và nhiều hơn 200 client: **chưa đo**. Server game không nằm trong repo; mẫu nhỏ để thử
+  là `demos/ws-world`.

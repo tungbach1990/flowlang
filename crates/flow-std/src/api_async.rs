@@ -64,6 +64,8 @@ struct State {
     max_body: usize,
     /// Suất kết nối WebSocket, tách khỏi `connections`: kết nối sống lâu không chiếm chỗ HTTP.
     ws_permits: Arc<tokio::sync::Semaphore>,
+    /// Trần một message WebSocket nhận vào (`max_ws_message`).
+    max_ws_message: usize,
     /// Định danh service trong hub WebSocket (đóng đúng nhóm khi shutdown).
     owner: u64,
     /// Gọi handler của tầng API.
@@ -216,7 +218,8 @@ async fn handle_connection(
                 stream,
                 upgrade.request,
                 upgrade.pending,
-                upgrade.handler,
+                upgrade.target,
+                state.max_ws_message,
                 state.owner,
                 || state.stop.load(Ordering::Acquire),
             ))
@@ -229,7 +232,7 @@ async fn handle_connection(
 /// Request đã được trả 101: phần còn lại của kết nối thuộc về handler WebSocket.
 struct Upgrade {
     request: HttpRequest,
-    handler: crate::ws::WsHandler,
+    target: crate::ws::Target,
     /// Byte client gửi ngay sau request bắt tay.
     pending: Vec<u8>,
     permit: tokio::sync::OwnedSemaphorePermit,
@@ -553,8 +556,8 @@ async fn serve_request(
 
     match crate::api::decide_ws(&request) {
         crate::api::WsDecision::NotWs => {}
-        crate::api::WsDecision::Accept(handler) => {
-            return upgrade(stream, state, buffer, request, handler).await;
+        crate::api::WsDecision::Accept(target) => {
+            return upgrade(stream, state, buffer, request, target).await;
         }
         crate::api::WsDecision::Reject(response) => {
             flow_core::obs::note_current("status", response.status.to_string());
@@ -598,7 +601,7 @@ async fn upgrade(
     state: &State,
     buffer: &mut Vec<u8>,
     request: HttpRequest,
-    handler: crate::ws::WsHandler,
+    target: crate::ws::Target,
 ) -> FlowResult<Next> {
     let Ok(permit) = Arc::clone(&state.ws_permits).try_acquire_owned() else {
         flow_core::obs::note_current("status", "503");
@@ -627,7 +630,7 @@ async fn upgrade(
     flow_core::obs::note_current("status", "101");
     Ok(Next::Upgrade(Box::new(Upgrade {
         request,
-        handler,
+        target,
         pending: std::mem::take(buffer),
         permit,
     })))
@@ -667,6 +670,7 @@ pub(crate) struct Listener {
     pub(crate) address: String,
     pub(crate) max_body: usize,
     pub(crate) max_ws_connections: usize,
+    pub(crate) max_ws_message: usize,
 }
 
 /// Đăng ký service async với runtime; route/handler do `dispatch` của tầng API phân giải.
@@ -677,6 +681,7 @@ pub(crate) fn serve_all_async(listeners: Vec<Listener>, dispatch: Dispatch) -> F
             address,
             max_body,
             max_ws_connections,
+            max_ws_message,
         } = listener;
         if !flow_core::grants::allows("net.listen", &address) {
             return Err(FlowError::new(
@@ -708,6 +713,7 @@ pub(crate) fn serve_all_async(listeners: Vec<Listener>, dispatch: Dispatch) -> F
             ws_permits: Arc::new(tokio::sync::Semaphore::new(
                 max_ws_connections.min(tokio::sync::Semaphore::MAX_PERMITS),
             )),
+            max_ws_message,
             owner: index as u64,
             dispatch,
         });

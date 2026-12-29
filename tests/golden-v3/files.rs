@@ -16,7 +16,7 @@ fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 6);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 7);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
@@ -29,15 +29,15 @@ fn main() {
             __FLOW_LINE.with(|c| c.set(8));
             let text: flow_core::FlowString = flow_core::obs::call_result("fs.read_text", || flow_std::fs::read_text(&path.clone())).to_flow()?;
             __FLOW_LINE.with(|c| c.set(9));
-            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("bytes = "), flow_core::FlowString::from(format!("{}", (text.chars().count() as i64))))))); flow_core::obs::end(__flow_span); };
+            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::concat(&["bytes = ", &*flow_core::show(&((text.chars().count() as i64)))]))); flow_core::obs::end(__flow_span); };
             __FLOW_LINE.with(|c| c.set(11));
             let found: Vec<flow_core::FlowString> = flow_core::obs::call_result("fs.find", || flow_std::fs::find(&flow_core::FlowString::from_static("examples"), &flow_core::FlowString::from_static("*.flow"), std::time::Duration::ZERO, 100i64)).to_flow()?;
             __FLOW_LINE.with(|c| c.set(12));
-            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}", flow_core::FlowString::from_static("số file .flow = "), flow_core::FlowString::from(format!("{}", (found.len() as i64))))))); flow_core::obs::end(__flow_span); };
+            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::concat(&["số file .flow = ", &*flow_core::show(&((found.len() as i64)))]))); flow_core::obs::end(__flow_span); };
             __FLOW_LINE.with(|c| c.set(14));
             let report: flow_std::fs::DeleteReport = flow_core::obs::call_result("fs.delete", || flow_std::fs::delete(std::slice::from_ref(&(path.clone()).to_rust()), 1000i64, true))?;
             __FLOW_LINE.with(|c| c.set(15));
-            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::FlowString::from(format!("{}{}{}{}{}", flow_core::FlowString::from_static("sẽ xóa "), flow_core::FlowString::from(format!("{}", report.count.clone().to_flow())), flow_core::FlowString::from_static(" mục (dry_run = "), flow_core::FlowString::from(format!("{}", report.dry_run.clone().to_flow())), flow_core::FlowString::from_static(")"))))); flow_core::obs::end(__flow_span); };
+            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::concat(&["sẽ xóa ", &*flow_core::show(&(report.count.clone().to_flow())), " mục (dry_run = ", &*flow_core::show(&(report.dry_run.clone().to_flow())), ")"]))); flow_core::obs::end(__flow_span); };
             flow_core::ok(())
         }),
     ) {

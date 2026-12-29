@@ -4,7 +4,7 @@
 > Sinh lại: `cargo run -q -p flow-tools -- api-doc`
 > Kiểm lệch: `check-m0`.
 
-Tổng: **257 API** trong **21 module**.
+Tổng: **267 API** trong **21 module**.
 
 ## Lưu ý khi viết code (đọc trước)
 
@@ -31,7 +31,7 @@ Ghi text vào clipboard
 
 - capability: `clipboard.write` · lỗi: `E4001` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-## `core` (76 API)
+## `core` (77 API)
 
 ### `core.print(text: string) -> unit`
 
@@ -242,6 +242,12 @@ Danh sách key theo thứ tự tăng dần
 Parse chuỗi theo strftime thành datetime (ms Unix UTC); sai định dạng là E4003
 
 - capability: không cần · lỗi: `E4003` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `core.time.ms(value: int) -> duration`
+
+Đổi số mili giây thành duration, để khoảng chờ tính lúc chạy; ngược với `int(duration)`. Số âm là 0
+
+- capability: không cần
 
 ### `core.path.join(parts: list<string>) -> string`
 
@@ -1515,7 +1521,7 @@ Message kế tiếp dạng byte; none = chưa có
 
 - capability: không cần
 
-## `ws` (14 API)
+## `ws` (23 API)
 
 ### `ws.connect(url: string, timeout: duration = "10s", headers: map<string, string>) -> result<WsConn, error>`
 
@@ -1598,6 +1604,60 @@ Như ws.broadcast với message nhị phân
 ### `ws.count(room: string) -> int`
 
 Số kết nối đang ở trong phòng
+
+- capability: không cần
+
+### `ws.send_many(ids: list<int>, message: string) -> result<int, error>`
+
+Gửi một text tới danh sách kết nối theo id (`conn.id()`, `event.id`); trả số kết nối đã nhận, bỏ qua id không còn
+
+- capability: không cần · lỗi: `E6021` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `ws.send_many_bytes(ids: list<int>, data: bytes) -> result<int, error>`
+
+Như ws.send_many với message nhị phân
+
+- capability: không cần · lỗi: `E6021` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `ws.hub_next(hub: WsHub, wait: duration) -> result<list<WsEvent>, error>`
+
+METHOD trên WsHub (`hub.next(50ms)`). Mọi sự kiện đang chờ, dậy ngay khi có; hết `wait` mà không có gì thì danh sách rỗng
+
+- capability: không cần · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `ws.hub_send(hub: WsHub, id: int, message: string) -> result<bool, error>`
+
+METHOD trên WsHub (`hub.send(id, text)`). Gửi text cho một kết nối; false = kết nối không còn
+
+- capability: không cần · lỗi: `E6021` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `ws.hub_send_bytes(hub: WsHub, id: int, data: bytes) -> result<bool, error>`
+
+METHOD trên WsHub (`hub.send_bytes(id, data)`). Gửi message nhị phân cho một kết nối; false = kết nối không còn
+
+- capability: không cần · lỗi: `E6021` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `ws.hub_send_many(hub: WsHub, ids: list<int>, message: string) -> result<int, error>`
+
+METHOD trên WsHub (`hub.send_many(ids, text)`). Như ws.send_many
+
+- capability: không cần · lỗi: `E6021` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `ws.hub_send_many_bytes(hub: WsHub, ids: list<int>, data: bytes) -> result<int, error>`
+
+METHOD trên WsHub (`hub.send_many_bytes(ids, data)`). Như ws.send_many_bytes
+
+- capability: không cần · lỗi: `E6021` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `ws.hub_close(hub: WsHub, id: int, code: int = 1000) -> result<unit, error>`
+
+METHOD trên WsHub (`hub.close(id, code)`). Gửi nốt tin đang chờ rồi đóng một kết nối (1000 = bình thường)
+
+- capability: không cần · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `ws.hub_request(hub: WsHub, id: int) -> option<HttpRequest>`
+
+METHOD trên WsHub (`hub.request(id)`). Request bắt tay của một kết nối để đọc header/cookie/query; none = kết nối không còn
 
 - capability: không cần
 

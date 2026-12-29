@@ -26,6 +26,10 @@ pub fn current_ctx() -> Option<TraceCtx> {
 
 pub fn adopt(_ctx: &TraceCtx) {}
 
+pub fn api_spans(_on: bool) {}
+
+pub fn note_api(_key: &str, _value: impl AsRef<str>) {}
+
 pub fn note_current(_key: &str, _value: impl AsRef<str>) {}
 
 pub fn call_result<T>(_name: &'static str, body: impl FnOnce() -> FlowResult<T>) -> FlowResult<T> {

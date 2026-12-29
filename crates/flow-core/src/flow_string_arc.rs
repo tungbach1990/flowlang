@@ -1,58 +1,201 @@
-//! `FlowString`: kiểu `string` của Flow. Hằng chuỗi trong mã nguồn trỏ thẳng vào vùng dữ liệu tĩnh của
-//! binary (không cấp phát); chuỗi tính lúc chạy nằm sau `Arc` nên clone là O(1). Chuyển đổi với API
-//! Rust (`String`/`&str`) nằm ở biên `From`/`Deref`.
+//! `FlowString`: biểu diễn `string` của Flow, clone O(1).
+//!
+//! Giá trị dài 16 byte. Chuỗi ≤ 14 byte nằm ngay trong giá trị;
+//! dài hơn thì một khối heap duy nhất gồm đầu 12 byte (số tham chiếu, độ dài, sức chứa) rồi tới chữ. Hằng chuỗi trong
+//! mã nguồn trỏ thẳng vào vùng dữ liệu tĩnh của binary, không cấp phát và không đếm tham chiếu. Chuyển đổi với
+//! API Rust (`String`/`&str`) nằm ở biên `From`/`Deref`.
 
+use std::alloc::{alloc, dealloc, handle_alloc_error, realloc, Layout};
 use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Deref;
+use std::ptr::NonNull;
+use std::sync::atomic::{fence, AtomicU32, Ordering};
 use std::sync::Arc;
+
+/// Số byte lưu ngay trong giá trị.
+const INLINE: usize = 14;
+
+#[repr(C)]
+struct Head {
+    refs: AtomicU32,
+    len: u32,
+    cap: u32,
+}
+
+const HEAD: usize = std::mem::size_of::<Head>();
+
+/// Khối heap có đếm tham chiếu. Chữ chỉ được sửa khi `refs == 1`.
+struct Block(NonNull<Head>);
+
+// SAFETY: chữ bất biến khi có hơn một chủ, số đếm là atomic (cùng luật với `Arc<str>`).
+unsafe impl Send for Block {}
+unsafe impl Sync for Block {}
+
+impl Block {
+    fn layout(cap: usize) -> Layout {
+        assert!(cap <= i32::MAX as usize - 64, "chuỗi quá dài");
+        // SAFETY: align 4 hợp lệ, HEAD + cap ≤ i32::MAX nên không vượt isize::MAX cả trên wasm32.
+        unsafe { Layout::from_size_align_unchecked(HEAD + cap, std::mem::align_of::<Head>()) }
+    }
+
+    /// Khối mới chứa `head` + `tail`, sức chứa `cap` ≥ tổng độ dài.
+    fn with(head: &[u8], tail: &[u8], cap: usize) -> Self {
+        let len = head.len() + tail.len();
+        debug_assert!(cap >= len);
+        let layout = Self::layout(cap);
+        // SAFETY: layout khác 0 byte; ghi đúng `len` ≤ `cap` byte vào vùng vừa xin, không chồng nguồn.
+        unsafe {
+            let raw = alloc(layout);
+            let Some(at) = NonNull::new(raw.cast::<Head>()) else {
+                handle_alloc_error(layout)
+            };
+            at.as_ptr().write(Head {
+                refs: AtomicU32::new(1),
+                len: len as u32,
+                cap: cap as u32,
+            });
+            let text = raw.add(HEAD);
+            std::ptr::copy_nonoverlapping(head.as_ptr(), text, head.len());
+            std::ptr::copy_nonoverlapping(tail.as_ptr(), text.add(head.len()), tail.len());
+            Self(at)
+        }
+    }
+
+    #[inline]
+    fn head(&self) -> &Head {
+        // SAFETY: khối sống khi còn `Block` trỏ tới.
+        unsafe { self.0.as_ref() }
+    }
+
+    #[inline]
+    fn bytes(&self) -> &[u8] {
+        // SAFETY: `len` byte đầu sau `Head` luôn đã được ghi.
+        unsafe {
+            std::slice::from_raw_parts(
+                self.0.as_ptr().cast::<u8>().add(HEAD),
+                self.head().len as usize,
+            )
+        }
+    }
+
+    fn push(&mut self, tail: &[u8]) {
+        let (len, cap) = (self.head().len as usize, self.head().cap as usize);
+        let need = len + tail.len();
+        // Acquire: thấy mọi lần đọc của chủ cũ vừa thả xong (như `Arc::get_mut`).
+        if self.head().refs.load(Ordering::Acquire) != 1 {
+            *self = Self::with(self.bytes(), tail, need.max(2 * len));
+            return;
+        }
+        if need > cap {
+            let grown = need.max(2 * cap);
+            let layout = Self::layout(grown);
+            // SAFETY: chủ duy nhất; khối được xin với `layout(cap)`; `tail` là mượn riêng nên không nằm trong khối này.
+            unsafe {
+                let raw = realloc(self.0.as_ptr().cast(), Self::layout(cap), layout.size());
+                let Some(at) = NonNull::new(raw.cast::<Head>()) else {
+                    handle_alloc_error(layout)
+                };
+                self.0 = at;
+                (*at.as_ptr()).cap = grown as u32;
+            }
+        }
+        // SAFETY: chủ duy nhất và đủ chỗ cho `need` byte.
+        unsafe {
+            let raw = self.0.as_ptr();
+            std::ptr::copy_nonoverlapping(
+                tail.as_ptr(),
+                raw.cast::<u8>().add(HEAD + len),
+                tail.len(),
+            );
+            (*raw).len = need as u32;
+        }
+    }
+}
+
+impl Clone for Block {
+    #[inline]
+    fn clone(&self) -> Self {
+        // Trần như `Arc`: rò tới 2 tỉ tham chiếu là lỗi chương trình, dừng trước khi số đếm quay vòng.
+        if self.head().refs.fetch_add(1, Ordering::Relaxed) > i32::MAX as u32 {
+            std::process::abort();
+        }
+        Self(self.0)
+    }
+}
+
+impl Drop for Block {
+    #[inline]
+    fn drop(&mut self) {
+        if self.head().refs.fetch_sub(1, Ordering::Release) == 1 {
+            fence(Ordering::Acquire);
+            let layout = Self::layout(self.head().cap as usize);
+            // SAFETY: chủ cuối cùng; khối được xin với đúng layout này.
+            unsafe { dealloc(self.0.as_ptr().cast(), layout) };
+        }
+    }
+}
+
+/// Chữ của một `&'static str` (độ dài nằm ở `Repr::Static` để cả giá trị vẫn 16 byte).
+#[derive(Clone, Copy)]
+struct Lit(NonNull<u8>);
+
+// SAFETY: trỏ vào dữ liệu tĩnh bất biến.
+unsafe impl Send for Lit {}
+unsafe impl Sync for Lit {}
 
 #[derive(Clone)]
 enum Repr {
-    Static(&'static str),
-    Shared(Arc<String>),
+    Small(u8, [u8; INLINE]),
+    Static(u32, Lit),
+    Heap(Block),
 }
+
+const _: () = assert!(std::mem::size_of::<usize>() != 8 || std::mem::size_of::<FlowString>() == 16);
 
 #[derive(Clone)]
 pub struct FlowString(Repr);
 
 impl FlowString {
+    #[inline]
     pub fn new(text: &str) -> Self {
-        Self::owned(text.to_string())
-    }
-
-    /// Hằng chuỗi: không cấp phát, clone chỉ chép con trỏ.
-    pub const fn from_static(text: &'static str) -> Self {
-        Self(Repr::Static(text))
-    }
-
-    fn owned(text: String) -> Self {
-        Self(Repr::Shared(Arc::new(text)))
-    }
-
-    pub fn as_str(&self) -> &str {
-        match &self.0 {
-            Repr::Static(text) => text,
-            Repr::Shared(text) => text.as_str(),
+        let bytes = text.as_bytes();
+        if bytes.len() <= INLINE {
+            let mut buf = [0u8; INLINE];
+            buf[..bytes.len()].copy_from_slice(bytes);
+            Self(Repr::Small(bytes.len() as u8, buf))
+        } else {
+            Self(Repr::Heap(Block::with(bytes, &[], bytes.len())))
         }
+    }
+
+    /// Hằng chuỗi: không cấp phát, clone chỉ chép 16 byte.
+    #[inline]
+    pub const fn from_static(text: &'static str) -> Self {
+        assert!(text.len() <= u32::MAX as usize, "hằng chuỗi quá dài");
+        // SAFETY: con trỏ của một `&str` không bao giờ null.
+        let at = unsafe { NonNull::new_unchecked(text.as_ptr().cast_mut()) };
+        Self(Repr::Static(text.len() as u32, Lit(at)))
+    }
+
+    #[inline]
+    pub fn as_str(&self) -> &str {
+        let bytes = match &self.0 {
+            // SAFETY: `len` ≤ INLINE ở mọi chỗ dựng Small.
+            Repr::Small(len, buf) => unsafe { buf.get_unchecked(..*len as usize) },
+            // SAFETY: `from_static` lấy cả con trỏ lẫn độ dài từ cùng một `&'static str`.
+            Repr::Static(len, at) => unsafe {
+                std::slice::from_raw_parts(at.0.as_ptr(), *len as usize)
+            },
+            Repr::Heap(block) => block.bytes(),
+        };
+        // SAFETY: byte luôn chép nguyên từ `&str` (new, push_str).
+        unsafe { std::str::from_utf8_unchecked(bytes) }
     }
 
     pub fn into_string(self) -> String {
-        match self.0 {
-            Repr::Static(text) => text.to_string(),
-            Repr::Shared(text) => Arc::try_unwrap(text).unwrap_or_else(|shared| (*shared).clone()),
-        }
-    }
-
-    /// Sửa tại chỗ trên bản riêng: hằng thì chép ra heap, chuỗi đang dùng chung thì tách.
-    fn edit(&mut self, change: impl FnOnce(&mut String)) {
-        let mut text = match std::mem::replace(&mut self.0, Repr::Static("")) {
-            Repr::Static(text) => Arc::new(text.to_string()),
-            Repr::Shared(text) => text,
-        };
-        change(Arc::make_mut(&mut text));
-        self.0 = Repr::Shared(text);
+        self.as_str().to_string()
     }
 
     pub fn into_arc(self) -> Arc<str> {
@@ -60,11 +203,124 @@ impl FlowString {
     }
 
     pub fn push_str(&mut self, text: &str) {
-        self.edit(|owned| owned.push_str(text));
+        match &mut self.0 {
+            Repr::Heap(block) => block.push(text.as_bytes()),
+            Repr::Static(..) => {
+                let head = self.as_str();
+                let need = head.len() + text.len();
+                *self = if need <= INLINE {
+                    let mut own = Self::new(head);
+                    own.push_str(text);
+                    own
+                } else {
+                    Self(Repr::Heap(Block::with(
+                        head.as_bytes(),
+                        text.as_bytes(),
+                        need.max(2 * INLINE),
+                    )))
+                };
+            }
+            Repr::Small(len, buf) => {
+                let (from, to) = (*len as usize, *len as usize + text.len());
+                if to <= INLINE {
+                    buf[from..to].copy_from_slice(text.as_bytes());
+                    *len = to as u8;
+                } else {
+                    let own = Block::with(&buf[..from], text.as_bytes(), to.max(2 * INLINE));
+                    self.0 = Repr::Heap(own);
+                }
+            }
+        }
+    }
+
+    /// Nối nhiều đoạn một lần (`out = out + a + b`): xin chỗ đúng một lần cho cả cụm.
+    pub fn push_all(&mut self, parts: &[&str]) {
+        if let [part] = parts {
+            return self.push_str(part);
+        }
+        let add: usize = parts.iter().map(|part| part.len()).sum();
+        let len = self.len();
+        if len + add > INLINE {
+            // `reserve`: khối riêng đủ chỗ, để các `push_str` sau chỉ còn chép.
+            self.reserve(len + add);
+        }
+        for part in parts {
+            self.push_str(part);
+        }
+    }
+
+    fn reserve(&mut self, need: usize) {
+        if let Repr::Heap(block) = &mut self.0 {
+            let cap = block.head().cap as usize;
+            if need <= cap && block.head().refs.load(Ordering::Acquire) == 1 {
+                return;
+            }
+        }
+        let cap = need.max(2 * self.len()).max(2 * INLINE);
+        self.0 = Repr::Heap(Block::with(self.as_str().as_bytes(), &[], cap));
     }
 
     pub fn push(&mut self, ch: char) {
-        self.edit(|owned| owned.push(ch));
+        self.push_str(ch.encode_utf8(&mut [0u8; 4]));
+    }
+}
+
+impl fmt::Write for FlowString {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.push_str(text);
+        Ok(())
+    }
+}
+
+/// `a + b + c` trên string: đo tổng độ dài rồi chép thẳng vào giá trị mới, nhiều nhất một lần cấp phát.
+pub fn concat(parts: &[&str]) -> FlowString {
+    let len: usize = parts.iter().map(|part| part.len()).sum();
+    let mut out = FlowString::default();
+    if len > INLINE {
+        out.0 = Repr::Heap(Block::with(&[], &[], len));
+    }
+    for part in parts {
+        out.push_str(part);
+    }
+    out
+}
+
+/// Chữ của một giá trị không phải string (`str(x)`, `"n = " + n`); số ngắn không cấp phát.
+pub fn show<T: fmt::Display + ?Sized>(value: &T) -> FlowString {
+    use fmt::Write;
+    let mut out = FlowString::default();
+    // `FlowString` ghi không bao giờ lỗi; lỗi chỉ có thể tới từ `Display` của `value`, khi đó
+    // giữ phần đã ghi như `to_string` không làm được (nó panic).
+    let _ = write!(out, "{value}");
+    out
+}
+
+impl PartialEq for FlowString {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for FlowString {}
+
+impl PartialOrd for FlowString {
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for FlowString {
+    #[inline]
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+impl std::hash::Hash for FlowString {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state)
     }
 }
 
@@ -94,34 +350,6 @@ impl Borrow<str> for FlowString {
     }
 }
 
-// So sánh theo nội dung: `"a"` tĩnh và `"a"` trên heap là một, kể cả khi làm khoá `BTreeMap`/`HashMap`
-// (`Borrow<str>` đòi `Eq`/`Ord`/`Hash` trùng với `str`).
-impl PartialEq for FlowString {
-    fn eq(&self, other: &Self) -> bool {
-        self.as_str() == other.as_str()
-    }
-}
-
-impl Eq for FlowString {}
-
-impl PartialOrd for FlowString {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for FlowString {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.as_str().cmp(other.as_str())
-    }
-}
-
-impl std::hash::Hash for FlowString {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.as_str().hash(state);
-    }
-}
-
 impl fmt::Display for FlowString {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(self.as_str(), f)
@@ -135,32 +363,33 @@ impl fmt::Debug for FlowString {
 }
 
 impl From<&str> for FlowString {
+    #[inline]
     fn from(text: &str) -> Self {
-        Self::owned(text.to_string())
+        Self::new(text)
     }
 }
 
 impl From<char> for FlowString {
     fn from(ch: char) -> Self {
-        Self::owned(ch.to_string())
+        Self::new(ch.encode_utf8(&mut [0u8; 4]))
     }
 }
 
 impl From<String> for FlowString {
     fn from(text: String) -> Self {
-        Self::owned(text)
+        Self::new(&text)
     }
 }
 
 impl From<&String> for FlowString {
     fn from(text: &String) -> Self {
-        Self::owned(text.clone())
+        Self::new(text)
     }
 }
 
 impl From<Arc<str>> for FlowString {
     fn from(text: Arc<str>) -> Self {
-        Self::owned(text.to_string())
+        Self::new(&text)
     }
 }
 
@@ -172,13 +401,13 @@ impl From<FlowString> for String {
 
 impl FromIterator<char> for FlowString {
     fn from_iter<I: IntoIterator<Item = char>>(iter: I) -> Self {
-        Self::owned(iter.into_iter().collect::<String>())
+        Self::from(iter.into_iter().collect::<String>())
     }
 }
 
 impl<'a> FromIterator<&'a str> for FlowString {
     fn from_iter<I: IntoIterator<Item = &'a str>>(iter: I) -> Self {
-        Self::owned(iter.into_iter().collect::<String>())
+        Self::from(iter.into_iter().collect::<String>())
     }
 }
 
@@ -202,7 +431,7 @@ impl PartialEq<String> for FlowString {
 
 impl From<std::borrow::Cow<'_, str>> for FlowString {
     fn from(text: std::borrow::Cow<'_, str>) -> Self {
-        Self::owned(text.into_owned())
+        Self::new(&text)
     }
 }
 
@@ -427,9 +656,18 @@ mod tests {
 
     #[test]
     fn cheap_clone_shares_storage_and_behaves_like_string() {
+        let long = FlowString::from("một chuỗi dài hơn hai mươi hai byte");
+        let shared = long.clone();
+        assert!(std::ptr::eq(long.as_str(), shared.as_str()));
+        let mut grown = FlowString::default();
+        for ch in long.chars() {
+            grown.push(ch);
+        }
+        assert_eq!(grown, long);
+        let (short, long) = (FlowString::from("b"), FlowString::from("abc"));
+        assert!(short > long);
         let text = FlowString::from("xin chào");
         let copy = text.clone();
-        assert_eq!(text.as_str().as_ptr(), copy.as_str().as_ptr());
         assert_eq!(copy.as_str(), "xin chào");
         assert_eq!(format!("{}", copy), "xin chào");
         assert_eq!(format!("{:?}", copy), "\"xin chào\"");
@@ -441,6 +679,59 @@ mod tests {
         assert!(text == "abc");
         let owned = String::from("abc");
         assert!(text.eq(&owned));
+    }
+
+    /// Đi qua mọi nhánh: ngắn/dài, một chủ/nhiều chủ, vừa khít/phải nới; so với `String` thật.
+    #[test]
+    fn push_matches_std_string_across_sizes_and_owners() {
+        let pieces = [
+            "",
+            "a",
+            "ă",
+            "mười bốn byte",
+            "0123456789abcd",
+            "một mẩu dài hơn hẳn phần nằm trong giá trị",
+        ];
+        let mut seed = 7usize;
+        for _ in 0..2000 {
+            let (mut mine, mut std, mut kept) = (FlowString::default(), String::new(), Vec::new());
+            for _ in 0..12 {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let piece = pieces[(seed >> 33) % pieces.len()];
+                if (seed >> 40) % 3 == 0 {
+                    kept.push((mine.clone(), std.clone()));
+                }
+                mine.push_str(piece);
+                std.push_str(piece);
+                assert_eq!(mine.as_str(), std);
+            }
+            for (copy, want) in kept {
+                assert_eq!(copy.as_str(), want, "sửa bản này không được đụng bản kia");
+            }
+        }
+    }
+
+    #[test]
+    fn blocks_are_shared_across_threads() {
+        let text = FlowString::from("chuỗi dùng chung giữa nhiều thread");
+        let workers: Vec<_> = (0..4)
+            .map(|n| {
+                let text = text.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..5000 {
+                        let mut own = text.clone();
+                        own.push_str(&n.to_string());
+                        assert!(own.starts_with(text.as_str()));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .for_each(|worker| worker.join().unwrap());
+        assert_eq!(text.as_str(), "chuỗi dùng chung giữa nhiều thread");
     }
 
     #[test]
@@ -465,6 +756,24 @@ mod tests {
         assert_eq!(before.as_str(), "khoá");
         assert_eq!(LIT.into_string(), "khoá");
         assert_eq!(FlowString::default().as_str(), "");
+
+        const LONG: FlowString =
+            FlowString::from_static("một hằng dài hơn hẳn phần nằm trong giá trị");
+        let mut long = LONG;
+        assert!(
+            std::ptr::eq(LONG.as_str(), long.as_str()),
+            "hằng không được chép"
+        );
+        long.push_str("");
+        long.push_str(" và thêm chữ");
+        assert_eq!(
+            long.as_str(),
+            "một hằng dài hơn hẳn phần nằm trong giá trị và thêm chữ"
+        );
+        assert_eq!(
+            LONG,
+            FlowString::from("một hằng dài hơn hẳn phần nằm trong giá trị")
+        );
     }
 
     #[test]
@@ -503,5 +812,54 @@ mod tests {
         let result: Result<FlowString, String> = Ok(FlowString::from("ok"));
         let rust_result: Result<String, String> = result.to_rust();
         assert_eq!(rust_result, Ok("ok".to_string()));
+    }
+
+    #[test]
+    fn concat_matches_plain_strings_at_every_length() {
+        // Quanh ranh giới 14 byte (nằm trong giá trị) và quá ranh giới (khối heap).
+        for left in 0..18 {
+            for right in 0..18 {
+                let (a, b) = ("a".repeat(left), "é".repeat(right));
+                let want = format!("{a}{b}!");
+                assert_eq!(concat(&[&a, &b, "!"]).as_str(), want);
+                let mut grown = FlowString::new(&a);
+                let before = grown.clone();
+                grown.push_all(&[&b, "!"]);
+                assert_eq!(grown.as_str(), want);
+                assert_eq!(before.as_str(), a, "bản chép không đổi theo");
+            }
+        }
+        assert_eq!(concat(&[]).as_str(), "");
+        let mut fixed = FlowString::from_static("một hằng dài hơn hẳn phần nằm trong giá trị");
+        fixed.push_all(&[" và", " thêm"]);
+        assert!(fixed.ends_with("giá trị và thêm"));
+        fixed.push_all(&[]);
+        assert!(fixed.ends_with(" thêm"));
+    }
+
+    #[test]
+    fn repeated_appends_do_not_copy_the_whole_text() {
+        let mut out = FlowString::new("khởi đầu dài hơn 14 byte");
+        out.push_all(&["a", "b"]);
+        let mut moves = 0;
+        let mut at = out.as_ptr();
+        for _ in 0..100_000 {
+            out.push_all(&["ab", "c"]);
+            if out.as_ptr() != at {
+                at = out.as_ptr();
+                moves += 1;
+            }
+        }
+        // Sức chứa gấp đôi mỗi lần: cỡ log2(300 KB), không phải 100.000.
+        assert!(moves < 40, "{moves}");
+    }
+
+    #[test]
+    fn show_prints_like_format() {
+        assert_eq!(show(&-12_i64).as_str(), "-12");
+        assert_eq!(show(&1.5_f64).as_str(), "1.5");
+        assert_eq!(show(&true).as_str(), "true");
+        assert_eq!(show(&FlowString::from("chữ")).as_str(), "chữ");
+        assert_eq!(show(&f64::MAX).as_str(), format!("{}", f64::MAX));
     }
 }

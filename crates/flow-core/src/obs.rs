@@ -398,6 +398,28 @@ struct Open {
     fields: Vec<(String, String)>,
 }
 
+/// `[observability] api_spans = false`: không đo từng lời gọi API (specs/observability.md §1.1).
+static API_SPANS: AtomicBool = AtomicBool::new(true);
+
+/// Bật/tắt span của từng lời gọi API; codegen gọi đúng một lần, trước `init`. `FLOW_OBS=stderr` bật lại.
+pub fn api_spans(on: bool) {
+    API_SPANS.store(on || spans_export_enabled(), Ordering::Relaxed);
+}
+
+fn begin_api(name: &'static str) -> Option<Open> {
+    if !API_SPANS.load(Ordering::Relaxed) {
+        return None;
+    }
+    begin("api", name)
+}
+
+/// Như [`note_current`] cho thân API: span của API đang tắt thì bỏ, không ghi nhầm vào span cha.
+pub fn note_api(key: &str, value: impl AsRef<str>) {
+    if API_SPANS.load(Ordering::Relaxed) {
+        note_current(key, value);
+    }
+}
+
 fn begin(kind: &'static str, name: &'static str) -> Option<Open> {
     let global = global()?;
     let now_active = global.active_now.fetch_add(1, Ordering::AcqRel) + 1;
@@ -727,7 +749,7 @@ fn render_span_line(span: &Span) -> String {
 /// Span quanh một lời gọi API trả `result`. Codegen dùng hàm này cho mọi module
 /// API nên không API nào có thể "quên" instrumentation.
 pub fn call_result<T>(name: &'static str, body: impl FnOnce() -> FlowResult<T>) -> FlowResult<T> {
-    let Some(open) = begin("api", name) else {
+    let Some(open) = begin_api(name) else {
         return body();
     };
     let result = body();
@@ -747,7 +769,7 @@ pub async fn call_result_async<T, F>(name: &'static str, future: F) -> FlowResul
 where
     F: std::future::Future<Output = FlowResult<T>>,
 {
-    let Some(open) = begin("api", name) else {
+    let Some(open) = begin_api(name) else {
         return future.await;
     };
     let result = future.await;
@@ -760,7 +782,7 @@ where
 
 /// Như [`call_result`] cho API trả giá trị thường (`json.stringify`, `os.args`...).
 pub fn call_value<T>(name: &'static str, body: impl FnOnce() -> T) -> T {
-    let Some(open) = begin("api", name) else {
+    let Some(open) = begin_api(name) else {
         return body();
     };
     let value = body();
@@ -770,7 +792,7 @@ pub fn call_value<T>(name: &'static str, body: impl FnOnce() -> T) -> T {
 
 /// Span cho API không trả result (`print`, `log.*`) mà codegen vẫn cần bọc.
 pub fn call_unit(name: &'static str, body: impl FnOnce()) {
-    let Some(open) = begin("api", name) else {
+    let Some(open) = begin_api(name) else {
         body();
         return;
     };
@@ -795,7 +817,7 @@ impl Drop for Guard {
 /// Mở span ở dạng guard (dùng cho statement, để `?` vẫn ở scope hàm gọi).
 pub fn span(name: &'static str) -> Guard {
     Guard {
-        open: begin("api", name),
+        open: begin_api(name),
     }
 }
 

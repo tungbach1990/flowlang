@@ -32,7 +32,7 @@ hiện trong source.
 Không tạo được trong script, chỉ nhận từ API, không copy, không so sánh:
 
 `Window`, `WindowInfo`, `Frame`, `Match`, `Point`, `HttpResponse`,
-`ProcessResult`, `DeleteReport`, `JsonValue`.
+`ProcessResult`, `DeleteReport`, `JsonValue`, `WsConn`, `WsHub`, `WsEvent`.
 
 Field đọc được (chỉ đọc, không gán):
 
@@ -48,6 +48,8 @@ Field đọc được (chỉ đọc, không gán):
 | `Match` | `x: int`, `y: int`, `width: int`, `height: int`, `score: float`, `center: Point` |
 | `Point` | `x: int`, `y: int` |
 | `JsonValue` | không có field; đọc bằng `json.get_at` + coerce |
+| `WsEvent` | `kind: string`, `id: int`, `text: string`, `data: bytes`, `ip: string` (`specs/websocket.md` §1.3) |
+| `WsConn`, `WsHub` | không có field, chỉ có method; không `clone` được |
 
 `JsonValue` là cây JSON: `json.parse` trả về nó, `json.get_at` lấy nhánh con,
 `json.stringify` in lại. Đọc scalar từ `JsonValue` bằng `str/int/float/bool`

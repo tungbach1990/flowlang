@@ -459,6 +459,13 @@ let stamp = time.parse("2026-12-06", "%Y-%m-%d")
 print(time.format(stamp, "%Y"))
 ```
 
+## core.time.ms
+
+```flow
+let due = int(now()) + 250
+sleep(time.ms(due - int(now())))
+```
+
 ## core.path.join
 
 ```flow
@@ -2126,4 +2133,112 @@ if let data = web.ws_next_bytes(socket) {
 ```flow
 let socket = web.ws_open("wss://example.com/room")
 web.ws_close(socket)
+```
+
+## ws.send_many
+
+```flow
+let sent = ws.send_many([1, 2, 3], "xin chào")
+print("gửi tới " + str(sent))
+```
+
+## ws.send_many_bytes
+
+```flow
+let sent = ws.send_many_bytes([1, 2, 3], bytes.from_string("abc"))
+print("gửi tới " + str(sent))
+```
+
+## ws.hub_next
+
+```flow
+fn turn(hub: WsHub) -> result<unit, error> {
+    for event in hub.next(50ms)? {
+        print(event.kind + " " + str(event.id))
+    }
+    return ok(())
+}
+
+print("handler gắn vào route bằng @app.ws_hub")
+```
+
+## ws.hub_send
+
+```flow
+fn turn(hub: WsHub) -> result<unit, error> {
+    for event in hub.next(50ms)? {
+        let alive = hub.send(event.id, "nhận: " + event.text)?
+        print(str(alive))
+    }
+    return ok(())
+}
+
+print("handler gắn vào route bằng @app.ws_hub")
+```
+
+## ws.hub_send_bytes
+
+```flow
+fn turn(hub: WsHub) -> result<unit, error> {
+    for event in hub.next(50ms)? {
+        hub.send_bytes(event.id, event.data)?
+    }
+    return ok(())
+}
+
+print("handler gắn vào route bằng @app.ws_hub")
+```
+
+## ws.hub_send_many
+
+```flow
+fn turn(hub: WsHub) -> result<unit, error> {
+    for event in hub.next(50ms)? {
+        hub.send_many([event.id], event.text)?
+    }
+    return ok(())
+}
+
+print("handler gắn vào route bằng @app.ws_hub")
+```
+
+## ws.hub_send_many_bytes
+
+```flow
+fn turn(hub: WsHub) -> result<unit, error> {
+    for event in hub.next(50ms)? {
+        hub.send_many_bytes([event.id], event.data)?
+    }
+    return ok(())
+}
+
+print("handler gắn vào route bằng @app.ws_hub")
+```
+
+## ws.hub_close
+
+```flow
+fn turn(hub: WsHub) -> result<unit, error> {
+    for event in hub.next(50ms)? {
+        hub.close(event.id, code: 4001)?
+    }
+    return ok(())
+}
+
+print("handler gắn vào route bằng @app.ws_hub")
+```
+
+## ws.hub_request
+
+```flow
+fn turn(hub: WsHub) -> result<unit, error> {
+    for event in hub.next(50ms)? {
+        if let request = hub.request(event.id) {
+            print(request.query)
+        }
+    }
+    return ok(())
+}
+
+print("handler gắn vào route bằng @app.ws_hub")
 ```
