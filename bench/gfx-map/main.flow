@@ -2,7 +2,8 @@
 // 1.200 sprite. Camera thấy hết, không nhóm nào được bỏ qua.
 //
 // Phím `t` nạp 100 texture 256 x 256 từ `assets/` (do `perf-map.mjs` sinh ra). Phím `o` cho sprite dùng 6 ảnh riêng thay
-// vì atlas chung: mỗi lớp hình của nhân vật là một draw call.
+// vì atlas chung: mỗi lớp hình của nhân vật là một draw call. Phím `s`: không bóng, bóng nắng đứng yên, nắng quay (mỗi khung
+// vẽ lại bóng, trường hợp xấu nhất).
 
 use gfx
 use math
@@ -13,6 +14,7 @@ record Map {
     shared: list<int>,
     own: list<int>,
     apart: bool,
+    shade: int,
     clock: float,
 }
 
@@ -116,6 +118,10 @@ fn frame(map: Map, dt: float) -> result<Map, error> {
         }
         print("đang nạp")
     }
+    if web.pressed("s") {
+        m.shade = (m.shade + 1) % 3
+        print("bóng " + str(m.shade))
+    }
     if web.pressed("o") {
         m.apart = !m.apart
         print("ảnh riêng " + str(m.apart))
@@ -136,7 +142,16 @@ fn frame(map: Map, dt: float) -> result<Map, error> {
     }
     gfx.clear("#8fb4d8")?
     gfx.camera([0.0, 120.0, 150.0], [0.0, 0.0, 10.0], 0.9, near: 1.0, far: 400.0)?
-    gfx.light([0.4, -1.0, -0.3], diffuse: [1.0, 1.0, 0.9], ambient: [0.3, 0.3, 0.35])?
+    var sun = [0.4, -1.0, -0.3]
+    if m.shade == 2 {
+        sun = [0.5 * math.sin(m.clock * 40.0), -1.0, -0.3]
+    }
+    gfx.light(sun, diffuse: [1.0, 1.0, 0.9], ambient: [0.3, 0.3, 0.35])?
+    var strength = 0.0
+    if m.shade > 0 {
+        strength = 0.6
+    }
+    gfx.shadow([0.0, 0.0, 0.0], 140.0, strength: strength)?
     gfx.fog("#8fb4d8", 150.0, 400.0)?
     for group in m.groups {
         gfx.draw_instances(group)?
@@ -164,4 +179,4 @@ for layer in list.range(0, 6) {
     list.push(shared, web.image("assets/s" + str(layer) + ".png", cols: 4)?)
     list.push(own, web.image("assets/s" + str(layer) + ".png", cols: 4, own: true)?)
 }
-web.loop(Map { groups: build([first])?, textures: [], shared: shared, own: own, apart: false, clock: 0.0 }, frame)?
+web.loop(Map { groups: build([first])?, textures: [], shared: shared, own: own, apart: false, shade: 0, clock: 0.0 }, frame)?

@@ -133,13 +133,29 @@ errors = ["E4005"]
 [[api]]
 id = "gfx.light"
 rust = "flow_std::gfx::light"
-description = "Một đèn hướng cho toàn cảnh; diffuse/ambient là 3 số từ 0 trở lên, bỏ trống là 0,75 và 0,25"
+description = "Một đèn hướng cho toàn cảnh; diffuse/ambient là 3 số từ 0 trở lên, bỏ trống là 0,75 và 0,25; baked 0 bỏ bóng vẽ sẵn"
 capabilities = ["web.gpu"]
 dispatch = "registry"
 params = [
   { name = "direction", type = "list<float>", pass = "ref" },
   { name = "diffuse", type = "list<float>", pass = "ref", required = false },
   { name = "ambient", type = "list<float>", pass = "ref", required = false },
+  { name = "baked", type = "float", default = 1.0 },
+]
+returns = "result<unit, error>"
+errors = ["E4005"]
+
+[[api]]
+id = "gfx.shadow"
+rust = "flow_std::gfx::shadow"
+description = "Bóng nắng quanh center: nhóm gfx.instances che tia của gfx.light; strength 0 là tắt, size là cạnh bản đồ bóng"
+capabilities = ["web.gpu"]
+dispatch = "registry"
+params = [
+  { name = "center", type = "list<float>", pass = "ref" },
+  { name = "radius", type = "float" },
+  { name = "strength", type = "float", default = 0.6 },
+  { name = "size", type = "int", default = 2048 },
 ]
 returns = "result<unit, error>"
 errors = ["E4005"]
@@ -215,7 +231,7 @@ errors = ["E4005"]
 [[api]]
 id = "gfx.sprite"
 rust = "flow_std::gfx::sprite"
-description = "Hình 2D của web.image đứng trong cảnh 3D tại chân `at`: x, y tính bằng điểm ảnh, scale là đơn vị thế giới mỗi điểm ảnh"
+description = "Hình 2D của web.image đứng trong cảnh 3D tại chân `at`: x, y theo điểm ảnh, scale là đơn vị mỗi điểm ảnh, sharp giữ nét khi phóng to"
 capabilities = ["web.gpu"]
 dispatch = "registry"
 params = [
@@ -230,6 +246,7 @@ params = [
   { name = "alpha", type = "float", default = 1.0 },
   { name = "color", type = "string", pass = "ref", default = "#ffffff" },
   { name = "bias", type = "float", default = 0.0 },
+  { name = "sharp", type = "bool", default = false },
 ]
 returns = "result<unit, error>"
 errors = ["E4005"]

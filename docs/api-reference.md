@@ -4,7 +4,7 @@
 > Sinh lại: `cargo run -q -p flow-tools -- api-doc`
 > Kiểm lệch: `check-m0`.
 
-Tổng: **293 API** trong **21 module**.
+Tổng: **294 API** trong **21 module**.
 
 ## Lưu ý khi viết code (đọc trước)
 
@@ -649,7 +649,7 @@ Tạo thư mục; parents = true tạo cả thư mục cha, đã tồn tại th�
 
 - capability: `fs.write` · lỗi: `E4001`, `E4004`, `E4007` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-## `gfx` (20 API)
+## `gfx` (21 API)
 
 ### `gfx.clear(color: string) -> result<unit, error>`
 
@@ -705,9 +705,15 @@ Dịch uv của mọi vật dùng vật liệu này, tính tại gfx.flush: nư�
 
 - capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-### `gfx.light(direction: list<float>, diffuse: list<float> = [], ambient: list<float> = []) -> result<unit, error>`
+### `gfx.light(direction: list<float>, diffuse: list<float> = [], ambient: list<float> = [], baked: float = 1.0) -> result<unit, error>`
 
-Một đèn hướng cho toàn cảnh; diffuse/ambient là 3 số từ 0 trở lên, bỏ trống là 0,75 và 0,25
+Một đèn hướng cho toàn cảnh; diffuse/ambient là 3 số từ 0 trở lên, bỏ trống là 0,75 và 0,25; baked 0 bỏ bóng vẽ sẵn
+
+- capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `gfx.shadow(center: list<float>, radius: float, strength: float = 0.6, size: int = 2048) -> result<unit, error>`
+
+Bóng nắng quanh center: nhóm gfx.instances che tia của gfx.light; strength 0 là tắt, size là cạnh bản đồ bóng
 
 - capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
@@ -741,9 +747,9 @@ Ghi cả nhóm bằng một lời gọi; nhóm nằm ngoài khung nhìn thì gfx
 
 - capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-### `gfx.sprite(image: int, at: list<float>, x: float = 0.0, y: float = 0.0, frame: int = 0, scale: float = 1.0, rotate: float = 0.0, flip: bool = false, alpha: float = 1.0, color: string = "#ffffff", bias: float = 0.0) -> result<unit, error>`
+### `gfx.sprite(image: int, at: list<float>, x: float = 0.0, y: float = 0.0, frame: int = 0, scale: float = 1.0, rotate: float = 0.0, flip: bool = false, alpha: float = 1.0, color: string = "#ffffff", bias: float = 0.0, sharp: bool = false) -> result<unit, error>`
 
-Hình 2D của web.image đứng trong cảnh 3D tại chân `at`: x, y tính bằng điểm ảnh, scale là đơn vị thế giới mỗi điểm ảnh
+Hình 2D của web.image đứng trong cảnh 3D tại chân `at`: x, y theo điểm ảnh, scale là đơn vị mỗi điểm ảnh, sharp giữ nét khi phóng to
 
 - capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 

@@ -1720,6 +1720,20 @@ print("ok")
 use math
 gfx.light(math.vec3(0.4, -1.0, -0.3))?
 gfx.light(math.vec3(0.4, -1.0, -0.3), diffuse: [0.9, 0.85, 0.75], ambient: [0.35, 0.38, 0.45])?
+gfx.light(math.vec3(0.4, -1.0, -0.3), baked: 0.0)?   // bỏ bóng vẽ sẵn trong lightmap, giữ ánh đèn
+print("ok")
+```
+
+## gfx.shadow
+
+```flow
+use math
+gfx.light(math.vec3(0.4, -1.0, -0.3), baked: 0.0)?
+gfx.shadow([12.0, 0.0, -4.0], 40.0, strength: 0.5)?  // quanh nhân vật; gọi mỗi khung được
+let house = gfx.instances(gfx.mesh_box()?, gfx.material(0.8, 0.7, 0.6)?, math.mat4_translate(12.0, 0.5, -4.0))?
+gfx.draw_instances(house)?                            // nhóm cố định đổ bóng, gfx.draw thì không
+gfx.flush()?
+gfx.shadow([0.0, 0.0, 0.0], 40.0, strength: 0.0)?    // tắt
 print("ok")
 ```
 
@@ -1809,6 +1823,8 @@ print("ok")
 let hero = web.image("assets/hero.png", cols: 4)?
 // Ô 32 x 48 điểm ảnh, chân ở giữa cạnh dưới, mỗi điểm ảnh rộng 0,03 đơn vị.
 gfx.sprite(hero, [2.0, 0.0, -1.0], x: -16.0, y: -48.0, frame: 1, scale: 0.03, bias: 0.3)?
+// Hình điểm ảnh phóng to: `sharp` giữ nét thay vì nhoè.
+gfx.sprite(hero, [4.0, 0.0, -1.0], x: -16.0, y: -48.0, scale: 0.1, sharp: true)?
 gfx.flush()?
 print("ok")
 ```

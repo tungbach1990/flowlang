@@ -81,7 +81,7 @@ Build web + serve + theo dõi file + `Page.reload` qua CDP (đo: build 0,86–1,
 
 ## 3. Phiên bản & artifact
 
-- `flow --version` = **0.14.0** (version workspace trong `Cargo.toml`).
+- `flow --version` = **0.15.0** (version workspace trong `Cargo.toml`).
 - Toolchain: xem `rust-toolchain.toml` (pin, không dùng latest).
 - Artifact: `release/flow` trong target dir của cargo (mặc định `target/release/flow`,
   đổi được bằng `build.target-dir` trong `.cargo/config.toml`).
@@ -306,6 +306,23 @@ Gồm việc của `learngo.md` và đợt sửa theo [neon-review.md](neon-revi
 - **Giới hạn**: property test là thử nhiều ca, không phải chứng minh; `flow verify` (SMT) chưa làm (`formal.md` §8). Khoá lạ trong
   khối `service` (gõ sai tên) vẫn bị bỏ qua im lặng. Mã nguồn và gói Windows ở
   <https://github.com/tungbach1990/flowlang>; chưa có gói cho Linux.
+
+## Flow v0.15.0 — bóng nắng cho cảnh 3D
+
+- **`gfx.shadow(tâm, bán_kính)`**: nhà và cây (`gfx.instances`) đổ bóng theo hướng nắng, lá cây ra đúng lỗ; nhân vật đi vào bóng thì tối đều.
+  Bản đồ bóng chỉ vẽ lại khi nắng, vùng bóng hoặc tập nhóm đổi.
+- **`gfx.light(baked: 0.0)`**: bỏ bóng vẽ sẵn trong lightmap, giữ ánh đèn.
+- Hướng dẫn cho AI: `docs/ai-guide.md` §5.11c (mẫu chạy được, bảng lỗi hay gặp) và §10.7 (có gì mới theo từng bản).
+- Vật chuyển động (`gfx.draw`) và sprite chỉ nhận bóng, chưa đổ bóng.
+- `RUNTIME_CONTRACT_VERSION` 11 → 12: build lại chương trình bằng Flow mới. Không gọi `gfx.shadow` thì hình như cũ.
+- Đã kiểm trên Chrome. Safari, Firefox, điện thoại và máy yếu: chưa kiểm.
+
+## Flow v0.14.1 — sprite phóng to vẫn nét
+
+- **`gfx.sprite(sharp: true)`**: hình điểm ảnh phóng to giữ nét, không nhoè; không thêm draw call. Mặc định vẫn như cũ.
+- Hình thu nhỏ thì đừng bật. `web.sprite` (lớp 2D) chưa có tham số này.
+- `RUNTIME_CONTRACT_VERSION` 10 → 11: build lại chương trình bằng Flow mới.
+- Đã kiểm trên Chrome. Safari, Firefox, điện thoại và thời gian GPU: chưa kiểm.
 
 ## Flow v0.14.0 — cảnh 3D thật cho game web
 

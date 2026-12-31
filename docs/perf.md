@@ -1189,6 +1189,28 @@ node tools/wasm/perf-map.mjs dist 4
 - Trong lúc nạp 100 texture 256×256: không khoảng cách khung nào quá 16,8 ms; CPU cả khung p50 6,5 ms, cao nhất 7,2 ms, xong trong khoảng 5 khung
   (mỗi khung tối đa 8 MB).
 - 60 FPS là trần `requestAnimationFrame`. **Chưa đo**: thời gian GPU, máy yếu, Safari, Firefox, điện thoại.
+- `gfx.sprite(sharp: true)` (2026-12-31, bản 0.14.1), cùng máy và lệnh, cảnh 100 texture, hai lần chạy mỗi bản. CPU cả khung p50: 0.14.0
+  1,0–1,6 ms; bản mới không bật 1,6 ms; bật cho cả 1.200 sprite 1,0–1,6 ms. Vẫn 651 draw call. Chênh lệch nằm trong độ nhiễu giữa hai lần chạy;
+  mỗi đỉnh sprite dài thêm 4 byte (36 → 40). Thời gian GPU của nhánh `sharp`: chưa đo.
+
+### Bóng nắng `gfx.shadow` (2027-01-01, bản 0.15.0)
+
+Cùng máy, cùng cảnh 100 texture, `radius` 140, `size` 2048, mọi nhóm (540 nghìn tam giác) đều đổ bóng. Bỏ trần khung hình, vì ở 60 FPS card tự hạ
+xung và số GPU dao động 2–20 ms:
+
+```bash
+UNCAPPED=1 node tools/wasm/perf-map.mjs dist 2
+```
+
+| p50 | FPS không trần | `gfx.flush` CPU | `gfx.flush` GPU |
+|---|---:|---:|---:|
+| 0.14.1 | 693 | 0,90 ms | 0,79 ms |
+| 0.15.0, không bóng | 687 | 1,00 ms | 0,80 ms |
+| 0.15.0, bóng nắng, cảnh đứng yên | 617 | 1,00 ms | 0,90 ms |
+| 0.15.0, vẽ lại bóng mỗi khung (xấu nhất) | 346 | 2,00 ms | 2,06 ms |
+
+Một lần vẽ lại tốn chừng 1 ms CPU và 1,2 ms GPU. Số trên là một lượt đo lúc máy rảnh; lượt thứ hai bị việc khác trên máy chen vào (mọi bản chậm đi
+khoảng hai lần, kể cả 0.14.1) nên bỏ. **Chưa đo**: máy yếu, điện thoại.
 
 So với 0.13.0, cùng chương trình, canvas 784×505, CPU cả khung:
 

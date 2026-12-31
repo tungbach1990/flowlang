@@ -499,7 +499,7 @@ dependencies = [
 
 [[package]]
 name = "flow-core"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "chrono",
  "croner",
@@ -510,7 +510,7 @@ dependencies = [
 
 [[package]]
 name = "flow-std"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "flow-core",
  "httparse",

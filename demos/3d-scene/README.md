@@ -1,6 +1,6 @@
 # 3d-scene
 
-Cảnh 3D trên web: đất có texture lặp và bóng nướng sẵn, ba căn nhà từ một file lưới (một căn lật gương), cây đục lỗ, ao nước chảy trong suốt,
+Cảnh 3D trên web: đất có texture lặp, nhà và cây đổ bóng nắng, ba căn nhà từ một file lưới (một căn lật gương), cây đục lỗ, ao nước chảy trong suốt,
 sương mù, và hai người 2D đi vòng quanh nhà, **khuất sau nhà khi đi ra phía sau**.
 
 ```powershell
@@ -18,7 +18,8 @@ Phím `f` bật/tắt sương mù. Phím `r` xoá mọi thứ khỏi GPU rồi d
 | Tải lưới từ file | `frame` (`web.file_bytes`), `build` (tách đỉnh và chỉ số) |
 | Vật liệu: lightmap, đục lỗ, trong suốt | `build` |
 | Nhóm bản sao cố định | `gfx.instances` ở cuối `build`, `gfx.draw_instances` trong `draw` |
-| Nhân vật nhiều lớp hình đứng trong cảnh | `gfx.sprite` trong `draw` |
+| Bóng nắng của nhà và cây, nhân vật đi vào bóng thì tối | `gfx.shadow` và `gfx.light(..., baked: 0.0)` trong `draw` |
+| Nhân vật nhiều lớp hình đứng trong cảnh, phóng to vẫn nét | `gfx.sprite(..., sharp: true)` trong `draw` |
 | Viết tên trên đầu nhân vật | `on_screen` |
 | Dọn GPU khi đổi cảnh | `clear` |
 

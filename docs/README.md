@@ -24,7 +24,7 @@ Mục đích: biết file nào là **tài liệu sống** (đọc để làm vi�
 | [packages.md](packages.md) | Hướng dẫn dùng, viết và phát hành package Flow (git, `Flow.lock`, `pub`, `mod.Type`). |
 | [perf.md](perf.md) | Số đo hiệu năng Flow vs Rust thuần (tự sinh bằng `flow-tools perf --write`). |
 | [platform-matrix.md](platform-matrix.md) | Ma trận môi trường: cùng bộ kiểm chạy trên Windows và Linux. |
-| [release.md](release.md) | Checklist phát hành, ghi chú từng bản (tới 0.14.0) và bảng đối chiếu tiêu chí MVP. |
+| [release.md](release.md) | Checklist phát hành, ghi chú từng bản (tới 0.15.0) và bảng đối chiếu tiêu chí MVP. |
 | [runtime-v1-checklist.md](runtime-v1-checklist.md) | Checklist nghiệm thu Application Runtime V1 theo `specs/runtime.md` và `specs/observability.md`. |
 | [sizes.md](sizes.md) | Dung lượng binary sau build theo profile, số đo thật trên máy dev. |
 | [adr/0001-async-core.md](adr/0001-async-core.md) | ADR 0001: quyết định Async Core cho Flow (implicit async). |

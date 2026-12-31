@@ -198,6 +198,7 @@ struct Standing {
     flip: bool,
     color: [f64; 4],
     bias: f64,
+    sharp: bool,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -255,6 +256,8 @@ mod imp {
         );
         #[wasm_bindgen(js_name = __flowGfxLight)]
         fn js_light(values: &[f64]);
+        #[wasm_bindgen(js_name = __flowGfxShadow)]
+        fn js_shadow(x: f64, y: f64, z: f64, radius: f64, strength: f64, size: f64);
         #[wasm_bindgen(js_name = __flowGfxFog)]
         fn js_fog(red: f64, green: f64, blue: f64, near: f64, far: f64);
         /// 1 = vật đặc, 2 = vật vẽ theo thứ tự gọi, -1 = lưới không tồn tại, -2 = vật liệu không tồn tại.
@@ -289,7 +292,7 @@ mod imp {
         /// Kết quả như [`js_draw`]; -3 = nhóm không tồn tại.
         #[wasm_bindgen(js_name = __flowGfxDrawInstances)]
         fn js_draw_instances(instances: f64) -> i32;
-        /// `verts`: 9 từ 32 bit mỗi đỉnh, 4 đỉnh mỗi hình; `batches`: `[ảnh, hình đầu, số hình, thứ tự]`.
+        /// `verts`: 10 từ 32 bit mỗi đỉnh, 4 đỉnh mỗi hình; `batches`: `[ảnh, hình đầu, số hình, thứ tự]`.
         #[wasm_bindgen(js_name = __flowGfxFlush)]
         fn js_flush(verts: &[u32], batches: &[u32]);
         #[wasm_bindgen(js_name = __flowGfxFreeMesh)]
@@ -303,7 +306,7 @@ mod imp {
     thread_local! {
         /// Vật liệu đã tạo theo bit của mọi tham số: gọi lại mỗi khung không tạo thêm.
         static MATERIALS: RefCell<BTreeMap<[u64; 10], i64>> = const { RefCell::new(BTreeMap::new()) };
-        /// Đỉnh sprite của lần `flush` tới: `at` (3 f32), lệch theo màn hình (2 f32), uv (2 f32), màu (4 u8), bias (f32).
+        /// Đỉnh sprite của lần `flush` tới: `at` (3 f32), lệch theo màn hình (2 f32), uv (2 f32), màu (4 u8), bias (f32), sharp (f32, 0/1).
         static SPRITES: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
         static SPRITE_BATCHES: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
         /// Số lời gọi vẽ vật trong suốt kể từ lần `flush` trước: chỗ chen của sprite trong thứ tự gọi.
@@ -436,12 +439,29 @@ mod imp {
         Ok(())
     }
 
-    pub fn light(direction: &[f64; 3], diffuse: &[f64; 3], ambient: &[f64; 3]) -> FlowResult<()> {
-        let mut values = [0.0; 9];
+    pub fn light(
+        direction: &[f64; 3],
+        diffuse: &[f64; 3],
+        ambient: &[f64; 3],
+        baked: f64,
+    ) -> FlowResult<()> {
+        let mut values = [baked; 10];
         values[..3].copy_from_slice(direction);
         values[3..6].copy_from_slice(diffuse);
-        values[6..].copy_from_slice(ambient);
+        values[6..9].copy_from_slice(ambient);
         js_light(&values);
+        Ok(())
+    }
+
+    pub fn shadow(center: &[f64; 3], radius: f64, strength: f64, size: i64) -> FlowResult<()> {
+        js_shadow(
+            center[0],
+            center[1],
+            center[2],
+            radius,
+            strength,
+            size as f64,
+        );
         Ok(())
     }
 
@@ -501,7 +521,7 @@ mod imp {
         let color = u32::from_le_bytes(sprite.color.map(|c| (c * 255.0).round() as u8));
         SPRITES.with(|verts| {
             let mut verts = verts.borrow_mut();
-            let first = (verts.len() / 36) as u32;
+            let first = (verts.len() / 40) as u32;
             for ((x, y), (u, v)) in corners.into_iter().zip(cell.uv) {
                 let [at_x, at_y, at_z] = sprite.at;
                 // Điểm ảnh có `y` đi xuống, trục lên của màn hình thì đi lên.
@@ -509,6 +529,7 @@ mod imp {
                 verts.extend(place.map(|value| (value as f32).to_bits()));
                 verts.push(color);
                 verts.push((sprite.bias as f32).to_bits());
+                verts.push(f32::from(u8::from(sprite.sharp)).to_bits());
             }
             SPRITE_BATCHES.with(|batches| {
                 let mut batches = batches.borrow_mut();
@@ -617,8 +638,13 @@ mod imp {
         _direction: &[f64; 3],
         _diffuse: &[f64; 3],
         _ambient: &[f64; 3],
+        _baked: f64,
     ) -> FlowResult<()> {
         unsupported("light")
+    }
+
+    pub fn shadow(_center: &[f64; 3], _radius: f64, _strength: f64, _size: i64) -> FlowResult<()> {
+        unsupported("shadow")
     }
 
     pub fn fog(_color: (f64, f64, f64, f64), _near: f64, _far: f64) -> FlowResult<()> {
@@ -756,12 +782,43 @@ pub fn camera(eye: &[f64], target: &[f64], fov: f64, near: f64, far: f64) -> Flo
     imp::camera(&eye, &target, fov, near, far)
 }
 
-/// Một đèn hướng (vector 3, không cần chuẩn hoá).
-pub fn light(direction: &[f64], diffuse: &[f64], ambient: &[f64]) -> FlowResult<()> {
+fn share(what: &str, name: &str, value: f64) -> FlowResult<()> {
+    if (0.0..=1.0).contains(&value) {
+        return Ok(());
+    }
+    Err(invalid(
+        what,
+        format!("{name} phải từ 0 tới 1, thấy {value}"),
+    ))
+}
+
+/// Một đèn hướng (vector 3, không cần chuẩn hoá). `baked` là phần giữ lại của bóng vẽ sẵn trong lightmap.
+pub fn light(direction: &[f64], diffuse: &[f64], ambient: &[f64], baked: f64) -> FlowResult<()> {
     let direction = vec3(direction, "light")?;
     let diffuse = intensity(diffuse, "diffuse", 0.75)?;
     let ambient = intensity(ambient, "ambient", 0.25)?;
-    imp::light(&direction, &diffuse, &ambient)
+    share("light", "baked", baked)?;
+    imp::light(&direction, &diffuse, &ambient, baked)
+}
+
+/// Bóng của đèn hướng trong khoảng `radius` quanh `center`; `strength` 0 là tắt.
+pub fn shadow(center: &[f64], radius: f64, strength: f64, size: i64) -> FlowResult<()> {
+    let center = vec3(center, "shadow")?;
+    finite("shadow", &center)?;
+    if !(radius > 0.0 && radius.is_finite()) {
+        return Err(invalid(
+            "shadow",
+            format!("radius phải lớn hơn 0, thấy {radius}"),
+        ));
+    }
+    share("shadow", "strength", strength)?;
+    if !(256..=8192).contains(&size) {
+        return Err(invalid(
+            "shadow",
+            format!("size phải từ 256 tới 8192, thấy {size}"),
+        ));
+    }
+    imp::shadow(&center, radius, strength, size)
 }
 
 /// Sương mù tuyến tính theo độ sâu; `far <= 0` là tắt.
@@ -826,6 +883,7 @@ pub fn sprite(
     alpha: f64,
     color: &str,
     bias: f64,
+    sharp: bool,
 ) -> FlowResult<()> {
     let at = vec3(at, "sprite")?;
     finite("sprite", &at)?;
@@ -842,6 +900,7 @@ pub fn sprite(
         flip,
         color: [red, green, blue, own_alpha * alpha.clamp(0.0, 1.0)],
         bias,
+        sharp,
     })
 }
 
@@ -966,9 +1025,17 @@ mod tests {
             code(camera(&eye, &zero, 0.9, 0.0, 100.0)),
             code(camera(&eye, &zero, 0.9, 5.0, 5.0)),
             code(camera(&eye, &zero, 0.9, f64::NAN, 5.0)),
-            code(light(&zero[..1], &[], &[])),
-            code(light(&zero, &[1.0], &[])),
-            code(light(&zero, &[], &[0.1, -0.1, 0.1])),
+            code(light(&zero[..1], &[], &[], 1.0)),
+            code(light(&zero, &[1.0], &[], 1.0)),
+            code(light(&zero, &[], &[0.1, -0.1, 0.1], 1.0)),
+            code(light(&zero, &[], &[], 1.5)),
+            code(shadow(&zero[..2], 10.0, 0.6, 2048)),
+            code(shadow(&[0.0, f64::NAN, 0.0], 10.0, 0.6, 2048)),
+            code(shadow(&zero, 0.0, 0.6, 2048)),
+            code(shadow(&zero, f64::INFINITY, 0.6, 2048)),
+            code(shadow(&zero, 10.0, -0.1, 2048)),
+            code(shadow(&zero, 10.0, 0.6, 255)),
+            code(shadow(&zero, 10.0, 0.6, 8193)),
             code(fog("#12", 1.0, 2.0)),
             code(fog(white, 5.0, 5.0)),
             code(fog(white, f64::INFINITY, 0.0)),
@@ -988,9 +1055,10 @@ mod tests {
                 1.0,
                 white,
                 0.0,
+                true,
             )),
             code(sprite(
-                2, &zero, 0.0, 0.0, 0, 1.0, 0.0, false, 1.0, "trắng", 0.0,
+                2, &zero, 0.0, 0.0, 0, 1.0, 0.0, false, 1.0, "trắng", 0.0, false,
             )),
             code(sprite(
                 2,
@@ -1004,6 +1072,7 @@ mod tests {
                 1.0,
                 white,
                 0.0,
+                true,
             )),
         ];
         assert!(bad.iter().all(|code| code == "E4005"), "{bad:?}");
@@ -1022,14 +1091,15 @@ mod tests {
             code(paint("add", 0.5, 1.0, 7)),
             code(material_uv(0, 0.5, 0.0)),
             code(camera(&zero, &zero, 0.9, 0.1, 100.0)),
-            code(light(&zero, &[], &[2.0, 0.0, 0.0])),
+            code(light(&zero, &[], &[2.0, 0.0, 0.0], 0.0)),
+            code(shadow(&zero, 10.0, 0.0, 256)),
             code(fog("#fff", 5.0, 0.0)),
             code(draw(0, 0, &[0.0; 16])),
             code(draw_batch(0, 0, &[])),
             code(instances(0, 0, &[0.0; 32])),
             code(draw_instances(1)),
             code(sprite(
-                2, &zero, 0.0, 0.0, 0, 1.0, 0.0, false, 1.0, "#fff", 0.0,
+                2, &zero, 0.0, 0.0, 0, 1.0, 0.0, false, 1.0, "#fff", 0.0, true,
             )),
             code(flush()),
             code(free_mesh(2)),

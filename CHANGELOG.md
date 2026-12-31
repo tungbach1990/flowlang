@@ -46,6 +46,23 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 - 2026-12-25 — §5: `result` ở `for`/`if let`/`parallel`/`match`, gốc của `x[i]` và đối số generic bắt viết `?` (`E2003`) → nay tự unwrap như mọi chỗ khác.
 - 2026-12-25 — §5: `process.run("x").stdout` (field trên lời gọi trả `result`) qua `check` sạch rồi build hỏng (`E5003`) → nay tự unwrap, chạy được.
 
+## 0.15.0 — 2027-01-01
+
+### Thêm
+
+- `gfx.shadow(center, radius, strength: 0.6, size: 2048)`: nhà và cây (`gfx.instances`) đổ bóng nắng theo hướng của `gfx.light`; vật động và sprite
+  nhận bóng (`specs/wasm.md` §12.4b). Bản đồ bóng chỉ vẽ lại khi nắng, vùng bóng hoặc tập nhóm đổi.
+- `gfx.light(baked: 0.0)`: bỏ bóng vẽ sẵn trong lightmap, giữ ánh đèn.
+- `docs/ai-guide.md`: §5.11c cách dùng bóng nắng kèm bảng lỗi hay gặp, §10.7 có gì mới theo từng bản.
+
+Không gọi `gfx.shadow` thì hình như cũ. `RUNTIME_CONTRACT_VERSION` 11 → 12: build lại chương trình bằng Flow mới.
+
+## 0.14.1 — 2026-12-31
+
+### Thêm
+
+- `gfx.sprite(sharp: true)`: hình điểm ảnh phóng to giữ nét, không nhoè (`specs/wasm.md` §12.4). Không thêm draw call.
+
 ## 0.14.0 — 2026-12-30
 
 ### Thêm

@@ -24,6 +24,7 @@ record Things {
     painted: int,
     green: int,
     red: int,
+    pair: int,
     late: int,
 }
 
@@ -35,6 +36,7 @@ record World {
     groups: list<int>,
     loading: list<int>,
     made: int,
+    step: int,
 }
 
 fn codes(name: string, code: string) {
@@ -45,6 +47,7 @@ fn front() -> result<unit, error> {
     gfx.clear("#000000")?
     gfx.camera(math.vec3(0.0, 0.0, 10.0), math.vec3(0.0, 0.0, 0.0), 0.92729521800161)?
     gfx.light([0.0, 0.0, -1.0])?
+    gfx.shadow([0.0, 0.0, 0.0], 8.0, strength: 0.0)?
     return ok(())
 }
 
@@ -92,6 +95,7 @@ fn setup() -> result<Things, error> {
             painted: gfx.mesh(tinted.vertices, tinted.indices, layout: all)?,
             green: web.image(shapes.picture(8, 16, list.map(list.range(0, 128), i => 16711935))?)?,
             red: web.image(shapes.picture(128, 128, list.map(list.range(0, 16384), i => 4278190335))?)?,
+            pair: web.image(shapes.picture(2, 1, [red, green])?)?,
             late: gfx.texture("assets/lon.png")?,
         })
 }
@@ -305,6 +309,110 @@ fn churn(inout w: World) -> result<unit, error> {
     return ok(())
 }
 
+/// Hai điểm ảnh đỏ, xanh lá, mỗi điểm phóng thành 2 đơn vị. Trên: mặc định. Dưới: `sharp`, và `sharp` lật ngang.
+fn sharp_sprites(t: Things) -> result<unit, error> {
+    front()?
+    gfx.sprite(t.pair, [0.0, 2.0, 0.0], x: -1.0, y: -0.5, scale: 2.0)?
+    gfx.sprite(t.pair, [0.0, -1.0, 0.0], x: -1.0, y: -0.5, scale: 2.0, sharp: true)?
+    gfx.sprite(t.pair, [0.0, -4.0, 0.0], x: -1.0, y: -0.5, scale: 2.0, flip: true, sharp: true)?
+    return ok(())
+}
+
+/// Nắng xiên 45 độ từ trái sang, vào màn hình: vật ở độ cao `z` trước tường đổ bóng lệch sang phải đúng `z`.
+fn sunny(strength: float, baked: float) -> result<unit, error> {
+    front()?
+    gfx.light([1.0, 0.0, -1.0], baked: baked)?
+    gfx.shadow([0.0, 0.0, 0.0], 9.0, strength: strength)?
+    return ok(())
+}
+
+fn casts(inout w: World, strength: float, baked: float) -> result<unit, error> {
+    sunny(strength, baked)?
+    let t = clone(w.things)
+    if len(w.groups) == 0 {
+        let wall = gfx.material(1.0, 1.0, 1.0, lit: false)?
+        let red = gfx.material(1.0, 0.0, 0.0, lit: false)?
+        let mapped = gfx.material(1.0, 1.0, 1.0, texture: t.grey, lightmap: t.light, lit: false)?
+        let leaf = gfx.material(1.0, 1.0, 1.0, texture: t.holes, alpha: "mask", double_sided: true, lit: false)?
+        w.groups = [
+            gfx.instances(t.panel, wall, shapes.place(0.0, 0.0, 0.0, 8.0, 5.0, 1.0)?)?,
+            gfx.instances(t.panel, mapped, shapes.place(0.0, -3.5, 0.01, 2.0, 0.6, 1.0)?)?,
+            gfx.instances(gfx.mesh_box()?, red, shapes.place(-2.0, 0.0, 2.0, 1.0, 1.0, 1.0)?)?,
+            gfx.instances(gfx.mesh_box()?, red, shapes.place(-3.0, -3.5, 2.0, 1.0, 0.8, 1.0)?)?,
+            // Lưới lật gương vẫn đổ bóng: nửa trái trong suốt, nửa phải đặc, cao hơn tường 2.
+            gfx.instances(t.panel, leaf, joined([shapes.place(1.0, 3.0, 2.0, 1.0, 1.0, 1.0)?, shapes.place(-5.0, 3.0, 2.0, -1.0, 1.0, 1.0)?]))?,
+            // Sát camera, ngoài màn hình.
+            gfx.instances(gfx.mesh_box()?, red, shapes.place(-4.0, 0.0, 9.0, 1.0, 1.0, 1.0)?)?,
+        ]
+    }
+    for group in w.groups {
+        gfx.draw_instances(group)?
+    }
+    // Vật động: nhận bóng, không đổ bóng.
+    gfx.draw(t.panel, gfx.material(0.0, 0.0, 1.0, lit: false)?, shapes.place(4.5, 0.25, 0.5, 0.3, 0.1, 1.0)?)?
+    gfx.draw(gfx.mesh_box()?, gfx.material(0.0, 1.0, 0.0, lit: false)?, shapes.place(-6.0, 0.0, 2.0, 1.0, 1.0, 1.0)?)?
+    return ok(())
+}
+
+fn sprite_shade(inout w: World) -> result<unit, error> {
+    casts(inout w, 0.5, 1.0)?
+    // Chân trong bóng của hộp giữa, đầu vượt ra ngoài; chân thứ hai ngoài nắng.
+    gfx.sprite(w.things.green, [-1.0, 0.0, 1.0], x: -4.0, y: -16.0, scale: 0.1)?
+    gfx.sprite(w.things.green, [1.5, 0.0, 1.0], x: -4.0, y: -16.0, scale: 0.1)?
+    return ok(())
+}
+
+/// Phím `m` tăng `step`, mỗi bước đổi một thứ; `tools/wasm/gfx.mjs` đếm số lần vẽ lại bóng.
+fn shadow_reuse(inout w: World) -> result<unit, error> {
+    front()?
+    if web.pressed("m") {
+        w.step += 1
+    }
+    if len(w.groups) == 0 {
+        let wall = gfx.material(1.0, 1.0, 1.0, lit: false)?
+        let red = gfx.material(1.0, 0.0, 0.0, lit: false)?
+        w.groups = [
+            gfx.instances(w.things.panel, wall, shapes.place(0.0, 0.0, 0.0, 8.0, 5.0, 1.0)?)?,
+            gfx.instances(gfx.mesh_box()?, red, shapes.place(-2.0, 0.0, 2.0, 1.0, 1.0, 1.0)?)?,
+            gfx.instances(gfx.mesh_box()?, red, shapes.place(-2.0, 3.0, 2.0, 1.0, 1.0, 1.0)?)?,
+        ]
+    }
+    var angle = 0.7853981634
+    if w.step == 1 { angle += 0.0035 }                 // 0,2 độ
+    if w.step >= 2 { angle += 0.0052 }                 // 0,3 độ
+    var center = 0.0
+    if w.step == 3 { center = 1.3 }
+    if w.step >= 4 { center = 6.37 }
+    gfx.light([math.sin(angle), 0.0, -1.0 * math.cos(angle)])?
+    gfx.shadow([center, 0.0, 0.0], 14.0, strength: 0.5, size: 1024)?
+    // Nền vẽ riêng trước, rồi tới cảnh, rồi vật động: chỉ lần giữa có vật đổ bóng.
+    gfx.draw(w.things.panel, gfx.material(0.0, 0.0, 0.0, lit: false)?, shapes.place(0.0, 0.0, -5.0, 1.0, 1.0, 1.0)?)?
+    gfx.flush()?
+    gfx.draw_instances(w.groups[0])?
+    gfx.draw_instances(w.groups[1])?
+    if w.step >= 5 {
+        gfx.draw_instances(w.groups[2])?
+    }
+    gfx.flush()?
+    gfx.sprite(w.things.green, [-1.0, 0.0, 1.0], x: -4.0, y: -16.0, scale: 0.1)?
+    return ok(())
+}
+
+/// Đất phẳng, nắng thấp, nhìn xiên: không điểm nào tự đổ bóng lên mình. Đất dốc quay lưng về nắng thì tối cả mặt.
+fn shadow_clean(inout w: World) -> result<unit, error> {
+    front()?
+    gfx.camera(math.vec3(0.0, 7.66044, 6.42788), math.vec3(0.0, 0.0, 0.0), 0.9)?
+    gfx.light([1.0, -0.25, -0.35])?
+    gfx.shadow([0.0, 0.0, 0.0], 30.0, strength: 0.5, size: 512)?
+    if len(w.groups) == 0 {
+        let wall = gfx.material(1.0, 1.0, 1.0, lit: false)?
+        let lean = math.mat4_mul(math.mat4_translate(0.0, 0.0, 0.0), math.mat4_mul(math.mat4_rotate_y(0.6), math.mat4_scale(4.0, 1.0, 4.0))?)?
+        w.groups = [gfx.instances(gfx.mesh_plane()?, wall, lean)?]
+    }
+    gfx.draw_instances(w.groups[0])?
+    return ok(())
+}
+
 fn free_all(inout w: World) -> result<unit, error> {
     front()?
     let t = clone(w.things)
@@ -362,6 +470,13 @@ fn show(inout w: World) -> result<string, error> {
     if w.scene == 11 { foggy(t)? return ok("sương") }
     if w.scene == 12 { full_atlas(w)? return ok("atlas") }
     if w.scene == 13 { churn(inout w)? return ok("tạo xoá") }
+    if w.scene == 14 { sharp_sprites(t)? return ok("sprite nét") }
+    if w.scene == 15 { casts(inout w, 0.5, 1.0)? return ok("bóng nắng") }
+    if w.scene == 16 { casts(inout w, 0.5, 0.0)? return ok("bỏ bóng vẽ sẵn") }
+    if w.scene == 17 { casts(inout w, 0.0, 1.0)? return ok("tắt bóng") }
+    if w.scene == 18 { sprite_shade(inout w)? return ok("bóng trên sprite") }
+    if w.scene == 19 { shadow_reuse(inout w)? return ok("giữ bóng") }
+    if w.scene == 20 { shadow_clean(inout w)? return ok("nắng thấp") }
     free_all(inout w)?
     return ok("dọn")
 }
@@ -409,4 +524,4 @@ fn frame(world: World, dt: float) -> result<World, error> {
 
 let things = setup()?
 print("texture hỏng sớm " + gfx.texture_state(things.lost))
-web.loop(World { things: things, scene: 0, age: 0, told: false, groups: [], loading: [], made: 0 }, frame)?
+web.loop(World { things: things, scene: 0, age: 0, told: false, groups: [], loading: [], made: 0, step: 0 }, frame)?

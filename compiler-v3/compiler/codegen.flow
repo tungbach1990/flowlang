@@ -5637,7 +5637,7 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
         g = emit_grpc_routes(g, clone(entry))?
     }
     g = append(g, "fn main() {\n")
-    g = append(g, "    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 10);\n")
+    g = append(g, "    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 12);\n")
     if !project.api_spans {
         g = append(g, "    flow_core::obs::api_spans(false);\n")
     }

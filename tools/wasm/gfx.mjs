@@ -192,6 +192,92 @@ try {
   await scene('tạo xoá');
   report((await stats()).texture_bytes === kept, 'K11 tạo rồi xoá 200 texture 1024x1024', `${(await stats()).texture_bytes - kept} byte còn lại`);
 
+  // Ranh giới đỏ/xanh ở x = 0, một điểm ảnh gốc rộng 2 đơn vị. Tỉ lệ xanh theo khoảng cách `d` (điểm ảnh gốc) tới ranh giới.
+  await scene('sprite nét');
+  const blend = (d, slope) => {
+    const green = Math.min(Math.max(0.5 + d * slope, 0), 1);
+    return [255 * (1 - green), 255 * green, 0];
+  };
+  const row = (y, slope, side = 1) => {
+    const steps = [-0.4, -0.3, -0.15, 0, 0.15, 0.3, 0.4];
+    const seen = steps.map((d) => at(d * 2, y));
+    // Một điểm màn hình lệch tối đa 1/140 điểm ảnh gốc, nhân `slope` 2 là dưới 4 mức màu.
+    return [steps.every((d, k) => near(seen[k], blend(d * side, slope), 5)), JSON.stringify(seen)];
+  };
+  report(row(2, 1)[0], 'sprite mặc định hoà đều giữa hai điểm ảnh', row(2, 1)[1]);
+  report(row(-1, 2)[0], 'sprite sharp giữ nguyên màu quanh tâm, chỉ hoà ở mép', row(-1, 2)[1]);
+  report(row(-4, 2, -1)[0], 'sprite sharp lật ngang vẫn đối xứng', row(-4, 2, -1)[1]);
+  calls = await perFlush();
+  report(calls === 1, 'sprite sharp và mặc định chung một draw call', `${calls} mỗi flush`);
+
+  // Tường trắng ở z = 0; vật cao hơn tường `z` đổ bóng lệch sang phải `z`.
+  const half128 = [128, 128, 128];
+  await scene('bóng nắng');
+  expect('bóng của hộp nằm đúng chỗ', at(0, 0), half128);
+  const edges = [-0.9, 0.9, -1.1, 1.1].map((x) => at(x, 0));
+  const placed = near(edges[0], half128) && near(edges[1], half128) && near(edges[2], WHITE) && near(edges[3], WHITE);
+  report(placed, 'mép bóng đúng chỗ', JSON.stringify(edges));
+  expect('bóng nhân cùng bóng của lightmap, rgb của lightmap giữ nguyên', at(-1, -3.5), [70, 70, 70]);
+  expect('lightmap ngoài bóng', at(1, -3.5), [120, 120, 120]);
+  expect('lá: nửa trong suốt để nắng qua', at(2.5, 3), WHITE);
+  expect('lá: nửa đặc đổ bóng', at(3.5, 3), half128);
+  expect('lá lật gương: nửa đặc đổ bóng', at(-3.5, 3), half128);
+  expect('lá lật gương: nửa trong suốt để nắng qua', at(-2.5, 3), WHITE);
+  expect('vật ngoài màn hình vẫn đổ bóng', at(5, -0.2), half128);
+  expect('gfx.draw nhận bóng', at(4.5 / 0.95, 0.25 / 0.95), [0, 0, 128]);
+  expect('gfx.draw không đổ bóng', at(-4, 0), WHITE);
+  const passes = async () => (await stats()).shadow_passes;
+  let before = await passes();
+  await page.sleep(300);
+  report(before > 0 && (await passes()) === before, 'cảnh đứng yên thì không vẽ lại bóng', `${before} rồi ${await passes()}`);
+
+  await scene('bỏ bóng vẽ sẵn');
+  expect('baked 0: chỉ còn bóng nắng', at(-1, -3.5), [120, 120, 120]);
+  expect('baked 0: ngoài bóng còn ánh đèn vẽ sẵn', at(1, -3.5), [220, 220, 220]);
+
+  before = await passes();
+  await scene('tắt bóng');
+  report(near(at(0, 0), WHITE) && (await passes()) === before, 'strength 0: không bóng, không vẽ bản đồ', `${at(0, 0)}`);
+
+  await scene('bóng trên sprite');
+  // Chân ở z = 1 nên hình to hơn 10/9; thân cao 1,6.
+  const DIM = [0, 128, 0];
+  const body2 = (x) => [0.1, 0.8, 1.4].map((y) => at((x * 10) / 9, (y * 10) / 9));
+  report(body2(-1).every((c) => near(c, DIM)), 'chân trong bóng: cả sprite tối đều', JSON.stringify(body2(-1)));
+  report(body2(1.5).every((c) => near(c, GREEN)), 'chân ngoài nắng: cả sprite sáng', JSON.stringify(body2(1.5)));
+
+  await scene('giữ bóng');
+  const step = async (name, wanted) => {
+    const from = await passes();
+    await key('m');
+    await page.sleep(150);
+    const drawn = (await passes()) - from;
+    report(drawn === wanted, name, `vẽ lại ${drawn} lần, chờ ${wanted}`);
+  };
+  before = await passes();
+  await page.sleep(300);
+  report((await passes()) === before, 'khung chia ba lần flush không vẽ lại bóng', `${(await passes()) - before} lần`);
+  expect('sprite ở lần flush sau vẫn nhận bóng', at(-10 / 9, 1.5), DIM);
+  await step('nắng lệch 0,2 độ: giữ bóng', 0);
+  await step('nắng lệch 0,3 độ: vẽ lại một lần', 1);
+  await capture('trước khi đi');
+  const stood = Buffer.from(data);
+  await step('tâm đi gần: giữ bóng', 0);
+  await step('tâm đi xa: vẽ lại một lần', 1);
+  await capture('sau khi đi');
+  let worst = 0;
+  for (let i = 0; i < data.length; i += 1) worst = Math.max(worst, Math.abs(data[i] - stood[i]));
+  report(worst <= 2, 'vẽ lại quanh tâm mới: mép bóng không nhúc nhích', `lệch tới ${worst} mức màu`);
+  expect('nhóm chưa có thì chưa đổ bóng', at(0, 3), WHITE);
+  await step('thêm một nhóm: vẽ lại một lần', 1);
+  await capture('thêm nhóm');
+  expect('nhóm mới đổ bóng', at(0, 3), half128);
+
+  await scene('nắng thấp');
+  let dirty = 0;
+  for (let x = 0; x < width; x += 3) for (let y = 0; y < height; y += 3) if (pixel(x, y)[0] < 253) dirty += 1;
+  report(dirty === 0, 'mặt phẳng không tự đổ bóng lên mình', `${dirty} điểm tối`);
+
   await scene('dọn');
   expect('R9 vật liệu có texture đã xoá vẽ bằng màu', at(0, 0), BLUE);
   const left = await stats();

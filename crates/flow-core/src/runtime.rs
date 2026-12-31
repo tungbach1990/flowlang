@@ -15,7 +15,7 @@ use crate::{FlowError, FlowResult};
 
 /// Version của interface generated-code ↔ runtime. V1 yêu cầu exact match.
 /// Bump khi đổi hình dạng code sinh ra gọi runtime (specs/runtime.md §9).
-pub const RUNTIME_CONTRACT_VERSION: u32 = 10;
+pub const RUNTIME_CONTRACT_VERSION: u32 = 12;
 
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_FAILURE: i32 = 1;

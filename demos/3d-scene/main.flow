@@ -323,7 +323,8 @@ fn draw(scene: Scene, clock: float, fog: bool) -> result<unit, error> {
     let target = [0.0, 0.8, 0.0]
     gfx.clear("#9cc4e4")?
     gfx.camera(eye, target, 0.7, near: 1.0, far: 60.0)?
-    gfx.light([0.4, -1.0, -0.3], diffuse: [0.9, 0.85, 0.75], ambient: [0.35, 0.38, 0.45])?
+    gfx.light([0.4, -1.0, -0.3], diffuse: [0.9, 0.85, 0.75], ambient: [0.35, 0.38, 0.45], baked: 0.0)?   // bóng nắng thay bóng vẽ sẵn
+    gfx.shadow(target, 14.0, strength: 0.55)?
     if fog {
         gfx.fog("#9cc4e4", 12.0, 30.0)?
     } else {
@@ -345,7 +346,7 @@ fn draw(scene: Scene, clock: float, fog: bool) -> result<unit, error> {
         let foot = [2.6 * math.cos(turn), 0.0, 3.2 * math.sin(turn)]
         let step = int(clock * 6.0)
         for image in scene.images {
-            gfx.sprite(image, foot, x: -8.0, y: -24.0, frame: step, scale: 0.055, flip: math.sin(turn) > 0.0, bias: 0.3)?
+            gfx.sprite(image, foot, x: -8.0, y: -24.0, frame: step, scale: 0.055, flip: math.sin(turn) > 0.0, bias: 0.3, sharp: true)?
         }
         let head = on_screen(view, wide, tall, [foot[0], 1.6, foot[2]])
         web.text("Người " + str(n + 1), head[0] - 22.0, head[1] - 18.0, size: 14.0)?

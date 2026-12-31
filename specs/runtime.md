@@ -226,7 +226,7 @@ thời gian còn lại.
 
 ## 9. `runtime_contract_version`
 
-- `RUNTIME_CONTRACT_VERSION: u32 = 10` (V10, 0.14.0: `web::image` thêm `own`, `gfx::material`/`camera`/`light` thêm tham số; V9, 0.13.0: `runtime::tick`/`enter`, `FromJson::read_json`, `json::ReadRecord`; V8, 0.12.0: `web::clicked`/`web::mouse_down` nhận tên nút; V7, 0.11.0: `ServiceConfig.max_ws_message`, `WsRoute.handler: WsEntry`, `flow_core::concat`/`show`, `shield_thread`, `obs::api_spans`; V6, 0.10.0: `ServiceConfig.schemas`, `Route.operation`, `ToJson::write_json`, `FromJson`, `TryExit`; V5, 0.9.1: hằng chuỗi phát `FlowString::from_static`; V4, 0.8.0: `ServiceConfig`/`BoundRoute`/`WsRoute`/`http::serve` đổi hình dạng, handler
+- `RUNTIME_CONTRACT_VERSION: u32 = 12` (V12, 0.15.0: `gfx::shadow`, `gfx::light` thêm `baked`; V11, 0.14.1: `gfx::sprite` thêm `sharp`; V10, 0.14.0: `web::image` thêm `own`, `gfx::material`/`camera`/`light` thêm tham số; V9, 0.13.0: `runtime::tick`/`enter`, `FromJson::read_json`, `json::ReadRecord`; V8, 0.12.0: `web::clicked`/`web::mouse_down` nhận tên nút; V7, 0.11.0: `ServiceConfig.max_ws_message`, `WsRoute.handler: WsEntry`, `flow_core::concat`/`show`, `shield_thread`, `obs::api_spans`; V6, 0.10.0: `ServiceConfig.schemas`, `Route.operation`, `ToJson::write_json`, `FromJson`, `TryExit`; V5, 0.9.1: hằng chuỗi phát `FlowString::from_static`; V4, 0.8.0: `ServiceConfig`/`BoundRoute`/`WsRoute`/`http::serve` đổi hình dạng, handler
   WebSocket trả future; V3: chữ ký generated↔runtime dùng `FlowString` — B7.1; V2: handler API trả future — transport async), độc lập với version ngôn ngữ và version
   registry API.
 - V1 yêu cầu **exact match**; không tự đoán tương thích.

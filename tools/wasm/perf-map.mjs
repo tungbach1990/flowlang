@@ -4,7 +4,8 @@
 //   node tools/wasm/perf-map.mjs target/gfx-map [giây mỗi lần đo] [ảnh chụp.png]
 //
 // In p50/p99 của: khoảng cách hai khung, CPU của riêng `gfx.flush`, CPU cả khung (wasm + glue). Khoảng cách khung bị màn hình
-// chặn ở 16,7 ms; `CPU khung` mới cho biết còn dư bao nhiêu.
+// chặn ở 16,7 ms; `CPU khung` mới cho biết còn dư bao nhiêu. `GPU gfx.flush` đo bằng
+// EXT_disjoint_timer_query_webgl2 nếu máy có; ở 60 FPS card tự hạ xung nên số này chỉ tin được khi đặt `UNCAPPED=1` (bỏ trần khung hình).
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -55,8 +56,29 @@ const preload = `globalThis.samples = [];
     if (s) samples.push([now, s.cpu_ms, s.frame_ms, s.draw_calls, s.triangles]);
     requestAnimationFrame(watch);
   };
-  requestAnimationFrame(watch);`;
-const page = await openPage(root, { width: 1920, height: 1080, gpu: true, preload });
+  requestAnimationFrame(watch);
+  globalThis.gpu = [];
+  let flush = null;
+  Object.defineProperty(globalThis, '__flowGfxFlush', {
+    configurable: true,
+    get: () => flush && ((...args) => {
+      const gl = document.getElementById('app').getContext('webgl2');
+      const timer = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+      if (!timer) return flush(...args);
+      const query = gl.createQuery();
+      gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
+      flush(...args);
+      gl.endQuery(timer.TIME_ELAPSED_EXT);
+      const read = () => {
+        if (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) return void setTimeout(read, 5);
+        if (!gl.getParameter(timer.GPU_DISJOINT_EXT)) gpu.push(gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6);
+        gl.deleteQuery(query);
+      };
+      setTimeout(read, 5);
+    }),
+    set: (value) => { flush = value; },
+  });`;
+const page = await openPage(root, { width: 1920, height: 1080, gpu: true, preload, flags: process.env.UNCAPPED ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [] });
 await page.send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
 const waitLine = async (text, ms = 30000) => {
   const end = Date.now() + ms;
@@ -84,9 +106,11 @@ const print = (name, samples) => {
 };
 const measure = async (name) => {
   await page.sleep(700);
-  await page.evaluate('samples.length = 0');
+  await page.evaluate('samples.length = 0; gpu.length = 0');
   await page.sleep(seconds * 1000);
   print(name, await page.evaluate('samples'));
+  const times = (await page.evaluate('gpu')).sort((a, b) => a - b);
+  console.log(`  GPU gfx.flush (ms)      ${times.length > 0 ? `p50 ${at(times, 0.5)} p99 ${at(times, 0.99)} max ${at(times, 1)}` : 'máy không cho đo'}`);
 };
 
 try {
@@ -109,6 +133,15 @@ try {
     const shot = await page.send('Page.captureScreenshot', { format: 'png' });
     fs.writeFileSync(process.argv[4], Buffer.from(shot.result.data, 'base64'));
   }
+  await key('s');
+  await measure('100 texture, bóng nắng đứng yên');
+  await key('s');
+  await measure('100 texture, vẽ lại bóng mỗi khung');
+  if (process.argv[5]) {
+    const shot = await page.send('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(process.argv[5], Buffer.from(shot.result.data, 'base64'));
+  }
+  await key('s');
   await key('o');
   await measure('100 texture, sprite dùng 6 ảnh riêng');
   if (page.errors.length > 0) throw new Error(`lỗi console: ${page.errors.slice(0, 3).join(' | ')}`);

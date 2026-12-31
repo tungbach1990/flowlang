@@ -58,8 +58,8 @@ export function listen(server) {
 
 /// Mở `<root>/index.html` trong Chrome headless và nối CDP. `send` gọi lệnh CDP, `evaluate` chạy JS trong trang
 /// (chờ cả Promise), `lines`/`errors` là console, `close` dọn hết. `gpu: true` để đo tốc độ trên card thật; `preload` là
-/// mã chạy trước mã của trang.
-export async function openPage(root, { width = 800, height = 600, gpu = false, preload = '' } = {}) {
+/// mã chạy trước mã của trang; `flags` là cờ thêm cho Chrome.
+export async function openPage(root, { width = 800, height = 600, gpu = false, preload = '', flags = [] } = {}) {
   if (!fs.existsSync(path.join(root, 'index.html'))) throw new Error(`không thấy index.html trong ${root}`);
   const server = staticServer(root);
   const port = await listen(server);
@@ -67,7 +67,7 @@ export async function openPage(root, { width = 800, height = 600, gpu = false, p
   const browser = spawn(
     findChrome(),
     [
-      '--headless=new', ...(gpu ? [] : ['--disable-gpu']), '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+      '--headless=new', ...(gpu ? [] : ['--disable-gpu']), ...flags, '--remote-debugging-port=0', `--user-data-dir=${profile}`,
       '--no-first-run', '--no-default-browser-check', `--window-size=${width},${height}`, 'about:blank',
     ],
     { stdio: ['ignore', 'ignore', 'pipe'] },

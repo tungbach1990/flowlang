@@ -517,11 +517,12 @@ cảnh, sương mù và giải phóng có từ 0.14.0. Mẫu đầy đủ: `demo
 | `gfx.material(red, green, blue, texture: 0, lightmap: 0, alpha: "opaque", cutoff: 0.5, opacity: 1.0, double_sided: false, lit: true)` | vật liệu (§12.3); cùng tham số trả **cùng handle** |
 | `gfx.material_uv(material, u, v)` | cộng vào `uv` của mọi vật dùng vật liệu đó |
 | `gfx.camera(eye, target, fov, near: 0.1, far: 100.0)` | camera phối cảnh, `fov` là góc dọc theo radian |
-| `gfx.light(direction, diffuse: [], ambient: [])` | một đèn hướng; `[]` = 0,75 và 0,25; mỗi kênh từ 0 trở lên, được quá 1 |
+| `gfx.light(direction, diffuse: [], ambient: [], baked: 1.0)` | một đèn hướng; `[]` = 0,75 và 0,25; mỗi kênh từ 0 trở lên, được quá 1; `baked` là phần giữ lại của bóng vẽ sẵn trong lightmap, 0..1 |
+| `gfx.shadow(center, radius, strength: 0.6, size: 2048)` | bóng nắng của nhóm cố định (§12.4b); `strength: 0.0` là tắt |
 | `gfx.fog(color, near, far)` | sương mù tuyến tính theo độ sâu; `far <= 0` là tắt |
 | `gfx.draw(mesh, material, mat4)` / `gfx.draw_batch(mesh, material, transforms)` | ghi một / nhiều bản sao, cho vật **chuyển động** |
 | `gfx.instances(mesh, material, transforms)` rồi `gfx.draw_instances(group)` | nhóm **cố định**: ma trận nằm sẵn trên GPU, mỗi khung một lời gọi |
-| `gfx.sprite(image, at, x: 0.0, y: 0.0, frame: 0, scale: 1.0, rotate: 0.0, flip: false, alpha: 1.0, color: "#ffffff", bias: 0.0)` | hình 2D đứng trong cảnh (§12.4) |
+| `gfx.sprite(image, at, x: 0.0, y: 0.0, frame: 0, scale: 1.0, rotate: 0.0, flip: false, alpha: 1.0, color: "#ffffff", bias: 0.0, sharp: false)` | hình 2D đứng trong cảnh (§12.4) |
 | `gfx.flush()` | vẽ mọi thứ đã ghi (§12.5) |
 | `gfx.free_mesh` / `gfx.free_texture` / `gfx.free_instances` | giải phóng (§12.6) |
 
@@ -529,7 +530,7 @@ cảnh, sương mù và giải phóng có từ 0.14.0. Mẫu đầy đủ: `demo
   handle đã xoá và mọi handle trên host đều là `failed`.
 - Handle là `int`, số đã xoá không dùng lại. Vẽ bằng lưới, vật liệu hay nhóm không tồn tại là `E4005` (trước 0.14.0: lưới lạ bị bỏ qua, vật liệu lạ
   ra màu xám).
-- `gfx.camera`, `gfx.light`, `gfx.fog`, `gfx.material_uv`: giá trị **lúc `gfx.flush`** áp cho mọi thứ đã ghi, và giữ nguyên tới khi đặt lại. Muốn
+- `gfx.camera`, `gfx.light`, `gfx.shadow`, `gfx.fog`, `gfx.material_uv`: giá trị **lúc `gfx.flush`** áp cho mọi thứ đã ghi, và giữ nguyên tới khi đặt lại. Muốn
   hai camera trong một khung thì `flush` hai lần.
 - **Vẽ 2D cùng khung**: gọi `gfx.clear` … `gfx.flush` trước, rồi `web.rect`/`web.sprite`/`web.text`; lớp 2D luôn nằm trên cảnh 3D. Đừng gọi
   `web.clear` trong khung có `gfx` (xoá luôn cảnh 3D).
@@ -569,7 +570,8 @@ Màu một điểm, đúng thứ tự này, tính thẳng trên giá trị 0..1:
 ```text
 c = texture(uv + dịch) × màu_đỉnh × (red, green, blue, opacity)      // không có texture = trắng
 lit:       c.rgb ×= min(ambient + diffuse × max(dot(normal, -hướng_đèn), 0), 1)
-lightmap:  c.rgb = c.rgb × lightmap(uv2).a + lightmap(uv2).rgb       // a = bóng, rgb = màu cộng thêm
+tối      = mix(1, lightmap(uv2).a, baked) × (1 - strength × phần_bị_che)      // bóng vẽ sẵn × bóng nắng (§12.4b)
+lightmap:  c.rgb = c.rgb × tối + lightmap(uv2).rgb                   // a = bóng, rgb = ánh đèn cộng thêm, luôn giữ
 sương mù theo độ sâu, rồi kẹp về 0..1
 ```
 
@@ -603,7 +605,42 @@ N = R × Y;   t = dot(A - E, N) / dot(P - E, N);   z = t × dot(P - E, F) - bias
 ```
 
 - Chân nằm gần hơn `near` thì không vẽ.
+- `sharp: true` (từ 0.14.1) cho hình điểm ảnh **phóng to**. Mặc định là lấy mẫu tuyến tính, hình nhoè. `sharp` giữ nguyên màu trong nửa bề rộng
+  quanh tâm mỗi điểm ảnh gốc, chỉ hoà màu ở phần tư ngoài cùng mỗi bên; viền mềm chừng nửa điểm ảnh gốc nên các điểm ảnh trông đều, khác với
+  lấy mẫu gần nhất. Với `p` là toạ độ tính bằng điểm ảnh của texture:
+
+```text
+s = floor(p + 0.5);   p' = s + clamp(2 × (p - s), -0.5, 0.5)      // rồi lấy mẫu tuyến tính tại p'
+```
+
+- `sharp` là cờ của từng sprite, trộn với sprite thường vẫn chung draw call. Hình thu nhỏ thì để `false`: `sharp` làm răng cưa rõ hơn.
+  Hai ô liền nhau trong sprite sheet vẫn hoà vào nhau ở đúng mép như trước: chừa viền trong suốt quanh hình. `web.sprite` (lớp 2D) chưa có `sharp`.
 - Các sprite liền nhau cùng texture chung một draw call: hình nhỏ nên để trong atlas chung (`own: false`) hoặc ghép vào một sprite sheet.
+
+### 12.4b Bóng nắng (từ 0.15.0)
+
+`gfx.shadow(center, radius, strength: 0.6, size: 2048)` vẽ độ sâu của cảnh nhìn từ phía mặt trời (hướng của `gfx.light`) vào một bản đồ
+`size` × `size`, rồi lúc vẽ cảnh điểm nào bị che thì nhân màu với `1 - strength`. Gọi mỗi khung cũng được: bản đồ chỉ vẽ lại khi cần.
+
+| | Đổ bóng | Nhận bóng |
+|---|---|---|
+| `gfx.instances` với `opaque`, `mask` (`mask` đọc alpha của texture, tán lá ra đúng lỗ) | có | có |
+| `gfx.draw`, `gfx.draw_batch` | **không** | có |
+| `blend` | không | có |
+| `add` (lửa, hào quang) | không | không |
+| `gfx.sprite` | không | một lần ở chân, tối đều cả hình |
+
+- **Khi nào vẽ lại**: nắng lệch quá 0,25°; `center` đi quá 1/4 `radius` (tính trên bản đồ); `radius`, `size` đổi; tập nhóm được vẽ đổi, kể cả nhóm
+  vừa tải xong texture. Giữ `radius` cố định khi phóng to thu nhỏ camera, nếu không khung nào cũng vẽ lại.
+- **Gọi `gfx.draw_instances` cho mọi nhóm mỗi khung**, đừng tự bỏ nhóm ngoài màn hình: `gfx` tự lọc riêng cho camera và cho mặt trời. Tự bỏ thì
+  nhà vừa ra khỏi màn hình là mất bóng, và mỗi lần đổi tập nhóm là một lần vẽ lại.
+- Khung chia nhiều lần `gfx.flush` thì để mọi nhóm đổ bóng trong **cùng một** lần; lần khác chỉ có vật động hoặc sprite dùng lại bóng của lần đó.
+- Bóng nhạt dần từ 0,9 tới 1 lần `radius` rồi hết. Một điểm ảnh của bản đồ rộng `2,5 × radius / size` đơn vị; mép bóng mềm khoảng ba điểm ảnh.
+  Mặt ăn theo hai mặt như lúc vẽ thường: vật liệu một mặt chỉ đổ bóng bằng mặt quay về phía nắng.
+- Cảnh đã có bóng vẽ sẵn trong lightmap thì đặt `gfx.light(..., baked: 0.0)`, nếu không bóng tối hai lần. Màu cộng thêm (ánh đèn) vẫn giữ.
+- `E4005`: `center` không đủ ba số hữu hạn, `radius` không lớn hơn 0, `strength` hoặc `baked` ngoài 0..1, `size` ngoài 256..8192. Máy có texture lớn
+  nhất nhỏ hơn `size` thì dùng cỡ của máy.
+- Bộ nhớ: `size² × 4` byte (2048 là 16 MB), giữ tới khi đóng trang kể cả khi `strength` về 0.
 
 ### 12.5 Thứ tự vẽ
 
@@ -628,22 +665,25 @@ có tác dụng. `gfx.draw`/`gfx.draw_batch` không bị xét khung nhìn. Nhóm
 ### 12.7 Số đo và gate
 
 `__flowGfxStats` (trong trang, cho công cụ đo): `flushes`, `instances`, `draw_calls`, `triangles` cộng dồn từ lúc mở trang; `texture_bytes`
-(`gfx.texture`, kèm mipmap) và `mesh_bytes` là lượng **đang giữ**. Tốc độ: `docs/perf.md`.
+(`gfx.texture`, kèm mipmap), `mesh_bytes` và `shadow_bytes` là lượng **đang giữ**; `shadow_passes` là số lần vẽ lại bản đồ bóng. Tốc độ: `docs/perf.md`.
 
 Gate `flow-tools gfx-check` (Chrome headless, SwiftShader: bằng chứng **vẽ đúng**, không phải tốc độ):
 
 1. `demos/3d-cube`: không lỗi console, `gfx.flush` có chạy, hai khung khác nhau.
 2. `tests/web/layers.flow`: lớp 2D nằm trên `gfx`.
-3. `tests/web/gfx.flow` + `tools/wasm/gfx.mjs`: đọc điểm ảnh từng cảnh (texture, lặp uv, lightmap, đục lỗ, lật gương, sprite trước/sau/sát tường,
+3. `tests/web/gfx.flow` + `tools/wasm/gfx.mjs`: đọc điểm ảnh từng cảnh (texture, lặp uv, lightmap, đục lỗ, lật gương, sprite trước/sau/sát tường, sprite `sharp`, bóng nắng và số lần vẽ lại bóng,
    thứ tự trong suốt, hai lần `flush`, sương mù, atlas đầy), bộ nhớ về 0 sau khi xoá, texture hỏng, nhóm ngoài khung nhìn, mã lỗi, mất WebGL.
 4. `demos/3d-scene`: dựng lại cảnh nhiều lần, bộ nhớ GPU không tăng.
 
 **Bẫy khi thêm extern wasm-bindgen**: tham số `i64` buộc JS truyền **BigInt** (`Cannot convert 0 to a BigInt`). Truyền handle bằng `f64` rồi đổi
 sang `i64` ở phía Rust.
 
+**Bẫy khi đọc bản đồ bóng**: `textureLod` trên `sampler2DShadow` trong vertex shader thì Direct3D 11 (Chrome trên Windows) không biên dịch được, lời gọi
+vẽ hỏng với `INVALID_OPERATION`. Dùng `texture`.
+
 ### 12.8 Chưa có
 
-`.glb`, khung xương, bóng đổ động, nhiều đèn, PBR, picking, shader tự viết, tự khôi phục sau khi mất WebGL, giải phóng vật liệu.
+`.glb`, khung xương, bóng của vật chuyển động (`gfx.draw`), nhiều đèn, PBR, picking, shader tự viết, tự khôi phục sau khi mất WebGL, giải phóng vật liệu.
 **Chưa kiểm**: Safari, Firefox, điện thoại.
 ## `core.now_ms` **không** dùng được trên wasm
 
