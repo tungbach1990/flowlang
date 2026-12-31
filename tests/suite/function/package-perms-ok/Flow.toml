@@ -1,0 +1,14 @@
+[project]
+name = "package-perms-ok"
+version = "0.1.0"
+
+[dependencies]
+reader = "packages/reader"
+math2 = "packages/math2"
+
+[permissions]
+"fs.read" = ["**"]
+"fs.write" = ["target/suite-perms/**"]
+
+[package_permissions]
+reader = ["fs.read"]

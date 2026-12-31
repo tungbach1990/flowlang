@@ -64,14 +64,12 @@ Nâng khi: `compiler-v3` đổi cú pháp/API mà snapshot hiện tại **không
 lỗi seed-style), hoặc khi muốn snapshot phản ánh codegen mới nhất. Từ 2026-12-11 không còn "gate B"
 để nhắc — dấu hiệu là `selfhost-cli` đỏ ở stage build flowc1.
 ```powershell
-# 1. Sinh lại từ compiler đang dùng (flowc3), rồi **copy file đã hợp nhất**:
-#    `--emit-rust` in Rust của *từng unit* (nhiều header @generated) — không dùng làm snapshot.
-flow build compiler-v3/cli/main.flow --out /tmp/flowc-check.exe
-
-# `flowc` ghi file đã hợp nhất vào `target/flow-build/<sanitize(dir entry)>_<stem>/src/main.rs`
-# (2026-12-15: thêm dir để hai entry `main.flow` ở thư mục khác nhau không đè nhau). Lệnh trên
-# chạy từ gốc repo với đường dẫn tương đối nên thư mục là `compiler_v3_cli_main`.
-Copy-Item target/flow-build/compiler_v3_cli_main/src/main.rs bootstrap/flowc/main.rs -Force
+# 1. Dựng compiler mới, rồi cho chính nó phát Rust của mình. Bản dev ghi nguyên chương trình vào `build/main.rs`.
+#    Đừng chép `target/flow-build/compiler_v3_cli_main/src/main.rs`: từ 0.16.0 chương trình lớn được tách mỗi module một
+#    file, `main.rs` ở đó chỉ còn các dòng `include!`.
+flow build compiler-v3/cli/main.flow --out flowc-moi.exe
+./flowc-moi.exe emit compiler-v3/cli/main.flow > $null
+Copy-Item build/main.rs bootstrap/flowc/main.rs -Force
 # Kiểm nhanh: bản CLI phải có chuỗi "lệnh lạ"
 Select-String -Path bootstrap/flowc/main.rs -Pattern 'lệnh lạ' -Quiet
 

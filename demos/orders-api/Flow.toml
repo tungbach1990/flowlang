@@ -6,3 +6,7 @@ src = "."
 [dependencies]
 retry = "../../packages/retry"
 paginate = "../../packages/paginate"
+
+[package_permissions]
+retry = []
+paginate = []

@@ -1,0 +1,4 @@
+// Quyền xét ở package chứa lời gọi API: `wrap` được phép không kéo theo `reader` mà nó phụ thuộc.
+use wrap.lib
+
+print(lib.total("tests/x")?)

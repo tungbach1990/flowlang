@@ -1,0 +1,6 @@
+use fs
+
+/// Đọc cỡ một file.
+pub fn size(path: string) -> result<int, error> {
+    return ok(len(fs.read_text(path)?))
+}

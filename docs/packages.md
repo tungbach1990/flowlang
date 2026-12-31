@@ -98,14 +98,24 @@ git push --tags
 | `E2006` | Hai module trong cùng một file có cùng tên gọi | Đổi tên gọi một bên bằng `use a.b as c` |
 | `E2018` | Tên dependency trùng tên thư mục trong `src/` | Đổi tên thư mục trong `src/` |
 | `E5001` | Thiếu `git` trên `PATH`, mất mạng, hoặc `--offline` mà cache thiếu | Cài `git`/kiểm mạng; chạy lúc có mạng để nạp cache trước khi bật `--offline` |
-| `E5004` | `Flow.toml` sai dạng, thiếu `[package]`, tên dependency không khớp `[package] name`, trùng module dựng sẵn, hoặc package từ git khai dependency đường dẫn | Sửa `[package]`/`[dependencies]` theo `specs/packages.md` §1 và §3 |
+| `E5004` | `Flow.toml` sai dạng, thiếu `[package]`, tên dependency không khớp `[package] name`, trùng module dựng sẵn, package từ git khai dependency đường dẫn, hoặc `[package_permissions]` ghi sai | Sửa `[package]`/`[dependencies]` theo `specs/packages.md` §1 và §3 |
 | `E5007` | `min_flow` của package lớn hơn phiên bản `flow` đang chạy | Nâng bản `flow` hoặc chọn phiên bản package cũ hơn |
 | `E5008` | Xung đột major / trộn tag với commit / hai commit khác nhau; hoặc commit của tag khác với `Flow.lock` (tag bị dời) | Thống nhất về cùng major/commit; kiểm nguồn trước khi cập nhật lại `Flow.lock` |
 
 ## 4. An toàn
 
-- **Quyền thuộc về app**: package chạy với quyền của app, không tự cấp hay giới hạn quyền. Thiếu quyền app báo `E3001` lúc `flow check`.
-- **Kiểm trước khi dùng**: chạy `flow doc <nguồn>@<phiên bản>` và đọc dòng quyền ở cuối. Khi nâng phiên bản, xem lại cả khi `flow check` sạch: bản mới có thể dùng một quyền app **đã** cấp theo cách khác.
+- **Quyền thuộc về app**: package không tự cấp quyền. Thiếu quyền app báo `E3001` lúc `flow check`.
+- **Giới hạn quyền từng package** (từ 0.16.0): mặc định package dùng được mọi quyền của app. Thêm bảng này vào `Flow.toml` của app thì
+  package nào không ghi tên là không được quyền nào, kể cả package bắc cầu:
+
+  ```toml
+  [package_permissions]
+  retry = []                    # không quyền nào
+  client = ["network.http"]     # tên capability, không ghi scope
+  ```
+
+  Package dùng quá phần được cho → `E3001`, thông báo nêu đúng dòng cần thêm. Luật và giới hạn: `specs/packages.md` §4b.
+- **Kiểm trước khi dùng**: chạy `flow doc <nguồn>@<phiên bản>` và đọc dòng quyền ở cuối. Khi nâng phiên bản, xem lại cả khi `flow check` sạch: bản mới có thể dùng một quyền app **đã** cấp theo cách khác. Có `[package_permissions]` thì bản mới cần thêm quyền là `flow check` dừng.
 - **Không có script cài đặt**: package chỉ là mã Flow; `flow` không chạy bất kỳ mã nào lúc tải.
 - **Khoá commit**: `Flow.lock` ghim mã băm commit của từng tag; nếu tag trên remote bị dời sang commit khác, `flow` dừng bằng `E5008` và không dùng mã đó.
 - **Giới hạn**: Flow không kiểm duyệt hay ký số package. Tính toàn vẹn dựa vào mã băm commit của git (SHA-1); mã đã nằm trong cache không được kiểm lại (`specs/packages.md` §3.2–§3.3).

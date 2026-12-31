@@ -54,7 +54,7 @@ Khoảng mã:
 
 | Mã | Nghĩa | Tầng |
 |---|---|---|
-| E3001 | Thiếu capability trong `[permissions]` | compile |
+| E3001 | Thiếu capability trong `[permissions]`, hoặc package gọi API cần capability mà `[package_permissions]` không cho (`specs/packages.md` §4b) | compile |
 | E3002 | Host/path ngoài scope được cấp | runtime |
 | E3003 | Vượt giới hạn trong `[limits]` | runtime |
 
@@ -95,7 +95,7 @@ Lỗi index ngoài biên (`E4001`) và tràn số/chia 0/đệ quy quá sâu (`E
 | E5001 | Chưa đủ để build: không tải/cài được bộ dịch mã máy hay thư viện (mất mạng, sai SHA-256, đang offline), `FLOW_TOOLCHAIN` sai, hoặc gói Flow thiếu `lib/` (`specs/toolchain.md`) |
 | E5002 | Registry và compiler lệch phiên bản |
 | E5003 | Build Rust thất bại. Log cargo đầy đủ ở `cargo.log` trong thư mục build; thông báo nêu đường dẫn. |
-| E5004 | `Flow.toml` không hợp lệ (gồm: tên dependency sai/trùng module dựng sẵn, dependency không phải package, hai đường dẫn cho một tên, capability scoped gán `true` thay vì mảng) |
+| E5004 | `Flow.toml` không hợp lệ (gồm: tên dependency sai/trùng module dựng sẵn, dependency không phải package, hai đường dẫn cho một tên, capability scoped gán `true` thay vì mảng, `[package_permissions]` ghi sai) |
 | E5005 | Build không deterministic (hai lần ra byte khác nhau) |
 | E5006 | `runtime_contract_version` của compiler sinh code không khớp runtime |
 | E5007 | Package cần compiler mới hơn (`min_flow` > phiên bản compiler) |

@@ -1,0 +1,16 @@
+// Bảng rỗng: không package nào có quyền. Hàm của app truyền vào vẫn chạy với quyền của app.
+use fs
+use apply.lib
+
+fn grow(x: int) -> int {
+    try {
+        if fs.exists("khong-co-file-nay")? {
+            return -1
+        }
+        return x + 1
+    } catch e {
+        return -1
+    }
+}
+
+print(lib.twice(1, grow))

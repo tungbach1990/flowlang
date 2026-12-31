@@ -755,7 +755,10 @@ thì 0,17 s (4 %). Điều kiện dừng của plan là "không giảm ≥ 10 % 
 emit nhiều file + `mod` declarations + sửa `build/` (một lượt), trong khi **hướng rẻ hơn đã cho 4,1×**
 chính là bỏ IR khỏi đường build (xem mục "IR khi build").
 
-Kết luận: **không thử P3.5** ở thời điểm này. Mở lại khi: (a) phần cargo+rustc tăng quá 5 s, hoặc (b) có
+**Đã mở lại và làm ở 0.16.0** (mục "Build tăng dần: mỗi module một file"): phân tích trên bỏ sót việc số dòng dịch chuyển làm `rustc` không dùng
+lại được kết quả tăng dần.
+
+Kết luận lúc đó: **không thử P3.5** ở thời điểm này. Mở lại khi: (a) phần cargo+rustc tăng quá 5 s, hoặc (b) có
 bằng chứng frontend rustc bị tách file làm nhanh hơn (đo thử trước bằng một crate nhỏ).
 ### `perf-check` giờ đo cả **build** (2026-12-11)
 
@@ -1130,6 +1133,43 @@ Máy: i7-14700K, Windows x64, `flowc` `--release`, `FLOW_TIMINGS=1`. Hai dòng �
 - RAM lúc cao nhất không đổi: game khoảng 270 MB. Mã Rust sinh ra cho game giống hệt từng byte.
 - Gate: `flow-tools perf-check` sinh dự án 120 và 240 module, tỉ lệ thời gian phải ≤ 2,6 (0.12.0: 4,0; 0.12.1: 2,0).
 - Linux: **chưa đo**.
+
+## Build tăng dần: mỗi module một file (2027-01-01, bản 0.16.0)
+
+Máy: i7-14700K, Windows 11 x64. Gói phát hành 0.15.0 và 0.16.0 (cùng Rust 1.101 `windows-gnu`) chạy xen kẽ trên cùng một server game
+(271 file, 163 nghìn dòng Flow). Mỗi lượt thêm một hàm vào một module giữa dự án rồi `flow build src/main.flow`:
+
+| | 0.15.0 | 0.16.0 |
+|---|---:|---:|
+| sau khi thêm một hàm (3 lượt) | 94,1 / 98,2 / 94,9 s | 13,8 / 13,8 / 14,1 s |
+| trong đó phần Flow (nạp, check, sinh mã) | 3,9 s | 3,7 s |
+| sau khi thêm một `record` (1 lượt) | chưa đo | 31,5 s |
+| build đầu, gồm biên dịch runtime (1 lượt) | 143 s | 71 s |
+
+- Nguyên nhân: trước đây mọi module nằm trong một `main.rs`. Thêm một dòng làm dịch số dòng của mọi hàm phía sau; `rustc` tính vị trí nguồn vào kết
+  quả tăng dần nên coi như chúng đều đổi. Nay `main.rs` nạp từng module bằng `include!("m_<module>.rs")`: vẫn một crate, một không gian tên.
+- `record`/`enum` và hàm của file entry vẫn ở `main.rs`, đổi chúng thì biên dịch lại nhiều hơn.
+- Chỉ áp dụng cho chương trình lớn (Rust sinh ra trên 200 000 ký tự, cùng ngưỡng với `incremental`). `flow emit` vẫn in một file, giống từng byte
+  với bản ghép lại. `--release`/`--min-size` không biên dịch tăng dần nên không nhanh hơn. `--target web` chưa tách.
+- Test: `crates/flow-cli/tests/cli.rs` `large_program_keeps_other_modules_untouched_after_an_edit`.
+
+## `list.push` không giữ địa chỉ của list (2027-01-01, bản 0.16.0)
+
+Máy: i7-14700K, Rust 1.101; Linux là container Debian 12 trên cùng máy (WSL2). `tools/bench/loops.flow --release`; "trước" là codegen 0.15.0
+trên cùng runtime. Trung vị, chạy xen kẽ, 9 lượt trên Windows và 15 lượt trên Linux (ms):
+
+| Việc | Windows trước | Windows sau | Linux trước | Linux sau |
+|---|---:|---:|---:|---:|
+| sàng số nguyên tố tới 20 triệu | 93 | 88 | 136 | 84 |
+| `fib(38)` | 202 | 199 | 126 | 125 |
+| nhân ma trận 300×300 | 19 | 19 | 19 | 18 |
+| sửa tại chỗ `list<record>`, 20 triệu lượt | 15 | 15 | 14 | 15 |
+| `json.decode` + `json.stringify` | 76 | 76 | 76 | 76 |
+
+- `Vec::push` đưa địa chỉ của list cho hàm cấp phát. Khi `rustc` đặt hàm đó ở codegen unit khác, LLVM không biết địa chỉ có bị giữ lại không, nên
+  vòng lặp ghi phần tử **sau đó** nạp lại con trỏ và độ dài ở mỗi vòng. `flow_core::core::ListPush` đưa list cho hàm cấp phát theo giá trị.
+- `codegen-units = 1` cũng hết chậm nhưng làm nhân ma trận chậm gấp đôi trên Linux (18 → 40 ms) nên không dùng.
+- Bốn bài khác trong `tools/bench` (`json-ram`, `patterns`, `strings`, `read-borrow`) trên Windows: tổng thời gian chênh dưới 5 %.
 
 ## Checkpoint nhanh, `json.decode` đọc thẳng (2026-12-29, bản 0.13.0)
 

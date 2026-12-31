@@ -22,6 +22,12 @@ record Section {
     lines: list<string>,
 }
 
+/// Một dòng của `[package_permissions]`: package và các capability code của nó được dùng.
+record PackageGrant {
+    package: string,
+    caps: list<string>,
+}
+
 record Manifest {
     name: string,
     version: string,
@@ -31,6 +37,9 @@ record Manifest {
     /// `[permissions]` đã parse để codegen phát literal: capability + scope (rỗng = boolean true).
     grant_caps: list<string>,
     grant_scopes: list<list<string>>,
+    /// `[package_permissions]` (specs/packages.md §4b): có bảng thì package không ghi tên không được quyền nào.
+    packages_limited: bool,
+    package_grants: list<PackageGrant>,
     /// `[limits]` + `[runtime]` đã parse key/value để codegen phát literal.
     limit_keys: list<string>,
     limit_values: list<string>,
@@ -59,7 +68,7 @@ record Manifest {
 
 /// Phiên bản compiler — **một nguồn** cho `--version` và so với `min_flow` (E5007).
 fn flow_version() -> string {
-    return "0.15.0"
+    return "0.16.0"
 }
 
 /// `a.b.c` → `[a, b, c]` số; phần không phải số tính 0.
@@ -206,6 +215,8 @@ fn parse(text: string) -> result<Manifest, error> {
         grants: [],
         grant_caps: [],
         grant_scopes: [],
+        packages_limited: false,
+        package_grants: [],
         limit_keys: [],
         limit_values: [],
         grants_text: "",
@@ -220,7 +231,21 @@ fn parse(text: string) -> result<Manifest, error> {
         obs_address: "",
         api_spans: true,
     }
+    for table in sections {
+        if table.name == "package_permissions" {
+            manifest.packages_limited = true
+        } else if table.name != "package" && str.contains(table.name, "package") {
+            // Gõ sai tên bảng mà bỏ qua thì người viết tưởng đã giới hạn quyền.
+            return err("E5004: Flow.toml: bảng lạ [" + table.name + "] — giới hạn quyền của package viết ở [package_permissions]")
+        }
+    }
+    if manifest.packages_limited && has_package {
+        return err("E5004: package không có [package_permissions] — chỉ app giới hạn được quyền (specs/packages.md §4b)")
+    }
     for entry in entries {
+        if entry.section == "package_permissions" {
+            list.push(manifest.package_grants, package_grant(entry, manifest.package_grants)?)
+        }
         if entry.section == "dependencies" {
             let dep = clone(entry.key)
             let path = unquote(clone(entry.value))
@@ -342,6 +367,35 @@ fn parse(text: string) -> result<Manifest, error> {
         return err(clone(runtime_problem))
     }
     return ok(manifest)
+}
+
+/// Một dòng `tên = ["capability", …]` của `[package_permissions]`.
+fn package_grant(borrow entry: Entry, borrow known: list<PackageGrant>) -> result<PackageGrant, error> {
+    if !valid_package_name(clone(entry.key)) {
+        return err("E5004: Flow.toml: [package_permissions] '" + entry.key + "' không phải tên package")
+    }
+    for item in known {
+        if item.package == entry.key {
+            return err("E5004: Flow.toml: [package_permissions] ghi '" + entry.key + "' hai lần")
+        }
+    }
+    let value = str.trim(clone(entry.value))
+    if !starts_with(clone(value), "[") || !ends_with(clone(value), "]") {
+        return err("E5004: Flow.toml: [package_permissions] '" + entry.key + "' phải là mảng tên capability (ví dụ [\"network.http\"], hoặc [] nếu không cho quyền nào), thấy " + value)
+    }
+    let caps = array_items(value)
+    for cap in caps {
+        var known_cap = false
+        for item in registry_data.capabilities() {
+            if item.id == cap {
+                known_cap = true
+            }
+        }
+        if !known_cap {
+            return err("E5004: Flow.toml: capability lạ '" + cap + "' cho package '" + entry.key + "' trong [package_permissions] — chỉ ghi tên, không ghi scope; xem registry/capabilities.toml")
+        }
+    }
+    return ok(PackageGrant { package: clone(entry.key), caps: caps })
 }
 
 fn grants_text_of(sections: list<Section>) -> string {

@@ -1,0 +1,4 @@
+// `[package_permissions]` chỉ thu hẹp: app không có quyền thì cho package cũng vô ích.
+use reader.lib
+
+print(lib.save("tests/x")?)

@@ -1,0 +1,6 @@
+use fs
+
+pub fn save(path: string) -> result<bool, error> {
+    fs.write_text(path, "x")?
+    return ok(true)
+}

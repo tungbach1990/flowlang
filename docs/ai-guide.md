@@ -1303,6 +1303,7 @@ Cột "Đo được": i7-14700K, Windows 11 x64, `--release` với gói 0.10.0 (
 | statement/job top-level trong file module | `E2015` | module chỉ chứa `fn`/`use`/`enum`/`record`; chuyển logic vào hàm được gọi từ entry |
 | tên hàm trùng sau mangle (`fn b__f` ở entry với module `b.f`, hoặc `job__<tên>`) | `E2006` | đổi tên hàm/job; module dùng tiền tố `<alias>__` |
 | gọi `fs.read_text` nhưng manifest không cấp | `E3001` | thêm `"fs.read" = [...]` |
+| package gọi API cần quyền mà `[package_permissions]` không cho | `E3001` | nếu chủ dự án đồng ý: thêm tên capability vào dòng của package đó |
 | path ngoài scope | `E3002` (runtime) | nới glob hoặc đổi path |
 | `println!`, `console.log`, `printf` | `E2001` | `print(...)` / `log.info(...)` |
 | dùng biến sau khi chuyển cho `list`/`map`/`record`, list/map literal, hoặc sau khi đưa vào `list.push(xs, v)`/`map.insert(m, k, v)`/`some(v)`/`ok(v)`/`err(v)` | `E2004` | `clone(x)` khi thật cần bản sao; các vị trí này move giá trị `v` |
@@ -1612,7 +1613,7 @@ giờ, đường dẫn tuyệt đối, hay thứ tự phụ thuộc `parallel`.
 
 ## 10. Sử dụng Flow từ CLI đến build
 
-Trạng thái tài liệu hiện tại (v0.15.0): **21 module, 294 API, 19 capability, 76 mã lỗi**, 35 demo, 29 example.
+Trạng thái tài liệu hiện tại (v0.16.0): **21 module, 294 API, 19 capability, 76 mã lỗi**, 35 demo, 29 example.
 Phiên bản và bốn số đầu do `flow-tools check-m0` kiểm.
 
 ### 10.1 Bản đồ tài liệu
@@ -1711,6 +1712,9 @@ retry = "../packages/retry"
 "env.read" = true                       # bật/tắt: true hoặc false
 "process.spawn" = true
 
+[package_permissions]                   # tuỳ chọn: có bảng thì package không ghi tên không được quyền nào
+retry = []                              # tên capability, ví dụ ["network.http"]; package dùng quá → E3001
+
 [limits]
 max_delete_entries = 100                # quá → E3003
 dry_run_required = true                 # cấm fs.delete(dry_run: false)
@@ -1731,6 +1735,8 @@ api_spans = true                        # false: không đo từng lời gọi A
   `clipboard.write`, `thread.spawn`, `web.canvas`, `web.gpu`. Khoá lạ ở bất kỳ mục nào → `E5004`.
 - Quyền được nhúng vào file chạy lúc build: sửa `Flow.toml` thì phải build lại. Xem đang cấp gì: `flow grants`.
 - Package dùng `[package]` thay `[project]` và không có `[permissions]`: `docs/packages.md`.
+- App dùng package của người khác thì nên có `[package_permissions]`. Gặp `E3001: package '…' gọi …` thì hỏi chủ dự án trước khi cho thêm quyền,
+  đừng tự thêm hay xoá bảng (`specs/packages.md` §4b).
 - Tên capability có dấu chấm phải quote; quyền phải khai đúng cái code dùng.
 - Runtime job/service/GUI/web cần quyền tương ứng; xem `specs/capabilities.md`.
 - `flow init` tạo sẵn `Flow.toml` + `src/main.flow`; sửa manifest trước khi thêm API cần quyền.
@@ -1777,6 +1783,7 @@ Xem bản đang dùng: `flow --version`. API không có trong bản đó thì `f
 
 | Bản | Mới | Đọc | Phải sửa code cũ? |
 |---|---|---|---|
+| 0.16.0 | `[package_permissions]`: giới hạn quyền từng package. Build lại chương trình lớn sau khi sửa nhanh hơn nhiều lần | §10.4 | không |
 | 0.15.0 | `gfx.shadow`: bóng nắng của nhà và cây. `gfx.light(..., baked:)`: bỏ hoặc giữ bóng vẽ sẵn trong lightmap | §5.11c | không; không gọi `gfx.shadow` thì hình như cũ |
 | 0.14.1 | `gfx.sprite(..., sharp: true)`: hình điểm ảnh phóng to vẫn nét | §5.11b | không |
 | 0.14.0 | `gfx.mesh`, `gfx.texture`, `gfx.instances`, `gfx.sprite`, `gfx.fog`, `gfx.free_*`; `web.file_bytes`; `bytes.push_f32`/`f32`… | §5.11b, §4 | vẽ bằng handle không tồn tại nay là `E4005`; sàn `gfx.mesh_plane` trước không hiện nay sẽ hiện |

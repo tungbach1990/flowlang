@@ -46,6 +46,25 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 - 2026-12-25 — §5: `result` ở `for`/`if let`/`parallel`/`match`, gốc của `x[i]` và đối số generic bắt viết `?` (`E2003`) → nay tự unwrap như mọi chỗ khác.
 - 2026-12-25 — §5: `process.run("x").stdout` (field trên lời gọi trả `result`) qua `check` sạch rồi build hỏng (`E5003`) → nay tự unwrap, chạy được.
 
+## 0.16.0 — 2027-01-01
+
+### Thêm
+
+- `[package_permissions]` trong `Flow.toml` của app: giới hạn capability từng package được dùng. Có bảng thì package không ghi tên không được
+  quyền nào, kể cả package bắc cầu; vượt quyền là `E3001` lúc `flow check` (`specs/packages.md` §4b). `flow add` in dòng cần thêm.
+
+### Nhanh hơn
+
+- Build dev lại chương trình lớn sau khi sửa: mã Rust sinh ra tách mỗi module một file, nên `rustc` chỉ biên dịch lại phần đổi. Server game 163 nghìn dòng: 94–98 s
+  còn 14 s sau khi thêm một hàm (`docs/perf.md`).
+- `list.push` không còn làm chậm vòng lặp đọc ghi list phía sau nó trên Linux (`docs/perf.md`).
+
+### Đổi
+
+- Bảng trong `Flow.toml` có tên chứa `package` nhưng không phải `[package]`/`[package_permissions]` nay là `E5004`; trước bị bỏ qua.
+
+`RUNTIME_CONTRACT_VERSION` 12 → 13: build lại chương trình bằng Flow mới. Không phải sửa mã nguồn.
+
 ## 0.15.0 — 2027-01-01
 
 ### Thêm

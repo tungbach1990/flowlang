@@ -25,6 +25,10 @@ record St {
     caps: map<string, list<string>>,
     /// `[permissions]` đã cấp (capability -> true). Rỗng = deny-all.
     grants: map<string, bool>,
+    /// Package chứa code đang check ("" = app) và quyền app cho từng package (`<package>|<capability>`).
+    package: string,
+    packages_limited: bool,
+    package_grants: map<string, bool>,
     /// Place đã chuyển quyền (E2004): place -> dòng đã move.
     moved: map<string, int>,
     /// Place bị move ở bất kỳ đâu trong khối `try` đang xét, kể cả đã gán lại: thân `try` có thể lỗi ngay sau chỗ move, nên
@@ -1718,6 +1722,9 @@ fn build(program: Program) -> St {
         apis: api_map(),
         caps: cap_map(),
         grants: {},
+        package: "",
+        packages_limited: false,
+        package_grants: {},
         moved: {},
         try_moved: {},
         try_keep: {},
@@ -3494,14 +3501,24 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>, line: int) -> resul
         }
     }
     // Capability tĩnh: API cần quyền mà `[permissions]` không cấp → E3001 (giống seed).
-    if let required = map.get(current.caps, name) {
+    require_caps(current, name)?
+    return ok(ExprResult { ty: ty, st: current })
+}
+
+/// Quyền của API `name`: app phải cấp, và nếu code thuộc package mà app có `[package_permissions]` thì package đó
+/// cũng phải được cho (specs/packages.md §4b).
+fn require_caps(borrow st: St, name: string) -> result<unit, error> {
+    if let required = map.get(st.caps, name) {
         for cap in required {
-            if map.get(current.grants, clone(cap)) == none() {
+            if map.get(st.grants, clone(cap)) == none() {
                 return err("E3001: thiếu capability " + cap + "; thêm quyền đó vào [permissions] của Flow.toml")
+            }
+            if st.package != "" && st.packages_limited && map.get(st.package_grants, st.package + "|" + cap) == none() {
+                return err("E3001: package '" + st.package + "' gọi " + name + " cần capability " + cap + " mà app không cho package này; đồng ý thì thêm \"" + cap + "\" vào dòng " + st.package + " = [...] của [package_permissions] trong Flow.toml")
             }
         }
     }
-    return ok(ExprResult { ty: ty, st: current })
+    return ok(())
 }
 
 /// Kiểu trả về trong chữ ký registry (`ws.next(conn: WsConn) -> result<option<string>, error>`).
@@ -4020,6 +4037,9 @@ fn empty_st() -> St {
         apis: {},
         caps: {},
         grants: {},
+        package: "",
+        packages_limited: false,
+        package_grants: {},
         moved: {},
         try_moved: {},
         try_keep: {},
@@ -4905,6 +4925,9 @@ fn unit_state(program: Program, globals: Globals, grant_caps: list<string>) -> S
         apis: clone(globals.apis),
         caps: clone(globals.caps),
         grants: grants_map(grant_caps),
+        package: "",
+        packages_limited: false,
+        package_grants: {},
         moved: {},
         try_moved: {},
         try_keep: {},
@@ -5852,9 +5875,13 @@ fn check_project_run(project: Project, skip_lines: list<int>, collect: bool) -> 
     }
     var shared = unit_state(clone(project.entry), globals, clone(project.grant_caps))
     shared.collect = collect
+    shared.packages_limited = project.packages_limited
+    shared.package_grants = grants_map(clone(project.package_grants))
     for unit in project.units {
+        shared.package = clone(unit.package)
         shared = check_unit_fns(clone(unit.program), clone(unit.file), shared)?
     }
+    shared.package = ""
     // clone: project đang bị or unit in project.units mượn ⇒ không move field được (E2016).
     var st = file_state(shared, clone(project.entry))
     st.skip_lines = skip_lines
@@ -5929,7 +5956,7 @@ fn check_project_run(project: Project, skip_lines: list<int>, collect: bool) -> 
     return ok(st.errors)
 }
 fn check_program(program: Program) -> result<unit, error> {
-    return check_project(Project { entry: program, units: [], entry_dir: "", grants_text: "", grant_caps: [], grant_scopes: [], limit_keys: [], limit_values: [], limits_text: "", obs_address: "", api_spans: true, property_fns: [] }, [])
+    return check_project(Project { entry: program, units: [], entry_dir: "", grants_text: "", grant_caps: [], grant_scopes: [], packages_limited: false, package_grants: [], limit_keys: [], limit_values: [], limits_text: "", obs_address: "", api_spans: true, property_fns: [] }, [])
 }
 
 /// Record có tồn tại ở entry **hoặc** ở module được `use` (message sinh từ `.proto` thường

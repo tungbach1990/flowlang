@@ -405,6 +405,39 @@ pub fn list_slice<T: Clone>(xs: &[T], start: i64, end: i64) -> FlowResult<Vec<T>
     Ok(xs[start as usize..end as usize].to_vec())
 }
 
+/// `list.push(xs, x)` — codegen gọi dạng phương thức để `xs.flow_push(f(&xs))` vẫn được mượn hai pha.
+///
+/// Không dùng `Vec::push`: nó đưa địa chỉ của `xs` cho hàm cấp phát, nên khi hàm đó nằm ở codegen unit
+/// khác, LLVM phải coi mọi phép ghi phần tử sau đó là có thể sửa `ptr`/`len` và nạp lại chúng ở mỗi vòng
+/// lặp (`docs/perf.md`, mục `list.push`). Ở đây `grow` nhận và trả list **theo giá trị**.
+pub trait ListPush<T> {
+    fn flow_push(&mut self, value: T);
+}
+
+impl<T> ListPush<T> for Vec<T> {
+    #[inline(always)]
+    fn flow_push(&mut self, value: T) {
+        let len = self.len();
+        if len == self.capacity() {
+            *self = grow(std::mem::take(self));
+        }
+        // SAFETY: `grow` trả list cùng `len` và còn ít nhất một chỗ trống (hoặc panic, khi đó không tới đây),
+        // nên `len < capacity`: ô `len` thuộc vùng đã cấp phát và chưa có giá trị nào cần drop. `set_len`
+        // chỉ chạy sau khi ô đó đã được ghi.
+        unsafe {
+            self.as_mut_ptr().add(len).write(value);
+            self.set_len(len + 1);
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn grow<T>(mut xs: Vec<T>) -> Vec<T> {
+    xs.reserve(1);
+    xs
+}
+
 /// `list.pop(xs)` — bỏ phần tử cuối tại chỗ và trả nó.
 pub fn list_pop<T>(xs: &mut Vec<T>) -> Option<T> {
     xs.pop()
@@ -459,6 +492,44 @@ mod collection_tools_tests {
             list_sort(&["b".to_string(), "a".to_string()]),
             vec!["a", "b"]
         );
+    }
+
+    #[test]
+    fn push_grows_and_keeps_every_element() {
+        let mut xs: Vec<i64> = Vec::new();
+        for i in 0..10_000 {
+            xs.flow_push(i);
+        }
+        assert_eq!(xs, (0..10_000).collect::<Vec<i64>>());
+
+        // List đầy đúng `capacity`, phần tử sở hữu bộ nhớ, và đối số đọc chính list đó.
+        let mut words = vec!["a".to_string()];
+        words.shrink_to_fit();
+        for _ in 0..50 {
+            words.flow_push(format!("{}{}", words[0], words.len()));
+        }
+        assert_eq!(words.len(), 51);
+        assert_eq!((words[0].as_str(), words[50].as_str()), ("a", "a50"));
+
+        // Kiểu không chiếm chỗ: `capacity` luôn là `usize::MAX`, không bao giờ cấp phát.
+        let mut units = Vec::new();
+        units.flow_push(());
+        units.flow_push(());
+        assert_eq!(units.len(), 2);
+    }
+
+    #[test]
+    fn push_drops_each_element_once() {
+        let item = std::rc::Rc::new(());
+        let mut xs = Vec::new();
+        for _ in 0..100 {
+            xs.flow_push(item.clone());
+        }
+        assert_eq!(std::rc::Rc::strong_count(&item), 101);
+        xs.truncate(40);
+        assert_eq!(std::rc::Rc::strong_count(&item), 41);
+        drop(xs);
+        assert_eq!(std::rc::Rc::strong_count(&item), 1);
     }
 
     #[test]

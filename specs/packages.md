@@ -107,7 +107,7 @@ gợi ý `as`. Tên gọi ở file này không ảnh hưởng file khác.
 5. Dependency bắc cầu resolve theo `Flow.toml` của package khai nó.
 6. Import vòng → **E2008** (in chuỗi file).
 7. `min_flow` lớn hơn phiên bản compiler → **E5007**. Không dùng `runtime_contract_version`.
-8. `Flow.toml` có `[package]` **và** `[project]` → E5004; `[package]` có `[permissions]` → E5004.
+8. `Flow.toml` có `[package]` **và** `[project]` → E5004; `[package]` có `[permissions]` hoặc `[package_permissions]` → E5004.
 
 ### 3.1 Chọn phiên bản
 
@@ -152,8 +152,39 @@ Phát hành một package: đẩy lên git rồi gắn tag `vX.Y.Z`. Không có 
 
 ## 4b. Quyền
 
-Package **không** cấp hay giới hạn quyền. Code package được gộp vào chương trình nên checker báo
-E3001 nếu app thiếu quyền mà package cần. `flow add` và `flow doc` in các quyền package cần.
+Package **không** tự cấp quyền. Code package được gộp vào chương trình nên checker báo E3001 nếu app thiếu quyền mà
+package cần. `flow add` và `flow doc` in các quyền package cần.
+
+Mặc định package dùng được mọi quyền của app. App thu hẹp bằng bảng `[package_permissions]` (từ 0.16.0):
+
+```toml
+[permissions]
+"network.http" = ["api.example.com:443/**"]
+"fs.read" = ["data/**"]
+
+[package_permissions]
+retry = []                    # không quyền nào
+client = ["network.http"]     # tên capability, không ghi scope
+```
+
+1. Không có bảng: như trước 0.16. Có bảng (kể cả bảng rỗng): package **không ghi tên thì không được quyền nào**, gồm cả
+   package bắc cầu. Nhờ vậy thêm package mới hay nâng phiên bản mà nó cần thêm quyền thì `flow check` dừng lại.
+2. Quyền xét ở package **chứa lời gọi API**. `a` gọi `b.tai(...)` và `b` gọi `http.get` thì `b` cần `network.http`, `a` thì không.
+3. Bảng chỉ thu hẹp: capability phải có trong `[permissions]` nữa. Thiếu ở app hay ở package đều là **E3001** lúc
+   `flow check`/`build`, thông báo nêu package, API và dòng cần thêm.
+4. Giá trị phải là mảng tên capability có thật; tên lạ, `true`, ghi một package hai lần, hoặc bảng gõ sai tên có chữ
+   `package` → **E5004**. Tên package không có trong chương trình thì không báo lỗi.
+5. `flow add` in dòng cần thêm khi app đã có bảng; không tự sửa bảng.
+
+Giới hạn, cần biết trước khi dựa vào:
+
+- Kiểm **lúc check**, không kiểm lại lúc chạy. Đủ chặt vì package chỉ là mã Flow: không `unsafe`, không FFI, API không dùng được
+  như giá trị, nên mọi lời gọi API đều thấy được trong nguồn.
+- Không có scope riêng: package được `fs.read` thì đọc được mọi đường dẫn mà `[permissions]` của app cho.
+- Hàm của app truyền vào package chạy với quyền của app. Package được phép gọi package khác vẫn nhờ được quyền của package đó.
+- `process.spawn` là chạy được chương trình bất kỳ, tức vượt mọi giới hạn khác. API không cần capability (`print`, `log`, `now`) không bị giới hạn.
+- Flow trước 0.16.0 **bỏ qua** bảng này mà không báo.
+
 
 Khi kiểm hoặc test **chính package** (Flow.toml gần nhất là `[package]`), bước kiểm tĩnh coi như app đã cấp đủ quyền,
 để package cần quyền vẫn `flow check` sạch. Binary của `flow test` không có quyền nào: chạm API cần quyền → E3002 lúc

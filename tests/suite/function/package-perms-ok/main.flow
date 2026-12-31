@@ -1,0 +1,10 @@
+// Package được cho quyền thì chạy; package không cần quyền (`math2`) không phải ghi tên; app vẫn dùng đủ quyền của app.
+use fs
+use math2.lib as m
+use reader.lib
+
+let path = "target/suite-perms/package-perms-ok.txt"
+fs.mkdir("target/suite-perms", parents: true)?
+fs.write_text(path, "abc", overwrite: true)?
+print(lib.size(path)?)
+print(m.twice(21))

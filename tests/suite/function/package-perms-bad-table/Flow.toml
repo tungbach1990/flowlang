@@ -1,0 +1,12 @@
+[project]
+name = "package-perms-bad-table"
+version = "0.1.0"
+
+[dependencies]
+reader = "packages/reader"
+
+[permissions]
+"fs.read" = ["tests/**"]
+
+[package_permission]
+reader = []

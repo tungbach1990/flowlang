@@ -392,6 +392,7 @@ fn header_with(allow_non_camel: bool) -> string {
         out = out + "#![allow(non_camel_case_types)]\n"
     }
     out = out + "use flow_core::{FlowError, FlowResult};\n"
+    out = out + "use flow_core::core::ListPush;\n"
     out = out + "use flow_core::flow_string::{ToFlow, ToRust};\n"
     out = out + "thread_local! { static __FLOW_LINE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }\n"
     out = out + "fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {\n"
@@ -3517,7 +3518,7 @@ fn emit_call(g: G, callee: list<string>, args: list<Arg>) -> result<EE, error> {
         return ok(EE { text: "(" + rendered[0] + ").len() as i64", ty: "int", g: current })
     }
     if name == "list.push" {
-        return ok(EE { text: with_lets(set.lets, rendered[0] + ".push(" + rendered[1] + ")"), ty: "unit", g: current })
+        return ok(EE { text: with_lets(set.lets, rendered[0] + ".flow_push(" + rendered[1] + ")"), ty: "unit", g: current })
     }
     return err("B3 chưa hỗ trợ gọi '" + name + "'")
 }
@@ -5475,7 +5476,25 @@ fn emit_api_bindings(g: G, program: Program, borrow records: list<RecordDecl>) -
     return ok(current)
 }
 
-fn emit_project(project: Project, wasm: bool) -> result<string, error> {
+/// Một đoạn Rust liền nhau của chương trình. `module` = "" là phần chung (kiểu, hàm của entry, `main`), ngoài
+/// ra là hàm của đúng một module.
+record RustPart {
+    module: string,
+    text: string,
+}
+
+/// Cả chương trình trong một chuỗi: đúng thứ tự `emit_project` trả về, không thêm bớt byte nào.
+fn joined(borrow parts: list<RustPart>) -> string {
+    var texts: list<string> = []
+    for part in parts {
+        list.push(texts, part.text)
+    }
+    return str.join(texts, "")
+}
+
+/// Sinh Rust theo từng phần. Mỗi module là một phần riêng để build dev ghi ra file riêng: sửa một module thì
+/// số dòng của module khác không đổi, `rustc` dùng lại được mã máy cũ của chúng (`docs/perf.md`).
+fn emit_project(project: Project, wasm: bool) -> result<list<RustPart>, error> {
     let entry = clone(project.entry)
     let units = project.units
     let all_enums = load.merge_enums(clone(entry), clone(units))
@@ -5561,6 +5580,8 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
     g = emit_pb_helpers(g, clone(entry), "")?
     // Hàm của module phát SAU hàm của entry (giống `load.rs` của seed gộp: entry trước,
     // rồi tới các module theo thứ tự `use`). Thứ tự này là một phần của golden/selfhost.
+    var parts: list<RustPart> = [RustPart { module: "", text: g.out }]
+    g.out = ""
     for unit in units {
         var unit_g = G {
             exprs: clone(unit.program.exprs),
@@ -5573,7 +5594,7 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
             records: clone(records_map),
             record_order: clone(record_order),
             env: {},
-            out: g.out,
+            out: "",
             async_fns: clone(async_fns),
             in_async: false,
             wasm: wasm,
@@ -5604,7 +5625,7 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
             pb_suffix = "__" + clone(unit.package)
         }
         unit_g = emit_pb_helpers(unit_g, unit.program, pb_suffix)?
-        g.out = unit_g.out
+        list.push(parts, RustPart { module: unit.module_name, text: unit_g.out })
         g.json_need = unit_g.json_need
     }
     for decl in entry.jobs {
@@ -5637,7 +5658,7 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
         g = emit_grpc_routes(g, clone(entry))?
     }
     g = append(g, "fn main() {\n")
-    g = append(g, "    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 12);\n")
+    g = append(g, "    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 13);\n")
     if !project.api_spans {
         g = append(g, "    flow_core::obs::api_spans(false);\n")
     }
@@ -5778,17 +5799,27 @@ fn emit_project(project: Project, wasm: bool) -> result<string, error> {
     if json_code != "" {
         g = append(g, "\n" + json_code)
     }
-    // Database cần socket TCP: không có trong trình duyệt (specs/wasm.md §2).
-    if wasm && str.contains(clone(g.out), "flow_std::redis::") {
+    list.push(parts, RustPart { module: "", text: g.out })
+    if wasm {
+        for part in parts {
+            wasm_supported(part.text)?
+        }
+    }
+    return ok(parts)
+}
+
+/// API cần socket TCP không có trong trình duyệt (specs/wasm.md §2).
+fn wasm_supported(borrow rust: string) -> result<unit, error> {
+    if str.contains(rust, "flow_std::redis::") {
         return err("E2015: redis.* không có trên wasm (--target web): trình duyệt không mở được socket TCP tới Redis")
     }
-    if wasm && str.contains(clone(g.out), "flow_std::ws::connect") {
+    if str.contains(rust, "flow_std::ws::connect") {
         return err("E2015: ws.connect không có trên wasm (--target web): trong trình duyệt dùng web.ws_open")
     }
-    if wasm && str.contains(clone(g.out), "flow_std::pg::") {
+    if str.contains(rust, "flow_std::pg::") {
         return err("E2015: pg.* không có trên wasm (--target web): trình duyệt không mở được socket TCP tới database")
     }
-    return ok(g.out)
+    return ok(())
 }
 
 // ---------------------------------------------------------------- protobuf codegen (P4.6b)

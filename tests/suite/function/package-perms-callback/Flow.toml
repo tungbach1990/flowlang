@@ -1,0 +1,11 @@
+[project]
+name = "package-perms-callback"
+version = "0.1.0"
+
+[dependencies]
+apply = "packages/apply"
+
+[permissions]
+"fs.read" = ["**"]
+
+[package_permissions]

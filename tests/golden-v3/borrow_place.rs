@@ -3,6 +3,7 @@
 #![allow(unconditional_panic, arithmetic_overflow)]
 #![allow(dead_code, unused_imports, unused_mut, unused_variables, unused_parens, non_snake_case, while_true)]
 use flow_core::{FlowError, FlowResult};
+use flow_core::core::ListPush;
 use flow_core::flow_string::{ToFlow, ToRust};
 thread_local! { static __FLOW_LINE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
 fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
@@ -50,7 +51,7 @@ fn hurt(mob: &mut Mob, by: i64) -> i64 {
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 12);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 13);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
@@ -82,7 +83,7 @@ fn main() {
                 a += 1i64;
             }
             __FLOW_LINE.with(|c| c.set(56));
-            w.areas[0i64 as usize].mobs[0i64 as usize].path.push(w.tick);
+            w.areas[0i64 as usize].mobs[0i64 as usize].path.flow_push(w.tick);
             __FLOW_LINE.with(|c| c.set(57));
             flow_core::obs::call_result("core.list.truncate", || flow_core::core::list_truncate(&mut w.areas[0i64 as usize].mobs[0i64 as usize].path, 5i64))?;
             __FLOW_LINE.with(|c| c.set(58));

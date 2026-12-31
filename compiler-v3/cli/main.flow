@@ -551,6 +551,8 @@ fn json_quote(text: string) -> string {
 record Compile {
     ir: string,
     rust: string,
+    /// Chính là `rust`, cắt theo module (xem `codegen.emit_project`).
+    parts: list<RustPart>,
     features: string,
     core_features: string,
 }
@@ -599,6 +601,8 @@ fn load_project_for_check(file: string, obs_address: string) -> result<Project, 
     var limit_keys: list<string> = []
     var limit_values: list<string> = []
     var limits = ""
+    var packages_limited = false
+    var package_grants: list<string> = []
     var obs_from_manifest = ""
     var api_spans = true
     if len(manifest_path) > 0 {
@@ -607,6 +611,12 @@ fn load_project_for_check(file: string, obs_address: string) -> result<Project, 
         grants = clone(parsed.grants_text)
         grant_caps = clone(parsed.grant_caps)
         grant_scopes = clone(parsed.grant_scopes)
+        packages_limited = parsed.packages_limited
+        for item in parsed.package_grants {
+            for cap in item.caps {
+                list.push(package_grants, item.package + "|" + cap)
+            }
+        }
         limit_keys = clone(parsed.limit_keys)
         limit_values = clone(parsed.limit_values)
         obs_from_manifest = clone(parsed.obs_address)
@@ -624,6 +634,8 @@ fn load_project_for_check(file: string, obs_address: string) -> result<Project, 
     project.grants_text = grants
     project.grant_caps = grant_caps
     project.grant_scopes = grant_scopes
+    project.packages_limited = packages_limited
+    project.package_grants = package_grants
     project.limit_keys = limit_keys
     project.limit_values = limit_values
     project.limits_text = limits
@@ -715,7 +727,8 @@ fn compile_project(project: Project, wasm: bool, tiered: bool) -> result<Compile
         fs.write_text("build/main.ir", clone(ir_text), overwrite: true)?
     }
     mark = phase_ms("ir", mark)?
-    let rust = codegen.emit_project(project, wasm)?
+    let parts = codegen.emit_project(project, wasm)?
+    let rust = codegen.joined(parts)
     mark = phase_ms("codegen", mark)?
     // `build/main.rs` chỉ để soi khi phát triển Flow; bản phát hành không rải mã sinh ra vào thư mục
     // của người dùng (muốn xem thì `flow emit`).
@@ -727,7 +740,7 @@ fn compile_project(project: Project, wasm: bool, tiered: bool) -> result<Compile
         fs.write_text("build/main.rs", clone(rust), overwrite: true)?
     }
     let _ = phase_ms("write", mark)?
-    return ok(Compile { ir: ir_text, rust: rust, features: features, core_features: core_features })
+    return ok(Compile { ir: ir_text, rust: rust, parts: parts, features: features, core_features: core_features })
 }
 
 /// Có dựng IR trong lúc build không (`FLOW_DUMP_IR=1`)? Mặc định **không**, để build nhanh.
@@ -909,6 +922,44 @@ fn write_if_changed(path: string, text: string) -> result<unit, error> {
     return ok(())
 }
 
+record ModuleFiles {
+    main: string,
+    /// `module` ở đây là tên file.
+    modules: list<RustPart>,
+}
+
+/// `main.rs` nạp mỗi module bằng `include!`: vẫn là một crate, một không gian tên, chỉ khác là số dòng của module
+/// này không phụ thuộc module kia. `rustc` ghi vị trí dòng vào kết quả tăng dần, nên gộp một file thì sửa một
+/// dòng ở đầu là biên dịch lại mọi thứ phía sau.
+fn module_files(parts: list<RustPart>) -> ModuleFiles {
+    var main = ""
+    var modules: list<RustPart> = []
+    var taken: map<string, bool> = {}
+    for part in parts {
+        if part.module == "" {
+            main = main + part.text
+        } else {
+            // Tên chỉ khác hoa/thường là cùng một file trên Windows; tên quá dài làm đường dẫn vượt 260 ký tự.
+            var base = "m_"
+            for ch in str.chars(sanitize(clone(part.module))) {
+                if len(base) < 80 {
+                    base = base + ch
+                }
+            }
+            var name = clone(base)
+            var copy = 2
+            while map.get(taken, str.lower(name)) == some(true) {
+                name = base + "_" + str(copy)
+                copy += 1
+            }
+            map.insert(taken, str.lower(name), true)
+            main = main + "include!(\"" + name + ".rs\");\n"
+            list.push(modules, RustPart { module: name + ".rs", text: part.text })
+        }
+    }
+    return ModuleFiles { main: main, modules: modules }
+}
+
 fn build_file(file: string, out: string, release: bool, offline: bool, min_size: bool, gui: bool, obs_address: string) -> result<string, error> {
     let compiled = compile_file(clone(file), false, obs_address, !release && !min_size)?
     return build_compiled(compiled, file, out, release, offline, min_size, gui)
@@ -918,14 +969,21 @@ fn build_file(file: string, out: string, release: bool, offline: bool, min_size:
 fn build_compiled(compiled: Compile, file: string, out: string, release: bool, offline: bool, min_size: bool, gui: bool) -> result<string, error> {
     let features = clone(compiled.features)
     let core_features = clone(compiled.core_features)
-    let rust = with_gui(compiled.rust, gui)
     let crates = crate_dir()?
     let stem = sanitize(stem_of(clone(file)))
     let bin = build_bin_name(clone(file), clone(stem))?
     let project = build_project_dir(clone(file), clone(stem), clone(bin))?
     fs.mkdir(join2(clone(project), "src"), parents: true)?
-    let large = is_large_program(clone(rust))
-    write_if_changed(join3(clone(project), "src", "main.rs"), clone(rust))?
+    let large = is_large_program(compiled.rust)
+    if large {
+        let files = module_files(compiled.parts)
+        for module in files.modules {
+            write_if_changed(join3(clone(project), "src", module.module), module.text)?
+        }
+        write_if_changed(join3(clone(project), "src", "main.rs"), with_gui(files.main, gui))?
+    } else {
+        write_if_changed(join3(clone(project), "src", "main.rs"), with_gui(compiled.rust, gui))?
+    }
     write_if_changed(join2(clone(project), "Cargo.toml"), cargo_manifest(clone(stem), clone(bin), clone(crates), features, core_features, large))?
     pin_runtime_lock(clone(project))?
 
@@ -2287,12 +2345,45 @@ fn command_caps(args: list<string>) -> result<unit, error> {
 /// Tập capability mà mọi module trong `src/**/*.flow` của một package sử dụng. `dirs` là các package
 /// từ git đã chọn cho **app**: không resolve lại từ manifest nằm trong cache dùng chung.
 fn package_caps(dir: string, dirs: map<string, string>) -> result<list<string>, error> {
+    var caps: list<string> = []
+    for need in package_needs(dir, dirs)? {
+        caps = add_unique(caps, clone(need.cap))
+    }
+    return ok(sort_text(caps))
+}
+
+/// `package` = "" là chính package ở `dir`, còn lại là package nó phụ thuộc.
+record PackageNeed {
+    package: string,
+    cap: string,
+}
+
+fn add_needs(needs: list<PackageNeed>, borrow package: string, borrow program: Program) -> list<PackageNeed> {
+    var ids: map<string, bool> = {}
+    for api in registry_data.all() {
+        map.insert(ids, clone(api.id), true)
+    }
+    var out = needs
+    for name in program_apis(program, [], ids) {
+        for cap in caps_of_api(clone(name)) {
+            let need = PackageNeed { package: clone(package), cap: clone(cap) }
+            if !list.contains(out, need) {
+                list.push(out, need)
+            }
+        }
+    }
+    return out
+}
+
+/// Như `package_caps` nhưng tách theo package gọi API.
+fn package_needs(dir: string, dirs: map<string, string>) -> result<list<PackageNeed>, error> {
     let src_dir = load.join_dir(clone(dir), "src")
     if !fs.exists(clone(src_dir))? {
         return ok([])
     }
+    let own = manifest.parse(fs.read_text(load.join_dir(clone(dir), "Flow.toml"))?)?.name
     let files = fs.find(clone(src_dir), "**/*.flow", limit: 5000)?
-    var caps: list<string> = []
+    var needs: list<PackageNeed> = []
     for file in files {
         var loaded: option<Project> = none()
         var failure = ""
@@ -2302,16 +2393,54 @@ fn package_caps(dir: string, dirs: map<string, string>) -> result<list<string>, 
             failure = e.message
         }
         if let project = loaded {
-            for name in project_apis(project) {
-                for cap in caps_of_api(clone(name)) {
-                    caps = add_unique(caps, clone(cap))
+            needs = add_needs(needs, "", project.entry)
+            for unit in project.units {
+                var owner = clone(unit.package)
+                if owner == own {
+                    owner = ""
                 }
+                needs = add_needs(needs, owner, unit.program)
             }
         } else {
             return err(render_diag(str.replace(file, "\\", "/"), failure)?)
         }
     }
-    return ok(sort_text(caps))
+    return ok(needs)
+}
+
+/// Dòng `[package_permissions]` cho từng package còn thiếu quyền, đủ để chép nguyên (gồm cả quyền đã cho).
+fn package_grant_lines(borrow needs: list<PackageNeed>, borrow added: string, borrow app: Manifest) -> list<string> {
+    var names: list<string> = []
+    for need in needs {
+        if need.package == "" {
+            names = add_unique(names, clone(added))
+        } else {
+            names = add_unique(names, clone(need.package))
+        }
+    }
+    var out: list<string> = []
+    for name in sort_text(names) {
+        var caps: list<string> = []
+        for item in app.package_grants {
+            if item.package == name {
+                caps = clone(item.caps)
+            }
+        }
+        let allowed = len(caps)
+        for need in needs {
+            if need.package == name || (need.package == "" && name == added) {
+                caps = add_unique(caps, clone(need.cap))
+            }
+        }
+        if len(caps) > allowed {
+            var quoted: list<string> = []
+            for cap in sort_text(caps) {
+                list.push(quoted, "\"" + cap + "\"")
+            }
+            list.push(out, name + " = [" + str.join(quoted, ", ") + "]")
+        }
+    }
+    return out
 }
 
 fn optional_cache_dir() -> string {
@@ -2362,7 +2491,17 @@ fn command_add(args: list<string>) -> result<unit, error> {
     print("  xem hàm: flow doc " + clone(added.name))
     let app_manifest = manifest.parse(fs.read_text(manifest_path)?)?
     if !app_manifest.is_package {
-        let needed = package_caps(clone(added.dir), package_dirs(cwd_manifest_path()?)?)?
+        let needs = package_needs(clone(added.dir), package_dirs(cwd_manifest_path()?)?)?
+        if app_manifest.packages_limited {
+            for line in package_grant_lines(needs, added.name, app_manifest) {
+                print("  thêm vào [package_permissions] nếu đồng ý: " + line)
+            }
+        }
+        var needed: list<string> = []
+        for need in needs {
+            needed = add_unique(needed, clone(need.cap))
+        }
+        needed = sort_text(needed)
         var missing: list<string> = []
         for cap in needed {
             if !contains_text(clone(app_manifest.grants), clone(cap)) {

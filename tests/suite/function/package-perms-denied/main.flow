@@ -1,0 +1,4 @@
+// App có quyền fs.read nhưng không cho package `reader` dùng.
+use reader.lib
+
+print(lib.size("tests/x")?)

@@ -244,6 +244,9 @@ record Project {
     /// `[permissions]` đã parse: capability + scope (scope rỗng = boolean true), phát literal Rust.
     grant_caps: list<string>,
     grant_scopes: list<list<string>>,
+    /// `[package_permissions]`: có bảng không, và các cặp `<package>|<capability>` được phép.
+    packages_limited: bool,
+    package_grants: list<string>,
     /// `[limits]` + `[runtime]` đã parse key/value để codegen phát literal.
     limit_keys: list<string>,
     limit_values: list<string>,

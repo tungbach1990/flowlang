@@ -1,0 +1,12 @@
+[project]
+name = "package-perms-app-missing"
+version = "0.1.0"
+
+[dependencies]
+reader = "packages/reader"
+
+[permissions]
+"fs.read" = ["tests/**"]
+
+[package_permissions]
+reader = ["fs.write"]

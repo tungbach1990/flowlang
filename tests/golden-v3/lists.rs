@@ -3,6 +3,7 @@
 #![allow(unconditional_panic, arithmetic_overflow)]
 #![allow(dead_code, unused_imports, unused_mut, unused_variables, unused_parens, non_snake_case, while_true)]
 use flow_core::{FlowError, FlowResult};
+use flow_core::core::ListPush;
 use flow_core::flow_string::{ToFlow, ToRust};
 thread_local! { static __FLOW_LINE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
 fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
@@ -16,7 +17,7 @@ fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
 }
 
 fn main() {
-    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 12);
+    const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 13);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
     flow_core::grants::init_grants_literal(&[("fs.read", &["examples/**", "/tmp/**"]), ("fs.write", &["examples/**", "/tmp/**"]), ("fs.delete", &["/tmp/**", "examples/**"]), ("network.http", &["example.com:443/**", "127.0.0.1:8080/**"]), ("net.listen", &["127.0.0.1:8080"]), ("process.spawn", &[]), ("env.read", &[]), ("window.manage", &[]), ("input.mouse", &[]), ("input.keyboard", &[]), ("screen.capture", &[]), ("ui.show", &[])]);
     flow_core::limits::init_limits_literal(&[("timeout", "\"10m\""), ("max_concurrency", "4"), ("max_delete_entries", "1000"), ("dry_run_required", "true")]);
@@ -31,8 +32,8 @@ fn main() {
             __FLOW_LINE.with(|c| c.set(7));
             let sorted: Vec<i64> = { let mut __v = nums.clone(); if true { __v.sort_by_key(|x| { let x = x.clone(); std::cmp::Reverse(x) }) } else { __v.sort_by_key(|x| { let x = x.clone(); x }) } __v };
             let mut stack: Vec<flow_core::FlowString> = vec![];
-            stack.push(flow_core::FlowString::from_static("a"));
-            stack.push(flow_core::FlowString::from_static("b"));
+            stack.flow_push(flow_core::FlowString::from_static("a"));
+            stack.flow_push(flow_core::FlowString::from_static("b"));
             for n in doubled.iter().cloned() {
                 flow_core::runtime::tick();
                 __FLOW_LINE.with(|c| c.set(14));

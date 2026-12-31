@@ -2038,3 +2038,149 @@ fn absolute_and_relative_builds_do_not_share_a_binary() {
     let absolute = build(&path_str(&dir.join("probe.flow")));
     assert_ne!(relative, absolute, "hai project dùng chung một file chạy");
 }
+
+/// Chương trình lớn: mỗi module một file, nên sửa một module không làm đổi file của module khác (`docs/perf.md`).
+#[test]
+fn large_program_keeps_other_modules_untouched_after_an_edit() {
+    let dir = temp_dir("split-modules");
+    std::fs::write(
+        dir.join("Flow.toml"),
+        "[project]\nname = \"split\"\nversion = \"0.1.0\"\nsrc = \"src\"\n",
+    )
+    .expect("ghi Flow.toml");
+    // `Ab` và `ab` là hai module, nhưng trên Windows `m_Ab.rs` và `m_ab.rs` là một file.
+    let module = |name: &str, extra: &str| {
+        let mut text = format!("fn {name}_top() -> int {{\n{extra}    return {name}_0(1)\n}}\n");
+        for i in 0..700 {
+            text.push_str(&format!(
+                "\nfn {name}_{i}(x: int) -> int {{\n    if x > {i} {{\n        return x - {i}\n    }}\n    return x + {i}\n}}\n"
+            ));
+        }
+        text
+    };
+    for sub in ["one", "two"] {
+        std::fs::create_dir_all(dir.join("src").join(sub)).expect("tạo thư mục");
+    }
+    std::fs::write(dir.join("src/one/Ab.flow"), module("p", "")).expect("ghi module");
+    std::fs::write(dir.join("src/two/ab.flow"), module("q", "")).expect("ghi module");
+    std::fs::write(
+        dir.join("src/main.flow"),
+        "use one.Ab\nuse two.ab\n\nprint(Ab.p_top() + ab.q_top())\n",
+    )
+    .expect("ghi main");
+
+    let build = || {
+        let out = run_in(&dir, &["build", "src/main.flow", "--out", "app.exe"]);
+        assert!(
+            out.status.success(),
+            "build: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let ran = Command::new(dir.join("app.exe")).output().expect("chạy");
+        let builds = dir.join("target").join("flow-build");
+        let mut files = std::collections::BTreeMap::new();
+        for project in std::fs::read_dir(&builds).expect("flow-build").flatten() {
+            let Ok(sources) = std::fs::read_dir(project.path().join("src")) else {
+                continue;
+            };
+            for file in sources.flatten() {
+                files.insert(
+                    file.file_name().to_string_lossy().into_owned(),
+                    std::fs::read_to_string(file.path()).expect("đọc Rust"),
+                );
+            }
+        }
+        let shown = String::from_utf8_lossy(&ran.stdout).trim().to_string();
+        (shown, files)
+    };
+
+    let (shown, before) = build();
+    assert_eq!(shown, "2");
+    assert_eq!(
+        before.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["m_Ab.rs", "m_ab_2.rs", "main.rs"]
+    );
+    assert!(before["main.rs"].contains("include!(\"m_Ab.rs\");\ninclude!(\"m_ab_2.rs\");\n"));
+
+    std::fs::write(
+        dir.join("src/one/Ab.flow"),
+        module(
+            "p",
+            "    let more = 40\n    if more > 1 {\n        return more\n    }\n",
+        ),
+    )
+    .expect("sửa module");
+    let (shown, after) = build();
+    assert_eq!(shown, "41");
+    assert_ne!(before["m_Ab.rs"], after["m_Ab.rs"]);
+    assert_eq!(before["m_ab_2.rs"], after["m_ab_2.rs"]);
+    assert_eq!(before["main.rs"], after["main.rs"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// App đang giới hạn quyền package thì `flow add` in đúng dòng cần chép, cho cả package bắc cầu.
+#[test]
+fn add_prints_package_permission_lines() {
+    let name = if cfg!(windows) {
+        "flowc3.exe"
+    } else {
+        "flowc3"
+    };
+    let flowc = manifest_dir().join("../../target/selfhost-cli").join(name);
+    if !flowc.is_file() {
+        eprintln!("bỏ qua: chưa có target/selfhost-cli/flowc3");
+        return;
+    }
+    let flowc = flowc.canonicalize().expect("đường dẫn flowc");
+    let dir = temp_dir("add-package-permissions");
+    let write = |path: &str, text: &str| {
+        let full = dir.join(path);
+        std::fs::create_dir_all(full.parent().expect("thư mục cha")).expect("tạo thư mục");
+        std::fs::write(full, text).expect("ghi file");
+    };
+    write(
+        "app/Flow.toml",
+        "[project]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\n\"fs.read\" = [\"**\"]\n\n[package_permissions]\nwrap = [\"env.read\"]\n",
+    );
+    write("app/main.flow", "print(1)\n");
+    write(
+        "wrap/Flow.toml",
+        "[package]\nname = \"wrap\"\nversion = \"0.1.0\"\n\n[dependencies]\nreader = \"../reader\"\n",
+    );
+    write(
+        "wrap/src/lib.flow",
+        "use fs\nuse reader.lib\n\npub fn both(path: string) -> result<bool, error> {\n    return ok(fs.exists(path)? && lib.size(path)? > 0)\n}\n",
+    );
+    write(
+        "reader/Flow.toml",
+        "[package]\nname = \"reader\"\nversion = \"0.1.0\"\n",
+    );
+    write(
+        "reader/src/lib.flow",
+        "use fs\n\npub fn size(path: string) -> result<int, error> {\n    return ok(len(fs.read_text(path)?))\n}\n",
+    );
+    let out = Command::new(&flowc)
+        .args(["add", "../wrap"])
+        .current_dir(dir.join("app"))
+        .output()
+        .expect("chạy được flowc");
+    let shown = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        out.status.success(),
+        "{shown}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let hints: Vec<&str> = shown
+        .lines()
+        .filter_map(|line| line.split_once("[package_permissions] nếu đồng ý: "))
+        .map(|(_, hint)| hint)
+        .collect();
+    assert_eq!(
+        hints,
+        [
+            "reader = [\"fs.read\"]",
+            "wrap = [\"env.read\", \"fs.read\"]"
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

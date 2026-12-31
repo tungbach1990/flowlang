@@ -1,0 +1,3 @@
+use reader.lib
+
+print(lib.size("tests/x")?)

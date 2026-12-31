@@ -1,0 +1,5 @@
+use reader.lib
+
+pub fn total(path: string) -> result<int, error> {
+    return ok(lib.size(path)? + 1)
+}

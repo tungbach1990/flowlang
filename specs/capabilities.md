@@ -174,3 +174,5 @@ Compiler parse `[permissions]` một lần rồi phát literal `(capability, sco
 `init_grants_literal`; runtime **không còn parse TOML manifest** trên đường binary. `init_grants(raw)`
 vẫn tồn tại cho code Rust nhúng/test (gom mảng nhiều dòng, bỏ comment `#` ngoài chuỗi).
 Kiểm tra tĩnh: `flowc check` báo `E3001` ngay khi API cần quyền mà `[permissions]` không cấp.
+
+Giới hạn quyền cho từng package bằng `[package_permissions]`: `specs/packages.md` §4b.

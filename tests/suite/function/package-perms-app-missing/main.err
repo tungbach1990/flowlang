@@ -1,0 +1,1 @@
+thiếu capability fs.write; thêm quyền đó vào [permissions]

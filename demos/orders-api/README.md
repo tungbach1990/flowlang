@@ -19,5 +19,6 @@ Kết quả: `trang: 3 x 20`, `offset trang 3: 40`, rồi bốn dòng `lần N c
 ## Nó dạy gì
 
 - Khai package bằng đường dẫn trong `Flow.toml`, dùng bằng `use <tên>.<module>`.
-- Package không cấp/giới hạn quyền: code của nó được gộp vào chương trình rồi checker kiểm như code app.
+- Package không tự cấp quyền: code của nó được gộp vào chương trình rồi checker kiểm như code app.
+- `[package_permissions]` trong `Flow.toml` ghi rõ hai package không được quyền nào: bản sau mà đòi quyền thì `flow check` báo `E3001`.
 - Hàm package có tên mangle `<package>__<module>__<hàm>` nên không đụng tên của app.

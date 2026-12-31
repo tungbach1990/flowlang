@@ -1,0 +1,4 @@
+// Gõ sai tên bảng phải báo lỗi, không âm thầm bỏ giới hạn.
+use reader.lib
+
+print(lib.size("tests/x")?)

@@ -81,7 +81,7 @@ Build web + serve + theo dõi file + `Page.reload` qua CDP (đo: build 0,86–1,
 
 ## 3. Phiên bản & artifact
 
-- `flow --version` = **0.15.0** (version workspace trong `Cargo.toml`).
+- `flow --version` = **0.16.0** (version workspace trong `Cargo.toml`).
 - Toolchain: xem `rust-toolchain.toml` (pin, không dùng latest).
 - Artifact: `release/flow` trong target dir của cargo (mặc định `target/release/flow`,
   đổi được bằng `build.target-dir` trong `.cargo/config.toml`).
@@ -306,6 +306,16 @@ Gồm việc của `learngo.md` và đợt sửa theo [neon-review.md](neon-revi
 - **Giới hạn**: property test là thử nhiều ca, không phải chứng minh; `flow verify` (SMT) chưa làm (`formal.md` §8). Khoá lạ trong
   khối `service` (gõ sai tên) vẫn bị bỏ qua im lặng. Mã nguồn và gói Windows ở
   <https://github.com/tungbach1990/flowlang>; chưa có gói cho Linux.
+
+## Flow v0.16.0 — build lại nhanh hơn, giới hạn quyền từng package
+
+- **Build dev lại chương trình lớn** sau khi sửa: server game 163 nghìn dòng từ 94–98 s còn 14 s khi thêm một hàm (`docs/perf.md`).
+  Không phải làm gì để bật.
+  Chưa áp dụng cho `--target web`.
+- **`[package_permissions]`** trong `Flow.toml` của app: ghi rõ từng package được dùng quyền nào; package không ghi tên thì không được quyền nào.
+  Không có bảng thì như cũ. Cách dùng: `docs/packages.md` §4; giới hạn: `specs/packages.md` §4b.
+- `list.push` không còn làm chậm vòng lặp phía sau nó trên Linux.
+- `RUNTIME_CONTRACT_VERSION` 12 → 13: build lại chương trình bằng Flow mới, không phải sửa mã nguồn.
 
 ## Flow v0.15.0 — bóng nắng cho cảnh 3D
 

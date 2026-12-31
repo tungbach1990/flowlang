@@ -1,0 +1,12 @@
+[project]
+name = "package-perms-unlisted"
+version = "0.1.0"
+
+[dependencies]
+wrap = "packages/wrap"
+
+[permissions]
+"fs.read" = ["tests/**"]
+
+[package_permissions]
+wrap = ["fs.read"]
