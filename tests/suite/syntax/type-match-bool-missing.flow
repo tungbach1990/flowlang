@@ -1,5 +1,5 @@
 // `match` trên bool cần đủ hai nhánh, không bắt buộc `_`.
 let on = true
 print(match on {
-    true => "bật",
-})
+        true => "bật",
+    })
