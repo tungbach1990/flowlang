@@ -1,0 +1,2 @@
+// E2010 phải ra ngay ở check, kèm vị trí của lambda, tên tham số và kiểu cần.
+print(str.trim(x => x))

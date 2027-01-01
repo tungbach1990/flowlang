@@ -1,0 +1,7 @@
+// expect: E2010
+// flowc: E2010
+//
+// Lambda sai chỗ nằm trong thân một lambda hợp lệ.
+
+let f: fn(string) -> string = x => str.trim(y => y)
+print(f("a"))

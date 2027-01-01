@@ -1,0 +1,11 @@
+// expect: E2010
+// flowc: E2010
+//
+// Method trên WsConn không có tham số hàm.
+
+fn greet(inout conn: WsConn) -> result<unit, error> {
+    conn.send(x => x)?
+    return ok(())
+}
+
+print("ok")

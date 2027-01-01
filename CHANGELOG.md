@@ -52,6 +52,8 @@ Chương trình cũ có thể bị từ chối:
 
 - `Flow.toml` có bảng lạ, khoá lạ (kể cả trong `[project]`/`[package]`) hoặc khoá đứng trước bảng đầu tiên → `E5004` lúc `flow check`, kèm số
   dòng và tên gần đúng; trước đây Flow bỏ qua trong im lặng, nên gõ sai `[permissions]` chỉ lộ ra khi thiếu quyền.
+- Lambda đưa vào tham số không phải hàm (`str.trim(x => x)`) → `E2010` lúc `flow check`; trước đây qua check sạch rồi build hỏng với `E5003`. Chương
+  trình đang build được không bị ảnh hưởng.
 
 Sửa lỗi:
 

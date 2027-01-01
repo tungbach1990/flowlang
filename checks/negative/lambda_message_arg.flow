@@ -1,0 +1,6 @@
+// expect: E2010
+// flowc: E2010
+//
+// Thông điệp của log.* cần giá trị in được, không nhận lambda.
+
+log.warn(x => x)

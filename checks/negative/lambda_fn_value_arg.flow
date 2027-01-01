@@ -1,0 +1,7 @@
+// expect: E2010
+// flowc: E2010
+//
+// Gọi biến hàm fn(int) -> int với lambda.
+
+let g: fn(int) -> int = x => x
+print(str(g(y => y)))

@@ -1,0 +1,7 @@
+// expect: E2010
+// flowc: E2010
+//
+// Tham số desc của list.sort_by là bool.
+
+let v = list.sort_by([1], key: x => x, desc: y => y)
+print("ok")

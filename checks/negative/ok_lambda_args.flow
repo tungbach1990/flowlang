@@ -1,0 +1,26 @@
+// expect: ok
+// flowc: ok
+//
+// Mọi chỗ nhận được lambda viết tại chỗ: E2010 không được chặn nhầm.
+
+enum Step {
+    Run(f: fn(int) -> int),
+}
+
+fn apply(f: fn(int) -> int, x: int) -> int {
+    return f(x)
+}
+
+let doubled = list.map([1, 2], x => x * 2)
+let big = list.filter(doubled, fn: x => x > 2)
+let sorted = list.sort_by([3, 1], key: x => x, desc: true)
+var steps: list<fn(int) -> int> = []
+list.push(steps, x => x + 1)
+list.push(steps, value: x => x + 2)
+var named: map<string, fn(int) -> int> = {}
+map.insert(named, "inc", x => x + 1)
+let maybe: option<fn(int) -> int> = some(x => x + 1)
+let step = Step.Run(x => x + 1)
+let copy: fn(int) -> int = clone(x => x + 1)
+let nested = list.map([[1, 2], [3]], xs => list.map(xs, x => x + 1))
+print(str(len(big)) + "," + str(len(sorted)) + "," + str(len(steps)) + "," + str(apply(x => x + 1, 1)) + "," + str(copy(1)) + "," + str(len(nested)))

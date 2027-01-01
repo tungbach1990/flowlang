@@ -1,0 +1,6 @@
+// expect: E2010
+// flowc: E2010
+//
+// Lambda vào tham số string của API: trước đây check sạch rồi rustc từ chối (E5003).
+
+print(str.trim(x => x))

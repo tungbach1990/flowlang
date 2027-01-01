@@ -1,0 +1,6 @@
+// expect: E2010
+// flowc: E2010
+//
+// Lambda vào tham số có tên (`fields: map<string, string>`).
+
+log.info("a", fields: x => x)

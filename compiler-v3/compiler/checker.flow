@@ -2982,6 +2982,89 @@ fn check_decode(st: St, args: list<Arg>) -> result<ExprResult, error> {
     return ok(ExprResult { ty: "result<" + want + ",error>", st: current })
 }
 
+/// Tham số kiểu `ty` (theo chữ ký) nhận được lambda viết tại chỗ không. `T` của `some`/`ok`/`list.push`… nhận mọi giá trị;
+/// `list.contains` so bằng nên không nhận hàm.
+fn param_takes_lambda(api: string, ty: string) -> bool {
+    return starts(clone(ty), "fn(") || ty == "any" || ty == "same" || (ty == "T" && api != "list.contains")
+}
+
+fn lambda_arg_error(borrow st: St, id: int, what: string, ty: string) -> string {
+    var want = ty
+    if want == "any_printable" {
+        want = "giá trị in được"
+    } else if want == "T" {
+        want = "phần tử của list"
+    }
+    return at_expr(st.exprs, id, "E2010: " + what + " cần " + want + ", không nhận lambda — chỉ list.map/list.filter/list.sort_by và chỗ có kiểu `fn(T) -> U` nhận lambda")
+}
+
+/// Lambda đưa vào tham số không phải hàm → E2010. `check_lambda` trả `unknown` nên các bước so kiểu sau không thấy lỗi này
+/// và rustc mới là nơi từ chối.
+fn check_lambda_args(borrow st: St, name: string, borrow args: list<Arg>) -> result<unit, error> {
+    var has_lambda = false
+    for arg in args {
+        if is_lambda(st, arg.value) {
+            has_lambda = true
+        }
+    }
+    // `str`/`print` và handler của `pg.transaction` có thông báo E2003 riêng.
+    if !has_lambda || name == "str" || name == "print" || name == "pg.transaction" {
+        return ok(())
+    }
+    var types: list<string> = []
+    var params: list<ApiParamInfo> = []
+    var found = false
+    if !is_builtin_name(clone(name)) {
+        if let var_ty = map.get(st.env, clone(name)) {
+            if !starts(clone(var_ty), "fn(") {
+                return ok(())
+            }
+            let ft = fn_type_parts(var_ty)?
+            types = [ft.param]
+            found = true
+        } else if let sig = fn_sig(st.fns, clone(name)) {
+            types = sig.params
+            found = true
+        }
+    }
+    if !found {
+        if let listed = map.get(st.globals.api_params, clone(name)) {
+            params = listed
+        } else {
+            types = variant_fields(st.enums, clone(name))
+        }
+    }
+    var index = 0
+    for arg in args {
+        if is_lambda(st, arg.value) {
+            if len(params) > 0 {
+                var at = index
+                if arg.name != "" {
+                    at = api_param_index(params, clone(arg.name))
+                }
+                if at >= 0 && at < len(params) && !param_takes_lambda(clone(name), clone(params[at].ty)) {
+                    return err(lambda_arg_error(st, arg.value, "tham số '" + params[at].name + "' của '" + name + "'", clone(params[at].ty)))
+                }
+            } else if index < len(types) {
+                let ty = str.replace(str.replace(clone(types[index]), "*", ""), "&", "")
+                if !starts(clone(ty), "fn(") {
+                    return err(lambda_arg_error(st, arg.value, "tham số " + str(index + 1) + " của '" + name + "'", ty))
+                }
+            }
+        }
+        index += 1
+    }
+    return ok(())
+}
+
+/// Biểu thức là lambda viết tại chỗ (không clone nút AST như `expr_is_lambda`).
+fn is_lambda(borrow st: St, id: int) -> bool {
+    return match st.exprs[id].kind {
+        ExprKind.Lambda(_, _) => true,
+        _ => false,
+    }
+}
+
 fn check_call(st: St, callee: list<string>, args: list<Arg>, line: int) -> result<ExprResult, error> {
     let callee_len = len(callee)
     var callee_first = ""
@@ -2995,6 +3078,7 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>, line: int) -> resul
     }
     let name = join(callee, ".")
     if name == "json.decode" {
+        check_lambda_args(st, clone(name), args)?
         return check_decode(st, args)
     }
     if callee_len == 2 {
@@ -3016,6 +3100,7 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>, line: int) -> resul
             }
         }
     }
+    check_lambda_args(st, clone(name), args)?
     var arg_types: list<string> = []
     var current = st
     var arg_index = 0
@@ -3133,6 +3218,10 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>, line: int) -> resul
     // `list.push(xs, v)` sai kiểu phần tử sinh Rust E0308 — kiểm bằng `list_elem_scan` (quét tới `>`).
     if name == "list.push" && len(arg_types) >= 2 {
         let elem = list_elem_scan(clone(arg_types[0]))
+        let value_at = sdf_arg_index(args, "value", 1)
+        if value_at >= 0 && elem != "unknown" && !starts(clone(elem), "fn(") && is_lambda(current, args[value_at].value) {
+            return err(lambda_arg_error(current, args[value_at].value, "phần tử đưa vào 'list.push'", elem))
+        }
         // Đối số `result` đã tự unwrap nên thứ được đưa vào list là payload.
         let pushed = value_ty(clone(arg_types[1]))
         if elem != "unknown" && pushed != "unknown" && !elem_compat(clone(elem), clone(pushed)) {
@@ -3190,6 +3279,13 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>, line: int) -> resul
         let map_ty = value_ty(clone(arg_types[0]))
         if !starts(clone(map_ty), "map<") {
             return err("E2003: '" + name + "' cần map ở tham số 1, thấy " + map_ty)
+        }
+        let insert_at = sdf_arg_index(args, "value", 2)
+        if name == "map.insert" && insert_at >= 0 && is_lambda(current, args[insert_at].value) {
+            let want = map_value_ty(inner_of(clone(map_ty)))
+            if want != "unknown" && !starts(clone(want), "fn(") {
+                return err(lambda_arg_error(current, args[insert_at].value, "value đưa vào 'map.insert'", want))
+            }
         }
         if name == "map.insert" && len(arg_types) >= 3 && arg_types[2] != "unknown" {
             let val_ty = map_value_ty(inner_of(clone(map_ty)))
@@ -3588,6 +3684,9 @@ fn check_ws_method(st: St, conn: string, owner: string, method: string, args: li
         if arg.ref_mut {
             return err("E2017: '" + shown + "' là API dựng sẵn, không có tham số inout")
         }
+        if is_lambda(current, arg.value) {
+            return err(at_expr(current.exprs, arg.value, "E2010: '" + shown + "' không nhận lambda"))
+        }
         let value = auto_unwrap(check_expr(current, arg.value)?, arg.value, "đối số của '" + shown + "'")?
         current = value.st
         list.push(arg_types, value.ty)
@@ -3706,6 +3805,9 @@ fn check_shared_value(st: St, name: string, args: list<Arg>, param: string, inde
         return err("E2023: '" + name + "' thiếu tham số bắt buộc '" + param + "'")
     }
     let id = args[at].value
+    if is_lambda(st, id) && !starts(clone(want), "fn(") {
+        return err(lambda_arg_error(st, id, "tham số '" + param + "' của '" + name + "'", want))
+    }
     let raw = check_expr(st, id)?
     let was_result = starts(clone(raw.ty), "result<")
     let value = auto_unwrap(raw, id, "đối số '" + param + "' của '" + name + "'")?

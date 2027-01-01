@@ -1,0 +1,7 @@
+// expect: E2010
+// flowc: E2010
+//
+// json.decode đi nhánh riêng trong checker.
+
+let j: int = json.decode(x => x)
+print(str(j))

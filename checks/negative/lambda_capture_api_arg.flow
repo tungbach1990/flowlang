@@ -1,0 +1,7 @@
+// expect: E2010
+// flowc: E2010
+//
+// Lambda vừa sai chỗ vừa capture: báo E2010 (sai chỗ) trước, vì bỏ capture cũng không cứu được.
+
+let n = 3
+print(str.trim(x => x + n))

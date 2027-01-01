@@ -1,0 +1,6 @@
+// expect: E2010
+// flowc: E2010
+//
+// Lambda vào builtin một từ (`len`) và qua tên ngắn của core.*.
+
+print(str(len(x => x)))

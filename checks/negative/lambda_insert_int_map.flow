@@ -1,0 +1,8 @@
+// expect: E2010
+// flowc: E2010
+//
+// map.insert vào map<string, int>, đối số có tên.
+
+var m: map<string, int> = {}
+map.insert(m, "a", value: x => x)
+print("ok")

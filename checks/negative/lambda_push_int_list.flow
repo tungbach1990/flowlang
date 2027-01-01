@@ -1,0 +1,8 @@
+// expect: E2010
+// flowc: E2010
+//
+// list.push vào list<int>.
+
+var xs: list<int> = []
+list.push(xs, x => x)
+print(str(len(xs)))

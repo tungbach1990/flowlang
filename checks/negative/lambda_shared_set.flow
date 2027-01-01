@@ -1,0 +1,10 @@
+// expect: E2010
+// flowc: E2010
+//
+// Giá trị của shared.set phải đúng kiểu ô nhớ.
+
+fn hits() -> int {
+    return 0
+}
+
+shared.set(hits, x => x)

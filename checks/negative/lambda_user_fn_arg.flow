@@ -1,0 +1,10 @@
+// expect: E2010
+// flowc: E2010
+//
+// Tham số string của hàm người dùng.
+
+fn shout(text: string) -> string {
+    return text
+}
+
+print(shout(x => x))

@@ -36,7 +36,7 @@ Khoảng mã:
 | E2007 | Không tìm thấy module | In đường dẫn file đã thử |
 | E2008 | Import vòng | In chu trình |
 | E2009 | Field/variant không tồn tại (kể cả variant enum lạ trong path hoặc nhánh `match`) | Liệt kê field/variant hợp lệ |
-| E2010 | Lambda dùng ngoài API higher-order | Chỉ API được phép |
+| E2010 | Lambda đưa vào tham số không phải hàm (`str.trim(x => x)`, `list.push` vào `list<int>`, tham số `string` của hàm người dùng, field enum không phải `fn`) | Nêu tham số, kiểu cần, và chỗ nhận được lambda |
 | E2012 | `?` dùng ngoài ngữ cảnh `result` | Đề xuất `if let`/`match` |
 | E2015 | Cấu trúc hợp lệ nhưng **chưa được compiler hiện tại hỗ trợ** (M1) — gồm chu trình kiểu record/enum, enum tự trỏ qua `option`/`result`, và API/nền chưa hỗ trợ (`return`/`break`/`continue` trong `try` hợp lệ từ 0.10.0) | Chỉ ra mốc sẽ có trong `PLAN.md` hoặc cách viết gián tiếp (`list<Self>`, arena) |
 | E2016 | Sửa/chuyển quyền giá trị đang bị vòng lặp `for` mượn | Chỉ dòng của vòng lặp `for` |

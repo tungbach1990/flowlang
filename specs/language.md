@@ -380,6 +380,9 @@ print(str(add2(1)) + "," + str(twice(x => x * 2, 3)) + "," + str(twice(inc, 1)))
 - Lambda **ngoài ngữ cảnh** `fn(T) -> U` phải có annotation khi gán (`let f: fn(int)->int = x => …`);
   `let f = x => …` hoặc `str`/`print` lambda → `E2003` (rustc không suy ra kiểu/closure không
   `Display`).
+- Lambda đưa vào tham số **không phải hàm** → `E2010`: tham số API, hàm người dùng, biến hàm, field enum, phần tử `list.push`/`map.insert`.
+  Nhận được lambda: tham số kiểu `fn(T) -> U`, ba HOF, `some`/`ok`/`clone`, và `list.push`/`map.insert` vào container chứa `fn(...)`.
+  `str`/`print` lambda giữ mã `E2003`.
 - Suy luận kiểu kết quả: `list.map` trả `list<kiểu trả của lambda>`; `map.get`/`map.remove` trả
   `option<kiểu value của map>` (map literal có kiểu `map<string, T>`); `list.sort`/`list.concat`
   trả `list<T>`; `list.pop` trả `option<T>`; `list.slice` trả `result<list<T>, error>`. Nhờ vậy `let xs = list.map([1], x =>

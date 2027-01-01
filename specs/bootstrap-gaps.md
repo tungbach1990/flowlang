@@ -415,3 +415,8 @@ Không có ca `suite` nào đỏ. Vòng ngoài các dạng ở `specs/runtime.md
 - Field đã move rồi được gán lại ở **cả hai** nhánh `if`/`else` vẫn bị coi là đã move (`E2004`). Tránh: gán một lần sau `if`, hoặc `clone`
   lúc lấy field ra.
 
+## Lambda sai chỗ mà check chưa bắt
+
+`E2010` chỉ kiểm **đối số của lời gọi**. Các dạng sau vẫn check sạch rồi build hỏng (`E5003`): `let s: string = x => x`, field record không phải
+`fn` nhận lambda, lambda ở toán tử `+` hay điều kiện `if`, và `some(x => …)`/`ok(x => …)` gán vào đích không phải `fn` (`let o: option<int> = some(x => 1)`).
+

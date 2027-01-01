@@ -1,0 +1,1 @@
+type-lambda-api-arg.flow:2:16: tham số 'text' của 'str.trim' cần string, không nhận lambda

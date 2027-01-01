@@ -1,0 +1,7 @@
+// expect: E2010
+// flowc: E2010
+//
+// HOF chỉ nhận lambda ở fn/key; đối số list là lambda thì sai.
+
+let v = list.map(x => x, y => y)
+print("ok")

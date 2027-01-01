@@ -1,0 +1,6 @@
+// expect: E2010
+// flowc: E2010
+//
+// list.contains so bằng nên không nhận hàm, dù kiểu tham số ghi T.
+
+print(str(list.contains([1], x => x)))

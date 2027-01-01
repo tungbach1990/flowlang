@@ -1465,7 +1465,7 @@ Bảng ở trên theo triệu chứng; bảng này để tra ngược từ mã. 
 |---|---|---|
 | `E1005` | dùng từ khoá làm tên | đổi tên |
 | `E2008` | hai file `use` vòng nhau, hoặc `use` ngược về file entry | tách phần chung ra module thứ ba |
-| `E2010` | lambda ở chỗ API không nhận | gán vào biến có kiểu `fn(T) -> U`, hoặc dùng vòng `for` |
+| `E2010` | lambda ở tham số không phải hàm (`str.trim(x => x)`) | truyền giá trị đúng kiểu; cần biến đổi cả list thì dùng `list.map(xs, x => str.trim(x))` |
 | `E2012` | `?` ngoài ngữ cảnh `result` | bỏ `?`; `option` thì dùng `if let` |
 | `E2016` | move hoặc sửa thứ đang bị `for` hay tham số `borrow` mượn | `clone` trước vòng lặp, hoặc gom thay đổi rồi áp sau vòng lặp |
 | `E2018` | tên dependency trùng thư mục trong `src` | đổi tên thư mục |
