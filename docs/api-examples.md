@@ -1731,7 +1731,7 @@ use math
 gfx.light(math.vec3(0.4, -1.0, -0.3), baked: 0.0)?
 gfx.shadow([12.0, 0.0, -4.0], 40.0, strength: 0.5)?  // quanh nhân vật; gọi mỗi khung được
 let house = gfx.instances(gfx.mesh_box()?, gfx.material(0.8, 0.7, 0.6)?, math.mat4_translate(12.0, 0.5, -4.0))?
-gfx.draw_instances(house)?                            // nhóm cố định đổ bóng, gfx.draw thì không
+gfx.draw_instances(house)?                            // nhóm cố định tự đổ bóng; gfx.draw và gfx.sprite cần cast: true
 gfx.flush()?
 gfx.shadow([0.0, 0.0, 0.0], 40.0, strength: 0.0)?    // tắt
 print("ok")
@@ -1752,6 +1752,7 @@ use math
 let cube = gfx.mesh_box()?
 let paint = gfx.material(0.9, 0.6, 0.2)?
 gfx.draw(cube, paint, math.mat4_translate(0.0, 0.5, 0.0))?
+gfx.draw(cube, paint, math.mat4_translate(3.0, 0.5, 0.0), cast: true)?   // đổ bóng nắng khi có gfx.shadow
 print("ok")
 ```
 
@@ -1777,7 +1778,7 @@ for value in a {
 for value in b {
     list.push(flat, value)
 }
-gfx.draw_batch(cube, paint, flat)?
+gfx.draw_batch(cube, paint, flat)?             // thêm cast: true để đổ bóng nắng
 gfx.flush()?
 print("ok")
 ```
@@ -1795,7 +1796,8 @@ for x in list.range(0, 100) {
     }
 }
 let wall = gfx.instances(cube, paint, places)? // làm một lần lúc vào cảnh
-print(str(wall))
+let moss = gfx.instances(cube, paint, math.mat4_scale(50.0, 0.1, 50.0), cast: false)?   // chỉ nhận bóng nắng, không đổ
+print(str(wall) + str(moss))
 ```
 
 ## gfx.draw_instances
@@ -1825,6 +1827,8 @@ let hero = web.image("assets/hero.png", cols: 4)?
 gfx.sprite(hero, [2.0, 0.0, -1.0], x: -16.0, y: -48.0, frame: 1, scale: 0.03, bias: 0.3)?
 // Hình điểm ảnh phóng to: `sharp` giữ nét thay vì nhoè.
 gfx.sprite(hero, [4.0, 0.0, -1.0], x: -16.0, y: -48.0, scale: 0.1, sharp: true)?
+// Đổ bóng nắng xuống đất và lên tường (cần gfx.shadow).
+gfx.sprite(hero, [6.0, 0.0, -1.0], x: -16.0, y: -48.0, scale: 0.03, cast: true)?
 gfx.flush()?
 print("ok")
 ```

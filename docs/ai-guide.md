@@ -172,7 +172,7 @@ tên `record`/`enum` bạn khai (enum được đệ quy trực tiếp — xem �
 | `db.query("... where id = " + id)` (SQL ghép chuỗi) | `pg.query("... where id = $1", [sql.int(id)])` — câu SQL **phải là string literal** (`E2020`), giá trị đi qua `params`; URL không chứa mật khẩu literal (`E2021`) |
 | game loop trên web | `web.loop(state, fn frame(game, dt) -> result<Game, error>)`; vẽ bằng `web.clear`/`web.rect`/`web.sprite`/`web.text`, đọc phím bằng `web.key`/`web.pressed`, lưu bằng `web.save`/`web.load` |
 | three.js / WebGL trên web | module `gfx` (§5.11b): `gfx.mesh`, `gfx.texture`, `gfx.material`, `gfx.instances`, `gfx.sprite`; không có shader tự viết |
-| `castShadow` / shadow map, bóng đổ | `gfx.shadow(tâm, bán_kính)?` mỗi khung, nhà và cây vẽ bằng `gfx.instances` (§5.11c) |
+| `castShadow` / shadow map, bóng đổ | `gfx.shadow(tâm, bán_kính)?` mỗi khung; nhà và cây (`gfx.instances`) tự đổ bóng, vật động và nhân vật thêm `cast: true` (§5.11c) |
 | `DataView` / `struct.pack` | `bytes.push_u16`/`push_u32`/`push_f32(data, n)?` để ghi, `bytes.u16`/`u32`/`f32(data, at)?` để đọc; luôn little-endian |
 | `fetch(url)` rồi `arrayBuffer()` trên web | `web.file_open(path)?` rồi mỗi khung hỏi `web.file_bytes(file)?` (§5.11) |
 | dùng package ngoài | `flow add github.com/<chủ>/<repo>@v1.2.0` (hoặc đường dẫn máy), rồi `use <pkg>.<mod>` ở đầu file và gọi `mod.f(...)` (`docs/packages.md`) |
@@ -618,7 +618,7 @@ web.loop(enter()?, frame)?
   xuất sẵn bằng `web.file_open` + `web.file_bytes`. Không đọc `.glb`. Bố cục từng phần: `specs/wasm.md` §12.1.
 - Vật đứng yên: `gfx.instances`. Vật chuyển động: `gfx.draw`, nhiều vật giống nhau thì `gfx.draw_batch`.
 - Lá, hàng rào: `alpha: "mask"`. Nước, kính: `"blend"`. Lửa, hào quang: `"add"`. Vật trong suốt và sprite vẽ **đúng thứ tự gọi**: gọi vật xa trước.
-- Bóng nắng: `gfx.shadow(tâm, bán_kính)` mỗi khung. Chỉ nhóm `gfx.instances` đổ bóng; `gfx.draw` và sprite chỉ nhận. Cách dùng và lỗi hay gặp: §5.11c.
+- Bóng nắng: `gfx.shadow(tâm, bán_kính)` mỗi khung. `gfx.instances` tự đổ bóng; `gfx.draw`, `gfx.draw_batch`, `gfx.sprite` chỉ đổ khi có `cast: true`. Cách dùng và lỗi hay gặp: §5.11c.
 - Hình điểm ảnh phóng to bị nhoè: `gfx.sprite(..., sharp: true)`. Hình thu nhỏ thì đừng bật. `web.sprite` chưa có tham số này.
 - Đổi cảnh thì `gfx.free_instances`, `gfx.free_mesh`, `gfx.free_texture`, `web.free_image` mọi thứ của cảnh cũ. Dùng handle đã xoá là `E4005`.
 - Đừng tính màu mới cho `gfx.material` mỗi khung: mỗi bộ tham số khác nhau là một vật liệu không giải phóng được.
@@ -628,20 +628,19 @@ web.loop(enter()?, frame)?
 ### 5.11c Bóng nắng trong cảnh 3D (từ 0.15.0)
 
 Mỗi khung gọi `gfx.shadow(tâm, bán_kính)` trước `gfx.flush`; hướng bóng lấy từ `gfx.light`. Bản đồ bóng chỉ vẽ lại khi cần, nên gọi mỗi khung không tốn.
-Mẫu dưới có đủ: nhà đổ bóng, nhân vật đi vào bóng thì tối, vệt tối tự vẽ dưới chân, mặt trời quay:
+Mẫu dưới có đủ: nhà và nhân vật đổ bóng, nhân vật đi vào bóng của nhà thì tối, mặt trời quay:
 
 ```flow
 use gfx
 use math
 
-record Town { groups: list<int>, spot: int, disc: int, hero: int, walk: float, hour: float }
+record Town { groups: list<int>, hero: int, walk: float, hour: float }
 
 fn enter() -> result<Town, error> {
     let cube = gfx.mesh_box()?
     let plane = gfx.mesh_plane()?                                  // 10×10 đơn vị
     let soil = gfx.material(0.55, 0.65, 0.4)?
     let brick = gfx.material(0.8, 0.6, 0.5)?
-    let dark = gfx.material(0.0, 0.0, 0.0, alpha: "blend", opacity: 0.35, lit: false)?
     var houses: list<float> = []
     for n in list.range(0, 4) {
         let size = math.mat4_scale(2.0, 3.0, 2.0)
@@ -654,7 +653,7 @@ fn enter() -> result<Town, error> {
             gfx.instances(plane, soil, math.mat4_scale(6.0, 1.0, 6.0))?,
             gfx.instances(cube, brick, houses)?,                   // nhóm cố định: đổ bóng
         ],
-        spot: dark, disc: plane, hero: web.image("assets/hero.png", cols: 4)?, walk: 0.0, hour: 0.0,
+        hero: web.image("assets/hero.png", cols: 4)?, walk: 0.0, hour: 0.0,
     })
 }
 
@@ -670,9 +669,7 @@ fn frame(town: Town, dt: float) -> result<Town, error> {
     for group in t.groups {
         gfx.draw_instances(group)?                                 // mọi nhóm, kể cả nhóm ngoài màn hình
     }
-    let under = math.mat4_mul(math.mat4_translate(foot[0], 0.03, foot[2]), math.mat4_scale(0.09, 1.0, 0.05))?
-    gfx.draw(t.disc, t.spot, under)?                               // nhân vật không đổ bóng: tự vẽ vệt tối (đẹp hơn: texture tròn mờ), trước sprite
-    gfx.sprite(t.hero, foot, x: -16.0, y: -32.0, scale: 0.06, sharp: true)?
+    gfx.sprite(t.hero, foot, x: -16.0, y: -32.0, scale: 0.06, sharp: true, cast: true)?   // đổ bóng xuống đất, gãy lên tường
     gfx.flush()?
     return ok(t)
 }
@@ -682,10 +679,13 @@ web.loop(enter()?, frame)?
 
 | Vẽ bằng | Đổ bóng | Nhận bóng |
 |---|---|---|
-| `gfx.instances` + `gfx.draw_instances`, vật liệu `"opaque"` hoặc `"mask"` | có; `"mask"` ra đúng lỗ của lá | có |
-| `gfx.draw`, `gfx.draw_batch` (vật chuyển động) | **không** | có |
-| vật liệu `"blend"` / `"add"` | không | `"blend"` có, `"add"` không |
-| `gfx.sprite` | không | có, đo một lần ở chân, cả hình tối đều |
+| `gfx.instances` + `gfx.draw_instances`, vật liệu `"opaque"` hoặc `"mask"` | có; `"mask"` ra đúng lỗ của lá; tắt bằng `cast: false` lúc tạo nhóm | có |
+| `gfx.draw`, `gfx.draw_batch` (vật chuyển động) | chỉ khi `cast: true` | có |
+| vật liệu `"blend"` / `"add"` | không, `cast: true` cũng không | `"blend"` có, `"add"` không |
+| `gfx.sprite` | chỉ khi `cast: true` | bóng của `gfx.instances`, đo một lần ở chân, cả hình tối đều; không nhận bóng của vật động |
+
+Nhân vật nhiều lớp hình: đặt `cast: true` cho thân, đầu, mũ (chồng nhau không đậm thêm); hào quang, thanh máu, tên thì không. Đã có `cast` thì bỏ vệt
+tối tự vẽ dưới chân. Nắng gần đỉnh đầu thì bóng của sprite chỉ còn một vệt mảnh: để nắng xiên, hoặc giữ vệt tối dưới chân cho giờ đó.
 
 Chọn tham số:
 
@@ -698,8 +698,10 @@ Chọn tham số:
 
 | Thấy | Vì sao | Sửa |
 |---|---|---|
-| không có bóng nào | nhà vẽ bằng `gfx.draw`; hoặc tâm cách nhà quá `radius`; hoặc texture chưa tải xong | dùng `gfx.instances`; tâm lấy theo nhân vật; đợi `gfx.texture_state` |
+| không có bóng nào | vẽ bằng `gfx.draw`/`gfx.sprite` mà thiếu `cast: true`; hoặc tâm cách nhà quá `radius`; hoặc texture chưa tải xong | thêm `cast: true`, nhà thì dùng `gfx.instances`; tâm lấy theo nhân vật; đợi `gfx.texture_state` |
 | nhà ra khỏi màn hình là mất bóng | code tự bỏ nhóm ngoài khung nhìn | gọi `gfx.draw_instances` cho mọi nhóm; engine tự lọc |
+| nhân vật mờ dần thì mất bóng | điểm có alpha dưới 0,5 không đổ bóng | đúng như thiết kế; tắt hẳn hình cùng lúc |
+| nhân vật có bóng nhưng đất không hiện bóng | đất vẽ ở lần `gfx.flush` trước nhân vật | vẽ đất và nhân vật trong cùng một lần `gfx.flush` |
 | chỗ râm tối hai lần | lightmap đã có bóng | `gfx.light(..., baked: 0.0)` |
 | mặt nhà khuất nắng gần như đen | mặt đó vừa không ăn `diffuse` vừa nằm trong bóng: màu chỉ còn `ambient × (1 - strength)` | tăng `ambient` (0,5–0,7) và giảm `diffuse`, hoặc giảm `strength` |
 | mái hoặc tường không đổ bóng | vật liệu một mặt, mặt đó quay lưng về phía nắng | sửa thứ tự đỉnh, hoặc `double_sided: true` |
@@ -1774,7 +1776,7 @@ Biến môi trường:
 - Không có exception ẩn; lỗi chỉ đến từ `result`/`fail()`. `check` sạch chưa chắc build được —
   luôn chạy `flow build` khi cần binary thật.
 - Mã nguồn compiler không nằm trong gói phát hành: từ gói không build lại được chính Flow.
-- `gfx` chưa có: bóng của vật chuyển động, nhiều đèn, khung xương, đọc `.glb`, shader tự viết. Mới kiểm trên Chrome; Safari, Firefox, điện thoại chưa kiểm.
+- `gfx` chưa có: sprite nhận bóng của vật động, nhiều đèn, khung xương, đọc `.glb`, shader tự viết. Mới kiểm trên Chrome; Safari, Firefox, điện thoại chưa kiểm.
 
 ### 10.7 Có gì mới theo phiên bản
 
@@ -1783,6 +1785,7 @@ Xem bản đang dùng: `flow --version`. API không có trong bản đó thì `f
 
 | Bản | Mới | Đọc | Phải sửa code cũ? |
 |---|---|---|---|
+| sau 0.16.0 (chưa phát hành) | `cast` ở `gfx.draw`, `gfx.draw_batch`, `gfx.sprite` (mặc định `false`) và `gfx.instances` (mặc định `true`): vật động và nhân vật đổ bóng nắng | §5.11c | không |
 | 0.16.0 | `[package_permissions]`: giới hạn quyền từng package. Build lại chương trình lớn sau khi sửa nhanh hơn nhiều lần | §10.4 | không |
 | 0.15.0 | `gfx.shadow`: bóng nắng của nhà và cây. `gfx.light(..., baked:)`: bỏ hoặc giữ bóng vẽ sẵn trong lightmap | §5.11c | không; không gọi `gfx.shadow` thì hình như cũ |
 | 0.14.1 | `gfx.sprite(..., sharp: true)`: hình điểm ảnh phóng to vẫn nét | §5.11b | không |

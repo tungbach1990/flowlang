@@ -713,7 +713,7 @@ Một đèn hướng cho toàn cảnh; diffuse/ambient là 3 số từ 0 trở l
 
 ### `gfx.shadow(center: list<float>, radius: float, strength: float = 0.6, size: int = 2048) -> result<unit, error>`
 
-Bóng nắng quanh center: nhóm gfx.instances che tia của gfx.light; strength 0 là tắt, size là cạnh bản đồ bóng
+Bóng nắng quanh center: vật có cast che tia của gfx.light; strength 0 là tắt, size là cạnh bản đồ bóng
 
 - capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
@@ -723,21 +723,21 @@ Sương mù tuyến tính theo độ sâu, từ near tới far; far <= 0 là t�
 
 - capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-### `gfx.draw(mesh: int, material: int, matrix: list<float>) -> result<unit, error>`
+### `gfx.draw(mesh: int, material: int, matrix: list<float>, cast: bool = false) -> result<unit, error>`
 
-Ghi một bản sao (lưới + vật liệu + mat4) để gfx.flush vẽ
-
-- capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
-
-### `gfx.draw_batch(mesh: int, material: int, transforms: list<float>) -> result<unit, error>`
-
-Ghi nhiều bản sao trong một lời gọi: `transforms` là 16 float mỗi bản sao, nối tiếp
+Ghi một bản sao (lưới + vật liệu + mat4) để gfx.flush vẽ; cast là đổ bóng nắng
 
 - capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-### `gfx.instances(mesh: int, material: int, transforms: list<float>) -> result<int, error>`
+### `gfx.draw_batch(mesh: int, material: int, transforms: list<float>, cast: bool = false) -> result<unit, error>`
 
-Nhóm bản sao cố định, ma trận nằm sẵn trên GPU (16 float mỗi bản sao); trả handle
+Ghi nhiều bản sao trong một lời gọi: `transforms` là 16 float mỗi bản sao, nối tiếp; cast là đổ bóng nắng
+
+- capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
+
+### `gfx.instances(mesh: int, material: int, transforms: list<float>, cast: bool = true) -> result<int, error>`
+
+Nhóm bản sao cố định, ma trận nằm sẵn trên GPU (16 float mỗi bản sao), đổ bóng nắng trừ khi cast false; trả handle
 
 - capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
@@ -747,9 +747,9 @@ Ghi cả nhóm bằng một lời gọi; nhóm nằm ngoài khung nhìn thì gfx
 
 - capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 
-### `gfx.sprite(image: int, at: list<float>, x: float = 0.0, y: float = 0.0, frame: int = 0, scale: float = 1.0, rotate: float = 0.0, flip: bool = false, alpha: float = 1.0, color: string = "#ffffff", bias: float = 0.0, sharp: bool = false) -> result<unit, error>`
+### `gfx.sprite(image: int, at: list<float>, x: float = 0.0, y: float = 0.0, frame: int = 0, scale: float = 1.0, rotate: float = 0.0, flip: bool = false, alpha: float = 1.0, color: string = "#ffffff", bias: float = 0.0, sharp: bool = false, cast: bool = false) -> result<unit, error>`
 
-Hình 2D của web.image đứng trong cảnh 3D tại chân `at`: x, y theo điểm ảnh, scale là đơn vị mỗi điểm ảnh, sharp giữ nét khi phóng to
+Hình 2D của web.image đứng trong cảnh 3D tại chân `at`; scale là đơn vị mỗi điểm ảnh, sharp giữ nét khi phóng to, cast đổ bóng nắng
 
 - capability: `web.gpu` · lỗi: `E4005` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 

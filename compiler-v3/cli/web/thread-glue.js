@@ -588,6 +588,7 @@ globalThis.__flowWebFreeImage = (id) => {
 globalThis.__flowWebFrameBegin = () => {
   gfxState.shadow.before = gfxState.shadow.seen;
   gfxState.shadow.seen = false;
+  gfxState.shadow.full.fresh = false;
   if (!gl) return false;
   for (const id of deadImages.splice(0)) {
     if (textures[id] && textures[id].tex) gl.deleteTexture(textures[id].tex);
@@ -1050,7 +1051,7 @@ const gfxState = {
   materials: [],
   groups: new Map(),
   nextGroup: 1,
-  buckets: new Map(), // vật động đặc/đục lỗ, theo (lưới, vật liệu, lật gương)
+  buckets: new Map(), // vật động đặc/đục lỗ, theo (lưới, vật liệu, lật gương, đổ bóng)
   solidGroups: [], // `gfx.instances` đặc/đục lỗ chờ vẽ
   ordered: { calls: 0, list: [], data: new Float32Array(16 * 64), count: 0 },
   trash: [], // GL đã bị xoá trong lúc còn lệnh vẽ chờ
@@ -1058,10 +1059,12 @@ const gfxState = {
   light: { direction: [0.4, -0.7, -0.5], diffuse: [0.75, 0.75, 0.75], ambient: [0.25, 0.25, 0.25], baked: 1 },
   shadow: {
     center: [0, 0, 0], radius: 1, strength: 0, size: 2048,
-    cast: null, castMask: null, // chương trình vẽ độ sâu từ phía mặt trời
+    cast: null, castMask: null, castSprite: null, // chương trình vẽ độ sâu từ phía mặt trời
     blank: null, // bản đồ 1x1 toàn sáng, gắn khi không có bóng: shader khai `sampler2DShadow` thì lúc nào cũng phải có texture độ sâu
-    texture: null, frame: null, bytes: 0,
-    map: null, // lần vẽ gần nhất: hướng nắng, trục, tâm, cỡ, số nhóm; `null` = chưa vẽ
+    still: { texture: null, frame: null, size: 0 }, // bản đồ chỉ có nhà cửa: vẽ lại khi cần, sprite đọc bản này
+    // Bản đồ đủ: chép `still` rồi vẽ thêm vật động và sprite có `cast`. `fresh` = khung này đã chép, lần `flush` sau vẽ thêm vào.
+    full: { texture: null, frame: null, size: 0, fresh: false },
+    map: null, // lần vẽ `still` gần nhất: hướng nắng, trục, tâm, cỡ, số nhóm; `null` = chưa vẽ
     stamp: 0, // mỗi lần vẽ một số; nhóm có mặt trong lần đó mang số này
     seen: false, // khung này đã có lần `flush` mang vật đổ bóng
     before: false, // như trên, của khung trước
@@ -1072,7 +1075,7 @@ const gfxState = {
 
 /// Số cộng dồn từ lúc mở trang, trừ hai số `*_bytes` là lượng đang giữ (texture của `gfx.texture`; lưới và nhóm của chương trình).
 globalThis.__flowGfxStats = {
-  flushes: 0, instances: 0, draw_calls: 0, triangles: 0, texture_bytes: 0, mesh_bytes: 0, shadow_bytes: 0, shadow_passes: 0,
+  flushes: 0, instances: 0, draw_calls: 0, triangles: 0, texture_bytes: 0, mesh_bytes: 0, shadow_bytes: 0, shadow_passes: 0, shadow_copies: 0,
   cpu_ms: 0, frame_ms: 0, frame_count: 0,
 };
 
@@ -1217,6 +1220,27 @@ const GFX_CAST_VERTEX = `#version 300 es
     v_uv = a_uv + u_uv;
     v_alpha = a_color.a;
     gl_Position = u_matrix * (a_model * vec4(a_position, 1.0));
+    gl_Position.z = max(gl_Position.z, -1.0); // vật động gần mặt trời hơn mọi nhà: ép về mặt gần, đừng để bị cắt mất
+  }`;
+
+/// Sprite khi đổ bóng: tấm hình dựng đứng, quay mặt về phía mặt trời (`u_side` nằm ngang). Dùng tấm quay về camera như lúc vẽ thì
+/// nắng chiếu ngang chỉ còn một vệt.
+const GFX_CAST_SPRITE_VERTEX = `#version 300 es
+  layout(location = 0) in vec3 a_at;
+  layout(location = 1) in vec2 a_offset;
+  layout(location = 2) in vec2 a_uv;
+  layout(location = 3) in vec4 a_color;
+  layout(location = 5) in float a_flags;
+  uniform mat4 u_matrix;
+  uniform vec3 u_side;
+  out vec2 v_uv;
+  out float v_alpha;
+  void main() {
+    v_uv = a_uv;
+    v_alpha = a_color.a;
+    gl_Position = u_matrix * vec4(a_at + u_side * a_offset.x + vec3(0.0, a_offset.y, 0.0), 1.0);
+    gl_Position.z = max(gl_Position.z, -1.0);
+    if (a_flags < 1.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); // không có cast: cả hình dồn vào một điểm ngoài khung
   }`;
 
 const gfxCastFragment = (mask) => `#version 300 es
@@ -1238,7 +1262,7 @@ const GFX_SPRITE_VERTEX = `#version 300 es
   layout(location = 2) in vec2 a_uv;
   layout(location = 3) in vec4 a_color;
   layout(location = 4) in float a_bias;
-  layout(location = 5) in float a_sharp;
+  layout(location = 5) in float a_flags; // 1 = sharp, 2 = cast
   uniform mat4 u_matrix;
   uniform vec3 u_eye;
   uniform vec3 u_forward;
@@ -1255,7 +1279,7 @@ const GFX_SPRITE_VERTEX = `#version 300 es
     v_color = a_color;
     // Bóng đọc một lần ở chân, nhấc lên một chút cho khỏi mặt đất: cả hình tối đều.
     if (u_shadow > 0.0) v_color.rgb *= 1.0 - u_shadow * covered(a_at - u_shadowCenter + vec3(0.0, 3.0 * u_shadowSize.z, 0.0));
-    v_sharp = a_sharp;
+    v_sharp = mod(a_flags, 2.0);
     vec3 foot = a_at - u_eye;
     float footDepth = dot(foot, u_forward);
     v_depth = footDepth;
@@ -1344,6 +1368,7 @@ function gfxEnsure() {
   gfxState.mesh = gfxProgram(GFX_MESH_VERTEX, gfxMeshFragment(false));
   gfxState.mask = gfxProgram(GFX_MESH_VERTEX, gfxMeshFragment(true));
   gfxState.sprite = gfxProgram(GFX_SPRITE_VERTEX, GFX_SPRITE_FRAGMENT);
+  gl.uniform1i(gfxState.sprite.at.u_shadowMap, 3); // sprite đọc bản đồ chỉ có nhà: đọc bản đủ thì nó tự che chân mình
   gfxState.white = gfxPixel(255, 255, 255, 255);
   gfxState.unlit = gfxPixel(0, 0, 0, 255);
   gfxState.shadow.limit = gl.getParameter(gl.MAX_TEXTURE_SIZE);
@@ -1634,13 +1659,13 @@ function gfxReserve(store, extra) {
 
 let gfxLastBucket = null; // vòng lặp vẽ nhiều vật cùng loại hỏi đi hỏi lại một ngăn
 
-function gfxBucket(mesh, material, mirrored) {
+function gfxBucket(mesh, material, mirrored, cast) {
   const last = gfxLastBucket;
-  if (last && last.mesh === mesh && last.material === material && last.mirrored === mirrored) return last;
-  const key = (mesh.id * 2 ** 26 + material.id) * 2 + (mirrored ? 1 : 0);
+  if (last && last.mesh === mesh && last.material === material && last.mirrored === mirrored && last.cast === cast) return last;
+  const key = (mesh.id * 2 ** 26 + material.id) * 4 + (cast ? 2 : 0) + (mirrored ? 1 : 0);
   let bucket = gfxState.buckets.get(key);
   if (!bucket) {
-    bucket = { mesh, material, mirrored, data: new Float32Array(16 * 16), count: 0, first: 0, used: 0 };
+    bucket = { mesh, material, mirrored, cast, data: new Float32Array(16 * 16), count: 0, first: 0, used: 0 };
     gfxState.buckets.set(key, bucket);
   }
   bucket.used = globalThis.__flowGfxStats.flushes;
@@ -1649,9 +1674,9 @@ function gfxBucket(mesh, material, mirrored) {
 }
 
 /// Ghi `count` ma trận liền nhau của `source`, cùng chiều lật.
-function gfxRecord(mesh, material, mirrored, source, from, count) {
+function gfxRecord(mesh, material, mirrored, cast, source, from, count) {
   if (material.alpha < GFX_BLEND) {
-    const bucket = gfxBucket(mesh, material, mirrored);
+    const bucket = gfxBucket(mesh, material, mirrored, cast);
     const at = gfxReserve(bucket, count);
     bucket.data.set(count * 16 === source.length ? source : source.subarray(from * 16, (from + count) * 16), at);
     return;
@@ -1687,7 +1712,7 @@ function gfxRecorded(material) {
 const gfxOne = new Float32Array(16);
 let gfxFlat = new Float32Array(0);
 
-globalThis.__flowGfxDraw = (meshId, materialId, m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15) => {
+globalThis.__flowGfxDraw = (meshId, materialId, cast, m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15) => {
   const mesh = gfxFindMesh(meshId);
   if (!mesh) return -1;
   const material = gfxState.materials[materialId];
@@ -1709,13 +1734,13 @@ globalThis.__flowGfxDraw = (meshId, materialId, m0, m1, m2, m3, m4, m5, m6, m7, 
   m[13] = m13;
   m[14] = m14;
   m[15] = m15;
-  gfxRecord(mesh, material, gfxMirrored(m, 0), m, 0, 1);
+  gfxRecord(mesh, material, gfxMirrored(m, 0), cast, m, 0, 1);
   return gfxRecorded(material);
 };
 
 // Ghi **N** bản sao trong một lời gọi: `flat` là 16 float mỗi bản sao (nối tiếp). Đây là API cần dùng khi vẽ hàng nghìn vật
 // mỗi khung — chi phí wasm→JS cho mỗi `gfx.draw` là nghẽn thật (docs/perf.md).
-globalThis.__flowGfxDrawBatch = (meshId, materialId, flat) => {
+globalThis.__flowGfxDrawBatch = (meshId, materialId, flat, cast) => {
   const mesh = gfxFindMesh(meshId);
   if (!mesh) return -1;
   const material = gfxState.materials[materialId];
@@ -1724,7 +1749,7 @@ globalThis.__flowGfxDrawBatch = (meshId, materialId, flat) => {
   if (gfxFlat.length < flat.length) gfxFlat = new Float32Array(flat.length);
   gfxFlat.set(flat);
   const matrices = gfxFlat.subarray(0, flat.length);
-  for (const run of gfxRuns(matrices)) gfxRecord(mesh, material, run.mirrored, matrices, run.first, run.count);
+  for (const run of gfxRuns(matrices)) gfxRecord(mesh, material, run.mirrored, cast, matrices, run.first, run.count);
   return gfxRecorded(material);
 };
 
@@ -1747,7 +1772,7 @@ function gfxGroupBounds(bounds, matrices) {
   return out;
 }
 
-globalThis.__flowGfxInstances = (meshId, materialId, flat) => {
+globalThis.__flowGfxInstances = (meshId, materialId, flat, cast) => {
   const mesh = gfxFindMesh(meshId);
   if (!mesh) return -1;
   const material = gfxState.materials[materialId];
@@ -1770,7 +1795,7 @@ globalThis.__flowGfxInstances = (meshId, materialId, flat) => {
   }
   const id = gfxState.nextGroup;
   gfxState.nextGroup += 1;
-  const group = { mesh, material, runs, bounds: gfxGroupBounds(mesh.bounds, matrices), buffer: null, bytes: matrices.byteLength };
+  const group = { mesh, material, cast, runs, bounds: gfxGroupBounds(mesh.bounds, matrices), buffer: null, bytes: matrices.byteLength };
   gfxState.groups.set(id, group);
   mesh.groups.add(group);
   globalThis.__flowGfxStats.mesh_bytes += group.bytes;
@@ -1883,48 +1908,148 @@ function gfxSpan(b, axis) {
   return [middle, reach];
 }
 
-/// Bản đồ bóng cho lần `flush` này, `null` = không có bóng. Nhà cửa đứng yên nên chỉ vẽ lại khi có gì đổi: nắng lệch, tâm đi xa, cỡ
-/// khác, hoặc tập nhóm khác (kể cả nhóm vừa tải xong texture). `gfx.draw` chỉ nhận bóng, không đổ bóng.
-function gfxShadowMap() {
+/// Bóng cho lần `flush` này, `null` = không có. Hai bản đồ cùng cỡ, cùng ma trận: `still` chỉ có nhà cửa, chỉ vẽ lại khi có gì đổi
+/// (nắng lệch, tâm đi xa, cỡ khác, tập nhóm khác, kể cả nhóm vừa tải xong texture); `full` thêm vật động và sprite có `cast`, dựng mỗi
+/// khung. Không có gì động đổ bóng thì không đụng tới `full`.
+function gfxShadowMap(view, moving, spriteVerts, spriteBatches) {
   const { shadow, light, solidGroups } = gfxState;
   const bright = Math.hypot(...light.direction);
   if (!(shadow.strength > 0 && bright > 0 && bright < Infinity)) return null;
-  const casters = solidGroups.filter(
-    ({ runs, material }) => runs.length > 0 && gfxResolve(material.texture, gfxState.white) && gfxResolve(material.lightmap, gfxState.unlit),
-  );
-  const { map } = shadow;
-  // Khung chia nhiều lần `flush`, lần này chỉ có vật động hoặc sprite: dùng bóng của lần có nhà cửa, đừng vẽ đè bản đồ rỗng.
-  if (map && casters.length === 0 && (shadow.seen || shadow.before)) return map;
-  shadow.seen ||= casters.length > 0;
-  const size = Math.min(shadow.size, shadow.limit);
-  const sun = gfxNormalize(light.direction);
-  const spare = shadow.radius * GFX_SHADOW_SPARE;
-  const still =
-    map && map.size === size && map.radius === shadow.radius && map.count === casters.length &&
-    casters.every((group) => group.stamp === shadow.stamp) &&
-    Math.hypot(...sun.map((value, k) => value - map.axes.forward[k])) <= GFX_SHADOW_TURN &&
-    Math.abs(gfxDot(shadow.center, map.axes.right) - map.x) <= spare && Math.abs(gfxDot(shadow.center, map.axes.up) - map.y) <= spare;
-  if (!still) shadow.map = gfxCastShadows(casters, size, sun);
-  return shadow.map;
+  const loaded = (material) => gfxResolve(material.texture, gfxState.white) && gfxResolve(material.lightmap, gfxState.unlit);
+  const casters = solidGroups.filter(({ cast, runs, material }) => cast && runs.length > 0 && loaded(material));
+  // Khung chia nhiều lần `flush`, lần này không có nhà cửa: dùng bóng của lần có nhà cửa, đừng vẽ đè bản đồ rỗng.
+  if (!(shadow.map && casters.length === 0 && (shadow.seen || shadow.before))) {
+    shadow.seen ||= casters.length > 0;
+    const size = Math.min(shadow.size, shadow.limit);
+    const sun = gfxNormalize(light.direction);
+    if (!gfxStillGood(casters, size, sun)) shadow.map = gfxCastShadows(casters, size, sun);
+  }
+  const movers = moving.filter(({ cast, material }) => cast && loaded(material));
+  const sprites = [];
+  for (let at = 0; at < spriteBatches.length; at += 5) {
+    const [image, first, count, , cast] = spriteBatches.subarray(at, at + 5);
+    if (cast && textures[image]?.tex) sprites.push({ texture: textures[image].tex, first, count });
+  }
+  const { map, full } = shadow;
+  // Không có nhà nào trong vùng thì bản đồ `still` trống, đổi chiều sâu của nó không phải vẽ lại gì.
+  if (map.empty && !full.fresh) gfxFitDepth(map, movers, sprites, spriteVerts);
+  if (movers.length > 0 || sprites.length > 0) gfxCastMoving(map, movers, sprites, gfxSpriteSide(map.axes.forward, view.right));
+  return map;
 }
 
-function gfxCastShadows(casters, size, sun) {
+/// Bản đồ nhà cửa đang có còn dùng được không.
+function gfxStillGood(casters, size, sun) {
+  const { shadow } = gfxState;
+  const { map } = shadow;
+  if (!map || map.size !== size || map.radius !== shadow.radius || map.count !== casters.length) return false;
+  if (!casters.every((group) => group.stamp === shadow.stamp)) return false;
+  if (Math.hypot(...sun.map((value, k) => value - map.axes.forward[k])) > GFX_SHADOW_TURN) return false;
+  const { right, up, forward } = map.axes;
+  const spare = shadow.radius * GFX_SHADOW_SPARE;
+  if (Math.abs(gfxDot(shadow.center, right) - map.x) > spare || Math.abs(gfxDot(shadow.center, up) - map.y) > spare) return false;
+  return map.empty || gfxDot(shadow.center, forward) + shadow.radius <= map.far;
+}
+
+/// Bản đồ trống: chiều sâu theo vùng bóng và những vật động sắp vẽ.
+function gfxFitDepth(map, movers, sprites, spriteVerts) {
+  const { center, radius } = gfxState.shadow;
+  const { forward } = map.axes;
+  const middle = gfxDot(center, forward);
+  let near = middle - radius;
+  let far = middle + radius;
+  const cover = (depth, reach) => {
+    near = Math.min(near, depth - reach);
+    far = Math.max(far, depth + reach);
+  };
+  for (const { mesh, data, count } of movers) cover(...gfxSpan(gfxGroupBounds(mesh.bounds, data.subarray(0, count * 16)), forward));
+  const floats = new Float32Array(spriteVerts.buffer, spriteVerts.byteOffset, spriteVerts.length);
+  for (const { first, count } of sprites) {
+    for (let at = first * 40; at < (first + count) * 40; at += 10) {
+      if (floats[at + 9] > 1.5) cover(gfxDot(floats.subarray(at, at + 3), forward), Math.hypot(floats[at + 3], floats[at + 4]));
+    }
+  }
+  const margin = (far - near) * 0.01 + 1e-3;
+  map.near = near - margin;
+  map.far = far + margin;
+}
+
+/// Trục ngang của tấm sprite khi đổ bóng: vuông góc với hướng nắng trên mặt đất, cùng phía với bên phải của camera để hình không bị lật.
+function gfxSpriteSide(sun, right) {
+  if (Math.hypot(sun[0], sun[2]) < 0.02) return right; // nắng gần thẳng đứng: không có hướng nào trên mặt đất
+  const side = gfxNormalize([sun[2], 0, -sun[0]]);
+  return gfxDot(side, right) >= 0 ? side : side.map((value) => -value);
+}
+
+/// Gắn bản đồ `store` làm đích vẽ, dựng lại nếu khác cỡ.
+function gfxShadowTarget(store, size) {
+  store.frame ??= gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, store.frame);
+  if (store.size === size) return;
+  gl.activeTexture(gl.TEXTURE2);
+  if (store.texture) gl.deleteTexture(store.texture);
+  store.texture = gfxDepthTexture(size);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, store.texture, 0);
+  gl.drawBuffers([gl.NONE]);
+  gl.readBuffer(gl.NONE);
+  globalThis.__flowGfxStats.shadow_bytes += (size * size - store.size * store.size) * 4;
+  store.size = size;
+}
+
+/// Chạy `draw(pass)` với đích vẽ là bản đồ bóng, rồi trả lại khung hình của trang.
+function gfxCasting(size, draw) {
   const { shadow } = gfxState;
   if (!shadow.cast) {
     shadow.cast = gfxProgram(GFX_CAST_VERTEX, gfxCastFragment(false));
     shadow.castMask = gfxProgram(GFX_CAST_VERTEX, gfxCastFragment(true));
-    shadow.frame = gl.createFramebuffer();
+    shadow.castSprite = gfxProgram(GFX_CAST_SPRITE_VERTEX, gfxCastFragment(true));
   }
-  gl.activeTexture(gl.TEXTURE2);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, shadow.frame);
-  if (shadow.map?.size !== size) {
-    if (shadow.texture) gl.deleteTexture(shadow.texture);
-    shadow.texture = gfxDepthTexture(size);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadow.texture, 0);
-    gl.drawBuffers([gl.NONE]);
-    gl.readBuffer(gl.NONE);
-    globalThis.__flowGfxStats.shadow_bytes = size * size * 4;
+  const viewport = gl.getParameter(gl.VIEWPORT);
+  gl.viewport(0, 0, size, size);
+  gl.enable(gl.POLYGON_OFFSET_FILL);
+  gl.polygonOffset(1, 4);
+  draw({ program: null, bound: [null, null], cull: null, mirrored: null });
+  gl.disable(gl.POLYGON_OFFSET_FILL);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(...viewport);
+}
+
+function gfxCastUse(pass, program, matrix) {
+  if (pass.program === program) return;
+  pass.program = program;
+  gl.useProgram(program.handle);
+  gl.uniformMatrix4fv(program.at.u_matrix, false, matrix);
+}
+
+function gfxCastPaint(pass, material, matrix) {
+  const mask = material.alpha === GFX_MASK;
+  const program = mask ? gfxState.shadow.castMask : gfxState.shadow.cast;
+  gfxCastUse(pass, program, matrix);
+  if (mask) {
+    gfxBindTexture(pass, 0, gfxResolve(material.texture, gfxState.white));
+    gl.uniform2f(program.at.u_uv, material.u, material.v);
+    gl.uniform1f(program.at.u_opacity, material.color[3]);
+    gl.uniform1f(program.at.u_cutoff, material.cutoff);
   }
+  gfxCull(pass, !material.doubleSided);
+}
+
+const gfxMaskLast = (a, b) => a.material.alpha - b.material.alpha;
+
+/// Ma trận từ thế giới tới bản đồ bóng, lúc vẽ độ sâu.
+function gfxCastMatrix({ axes, half, x, y, near, far }) {
+  const matrix = new Float32Array(16);
+  const rows = [[axes.right, 1 / half, -x / half], [axes.up, 1 / half, -y / half], [axes.forward, 2 / (far - near), -(far + near) / (far - near)]];
+  rows.forEach(([axis, scale, move], row) => {
+    for (let column = 0; column < 3; column += 1) matrix[column * 4 + row] = axis[column] * scale;
+    matrix[12 + row] = move;
+  });
+  matrix[15] = 1;
+  return matrix;
+}
+
+function gfxCastShadows(casters, size, sun) {
+  const { shadow } = gfxState;
+  shadow.full.fresh = false;
   shadow.stamp += 1;
   for (const group of casters) group.stamp = shadow.stamp;
 
@@ -1934,9 +2059,10 @@ function gfxCastShadows(casters, size, sun) {
   // Tâm nằm đúng lưới điểm ảnh của bản đồ: đi tới đâu thì mép bóng vẫn rơi vào cùng chỗ, không rung.
   const x = Math.round(gfxDot(shadow.center, axes.right) / texel) * texel;
   const y = Math.round(gfxDot(shadow.center, axes.up) / texel) * texel;
-  // Lọc theo khung nhìn của mặt trời, không theo camera. Vật ở phía mặt trời dù xa mấy vẫn đổ bóng vào vùng này, nên chiều sâu ôm hết.
+  // Lọc theo khung nhìn của mặt trời, không theo camera. Nhà ở phía mặt trời dù xa mấy vẫn đổ bóng vào vùng này, nên chiều sâu ôm hết.
+  // Phía xa ôm thêm cả vùng bóng: nhân vật đứng khuất hẳn sau mọi nhà vẫn phải nằm trong bản đồ.
   let near = Infinity;
-  let far = -Infinity;
+  let far = gfxDot(shadow.center, axes.forward) + half;
   const inside = casters.filter(({ bounds }) => {
     const [across, wide] = gfxSpan(bounds, axes.right);
     const [along, tall] = gfxSpan(bounds, axes.up);
@@ -1946,47 +2072,56 @@ function gfxCastShadows(casters, size, sun) {
     far = Math.max(far, depth + reach);
     return true;
   });
-  if (inside.length === 0) [near, far] = [0, 1];
+  const empty = inside.length === 0;
+  if (empty) near = far - 2 * half;
   const margin = (far - near) * 0.01 + 1e-3;
   near -= margin;
   far += margin;
 
-  const matrix = new Float32Array(16);
-  const rows = [[axes.right, 1 / half, -x / half], [axes.up, 1 / half, -y / half], [axes.forward, 2 / (far - near), -(far + near) / (far - near)]];
-  rows.forEach(([axis, scale, move], row) => {
-    for (let column = 0; column < 3; column += 1) matrix[column * 4 + row] = axis[column] * scale;
-    matrix[12 + row] = move;
+  const map = { size, radius: shadow.radius, count: casters.length, empty, axes, x, y, near, far, half, texel };
+  const matrix = gfxCastMatrix(map);
+  gfxShadowTarget(shadow.still, size);
+  gfxCasting(size, (pass) => {
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    for (const { mesh, material, runs } of inside.sort(gfxMaskLast)) {
+      gfxCastPaint(pass, material, matrix);
+      for (const run of runs) gfxDrawRun(pass, mesh, run.vao, run.mirrored, run.count);
+    }
   });
-  matrix[15] = 1;
-
-  const viewport = gl.getParameter(gl.VIEWPORT);
-  gl.viewport(0, 0, size, size);
-  gl.clear(gl.DEPTH_BUFFER_BIT);
-  gl.enable(gl.POLYGON_OFFSET_FILL);
-  gl.polygonOffset(1, 4);
-  const pass = { program: null, bound: [null, null], cull: null, mirrored: null };
-  for (const { mesh, material, runs } of inside.sort((a, b) => a.material.alpha - b.material.alpha)) {
-    const mask = material.alpha === GFX_MASK;
-    const program = mask ? shadow.castMask : shadow.cast;
-    if (pass.program !== program) {
-      pass.program = program;
-      gl.useProgram(program.handle);
-      gl.uniformMatrix4fv(program.at.u_matrix, false, matrix);
-    }
-    if (mask) {
-      gfxBindTexture(pass, 0, gfxResolve(material.texture, gfxState.white));
-      gl.uniform2f(program.at.u_uv, material.u, material.v);
-      gl.uniform1f(program.at.u_opacity, material.color[3]);
-      gl.uniform1f(program.at.u_cutoff, material.cutoff);
-    }
-    gfxCull(pass, !material.doubleSided);
-    for (const run of runs) gfxDrawRun(pass, mesh, run.vao, run.mirrored, run.count);
-  }
-  gl.disable(gl.POLYGON_OFFSET_FILL);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  gl.viewport(...viewport);
   globalThis.__flowGfxStats.shadow_passes += 1;
-  return { size, radius: shadow.radius, count: casters.length, axes, x, y, near, far, half, texel };
+  return map;
+}
+
+/// Vẽ thêm vật động và sprite vào bản đồ đủ; lần đầu trong khung thì chép bản đồ nhà cửa sang trước.
+function gfxCastMoving(map, movers, sprites, side) {
+  const { still, full } = gfxState.shadow;
+  const { size } = map;
+  gfxShadowTarget(full, size);
+  if (!full.fresh) {
+    full.fresh = true;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, still.frame);
+    // Cùng cỡ, cùng định dạng, chép cả tấm: Direct3D 11 chỉ nhận kiểu chép độ sâu này.
+    gl.blitFramebuffer(0, 0, size, size, 0, 0, size, size, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    globalThis.__flowGfxStats.shadow_copies += 1;
+  }
+  const matrix = gfxCastMatrix(map);
+  gfxCasting(size, (pass) => {
+    for (const { mesh, material, mirrored, first, count } of [...movers].sort(gfxMaskLast)) {
+      gfxCastPaint(pass, material, matrix);
+      gfxDrawMoving(pass, mesh, mirrored, first, count);
+    }
+    if (sprites.length === 0) return;
+    const { castSprite } = gfxState.shadow;
+    gfxCastUse(pass, castSprite, matrix);
+    gl.uniform3fv(castSprite.at.u_side, side);
+    gl.uniform1f(castSprite.at.u_opacity, 1);
+    gl.uniform1f(castSprite.at.u_cutoff, 0.5);
+    gfxCull(pass, false);
+    for (const { texture, first, count } of sprites) {
+      gfxBindTexture(pass, 0, texture);
+      gfxDrawQuads(first, count);
+    }
+  });
 }
 
 /// Uniform của bóng cho một chương trình. Ma trận tính từ tâm **hiện tại** (số nhỏ, f32 đủ chính xác) tới toạ độ 0..1 của bản đồ.
@@ -2153,6 +2288,14 @@ function gfxUploadSprites(verts) {
   gl.bindVertexArray(null);
 }
 
+/// Vẽ `count` hình trong buffer sprite, bắt đầu từ `first`.
+function gfxDrawQuads(first, count) {
+  gl.bindVertexArray(gfxState.sprites.vao);
+  gl.drawElements(gl.TRIANGLES, count * 6, gl.UNSIGNED_INT, first * 24);
+  globalThis.__flowGfxStats.draw_calls += 1;
+  globalThis.__flowGfxStats.triangles += count * 2;
+}
+
 function gfxDrawSprites(pass, imageId, first, count) {
   const record = textures[imageId];
   if (!record || !record.tex) return;
@@ -2160,10 +2303,7 @@ function gfxDrawSprites(pass, imageId, first, count) {
   gfxBindTexture(pass, 0, record.tex);
   gfxCull(pass, false); // hình lật ngược hoặc `scale` âm vẫn hiện
   gfxBlend(pass, false);
-  gl.bindVertexArray(gfxState.sprites.vao);
-  gl.drawElements(gl.TRIANGLES, count * 6, gl.UNSIGNED_INT, first * 24);
-  globalThis.__flowGfxStats.draw_calls += 1;
-  globalThis.__flowGfxStats.triangles += count * 2;
+  gfxDrawQuads(first, count);
 }
 
 /// Thứ tự vẽ vật đặc: đục lỗ sau, rồi gom theo thứ tốn công đổi nhất.
@@ -2196,9 +2336,13 @@ function gfxFlushBody(spriteVerts, spriteBatches) {
   gl.vertexAttrib4f(4, 1, 1, 1, 1);
   gl.enable(gl.DEPTH_TEST);
   gl.disable(gl.BLEND);
-  pass.map = gfxShadowMap();
-  gl.activeTexture(gl.TEXTURE2);
-  gl.bindTexture(gl.TEXTURE_2D, pass.map ? gfxState.shadow.texture : gfxState.shadow.blank);
+  const { shadow } = gfxState;
+  pass.map = gfxShadowMap(view, moving, spriteVerts, spriteBatches);
+  const maps = pass.map ? [shadow.full.fresh ? shadow.full.texture : shadow.still.texture, shadow.still.texture] : [shadow.blank, shadow.blank];
+  maps.forEach((texture, index) => {
+    gl.activeTexture(gl.TEXTURE2 + index); // 2: lưới, 3: sprite
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+  });
 
   for (const item of [...moving, ...solidGroups].sort(gfxCompare)) {
     if (item.runs) gfxDrawGroup(pass, item);
@@ -2211,7 +2355,7 @@ function gfxFlushBody(spriteVerts, spriteBatches) {
   // Sprite ghi khi đã có `limit` lời gọi vật trong suốt trở xuống thì nằm trước lời gọi thứ `limit`.
   const spritesUpTo = (limit) => {
     const from = sprite;
-    for (; sprite < spriteBatches.length && spriteBatches[sprite + 3] <= limit; sprite += 4) {
+    for (; sprite < spriteBatches.length && spriteBatches[sprite + 3] <= limit; sprite += 5) {
       gfxDrawSprites(pass, spriteBatches[sprite], spriteBatches[sprite + 1], spriteBatches[sprite + 2]);
     }
     return sprite > from;

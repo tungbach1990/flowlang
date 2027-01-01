@@ -199,6 +199,7 @@ struct Standing {
     color: [f64; 4],
     bias: f64,
     sharp: bool,
+    cast: bool,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -266,6 +267,7 @@ mod imp {
         fn js_draw(
             mesh: f64,
             material: f64,
+            cast: bool,
             m0: f64,
             m1: f64,
             m2: f64,
@@ -285,14 +287,14 @@ mod imp {
         ) -> i32;
         /// Kết quả như [`js_draw`].
         #[wasm_bindgen(js_name = __flowGfxDrawBatch)]
-        fn js_draw_batch(mesh: f64, material: f64, flat: &[f64]) -> i32;
+        fn js_draw_batch(mesh: f64, material: f64, flat: &[f64], cast: bool) -> i32;
         /// Trả handle, hoặc -1/-2 như [`js_draw`].
         #[wasm_bindgen(js_name = __flowGfxInstances)]
-        fn js_instances(mesh: f64, material: f64, flat: &[f64]) -> f64;
+        fn js_instances(mesh: f64, material: f64, flat: &[f64], cast: bool) -> f64;
         /// Kết quả như [`js_draw`]; -3 = nhóm không tồn tại.
         #[wasm_bindgen(js_name = __flowGfxDrawInstances)]
         fn js_draw_instances(instances: f64) -> i32;
-        /// `verts`: 10 từ 32 bit mỗi đỉnh, 4 đỉnh mỗi hình; `batches`: `[ảnh, hình đầu, số hình, thứ tự]`.
+        /// `verts`: 10 từ 32 bit mỗi đỉnh, 4 đỉnh mỗi hình; `batches`: `[ảnh, hình đầu, số hình, thứ tự, có hình đổ bóng]`.
         #[wasm_bindgen(js_name = __flowGfxFlush)]
         fn js_flush(verts: &[u32], batches: &[u32]);
         #[wasm_bindgen(js_name = __flowGfxFreeMesh)]
@@ -306,7 +308,7 @@ mod imp {
     thread_local! {
         /// Vật liệu đã tạo theo bit của mọi tham số: gọi lại mỗi khung không tạo thêm.
         static MATERIALS: RefCell<BTreeMap<[u64; 10], i64>> = const { RefCell::new(BTreeMap::new()) };
-        /// Đỉnh sprite của lần `flush` tới: `at` (3 f32), lệch theo màn hình (2 f32), uv (2 f32), màu (4 u8), bias (f32), sharp (f32, 0/1).
+        /// Đỉnh sprite của lần `flush` tới: `at` (3 f32), lệch theo màn hình (2 f32), uv (2 f32), màu (4 u8), bias (f32), cờ (f32: 1 = sharp, 2 = cast).
         static SPRITES: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
         static SPRITE_BATCHES: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
         /// Số lời gọi vẽ vật trong suốt kể từ lần `flush` trước: chỗ chen của sprite trong thứ tự gọi.
@@ -470,11 +472,12 @@ mod imp {
         Ok(())
     }
 
-    pub fn draw(mesh: i64, material: i64, matrix: &[f64; 16]) -> FlowResult<()> {
+    pub fn draw(mesh: i64, material: i64, matrix: &[f64; 16], cast: bool) -> FlowResult<()> {
         let m = matrix;
         let code = js_draw(
             mesh as f64,
             material as f64,
+            cast,
             m[0],
             m[1],
             m[2],
@@ -495,13 +498,13 @@ mod imp {
         ordered("draw", code)
     }
 
-    pub fn draw_batch(mesh: i64, material: i64, matrices: &[f64]) -> FlowResult<()> {
-        let code = js_draw_batch(mesh as f64, material as f64, matrices);
+    pub fn draw_batch(mesh: i64, material: i64, matrices: &[f64], cast: bool) -> FlowResult<()> {
+        let code = js_draw_batch(mesh as f64, material as f64, matrices, cast);
         ordered("draw_batch", code)
     }
 
-    pub fn instances(mesh: i64, material: i64, matrices: &[f64]) -> FlowResult<i64> {
-        let id = js_instances(mesh as f64, material as f64, matrices);
+    pub fn instances(mesh: i64, material: i64, matrices: &[f64], cast: bool) -> FlowResult<i64> {
+        let id = js_instances(mesh as f64, material as f64, matrices, cast);
         Ok(drawn("instances", id)? as i64)
     }
 
@@ -518,6 +521,7 @@ mod imp {
         let corners =
             crate::web::cell_corners(sprite.x, sprite.y, cell.width, cell.height, sprite.rotate);
         let order = ORDERED.with(Cell::get);
+        let flags = f32::from(u8::from(sprite.sharp) + 2 * u8::from(sprite.cast));
         let color = u32::from_le_bytes(sprite.color.map(|c| (c * 255.0).round() as u8));
         SPRITES.with(|verts| {
             let mut verts = verts.borrow_mut();
@@ -529,17 +533,18 @@ mod imp {
                 verts.extend(place.map(|value| (value as f32).to_bits()));
                 verts.push(color);
                 verts.push((sprite.bias as f32).to_bits());
-                verts.push(f32::from(u8::from(sprite.sharp)).to_bits());
+                verts.push(flags.to_bits());
             }
             SPRITE_BATCHES.with(|batches| {
                 let mut batches = batches.borrow_mut();
-                if let Some([texture, _, count, last]) = batches.last_chunk_mut::<4>() {
+                if let Some([texture, _, count, last, cast]) = batches.last_chunk_mut::<5>() {
                     if *texture == cell.texture as u32 && *last == order {
                         *count += 1;
+                        *cast |= u32::from(sprite.cast);
                         return;
                     }
                 }
-                batches.extend([cell.texture as u32, first, 1, order]);
+                batches.extend([cell.texture as u32, first, 1, order, u32::from(sprite.cast)]);
             });
         });
         Ok(())
@@ -651,15 +656,25 @@ mod imp {
         unsupported("fog")
     }
 
-    pub fn draw(_mesh: i64, _material: i64, _matrix: &[f64; 16]) -> FlowResult<()> {
+    pub fn draw(_mesh: i64, _material: i64, _matrix: &[f64; 16], _cast: bool) -> FlowResult<()> {
         unsupported("draw")
     }
 
-    pub fn draw_batch(_mesh: i64, _material: i64, _matrices: &[f64]) -> FlowResult<()> {
+    pub fn draw_batch(
+        _mesh: i64,
+        _material: i64,
+        _matrices: &[f64],
+        _cast: bool,
+    ) -> FlowResult<()> {
         unsupported("draw_batch")
     }
 
-    pub fn instances(_mesh: i64, _material: i64, _matrices: &[f64]) -> FlowResult<i64> {
+    pub fn instances(
+        _mesh: i64,
+        _material: i64,
+        _matrices: &[f64],
+        _cast: bool,
+    ) -> FlowResult<i64> {
         unsupported("instances")
     }
 
@@ -834,10 +849,10 @@ pub fn fog(color: &str, near: f64, far: f64) -> FlowResult<()> {
     imp::fog(color, near, far)
 }
 
-/// Ghi một bản sao cho lần `gfx.flush` tới.
-pub fn draw(mesh: i64, material: i64, matrix: &[f64]) -> FlowResult<()> {
+/// Ghi một bản sao cho lần `gfx.flush` tới; `cast` = đổ bóng nắng.
+pub fn draw(mesh: i64, material: i64, matrix: &[f64], cast: bool) -> FlowResult<()> {
     let m = transform(matrix)?;
-    imp::draw(mesh, material, &m)
+    imp::draw(mesh, material, &m, cast)
 }
 
 fn whole_matrices(what: &str, matrices: &[f64]) -> FlowResult<()> {
@@ -852,16 +867,16 @@ fn whole_matrices(what: &str, matrices: &[f64]) -> FlowResult<()> {
 
 /// Ghi **nhiều** bản sao trong **một** lời gọi: `matrices` là 16 float mỗi bản sao (nối tiếp).
 /// Dùng khi cần hàng nghìn bản sao mỗi khung — mỗi lời gọi wasm→JS có chi phí thật.
-pub fn draw_batch(mesh: i64, material: i64, matrices: &[f64]) -> FlowResult<()> {
+pub fn draw_batch(mesh: i64, material: i64, matrices: &[f64], cast: bool) -> FlowResult<()> {
     whole_matrices("draw_batch", matrices)?;
-    imp::draw_batch(mesh, material, matrices)
+    imp::draw_batch(mesh, material, matrices, cast)
 }
 
-/// Nhóm bản sao cố định: ma trận lên GPU một lần.
-pub fn instances(mesh: i64, material: i64, matrices: &[f64]) -> FlowResult<i64> {
+/// Nhóm bản sao cố định: ma trận lên GPU một lần. `cast: false` thì chỉ nhận bóng nắng.
+pub fn instances(mesh: i64, material: i64, matrices: &[f64], cast: bool) -> FlowResult<i64> {
     whole_matrices("instances", matrices)?;
     finite("instances", matrices)?;
-    imp::instances(mesh, material, matrices)
+    imp::instances(mesh, material, matrices, cast)
 }
 
 /// Ghi cả nhóm cho lần `gfx.flush` tới.
@@ -884,6 +899,7 @@ pub fn sprite(
     color: &str,
     bias: f64,
     sharp: bool,
+    cast: bool,
 ) -> FlowResult<()> {
     let at = vec3(at, "sprite")?;
     finite("sprite", &at)?;
@@ -901,6 +917,7 @@ pub fn sprite(
         color: [red, green, blue, own_alpha * alpha.clamp(0.0, 1.0)],
         bias,
         sharp,
+        cast,
     })
 }
 
@@ -1039,10 +1056,10 @@ mod tests {
             code(fog("#12", 1.0, 2.0)),
             code(fog(white, 5.0, 5.0)),
             code(fog(white, f64::INFINITY, 0.0)),
-            code(draw(0, 0, &zero)),
-            code(draw_batch(0, 0, &[0.0; 17])),
-            code(instances(0, 0, &[0.0; 15])),
-            code(instances(0, 0, &[f64::NAN; 16])),
+            code(draw(0, 0, &zero, true)),
+            code(draw_batch(0, 0, &[0.0; 17], true)),
+            code(instances(0, 0, &[0.0; 15], true)),
+            code(instances(0, 0, &[f64::NAN; 16], false)),
             code(sprite(
                 2,
                 &zero[..2],
@@ -1056,9 +1073,10 @@ mod tests {
                 white,
                 0.0,
                 true,
+                true,
             )),
             code(sprite(
-                2, &zero, 0.0, 0.0, 0, 1.0, 0.0, false, 1.0, "trắng", 0.0, false,
+                2, &zero, 0.0, 0.0, 0, 1.0, 0.0, false, 1.0, "trắng", 0.0, false, true,
             )),
             code(sprite(
                 2,
@@ -1072,6 +1090,7 @@ mod tests {
                 1.0,
                 white,
                 0.0,
+                true,
                 true,
             )),
         ];
@@ -1094,12 +1113,12 @@ mod tests {
             code(light(&zero, &[], &[2.0, 0.0, 0.0], 0.0)),
             code(shadow(&zero, 10.0, 0.0, 256)),
             code(fog("#fff", 5.0, 0.0)),
-            code(draw(0, 0, &[0.0; 16])),
-            code(draw_batch(0, 0, &[])),
-            code(instances(0, 0, &[0.0; 32])),
+            code(draw(0, 0, &[0.0; 16], false)),
+            code(draw_batch(0, 0, &[], true)),
+            code(instances(0, 0, &[0.0; 32], false)),
             code(draw_instances(1)),
             code(sprite(
-                2, &zero, 0.0, 0.0, 0, 1.0, 0.0, false, 1.0, "#fff", 0.0, true,
+                2, &zero, 0.0, 0.0, 0, 1.0, 0.0, false, 1.0, "#fff", 0.0, true, true,
             )),
             code(flush()),
             code(free_mesh(2)),

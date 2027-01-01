@@ -1252,6 +1252,21 @@ UNCAPPED=1 node tools/wasm/perf-map.mjs dist 2
 Một lần vẽ lại tốn chừng 1 ms CPU và 1,2 ms GPU. Số trên là một lượt đo lúc máy rảnh; lượt thứ hai bị việc khác trên máy chen vào (mọi bản chậm đi
 khoảng hai lần, kể cả 0.14.1) nên bỏ. **Chưa đo**: máy yếu, điện thoại.
 
+#### Sprite đổ bóng, `gfx.sprite(cast: true)` (2027-01-01, sau 0.16.0)
+
+Cùng máy, cùng cảnh 100 texture (1.200 sprite, 651 draw call, mọi nhóm đổ bóng, bản đồ 2048), `UNCAPPED=1 node tools/wasm/perf-map.mjs dist 1`. Chênh lệch nhỏ
+hơn độ nhiễu của một lượt nên đo xen kẽ năm vòng, lấy trung vị của p50; hai lần chạy:
+
+| Sprite đổ bóng | một khung (ms) | `gfx.flush` CPU (ms) | `gfx.flush` GPU (ms) |
+|---:|---:|---:|---:|
+| 0 | 1,89 / 1,91 | 1,10 / 1,10 | 1,00 / 1,07 |
+| 100 | 1,90 / 1,89 | 1,10 / 1,10 | 1,15 / 0,99 |
+| 500 | 1,84 / 1,87 | 1,10 / 1,10 | 1,00 / 1,00 |
+| 1.200 | 1,90 / 2,12 | 1,10 / 1,40 | 1,01 / 1,29 |
+
+Tới 500 sprite, phần thêm (chép bản đồ rồi một draw call) không tách được khỏi độ nhiễu. Sprite dùng chung atlas; ảnh rời thì mỗi loạt liền nhau thêm một draw call.
+**Chưa đo**: bản đồ 4096, nhiều lưới `gfx.draw` có `cast`, máy yếu, điện thoại.
+
 So với 0.13.0, cùng chương trình, canvas 784×505, CPU cả khung:
 
 | Chương trình | 0.13.0 | 0.14.0 |

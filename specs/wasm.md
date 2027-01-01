@@ -518,11 +518,11 @@ cảnh, sương mù và giải phóng có từ 0.14.0. Mẫu đầy đủ: `demo
 | `gfx.material_uv(material, u, v)` | cộng vào `uv` của mọi vật dùng vật liệu đó |
 | `gfx.camera(eye, target, fov, near: 0.1, far: 100.0)` | camera phối cảnh, `fov` là góc dọc theo radian |
 | `gfx.light(direction, diffuse: [], ambient: [], baked: 1.0)` | một đèn hướng; `[]` = 0,75 và 0,25; mỗi kênh từ 0 trở lên, được quá 1; `baked` là phần giữ lại của bóng vẽ sẵn trong lightmap, 0..1 |
-| `gfx.shadow(center, radius, strength: 0.6, size: 2048)` | bóng nắng của nhóm cố định (§12.4b); `strength: 0.0` là tắt |
+| `gfx.shadow(center, radius, strength: 0.6, size: 2048)` | bóng nắng của nhà, vật động và sprite (§12.4b); `strength: 0.0` là tắt |
 | `gfx.fog(color, near, far)` | sương mù tuyến tính theo độ sâu; `far <= 0` là tắt |
-| `gfx.draw(mesh, material, mat4)` / `gfx.draw_batch(mesh, material, transforms)` | ghi một / nhiều bản sao, cho vật **chuyển động** |
-| `gfx.instances(mesh, material, transforms)` rồi `gfx.draw_instances(group)` | nhóm **cố định**: ma trận nằm sẵn trên GPU, mỗi khung một lời gọi |
-| `gfx.sprite(image, at, x: 0.0, y: 0.0, frame: 0, scale: 1.0, rotate: 0.0, flip: false, alpha: 1.0, color: "#ffffff", bias: 0.0, sharp: false)` | hình 2D đứng trong cảnh (§12.4) |
+| `gfx.draw(mesh, material, mat4, cast: false)` / `gfx.draw_batch(mesh, material, transforms, cast: false)` | ghi một / nhiều bản sao, cho vật **chuyển động** |
+| `gfx.instances(mesh, material, transforms, cast: true)` rồi `gfx.draw_instances(group)` | nhóm **cố định**: ma trận nằm sẵn trên GPU, mỗi khung một lời gọi |
+| `gfx.sprite(image, at, x: 0.0, y: 0.0, frame: 0, scale: 1.0, rotate: 0.0, flip: false, alpha: 1.0, color: "#ffffff", bias: 0.0, sharp: false, cast: false)` | hình 2D đứng trong cảnh (§12.4) |
 | `gfx.flush()` | vẽ mọi thứ đã ghi (§12.5) |
 | `gfx.free_mesh` / `gfx.free_texture` / `gfx.free_instances` | giải phóng (§12.6) |
 
@@ -617,30 +617,43 @@ s = floor(p + 0.5);   p' = s + clamp(2 × (p - s), -0.5, 0.5)      // rồi lấ
   Hai ô liền nhau trong sprite sheet vẫn hoà vào nhau ở đúng mép như trước: chừa viền trong suốt quanh hình. `web.sprite` (lớp 2D) chưa có `sharp`.
 - Các sprite liền nhau cùng texture chung một draw call: hình nhỏ nên để trong atlas chung (`own: false`) hoặc ghép vào một sprite sheet.
 
-### 12.4b Bóng nắng (từ 0.15.0)
+### 12.4b Bóng nắng (từ 0.15.0; `cast` có sau 0.16.0)
 
 `gfx.shadow(center, radius, strength: 0.6, size: 2048)` vẽ độ sâu của cảnh nhìn từ phía mặt trời (hướng của `gfx.light`) vào một bản đồ
-`size` × `size`, rồi lúc vẽ cảnh điểm nào bị che thì nhân màu với `1 - strength`. Gọi mỗi khung cũng được: bản đồ chỉ vẽ lại khi cần.
+`size` × `size`, rồi lúc vẽ cảnh điểm nào bị che thì nhân màu với `1 - strength`. Gọi mỗi khung cũng được: bản đồ nhà chỉ vẽ lại khi cần.
 
 | | Đổ bóng | Nhận bóng |
 |---|---|---|
-| `gfx.instances` với `opaque`, `mask` (`mask` đọc alpha của texture, tán lá ra đúng lỗ) | có | có |
-| `gfx.draw`, `gfx.draw_batch` | **không** | có |
-| `blend` | không | có |
-| `add` (lửa, hào quang) | không | không |
-| `gfx.sprite` | không | một lần ở chân, tối đều cả hình |
+| `gfx.instances` với `opaque`, `mask` (`mask` đọc alpha của texture, tán lá ra đúng lỗ) | có, trừ khi `cast: false` | có |
+| `gfx.draw`, `gfx.draw_batch` với `opaque`, `mask` | chỉ khi `cast: true` | có |
+| `blend` | không, kể cả khi `cast: true` | có |
+| `add` (lửa, hào quang) | không, kể cả khi `cast: true` | không |
+| `gfx.sprite` | chỉ khi `cast: true` | một lần ở chân, tối đều cả hình; **chỉ bóng của `gfx.instances`** |
 
-- **Khi nào vẽ lại**: nắng lệch quá 0,25°; `center` đi quá 1/4 `radius` (tính trên bản đồ); `radius`, `size` đổi; tập nhóm được vẽ đổi, kể cả nhóm
+Có hai bản đồ cùng cỡ, cùng ma trận. Bản **nhà** chỉ chứa `gfx.instances`, chỉ vẽ lại khi cần. Bản **đủ** mỗi khung chép bản nhà
+(`blitFramebuffer`) rồi vẽ thêm vật động và sprite có `cast`. Lưới đọc bản đủ, sprite đọc bản nhà (đọc bản đủ thì nó tối theo bóng của nhân vật
+khác, và dễ tự che chân mình). Khung không có gì động đổ bóng thì không dựng bản đủ.
+
+- **Sprite đổ bóng** như tấm hình dựng đứng tại chân, quay mặt về phía mặt trời, không theo camera; bóng ngả theo nắng và gãy theo tường. Trục ngang là
+  `side = normalize(cross(Y, hướng nắng chiếu xuống mặt đất))`, chọn dấu cùng phía với bên phải camera; nắng gần thẳng đứng thì dùng bên phải camera,
+  và bóng chỉ còn một vệt ở chân. Điểm có alpha texture × alpha của sprite dưới 0,5 thì để nắng qua, nên sprite mờ dưới một nửa không có bóng.
+  Nhiều lớp hình cùng chân không làm bóng đậm thêm.
+- `cast: true` cho thân, đầu, mũ; để `false` cho hào quang, thanh máu, chữ.
+- Vật động gần mặt trời hơn mọi nhà được ép về mặt gần của bản đồ nên vẫn đổ bóng. Mặt xa phủ ít nhất cả vùng bóng, nên nhân vật đứng xa nhà vẫn có bóng.
+  Không có nhà nào trong vùng thì chiều sâu tính theo vật động, `center` và `radius`.
+
+- **Khi nào vẽ lại bản nhà**: nắng lệch quá 0,25°; `center` đi quá 1/4 `radius` (tính trên bản đồ, hoặc dọc tia nắng ra khỏi mặt xa); `radius`, `size` đổi; tập nhóm được vẽ đổi, kể cả nhóm
   vừa tải xong texture. Giữ `radius` cố định khi phóng to thu nhỏ camera, nếu không khung nào cũng vẽ lại.
 - **Gọi `gfx.draw_instances` cho mọi nhóm mỗi khung**, đừng tự bỏ nhóm ngoài màn hình: `gfx` tự lọc riêng cho camera và cho mặt trời. Tự bỏ thì
   nhà vừa ra khỏi màn hình là mất bóng, và mỗi lần đổi tập nhóm là một lần vẽ lại.
 - Khung chia nhiều lần `gfx.flush` thì để mọi nhóm đổ bóng trong **cùng một** lần; lần khác chỉ có vật động hoặc sprite dùng lại bóng của lần đó.
+  Vật động có `cast` đổ bóng lên những gì vẽ trong **cùng** lần `flush` hoặc các lần sau của khung, không lên lần đã vẽ xong: đất và nhân vật nên chung một lần.
 - Bóng nhạt dần từ 0,9 tới 1 lần `radius` rồi hết. Một điểm ảnh của bản đồ rộng `2,5 × radius / size` đơn vị; mép bóng mềm khoảng ba điểm ảnh.
   Mặt ăn theo hai mặt như lúc vẽ thường: vật liệu một mặt chỉ đổ bóng bằng mặt quay về phía nắng.
 - Cảnh đã có bóng vẽ sẵn trong lightmap thì đặt `gfx.light(..., baked: 0.0)`, nếu không bóng tối hai lần. Màu cộng thêm (ánh đèn) vẫn giữ.
 - `E4005`: `center` không đủ ba số hữu hạn, `radius` không lớn hơn 0, `strength` hoặc `baked` ngoài 0..1, `size` ngoài 256..8192. Máy có texture lớn
   nhất nhỏ hơn `size` thì dùng cỡ của máy.
-- Bộ nhớ: `size² × 4` byte (2048 là 16 MB), giữ tới khi đóng trang kể cả khi `strength` về 0.
+- Bộ nhớ: `size² × 4` byte mỗi bản đồ (2048 là 16 MB). Bản đủ chỉ cấp từ lần đầu có vật động đổ bóng. Cả hai giữ tới khi đóng trang, kể cả khi `strength` về 0.
 
 ### 12.5 Thứ tự vẽ
 
@@ -665,13 +678,13 @@ có tác dụng. `gfx.draw`/`gfx.draw_batch` không bị xét khung nhìn. Nhóm
 ### 12.7 Số đo và gate
 
 `__flowGfxStats` (trong trang, cho công cụ đo): `flushes`, `instances`, `draw_calls`, `triangles` cộng dồn từ lúc mở trang; `texture_bytes`
-(`gfx.texture`, kèm mipmap), `mesh_bytes` và `shadow_bytes` là lượng **đang giữ**; `shadow_passes` là số lần vẽ lại bản đồ bóng. Tốc độ: `docs/perf.md`.
+(`gfx.texture`, kèm mipmap), `mesh_bytes` và `shadow_bytes` là lượng **đang giữ**; `shadow_passes` là số lần vẽ lại bản đồ nhà, `shadow_copies` là số lần dựng bản đồ đủ. Tốc độ: `docs/perf.md`.
 
-Gate `flow-tools gfx-check` (Chrome headless, SwiftShader: bằng chứng **vẽ đúng**, không phải tốc độ):
+Gate `flow-tools gfx-check` (Chrome headless, vẽ bằng CPU; trên Windows mới là WARP qua Direct3D 11; đặt `GPU=1` khi chạy tay `gfx.mjs` để dùng card thật: bằng chứng **vẽ đúng**, không phải tốc độ):
 
 1. `demos/3d-cube`: không lỗi console, `gfx.flush` có chạy, hai khung khác nhau.
 2. `tests/web/layers.flow`: lớp 2D nằm trên `gfx`.
-3. `tests/web/gfx.flow` + `tools/wasm/gfx.mjs`: đọc điểm ảnh từng cảnh (texture, lặp uv, lightmap, đục lỗ, lật gương, sprite trước/sau/sát tường, sprite `sharp`, bóng nắng và số lần vẽ lại bóng,
+3. `tests/web/gfx.flow` + `tools/wasm/gfx.mjs`: đọc điểm ảnh từng cảnh (texture, lặp uv, lightmap, đục lỗ, lật gương, sprite trước/sau/sát tường, sprite `sharp`, bóng nắng, bóng của vật động và sprite, số lần vẽ lại bóng,
    thứ tự trong suốt, hai lần `flush`, sương mù, atlas đầy), bộ nhớ về 0 sau khi xoá, texture hỏng, nhóm ngoài khung nhìn, mã lỗi, mất WebGL.
 4. `demos/3d-scene`: dựng lại cảnh nhiều lần, bộ nhớ GPU không tăng.
 
@@ -681,9 +694,11 @@ sang `i64` ở phía Rust.
 **Bẫy khi đọc bản đồ bóng**: `textureLod` trên `sampler2DShadow` trong vertex shader thì Direct3D 11 (Chrome trên Windows) không biên dịch được, lời gọi
 vẽ hỏng với `INVALID_OPERATION`. Dùng `texture`.
 
+**Bẫy khi chép bản đồ độ sâu**: hai bản đồ phải cùng cỡ, cùng định dạng, chép cả tấm bằng `NEAREST`.
+
 ### 12.8 Chưa có
 
-`.glb`, khung xương, bóng của vật chuyển động (`gfx.draw`), nhiều đèn, PBR, picking, shader tự viết, tự khôi phục sau khi mất WebGL, giải phóng vật liệu.
+`.glb`, khung xương, sprite nhận bóng của vật động, nhiều đèn, PBR, picking, shader tự viết, tự khôi phục sau khi mất WebGL, giải phóng vật liệu.
 **Chưa kiểm**: Safari, Firefox, điện thoại.
 ## `core.now_ms` **không** dùng được trên wasm
 

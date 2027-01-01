@@ -19,6 +19,7 @@ Phím `f` bật/tắt sương mù. Phím `r` xoá mọi thứ khỏi GPU rồi d
 | Vật liệu: lightmap, đục lỗ, trong suốt | `build` |
 | Nhóm bản sao cố định | `gfx.instances` ở cuối `build`, `gfx.draw_instances` trong `draw` |
 | Bóng nắng của nhà và cây, nhân vật đi vào bóng thì tối | `gfx.shadow` và `gfx.light(..., baked: 0.0)` trong `draw` |
+| Nhân vật đổ bóng xuống đất và lên tường | `gfx.sprite(..., cast: true)` trong `draw` |
 | Nhân vật nhiều lớp hình đứng trong cảnh, phóng to vẫn nét | `gfx.sprite(..., sharp: true)` trong `draw` |
 | Viết tên trên đầu nhân vật | `on_screen` |
 | Dọn GPU khi đổi cảnh | `clear` |

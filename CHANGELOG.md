@@ -46,6 +46,15 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 - 2026-12-25 — §5: `result` ở `for`/`if let`/`parallel`/`match`, gốc của `x[i]` và đối số generic bắt viết `?` (`E2003`) → nay tự unwrap như mọi chỗ khác.
 - 2026-12-25 — §5: `process.run("x").stdout` (field trên lời gọi trả `result`) qua `check` sạch rồi build hỏng (`E5003`) → nay tự unwrap, chạy được.
 
+## Chưa phát hành
+
+### Thêm
+
+- Vật động và nhân vật đổ bóng nắng: `cast: true` ở `gfx.draw`, `gfx.draw_batch`, `gfx.sprite` (mặc định `false`). Bóng của sprite quay theo mặt trời,
+  gãy theo tường, nhiều lớp hình chồng nhau không đậm thêm. `gfx.instances(..., cast: false)`: nhóm chỉ nhận bóng (`specs/wasm.md` §12.4b).
+
+Không dùng `cast` thì hình như cũ. `RUNTIME_CONTRACT_VERSION` 13 → 14: build lại chương trình bằng Flow mới. Không phải sửa mã nguồn.
+
 ## 0.16.0 — 2027-01-01
 
 ### Thêm

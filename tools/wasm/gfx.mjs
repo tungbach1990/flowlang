@@ -1,11 +1,13 @@
 // Đọc điểm ảnh từng cảnh của `tests/web/gfx.flow` trong Chrome headless (specs/wasm.md §12).
 //
 //   node tools/wasm/gfx.mjs <dist> [thư mục lưu ảnh từng cảnh]
+//
+// Mặc định vẽ bằng CPU (SwiftShader, trên Windows mới là WARP). `GPU=1` dùng card thật; trên Windows cả hai đều qua Direct3D 11.
 import fs from 'node:fs';
 import path from 'node:path';
 import { openPage } from './cdp.mjs';
 
-const page = await openPage(path.resolve(process.argv[2] ?? ''), { width: 1200, height: 700 });
+const page = await openPage(path.resolve(process.argv[2] ?? ''), { width: 1200, height: 700, gpu: Boolean(process.env.GPU) });
 const shots = process.argv[3];
 let failed = 0;
 const report = (ok, name, detail) => {
@@ -69,6 +71,10 @@ const BLACK = [0, 0, 0];
 
 try {
   [width, height] = await page.evaluate('[innerWidth, innerHeight]');
+  console.log(await page.evaluate(`(() => {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    return 'card: ' + gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL);
+  })()`));
 
   await scene('mặt phẳng');
   expect('K1 mặt phẳng hiện khi nhìn từ trên', at(0, 0), [255, 128, 0]);
@@ -226,6 +232,7 @@ try {
   expect('vật ngoài màn hình vẫn đổ bóng', at(5, -0.2), half128);
   expect('gfx.draw nhận bóng', at(4.5 / 0.95, 0.25 / 0.95), [0, 0, 128]);
   expect('gfx.draw không đổ bóng', at(-4, 0), WHITE);
+  report((await stats()).shadow_copies === 0, 'không vật động nào có cast: không dựng bản đồ thứ hai', `${(await stats()).shadow_copies} lần chép`);
   const passes = async () => (await stats()).shadow_passes;
   let before = await passes();
   await page.sleep(300);
@@ -277,6 +284,52 @@ try {
   let dirty = 0;
   for (let x = 0; x < width; x += 3) for (let y = 0; y < height; y += 3) if (pixel(x, y)[0] < 253) dirty += 1;
   report(dirty === 0, 'mặt phẳng không tự đổ bóng lên mình', `${dirty} điểm tối`);
+
+  // Điểm trên sân ứng với độ cao `h`, lệch ngang `s` của tấm hình đứng ở `foot` (nắng của `yard`).
+  const SLANT = Math.SQRT1_2;
+  const fall = (foot, h, s = 0) => project([foot[0] + (s + h) * SLANT, 0, foot[2] + (s - h) * SLANT]);
+  await scene('bóng vật động');
+  const lone = [0, 0, 1];
+  report([0.8, 1.1, 1.45].every((h) => near(fall(lone, h), half128)), 'nhân vật giữa sân có bóng', JSON.stringify([0.8, 1.1, 1.45].map((h) => fall(lone, h))));
+  expect('bóng dài đúng bằng chiều cao', fall(lone, 1.75), WHITE);
+  const wide = [fall(lone, 1, 0.32), fall(lone, 1, -0.32), fall(lone, 1, 0.48), fall(lone, 1.3, -0.48)];
+  report(near(wide[0], half128) && near(wide[1], half128) && near(wide[2], WHITE) && near(wide[3], WHITE), 'bóng rộng bằng hình, quay theo mặt trời', JSON.stringify(wide));
+  const stood2 = [0.1, 0.8, 1.5].map((tall) => body(0, 1, tall));
+  report(stood2.every((c) => near(c, GREEN)), 'nhân vật đổ bóng không tự tối đi', JSON.stringify(stood2));
+  const guard = [-3.5, 0, -1.3];
+  expect('bóng trước tường: phần trên sân', fall(guard, 0.85), half128);
+  expect('bóng gãy lên tường', project([-2.8, 0.3, -2]), half128);
+  expect('bóng trên tường hết đúng chiều cao', project([-2.8, 0.9, -2]), WHITE);
+  expect('sân sau chỗ bóng gãy không có bóng', fall(guard, 0.85, 0.6), WHITE);
+  expect('ba lớp hình chồng nhau: bóng không đậm thêm', fall([3, 0, 1], 1), half128);
+  expect('sprite không có cast: không bóng', fall([0, 0, 4], 0.8), WHITE);
+  expect('sprite alpha 0,4: không bóng', fall([3, 0, 4], 0.8), WHITE);
+  expect('điểm đặc của hình đổ bóng', fall([-5.5, 0, 2], 0.7, 0.6), half128);
+  expect('điểm trong suốt của hình để nắng qua', fall([-5.5, 0, 4], 0.7, 0.6), WHITE);
+  expect('gfx.draw có cast đổ bóng', project([-5.35, 0, -0.2]), half128);
+  expect('gfx.draw không có cast: không bóng', project([-6.85, 0, -3.7]), WHITE);
+  expect('gfx.draw_batch đục lỗ: phần đặc đổ bóng', project([6.86, 0, -3.06]), half128);
+  expect('gfx.draw_batch đục lỗ: lỗ để nắng qua', project([4.9, 0, -2.7]), WHITE);
+  expect('instances cast: false không đổ bóng', project([-1.85, 0, 3]), WHITE);
+  expect('vật động gần mặt trời hơn mọi nhà vẫn đổ bóng', project([2.3, 0, -4]), half128);
+  expect('sprite không nhận bóng của vật động', body(1.7, -4, 0.4), GREEN);
+  before = await stats();
+  await page.sleep(400);
+  const walked = await stats();
+  const flushed = walked.flushes - before.flushes;
+  report(flushed > 5 && walked.shadow_passes === before.shadow_passes, 'nhân vật đi, nhà đứng yên: không vẽ lại bản đồ nhà', `${walked.shadow_passes - before.shadow_passes} lần trong ${flushed} khung`);
+  report(walked.shadow_copies - before.shadow_copies === flushed, 'mỗi khung chép bản đồ đúng một lần', `${walked.shadow_copies - before.shadow_copies} lần trong ${flushed} khung`);
+
+  for (const [name, foot] of [['không có nhà', [0, 0, 1]], ['xa nhà', [3, 0, -4]]]) {
+    await scene(name);
+    expect(`${name}: nhân vật vẫn đổ bóng`, fall(foot, 1.3), half128);
+    expect(`${name}: ngoài bóng vẫn sáng`, fall(foot, 1.75), WHITE);
+    expect(`${name}: lần flush sau nhận bóng của lần trước`, fall(foot, 1), [0, 0, 128]);
+  }
+
+  await scene('nắng đứng bóng');
+  const around = [[0.6, 1], [-0.6, 1], [0, 1.3], [0.7, 0.2]].map(([x, z]) => project([x, 0, z]));
+  report(around.every((c) => near(c, WHITE)) && near(body(0, 1, 0.8), GREEN), 'nắng thẳng đứng: không có vệt tối lạ', JSON.stringify(around));
 
   await scene('dọn');
   expect('R9 vật liệu có texture đã xoá vẽ bằng màu', at(0, 0), BLUE);

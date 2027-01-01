@@ -113,6 +113,31 @@ const measure = async (name) => {
   console.log(`  GPU gfx.flush (ms)      ${times.length > 0 ? `p50 ${at(times, 0.5)} p99 ${at(times, 0.99)} max ${at(times, 1)}` : 'máy không cho đo'}`);
 };
 
+/// Sprite đổ bóng (phím `c`). Chênh lệch nhỏ hơn độ nhiễu của một lượt, nên đo xen kẽ năm vòng rồi lấy trung vị của p50.
+const compareCasting = async () => {
+  const rounds = new Map([0, 100, 500, 1200].map((count) => [count, []]));
+  for (let round = 0; round < 5; round += 1) {
+    for (const count of [100, 500, 1200, 0]) {
+      page.lines.length = 0;
+      await key('c');
+      await waitLine(`đổ bóng ${count}`);
+      await page.sleep(200);
+      await page.evaluate('samples.length = 0; gpu.length = 0');
+      await page.sleep(1000);
+      const samples = await page.evaluate('samples');
+      const gpu = (await page.evaluate('gpu')).sort((a, b) => a - b);
+      const middle = (k) => Number(at(samples.slice(1).map((now, index) => now[k] - samples[index][k]).sort((a, b) => a - b), 0.5));
+      const last = samples[samples.length - 1];
+      rounds.get(count).push([(last[0] - samples[0][0]) / (samples.length - 1), middle(1), middle(2), gpu.length > 0 ? Number(at(gpu, 0.5)) : NaN]);
+    }
+  }
+  console.log('số sprite đổ bóng, bóng nắng đứng yên (ms): một khung · CPU gfx.flush · CPU khung · GPU gfx.flush');
+  for (const [count, seen] of rounds) {
+    const text = [0, 1, 2, 3].map((k) => seen.map((one) => one[k]).sort((a, b) => a - b)[2].toFixed(2));
+    console.log(`  ${String(count).padStart(4)}: ${text.join(' · ')}`);
+  }
+};
+
 try {
   await page.sleep(3000);
   console.log(await page.evaluate(`(() => {
@@ -135,6 +160,7 @@ try {
   }
   await key('s');
   await measure('100 texture, bóng nắng đứng yên');
+  await compareCasting();
   await key('s');
   await measure('100 texture, vẽ lại bóng mỗi khung');
   if (process.argv[5]) {

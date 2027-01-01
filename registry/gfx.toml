@@ -148,7 +148,7 @@ errors = ["E4005"]
 [[api]]
 id = "gfx.shadow"
 rust = "flow_std::gfx::shadow"
-description = "Bóng nắng quanh center: nhóm gfx.instances che tia của gfx.light; strength 0 là tắt, size là cạnh bản đồ bóng"
+description = "Bóng nắng quanh center: vật có cast che tia của gfx.light; strength 0 là tắt, size là cạnh bản đồ bóng"
 capabilities = ["web.gpu"]
 dispatch = "registry"
 params = [
@@ -177,13 +177,14 @@ errors = ["E4005"]
 [[api]]
 id = "gfx.draw"
 rust = "flow_std::gfx::draw"
-description = "Ghi một bản sao (lưới + vật liệu + mat4) để gfx.flush vẽ"
+description = "Ghi một bản sao (lưới + vật liệu + mat4) để gfx.flush vẽ; cast là đổ bóng nắng"
 capabilities = ["web.gpu"]
 dispatch = "registry"
 params = [
   { name = "mesh", type = "int" },
   { name = "material", type = "int" },
   { name = "matrix", type = "list<float>", pass = "ref" },
+  { name = "cast", type = "bool", default = false },
 ]
 returns = "result<unit, error>"
 errors = ["E4005"]
@@ -191,13 +192,14 @@ errors = ["E4005"]
 [[api]]
 id = "gfx.draw_batch"
 rust = "flow_std::gfx::draw_batch"
-description = "Ghi nhiều bản sao trong một lời gọi: `transforms` là 16 float mỗi bản sao, nối tiếp"
+description = "Ghi nhiều bản sao trong một lời gọi: `transforms` là 16 float mỗi bản sao, nối tiếp; cast là đổ bóng nắng"
 capabilities = ["web.gpu"]
 dispatch = "registry"
 params = [
   { name = "mesh", type = "int" },
   { name = "material", type = "int" },
   { name = "transforms", type = "list<float>", pass = "ref" },
+  { name = "cast", type = "bool", default = false },
 ]
 returns = "result<unit, error>"
 errors = ["E4005"]
@@ -205,13 +207,14 @@ errors = ["E4005"]
 [[api]]
 id = "gfx.instances"
 rust = "flow_std::gfx::instances"
-description = "Nhóm bản sao cố định, ma trận nằm sẵn trên GPU (16 float mỗi bản sao); trả handle"
+description = "Nhóm bản sao cố định, ma trận nằm sẵn trên GPU (16 float mỗi bản sao), đổ bóng nắng trừ khi cast false; trả handle"
 capabilities = ["web.gpu"]
 dispatch = "registry"
 params = [
   { name = "mesh", type = "int" },
   { name = "material", type = "int" },
   { name = "transforms", type = "list<float>", pass = "ref" },
+  { name = "cast", type = "bool", default = true },
 ]
 returns = "result<int, error>"
 errors = ["E4005"]
@@ -231,7 +234,7 @@ errors = ["E4005"]
 [[api]]
 id = "gfx.sprite"
 rust = "flow_std::gfx::sprite"
-description = "Hình 2D của web.image đứng trong cảnh 3D tại chân `at`: x, y theo điểm ảnh, scale là đơn vị mỗi điểm ảnh, sharp giữ nét khi phóng to"
+description = "Hình 2D của web.image đứng trong cảnh 3D tại chân `at`; scale là đơn vị mỗi điểm ảnh, sharp giữ nét khi phóng to, cast đổ bóng nắng"
 capabilities = ["web.gpu"]
 dispatch = "registry"
 params = [
@@ -247,6 +250,7 @@ params = [
   { name = "color", type = "string", pass = "ref", default = "#ffffff" },
   { name = "bias", type = "float", default = 0.0 },
   { name = "sharp", type = "bool", default = false },
+  { name = "cast", type = "bool", default = false },
 ]
 returns = "result<unit, error>"
 errors = ["E4005"]

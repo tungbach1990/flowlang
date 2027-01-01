@@ -25,6 +25,7 @@ record Things {
     green: int,
     red: int,
     pair: int,
+    cut: int,
     late: int,
 }
 
@@ -96,6 +97,7 @@ fn setup() -> result<Things, error> {
             green: web.image(shapes.picture(8, 16, list.map(list.range(0, 128), i => 16711935))?)?,
             red: web.image(shapes.picture(128, 128, list.map(list.range(0, 16384), i => 4278190335))?)?,
             pair: web.image(shapes.picture(2, 1, [red, green])?)?,
+            cut: web.image(shapes.picture(2, 1, [16711680, green])?)?,
             late: gfx.texture("assets/lon.png")?,
         })
 }
@@ -348,7 +350,7 @@ fn casts(inout w: World, strength: float, baked: float) -> result<unit, error> {
     for group in w.groups {
         gfx.draw_instances(group)?
     }
-    // Vật động: nhận bóng, không đổ bóng.
+    // Vật động không có `cast`: nhận bóng, không đổ bóng.
     gfx.draw(t.panel, gfx.material(0.0, 0.0, 1.0, lit: false)?, shapes.place(4.5, 0.25, 0.5, 0.3, 0.1, 1.0)?)?
     gfx.draw(gfx.mesh_box()?, gfx.material(0.0, 1.0, 0.0, lit: false)?, shapes.place(-6.0, 0.0, 2.0, 1.0, 1.0, 1.0)?)?
     return ok(())
@@ -410,6 +412,92 @@ fn shadow_clean(inout w: World) -> result<unit, error> {
         w.groups = [gfx.instances(gfx.mesh_plane()?, wall, lean)?]
     }
     gfx.draw_instances(w.groups[0])?
+    return ok(())
+}
+
+/// Sân phẳng nhìn nghiêng 50 độ, nắng cao 45 độ: điểm ở độ cao `h` đổ bóng lệch `h` x (0,707, 0, -0,707).
+fn yard() -> result<unit, error> {
+    front()?
+    gfx.camera(math.vec3(0.0, 7.66044, 6.42788), math.vec3(0.0, 0.0, 0.0), 0.9)?
+    gfx.light([1.0, -1.4142135624, -1.0])?
+    gfx.shadow([0.0, 0.0, 0.0], 12.0, strength: 0.5)?
+    return ok(())
+}
+
+fn floor() -> list<float> {
+    return math.mat4_scale(2.0, 1.0, 2.0)
+}
+
+/// Vật động và sprite đổ bóng. Nhân vật cao 1,6, rộng 0,8.
+fn moving_shadows(inout w: World) -> result<unit, error> {
+    yard()?
+    let t = clone(w.things)
+    let cube = gfx.mesh_box()?
+    let white = gfx.material(1.0, 1.0, 1.0, lit: false)?
+    let blue = gfx.material(0.0, 0.0, 1.0, lit: false)?
+    let leaf = gfx.material(1.0, 1.0, 1.0, texture: t.holes, alpha: "mask", double_sided: true, lit: false)?
+    if len(w.groups) == 0 {
+        w.groups = [
+            gfx.instances(gfx.mesh_plane()?, white, floor())?,
+            gfx.instances(cube, white, shapes.place(-3.0, 1.5, -2.5, 3.0, 3.0, 1.0)?)?,
+            gfx.instances(cube, blue, shapes.place(-2.5, 0.5, 3.2, 1.0, 1.0, 1.0)?, cast: false)?,
+        ]
+    }
+    for group in w.groups {
+        gfx.draw_instances(group)?
+    }
+    gfx.draw(cube, blue, shapes.place(-6.0, 0.5, 0.0, 1.0, 1.0, 1.0)?, cast: true)?
+    gfx.draw(cube, blue, shapes.place(-7.5, 0.5, -3.5, 1.0, 1.0, 1.0)?)?
+    gfx.draw_batch(t.panel, leaf, shapes.place(5.0, 1.0, -2.0, 1.0, 1.0, 1.0)?, cast: true)?
+    // Sau lưng camera, gần mặt trời hơn mọi nhà: bóng rơi ở (2, 0, -4).
+    gfx.draw(cube, blue, shapes.place(-7.8995, 14.0, 5.8995, 1.0, 1.0, 1.0)?, cast: true)?
+    // Chân nằm trong bóng của hộp trên: sprite chỉ nhận bóng của nhà, nên vẫn sáng.
+    gfx.sprite(t.green, [1.7, 0.0, -4.0], x: -4.0, y: -16.0, scale: 0.05)?
+    // Một mình giữa sân; trước tường; ba lớp hình cùng chân; không `cast`; quá mờ; hình có nửa trái trong suốt, rồi lật ngang.
+    gfx.sprite(t.green, [0.0, 0.0, 1.0], x: -4.0, y: -16.0, scale: 0.1, cast: true)?
+    gfx.sprite(t.green, [-3.5, 0.0, -1.3], x: -4.0, y: -16.0, scale: 0.1, cast: true)?
+    for layer in list.range(0, 3) {
+        gfx.sprite(t.green, [3.0, 0.0, 1.0], x: -4.0, y: -16.0, scale: 0.1, cast: true)?
+    }
+    gfx.sprite(t.green, [0.0, 0.0, 4.0], x: -4.0, y: -16.0, scale: 0.1)?
+    gfx.sprite(t.green, [3.0, 0.0, 4.0], x: -4.0, y: -16.0, scale: 0.1, alpha: 0.4, cast: true)?
+    gfx.sprite(t.cut, [-5.5, 0.0, 2.0], x: -1.0, y: -1.0, scale: 0.8, cast: true)?
+    gfx.sprite(t.cut, [-5.5, 0.0, 4.0], x: -1.0, y: -1.0, scale: 0.8, flip: true, sharp: true, cast: true)?
+    // Người đi qua đi lại: nhà đứng yên nên bản đồ nhà không được vẽ lại.
+    gfx.sprite(t.green, [math.sin(float(w.age) * 0.1), 0.0, -5.5], x: -4.0, y: -16.0, scale: 0.1, cast: true)?
+    return ok(())
+}
+
+/// Sàn vẽ bằng `gfx.draw`. `house`: có một căn nhà ở phía nắng, nhân vật đứng xa nhà về phía khuất nắng.
+fn moving_floor(inout w: World, house: bool) -> result<unit, error> {
+    yard()?
+    let white = gfx.material(1.0, 1.0, 1.0, lit: false)?
+    gfx.draw(gfx.mesh_plane()?, white, floor())?
+    var foot = [0.0, 0.0, 1.0]
+    if house {
+        foot = [3.0, 0.0, -4.0]
+        if len(w.groups) == 0 {
+            w.groups = [gfx.instances(gfx.mesh_box()?, white, shapes.place(-5.0, 0.5, 4.0, 1.0, 1.0, 1.0)?)?]
+        }
+        gfx.draw_instances(w.groups[0])?
+    }
+    gfx.sprite(w.things.green, foot, x: -4.0, y: -16.0, scale: 0.1, cast: true)?
+    gfx.flush()?
+    // Lần `flush` sau trong cùng khung: nhận bóng của nhân vật vẽ ở lần trước, kể cả khi lần này cũng có vật đổ bóng.
+    let tile = math.mat4_mul(math.mat4_translate(foot[0] + 0.72, 0.01, foot[2] - 0.72), math.mat4_scale(0.03, 1.0, 0.03))?
+    gfx.draw(gfx.mesh_plane()?, gfx.material(0.0, 0.0, 1.0, lit: false)?, tile, cast: true)?
+    return ok(())
+}
+
+/// Nắng thẳng đứng: tấm sprite chỉ còn một vệt ở chân, không được tối lan ra chỗ khác.
+fn noon(inout w: World) -> result<unit, error> {
+    yard()?
+    gfx.light([0.0, -1.0, 0.0])?
+    if len(w.groups) == 0 {
+        w.groups = [gfx.instances(gfx.mesh_plane()?, gfx.material(1.0, 1.0, 1.0, lit: false)?, floor())?]
+    }
+    gfx.draw_instances(w.groups[0])?
+    gfx.sprite(w.things.green, [0.0, 0.0, 1.0], x: -4.0, y: -16.0, scale: 0.1, cast: true)?
     return ok(())
 }
 
@@ -477,6 +565,10 @@ fn show(inout w: World) -> result<string, error> {
     if w.scene == 18 { sprite_shade(inout w)? return ok("bóng trên sprite") }
     if w.scene == 19 { shadow_reuse(inout w)? return ok("giữ bóng") }
     if w.scene == 20 { shadow_clean(inout w)? return ok("nắng thấp") }
+    if w.scene == 21 { moving_shadows(inout w)? return ok("bóng vật động") }
+    if w.scene == 22 { moving_floor(inout w, false)? return ok("không có nhà") }
+    if w.scene == 23 { moving_floor(inout w, true)? return ok("xa nhà") }
+    if w.scene == 24 { noon(inout w)? return ok("nắng đứng bóng") }
     free_all(inout w)?
     return ok("dọn")
 }
