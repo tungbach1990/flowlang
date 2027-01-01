@@ -1,4 +1,4 @@
-# Chương trình của gate `flow-tools gfx-check`, phần lớp vẽ và nút chuột (specs/wasm.md §12).
+# Chương trình của gate `flow-tools gfx-check`, phần lớp vẽ, nút chuột và chữ (specs/wasm.md §10.3, §12).
 [project]
 name = "web-check"
 version = "0.1.0"

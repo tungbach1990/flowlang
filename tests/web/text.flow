@@ -1,0 +1,85 @@
+// Chữ của `web.text` trong Chrome headless; `tools/wasm/text.mjs` so từng điểm ảnh với chữ do chính trình duyệt vẽ.
+//
+// Phím `n` sang cảnh sau. Mỗi cảnh vẽ một bảng chữ ở một cỡ, mỗi chữ một ô, toạ độ nguyên.
+//
+// Hai hàm `nfd_*` ghi **dạng tổ hợp** (chữ cái rồi tới dấu rời U+0300–U+036F), nhìn giống hệt dạng dựng sẵn. Trình soạn
+// thảo tự chuẩn hoá Unicode sẽ làm hỏng chúng; `text.mjs` kiểm lại và báo đỏ.
+
+record Scene { name: string, glyphs: list<string>, size: int }
+
+record State { scenes: list<Scene>, at: int, shown: int }
+
+fn nfc_upper() -> string {
+    return "A À Ả Ã Á Ạ Ă Ằ Ẳ Ẵ Ắ Ặ Â Ầ Ẩ Ẫ Ấ Ậ E È Ẻ Ẽ É Ẹ Ê Ề Ể Ễ Ế Ệ I Ì Ỉ Ĩ Í Ị O Ò Ỏ Õ Ó Ọ Ô Ồ Ổ Ỗ Ố Ộ Ơ Ờ Ở Ỡ Ớ Ợ U Ù Ủ Ũ Ú Ụ Ư Ừ Ử Ữ Ứ Ự Y Ỳ Ỷ Ỹ Ý Ỵ Đ"
+}
+
+fn nfc_lower() -> string {
+    return "a à ả ã á ạ ă ằ ẳ ẵ ắ ặ â ầ ẩ ẫ ấ ậ e è ẻ ẽ é ẹ ê ề ể ễ ế ệ i ì ỉ ĩ í ị o ò ỏ õ ó ọ ô ồ ổ ỗ ố ộ ơ ờ ở ỡ ớ ợ u ù ủ ũ ú ụ ư ừ ử ữ ứ ự y ỳ ỷ ỹ ý ỵ đ"
+}
+
+fn nfd_upper() -> string {
+    return "A À Ả Ã Á Ạ Ă Ằ Ẳ Ẵ Ắ Ặ Â Ầ Ẩ Ẫ Ấ Ậ E È Ẻ Ẽ É Ẹ Ê Ề Ể Ễ Ế Ệ I Ì Ỉ Ĩ Í Ị O Ò Ỏ Õ Ó Ọ Ô Ồ Ổ Ỗ Ố Ộ Ơ Ờ Ở Ỡ Ớ Ợ U Ù Ủ Ũ Ú Ụ Ư Ừ Ử Ữ Ứ Ự Y Ỳ Ỷ Ỹ Ý Ỵ Đ"
+}
+
+fn nfd_lower() -> string {
+    return "a à ả ã á ạ ă ằ ẳ ẵ ắ ặ â ầ ẩ ẫ ấ ậ e è ẻ ẽ é ẹ ê ề ể ễ ế ệ i ì ỉ ĩ í ị o ò ỏ õ ó ọ ô ồ ổ ỗ ố ộ ơ ờ ở ỡ ớ ợ u ù ủ ũ ú ụ ư ừ ử ữ ứ ự y ỳ ỷ ỹ ý ỵ đ"
+}
+
+fn ascii() -> string {
+    return "! # $ % & ' ( ) * + , - . / 0 1 2 3 4 5 6 7 8 9 : < = > ? @ A B C D E F G H I J K L M N O P Q R S T U V W X Y Z [ ] ^ _ a b c d e f g h i j k l m n o p q r s t u v w x y z { | } ~"
+}
+
+fn scenes() -> list<Scene> {
+    let nfc = str.split(nfc_upper() + " " + nfc_lower(), " ")
+    let nfd = str.split(nfd_upper() + " " + nfd_lower(), " ")
+    let plain = str.split(ascii(), " ")
+    var out: list<Scene> = []
+    for size in [12, 16, 24, 40] {
+        list.push(out, Scene { name: "nfc " + str(size), glyphs: clone(nfc), size: size })
+        list.push(out, Scene { name: "nfd " + str(size), glyphs: clone(nfd), size: size })
+        list.push(out, Scene { name: "ascii " + str(size), glyphs: clone(plain), size: size })
+    }
+    return out
+}
+
+/// Bảng chữ: 21 cột, ô rộng 56 và cao 72 điểm ảnh, chữ đầu ở (20, 20).
+fn table(scene: Scene) -> result<unit, error> {
+    for i in list.range(0, len(scene.glyphs)) {
+        let x = float(20 + i % 21 * 56)
+        let y = float(20 + i / 21 * 72)
+        web.text(scene.glyphs[i], x, y, size: float(scene.size))?
+    }
+    return ok(())
+}
+
+/// Chữ liền nhau: dạng tổ hợp phải ra đúng hình của dạng dựng sẵn, kể cả chỗ đặt chữ kế tiếp.
+fn words() -> result<unit, error> {
+    web.text("THUA RỒI! Điểm số Ễ ĨỈ kỷ lục", 20.0, 20.0, size: 40.0)?
+    web.text("THUA RỒI! Điểm số Ễ ĨỈ kỷ lục", 20.0, 120.0, size: 40.0)?
+    return ok(())
+}
+
+fn frame(state: State, dt: float) -> result<State, error> {
+    var s = state
+    web.clear("#000000")?
+    if web.pressed("n") {
+        s.at += 1
+    }
+    var name = "chữ liền"
+    if s.at < len(s.scenes) {
+        table(s.scenes[s.at])?
+        name = s.scenes[s.at].name
+    } else {
+        words()?
+    }
+    if s.shown != s.at {
+        s.shown = s.at
+        print("cảnh " + name)
+        if s.at < len(s.scenes) {
+            print("chữ " + str.join(s.scenes[s.at].glyphs, " "))
+        }
+    }
+    return ok(s)
+}
+
+web.loop(State { scenes: scenes(), at: 0, shown: -1 }, frame)?

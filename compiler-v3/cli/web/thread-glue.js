@@ -356,7 +356,7 @@ let atlasDirty = false;   // có thứ mới vẽ vào `atlas` mà chưa đưa l
 let atlasFull = false;    // khung này có chữ không còn chỗ: đầu khung sau dựng lại
 let atlasBuilt = -Infinity; // số khung lúc dựng lại lần trước
 let atlasWarned = false;
-const glyphs = new Map(); // "<char>|<size>" -> [u0,v0,u1,v1,advance,width]
+const glyphs = new Map(); // "<chữ>|<size>" -> [u0,v0,u1,v1,advance,width,left,top,height]
 const textures = [];      // id -> { tex, w, h, image, ready, own }; xoá rồi thì `null`
 const deadImages = [];    // ảnh bị `web.free_image`, dọn ở đầu khung sau
 let program = null;
@@ -494,24 +494,30 @@ function makeTexture(w, h, pixels, filter) {
   return tex;
 }
 
-globalThis.__flowWebGlyph = (ch, size) => {
-  const key = ch + '|' + size;
+/// `text` là một chữ cái, có thể kèm dấu rời. Ô trong atlas là ô thường (advance x cỡ chữ) nới ra cho vừa nét: dấu của chữ hoa
+/// cao hơn mép trên, chữ hẹp như `Ĩ` `j` tràn hai bên. Chữ không tràn thì ô y như ô thường.
+globalThis.__flowWebGlyph = (text, size) => {
+  const key = text + '|' + size;
   const hit = glyphs.get(key);
   if (hit) return hit;
   const font = Math.round(size) + 'px system-ui, sans-serif';
   atlasCtx.font = font;
-  const metrics = atlasCtx.measureText(String.fromCodePoint(ch));
+  atlasCtx.textBaseline = 'top';
+  const metrics = atlasCtx.measureText(text);
   const advance = metrics.width;
-  const width = Math.ceil(advance);
-  const height = Math.ceil(size);
-  if (width === 0 || ch === 32) {
-    const blank = [0, 0, 0, 0, advance, 0];
+  const line = Math.ceil(size);
+  const left = Math.min(0, Math.floor(-metrics.actualBoundingBoxLeft));
+  const top = Math.min(0, Math.floor(-metrics.actualBoundingBoxAscent));
+  const width = Math.max(Math.ceil(advance), Math.ceil(metrics.actualBoundingBoxRight)) - left;
+  const height = Math.max(line, Math.ceil(metrics.actualBoundingBoxDescent)) - top;
+  if (width === 0 || text === ' ') {
+    const blank = [0, 0, 0, 0, advance, 0, 0, 0, 0];
     glyphs.set(key, blank);
     return blank;
   }
   if (width + 2 > ATLAS_SIZE || height + 2 > ATLAS_SIZE) {
     console.error(`flow: chữ cỡ ${size} lớn hơn atlas ${ATLAS_SIZE}x${ATLAS_SIZE}, không vẽ được`);
-    const blank = [0, 0, 0, 0, advance, 0];
+    const blank = [0, 0, 0, 0, advance, 0, 0, 0, 0];
     glyphs.set(key, blank);
     return blank;
   }
@@ -519,11 +525,10 @@ globalThis.__flowWebGlyph = (ch, size) => {
   if (!slot) {
     // Đỉnh đã gom trong khung này còn trỏ vào atlas, nên không dọn bây giờ: chữ này hiện ở khung sau.
     atlasFull = true;
-    return [0, 0, 0, 0, advance, 0, 1];
+    return [0, 0, 0, 0, advance, 0, 0, 0, 0, 1];
   }
   atlasCtx.fillStyle = '#fff';
-  atlasCtx.textBaseline = 'top';
-  atlasCtx.fillText(String.fromCodePoint(ch), slot.x, slot.y);
+  atlasCtx.fillText(text, slot.x - left, slot.y - top);
   const rect = [
     slot.x / ATLAS_SIZE,
     slot.y / ATLAS_SIZE,
@@ -531,6 +536,9 @@ globalThis.__flowWebGlyph = (ch, size) => {
     (slot.y + height) / ATLAS_SIZE,
     advance,
     width,
+    left,
+    top / line,
+    height / line,
   ];
   glyphs.set(key, rect);
   atlasDirty = true;

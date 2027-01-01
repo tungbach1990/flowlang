@@ -48,6 +48,12 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 
 ## Chưa phát hành
 
+Sửa lỗi:
+
+- `web.text` không còn cắt mất dấu tiếng Việt (`RỒI` từng hiện thành `ROI`), nặng nhất ở chữ hoa. Ô chứa chữ trong atlas chỉ cao bằng cỡ chữ, nên phần
+  dấu nằm trên mép ô bị bỏ và còn vẽ lẫn sang chữ bên cạnh. Nay ô nới theo nét thật; chữ không dấu giữ nguyên chỗ.
+- `web.text` vẽ được chữ ở dạng tổ hợp (chữ cái kèm dấu rời); trước đây dấu rời biến mất. Build lại bản web để có hai sửa đổi này.
+
 Sửa tài liệu cho khớp compiler (hành vi chương trình không đổi):
 
 - `docs/ai-guide.md`: `list.push`/`map.insert` nhận place ở mọi độ sâu; chia cho hằng 0 build được rồi dừng với `E4005`; `json.stringify` nhận record,

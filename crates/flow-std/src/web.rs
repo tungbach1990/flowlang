@@ -16,6 +16,22 @@ pub type FrameHandler<T> = fn(T, f64) -> FlowResult<T>;
 #[cfg(target_arch = "wasm32")]
 type FrameSlot = Box<dyn FnMut(f64) -> FlowResult<()>>;
 
+/// Số byte của chữ cái đầu `text`, gồm mọi dấu rời theo sau (Unicode dạng tổ hợp: `O` + U+0302 + U+0300 là một chữ `Ồ`).
+/// 0 khi chuỗi rỗng.
+#[cfg(any(test, target_arch = "wasm32"))]
+fn letter_len(text: &str) -> usize {
+    let is_mark = |ch: char| {
+        matches!(ch, '\u{300}'..='\u{36f}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}'
+            | '\u{20d0}'..='\u{20ff}' | '\u{fe20}'..='\u{fe2f}')
+    };
+    let Some(first) = text.chars().next().map(char::len_utf8) else {
+        return 0;
+    };
+    text[first..]
+        .find(|next: char| !is_mark(next))
+        .map_or(text.len(), |marks| first + marks)
+}
+
 /// Tách `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"` thành bốn kênh 0..1.
 pub(crate) fn parse_color(color: &str) -> FlowResult<(f64, f64, f64, f64)> {
     let text = color.trim();
@@ -589,10 +605,11 @@ mod wasm {
         /// `true` = atlas vừa dựng lại, mọi uv đã nhớ đều sai.
         #[wasm_bindgen(js_name = __flowWebFrameBegin)]
         fn js_frame_begin() -> bool;
-        /// `[u0, v0, u1, v1, advance, width]` của một ký tự ở cỡ chữ; ô trống có width 0. Có số thứ bảy = atlas đầy,
-        /// khung sau hỏi lại.
+        /// `[u0, v0, u1, v1, advance, width, left, top, height]` của một chữ cái (kèm dấu rời nếu có) ở cỡ chữ; ô trống có
+        /// width 0. `left` tính bằng điểm ảnh, `top` và `height` tính theo cỡ chữ: nét tràn khỏi ô thường thì left/top âm,
+        /// height > 1. Có số thứ mười = atlas đầy, khung sau hỏi lại.
         #[wasm_bindgen(js_name = __flowWebGlyph)]
-        fn js_glyph(ch: u32, size: f64) -> Vec<f64>;
+        fn js_glyph(text: &str, size: f64) -> Vec<f64>;
         /// Bắt đầu tải ảnh, trả id (>= 2).
         #[wasm_bindgen(js_name = __flowWebImage)]
         fn js_image(path: &str, own: bool) -> f64;
@@ -628,7 +645,10 @@ mod wasm {
         /// Số cột/hàng của sprite sheet theo id.
         static SHEETS: RefCell<BTreeMap<i64, (i64, i64)>> = const { RefCell::new(BTreeMap::new()) };
         /// Cache số đo glyph theo (ký tự, cỡ chữ).
-        static GLYPH_CACHE: RefCell<BTreeMap<(u32, i64), [f64; 6]>> =
+        static GLYPH_CACHE: RefCell<BTreeMap<(u32, i64), Glyph>> =
+            const { RefCell::new(BTreeMap::new()) };
+        /// Như trên cho chữ cái viết kèm dấu rời (Unicode dạng tổ hợp).
+        static CLUSTER_CACHE: RefCell<BTreeMap<(String, i64), Glyph>> =
             const { RefCell::new(BTreeMap::new()) };
     }
 
@@ -822,30 +842,62 @@ mod wasm {
         Ok(())
     }
 
+    /// Số đo một glyph, thứ tự như `js_glyph` trả.
+    type Glyph = [f64; 9];
+
+    /// Hỏi JS số đo một glyph; `false` = atlas đầy, chưa được nhớ.
+    fn ask_glyph(text: &str, size: f64) -> (Glyph, bool) {
+        let raw = js_glyph(text, size);
+        let mut out = [0.0; 9];
+        for (slot, value) in out.iter_mut().zip(&raw) {
+            *slot = *value;
+        }
+        (out, raw.len() == 9)
+    }
+
+    fn char_glyph(ch: char, size: f64) -> Glyph {
+        let key = (ch as u32, size as i64);
+        if let Some(known) = GLYPH_CACHE.with(|cache| cache.borrow().get(&key).copied()) {
+            return known;
+        }
+        let (glyph, keep) = ask_glyph(ch.encode_utf8(&mut [0; 4]), size);
+        if keep {
+            GLYPH_CACHE.with(|cache| cache.borrow_mut().insert(key, glyph));
+        }
+        glyph
+    }
+
+    fn cluster_glyph(cluster: &str, size: f64) -> Glyph {
+        let key = (cluster.to_owned(), size as i64);
+        if let Some(known) = CLUSTER_CACHE.with(|cache| cache.borrow().get(&key).copied()) {
+            return known;
+        }
+        let (glyph, keep) = ask_glyph(cluster, size);
+        if keep {
+            CLUSTER_CACHE.with(|cache| cache.borrow_mut().insert(key, glyph));
+        }
+        glyph
+    }
+
     pub fn text(text: &str, x: f64, y: f64, size: f64, color: &str) -> FlowResult<()> {
         let (r, g, b, a) = parse_color(color)?;
         let size = size.max(1.0);
         let mut pen = x;
-        for ch in text.chars() {
-            let key = (ch as u32, size as i64);
-            let metrics = GLYPH_CACHE
-                .with(|cache| cache.borrow().get(&key).copied())
-                .unwrap_or_else(|| {
-                    let raw = js_glyph(ch as u32, size);
-                    let mut out = [0.0; 6];
-                    for (index, value) in raw.iter().take(6).enumerate() {
-                        out[index] = *value;
-                    }
-                    if raw.len() == 6 {
-                        GLYPH_CACHE.with(|cache| cache.borrow_mut().insert(key, out));
-                    }
-                    out
-                });
-            let [u0, v0, u1, v1, advance, width] = metrics;
+        let mut rest = text;
+        while let Some(ch) = rest.chars().next() {
+            // Dấu rời phải vẽ cùng chữ cái đứng trước: đứng một mình thì nó không biết đặt vào đâu.
+            let end = super::letter_len(rest);
+            let glyph = if end == ch.len_utf8() {
+                char_glyph(ch, size)
+            } else {
+                cluster_glyph(&rest[..end], size)
+            };
+            rest = &rest[end..];
+            let [u0, v0, u1, v1, advance, width, left, top, height] = glyph;
             if width > 0.0 {
                 push_quad(
                     ATLAS,
-                    axis_rect(pen, y, width, size),
+                    axis_rect(pen + left, y + top * size, width, height * size),
                     unit_uv(u0, v0, u1, v1),
                     (r, g, b, a),
                 );
@@ -901,6 +953,7 @@ mod wasm {
     /// Atlas vừa dựng lại: quên mọi uv đã nhớ, kể cả của đỉnh gom từ trước mà chưa vẽ.
     fn forget_atlas() {
         GLYPH_CACHE.with(|cache| cache.borrow_mut().clear());
+        CLUSTER_CACHE.with(|cache| cache.borrow_mut().clear());
         IMAGES.with(|images| {
             images
                 .borrow_mut()
@@ -936,6 +989,17 @@ pub use wasm::*;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn combining_marks_stay_with_their_letter() {
+        assert_eq!(letter_len(""), 0);
+        assert_eq!(letter_len("OK"), 1);
+        assert_eq!(letter_len("Ồi"), "Ồ".len());
+        assert_eq!(letter_len("O\u{302}\u{300}I"), 5);
+        assert_eq!(letter_len("A\u{323}"), 3);
+        // Dấu không có chữ cái đứng trước vẫn là một phần tử, vòng lặp luôn tiến.
+        assert_eq!(letter_len("\u{301}a"), 2);
+    }
 
     /// Bốn dạng màu hợp lệ và các dạng sai đều bị từ chối bằng E4005.
     #[test]

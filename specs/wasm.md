@@ -390,6 +390,14 @@ let typed = web.text_field("chat", app.draft, 20.0, 40.0, 300.0)?
 Toạ độ tính bằng điểm ảnh CSS, gốc ở góc trên trái. Không có API "flush": engine tự đẩy
 khung hình xuống GPU sau mỗi frame.
 
+`web.text`: `(x, y)` là góc trên trái của dòng chữ, font `system-ui`, không có căn lề hay chọn font.
+
+- Nét được vẽ trọn, không cắt theo ô chữ: dấu của chữ hoa (`Ồ`, `Ế`) nằm **cao hơn `y`** khoảng 1/5 cỡ chữ, nên đừng đặt dòng có chữ hoa
+  có dấu sát mép trên màn hình. Chữ không dấu vẫn nằm đúng chỗ cũ.
+- Dạng dựng sẵn (`Ồ` là một mã) và dạng tổ hợp (`O` kèm dấu rời U+0300–U+036F) vẽ như nhau, chiếm cùng bề rộng.
+- Mỗi chữ cái vẽ riêng nên không có kerning, chữ nối (ligature) hay emoji ghép nhiều mã.
+- Test: `tests/web/text.flow` + `tools/wasm/text.mjs` (gate `gfx-check`) so từng điểm ảnh với chữ trình duyệt tự vẽ.
+
 **Cách engine vẽ**: mọi thứ (hình đặc, chữ, ảnh) nằm trong **một atlas** 2048×2048. Rust gom
 đỉnh (`[x, y, u, v, r, g, b, a]`, 8 float mỗi đỉnh, 6 đỉnh mỗi hình) rồi JS đẩy cả khung hình
 bằng **một** `bufferData` + **một** `drawArrays`. Vì cùng một texture, thứ tự vẽ giữ nguyên

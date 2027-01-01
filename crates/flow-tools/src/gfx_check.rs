@@ -8,6 +8,9 @@
 //! Sau đó build `tests/web/layers.flow` và đọc điểm ảnh (`tools/wasm/layers.mjs`): lớp 2D còn trên cảnh 3D, vật thể
 //! thêm sau khung đầu vẫn hiện, chuột phải không tính là `web.clicked`.
 //!
+//! `tests/web/text.flow` + `tools/wasm/text.mjs`: chữ của `web.text` giống từng điểm ảnh với chữ trình duyệt tự vẽ, gồm mọi chữ
+//! tiếng Việt có dấu ở hai dạng Unicode (specs/wasm.md §10.3).
+//!
 //! Rồi `tests/web/gfx.flow` + `tools/wasm/gfx.mjs`: texture, vật liệu, lật gương, sprite trong cảnh, thứ tự vẽ, giải phóng, mã
 //! lỗi (specs/wasm.md §12). Cuối cùng dựng đi dựng lại `demos/3d-scene`: không lỗi, bộ nhớ GPU không tăng.
 //!
@@ -55,6 +58,19 @@ pub fn run(root: &Path) -> bool {
     let Some(stdout) = common::browser_demo_gate(
         root,
         &binary,
+        "gfx-check-text",
+        "tests/web/text.flow",
+        "--min-size",
+        "tools/wasm/text.mjs",
+        &[],
+    ) else {
+        return false;
+    };
+    let checks = stdout.lines().filter(|line| line.starts_with("OK")).count();
+    println!("  {checks} mục chữ của tests/web/text.flow");
+    let Some(stdout) = common::browser_demo_gate(
+        root,
+        &binary,
         "gfx-check-scenes",
         "tests/web/gfx.flow",
         "--min-size",
@@ -79,6 +95,6 @@ pub fn run(root: &Path) -> bool {
     for line in stdout.lines().filter(|line| line.starts_with("OK")) {
         println!("  {line}");
     }
-    println!("PASS: gfx-check (demo vẽ được, khung hình thay đổi, lớp 2D và chuột đúng, từng cảnh đúng điểm ảnh)");
+    println!("PASS: gfx-check (demo vẽ được, khung hình thay đổi, lớp 2D, chữ và chuột đúng, từng cảnh đúng điểm ảnh)");
     true
 }
