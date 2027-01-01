@@ -2283,3 +2283,48 @@ fn add_prints_package_permission_lines() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `Flow.toml` lỗi thì `check` phải dừng trước khi ghi `Flow.lock`: ghi đè là mất commit đã ghim.
+#[test]
+fn broken_manifest_keeps_flow_lock() {
+    let name = if cfg!(windows) {
+        "flowc3.exe"
+    } else {
+        "flowc3"
+    };
+    let flowc = manifest_dir().join("../../target/selfhost-cli").join(name);
+    if !flowc.is_file() {
+        eprintln!("bỏ qua: chưa có target/selfhost-cli/flowc3");
+        return;
+    }
+    let flowc = flowc.canonicalize().expect("đường dẫn flowc");
+    let dir = temp_dir("broken-manifest-lock");
+    let lock = "retry github.com/example/retry@v1.0.0 0123456789012345678901234567890123456789\n";
+    std::fs::write(dir.join("main.flow"), "print(\"ok\")\n").expect("ghi main.flow");
+    for (broken, want) in [
+        (
+            "[permissions]\n\"fs.readd\" = [\"**\"]\n",
+            "capability lạ 'fs.readd'",
+        ),
+        ("[permision]\n", "bảng lạ [permision]"),
+    ] {
+        std::fs::write(dir.join("Flow.lock"), lock).expect("ghi Flow.lock");
+        std::fs::write(
+            dir.join("Flow.toml"),
+            format!("[project]\nname = \"app\"\nversion = \"0.1.0\"\nsrc = \".\"\n\n[dependencies]\nretry = \"github.com/example/retry@v1.0.0\"\n\n{broken}"),
+        )
+        .expect("ghi Flow.toml");
+        let out = Command::new(&flowc)
+            .args(["check", "main.flow"])
+            .env("FLOW_OFFLINE", "1")
+            .current_dir(&dir)
+            .output()
+            .expect("chạy được flowc");
+        let shown = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!out.status.success(), "{shown}");
+        assert!(shown.contains(want), "{shown}");
+        let kept = std::fs::read_to_string(dir.join("Flow.lock")).expect("đọc Flow.lock");
+        assert_eq!(kept, lock, "Flow.lock bị ghi đè: {shown}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

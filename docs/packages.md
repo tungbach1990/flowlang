@@ -98,7 +98,7 @@ git push --tags
 | `E2006` | Hai module trong cùng một file có cùng tên gọi | Đổi tên gọi một bên bằng `use a.b as c` |
 | `E2018` | Tên dependency trùng tên thư mục trong `src/` | Đổi tên thư mục trong `src/` |
 | `E5001` | Thiếu `git` trên `PATH`, mất mạng, hoặc `--offline` mà cache thiếu | Cài `git`/kiểm mạng; chạy lúc có mạng để nạp cache trước khi bật `--offline` |
-| `E5004` | `Flow.toml` sai dạng, thiếu `[package]`, tên dependency không khớp `[package] name`, trùng module dựng sẵn, package từ git khai dependency đường dẫn, hoặc `[package_permissions]` ghi sai | Sửa `[package]`/`[dependencies]` theo `specs/packages.md` §1 và §3 |
+| `E5004` | `Flow.toml` sai dạng, bảng hoặc khoá lạ, thiếu `[package]`, tên dependency không khớp `[package] name`, trùng module dựng sẵn, package từ git khai dependency đường dẫn, hoặc `[package_permissions]` ghi sai | Sửa `[package]`/`[dependencies]` theo `specs/packages.md` §1 và §3 |
 | `E5007` | `min_flow` của package lớn hơn phiên bản `flow` đang chạy | Nâng bản `flow` hoặc chọn phiên bản package cũ hơn |
 | `E5008` | Xung đột major / trộn tag với commit / hai commit khác nhau; hoặc commit của tag khác với `Flow.lock` (tag bị dời) | Thống nhất về cùng major/commit; kiểm nguồn trước khi cập nhật lại `Flow.lock` |
 

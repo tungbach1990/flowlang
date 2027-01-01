@@ -48,12 +48,19 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 
 ## Chưa phát hành
 
+Chương trình cũ có thể bị từ chối:
+
+- `Flow.toml` có bảng lạ, khoá lạ (kể cả trong `[project]`/`[package]`) hoặc khoá đứng trước bảng đầu tiên → `E5004` lúc `flow check`, kèm số
+  dòng và tên gần đúng; trước đây Flow bỏ qua trong im lặng, nên gõ sai `[permissions]` chỉ lộ ra khi thiếu quyền.
+
 Sửa lỗi:
 
 - `web.text` không còn cắt mất dấu tiếng Việt (`RỒI` từng hiện thành `ROI`), nặng nhất ở chữ hoa. Ô chứa chữ trong atlas chỉ cao bằng cỡ chữ, nên phần
   dấu nằm trên mép ô bị bỏ và còn vẽ lẫn sang chữ bên cạnh. Nay ô nới theo nét thật; chữ không dấu giữ nguyên chỗ.
 - `web.text` vẽ được chữ ở dạng tổ hợp (chữ cái kèm dấu rời); trước đây dấu rời biến mất. Build lại bản web để có hai sửa đổi này.
 - `time.parse` nhận định dạng chỉ có ngày: `time.parse("2026-12-06", "%Y-%m-%d")` là 00:00 UTC; trước đây check sạch rồi dừng với `E4003` lúc chạy. Định dạng có `%H` mà thiếu `%M` vẫn là `E4003`.
+- `Flow.toml` lỗi không còn làm `flow check`/`build` ghi đè `Flow.lock` và mất commit đã ghim. Lỗi trong `Flow.toml` của package nêu đường dẫn
+  file đó.
 
 Sửa tài liệu cho khớp compiler (hành vi chương trình không đổi):
 

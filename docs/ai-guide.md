@@ -1481,7 +1481,7 @@ Bảng ở trên theo triệu chứng; bảng này để tra ngược từ mã. 
 | `E4014` | quá tải, đã trả 503 | tăng `[runtime] max_concurrency`, hoặc làm handler nhanh hơn |
 | `E4016` | DB từ chối đăng nhập hoặc thiếu quyền | kiểm URL và quyền của user DB |
 | `E5002`, `E5006` | gói Flow bị trộn hai phiên bản | giải nén lại nguyên gói |
-| `E5004` | `Flow.toml` sai: khoá lạ, sai kiểu, capability scoped viết `true` | xem §10.4 |
+| `E5004` | `Flow.toml` sai: bảng lạ, khoá lạ, sai kiểu, capability scoped viết `true` | xem §10.4 |
 | `E5005` | build hai lần ra khác nhau | lỗi của compiler: báo lại |
 | `E5007`, `E5008` | package cần Flow mới hơn / xung đột phiên bản, tag bị dời | `docs/packages.md` §3 |
 | `E6001`, `E6002` | trùng route / path sai (`/x/{id}`, bắt đầu bằng `/`) | sửa path |
@@ -1733,7 +1733,7 @@ api_spans = true                        # false: không đo từng lời gọi A
 ```
 
 - Quyền bật/tắt còn lại: `window.manage`, `input.mouse`, `input.keyboard`, `screen.capture`, `ui.show`, `clipboard.read`,
-  `clipboard.write`, `thread.spawn`, `web.canvas`, `web.gpu`. Khoá lạ ở bất kỳ mục nào → `E5004`.
+  `clipboard.write`, `thread.spawn`, `web.canvas`, `web.gpu`. Bảng lạ hay khoá lạ ở bất kỳ đâu (kể cả `[project]`) → `E5004` lúc `flow check`, kèm số dòng và tên gần đúng.
 - Quyền được nhúng vào file chạy lúc build: sửa `Flow.toml` thì phải build lại. Xem đang cấp gì: `flow grants`.
 - Package dùng `[package]` thay `[project]` và không có `[permissions]`: `docs/packages.md`.
 - App dùng package của người khác thì nên có `[package_permissions]`. Gặp `E3001: package '…' gọi …` thì hỏi chủ dự án trước khi cho thêm quyền,

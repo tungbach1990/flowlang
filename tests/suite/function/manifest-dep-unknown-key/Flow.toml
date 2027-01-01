@@ -1,0 +1,7 @@
+[project]
+name = "manifest_dep_unknown_key"
+version = "0.1.0"
+src = "."
+
+[dependencies]
+helper = "packages/helper"

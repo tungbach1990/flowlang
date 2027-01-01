@@ -1,0 +1,13 @@
+[project]
+name = "manifest_unknown_limit_key"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"fs.read" = [
+    "data/**",
+    "out/**",
+]
+
+[limits]
+max_worker = 3

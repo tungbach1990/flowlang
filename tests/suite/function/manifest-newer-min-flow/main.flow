@@ -1,0 +1,4 @@
+// Package đòi compiler mới hơn: bảng lạ có thể là của bản mới, nên báo E5007 chứ không phải E5004.
+use future.lib
+
+print(lib.hello())

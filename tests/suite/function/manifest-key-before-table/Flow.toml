@@ -1,0 +1,6 @@
+# khoá đứng trước bảng đầu tiên
+version = "0.1.0"
+
+[project]
+name = "manifest_key_before_table"
+src = "."

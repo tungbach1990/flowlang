@@ -1,0 +1,70 @@
+// Gợi ý tên gần đúng cho thông báo lỗi — dùng chung cho checker và `manifest.flow`
+// (manifest không `use` được checker: vòng import E2008).
+
+/// Khoảng cách Levenshtein trên `str.chars` (một hàng `list<int>`, lặp `while`, không đệ quy).
+fn edit_distance(a: string, b: string) -> int {
+    let ac = str.chars(a)
+    let bc = str.chars(b)
+    let na = len(clone(ac))
+    let nb = len(clone(bc))
+    if na == 0 {
+        return nb
+    }
+    if nb == 0 {
+        return na
+    }
+    var row: list<int> = []
+    var j = 0
+    while j <= nb {
+        list.push(row, j)
+        j += 1
+    }
+    var i = 1
+    while i <= na {
+        var next_row: list<int> = [i]
+        var k = 1
+        while k <= nb {
+            var cost = 1
+            if ac[i - 1] == bc[k - 1] {
+                cost = 0
+            }
+            let del_cost = row[k] + 1
+            let ins_cost = next_row[k - 1] + 1
+            let sub_cost = row[k - 1] + cost
+            list.push(next_row, min(min(del_cost, ins_cost), sub_cost))
+            k += 1
+        }
+        row = next_row
+        i += 1
+    }
+    return row[nb]
+}
+
+/// "; có phải ý bạn là 'x'?" với tên gần `name` nhất trong `candidates` (bằng nhau thì lấy tên đứng trước);
+/// rỗng nếu không tên nào đủ gần.
+fn suggest_from(borrow candidates: list<string>, name: string) -> string {
+    let n = len(clone(name))
+    if n <= 1 {
+        return ""
+    }
+    var max_dist = 1
+    if n >= 5 {
+        max_dist = 2
+    }
+    var best = ""
+    var best_dist = max_dist + 1
+    for cand in candidates {
+        if cand == name {
+            continue
+        }
+        let d = edit_distance(clone(name), clone(cand))
+        if d < best_dist {
+            best_dist = d
+            best = clone(cand)
+        }
+    }
+    if best != "" {
+        return "; có phải ý bạn là '" + best + "'?"
+    }
+    return ""
+}

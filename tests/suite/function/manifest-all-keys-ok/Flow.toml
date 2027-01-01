@@ -1,0 +1,31 @@
+[project]
+name = "manifest_all_keys_ok"
+version = "0.1.0"
+src = "."
+
+[dependencies]
+helper = "packages/helper"
+
+[permissions]
+"fs.read" = ["data/**"]
+"net.listen" = ["127.0.0.1:9877"]
+"env.read" = false
+
+[package_permissions]
+helper = []
+
+[limits]
+max_delete_entries = 100
+dry_run_required = true
+
+[runtime]
+timeout = "10m"
+max_concurrency = 4
+shutdown_timeout = "10s"
+keepalive_idle = "30s"
+max_workers = 2
+
+[observability]
+http = false
+address = "127.0.0.1:9877"
+api_spans = true

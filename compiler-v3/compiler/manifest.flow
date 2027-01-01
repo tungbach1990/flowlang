@@ -9,6 +9,7 @@
 // inline table `{...}`, multi-line string `"""`, date/time.
 
 use compiler.registry_data
+use compiler.suggest
 
 record Entry {
     section: string,
@@ -126,13 +127,88 @@ fn valid_package_name(name: string) -> bool {
     return true
 }
 
-/// Khoá hợp lệ trong `[limits]`/`[runtime]` — khớp `flow_core::limits` + `limits_problem`
-/// (`timeout` dùng trong demo/compiler, `shutdown_timeout` nhận ở cả hai bảng).
-fn known_limit_key(section: string, key: string) -> bool {
-    if section != "limits" && section != "runtime" {
-        return false
+/// Mọi bảng `Flow.toml` nhận.
+fn table_names() -> list<string> {
+    return ["project", "package", "dependencies", "permissions", "package_permissions", "limits", "runtime", "observability"]
+}
+
+/// Khoá hợp lệ của bảng; rỗng = khoá là tên package (`[dependencies]`, `[package_permissions]`).
+/// `[limits]`/`[runtime]` khớp `flow_core::limits` + `limits_problem` (`shutdown_timeout`, `timeout` nhận ở cả hai bảng).
+fn table_keys(table: string) -> list<string> {
+    if table == "project" {
+        return ["name", "version", "src"]
     }
-    return key == "max_delete_entries" || key == "dry_run_required" || key == "max_concurrency" || key == "shutdown_timeout" || key == "keepalive_idle" || key == "max_workers" || key == "timeout"
+    if table == "package" {
+        return ["name", "version", "min_flow"]
+    }
+    if table == "limits" || table == "runtime" {
+        return ["max_delete_entries", "dry_run_required", "max_concurrency", "shutdown_timeout", "keepalive_idle", "max_workers", "timeout"]
+    }
+    if table == "observability" {
+        return ["http", "address", "api_spans"]
+    }
+    var out: list<string> = []
+    if table == "permissions" {
+        for cap in registry_data.capabilities() {
+            list.push(out, clone(cap.id))
+        }
+    }
+    return out
+}
+
+/// Lỗi E5004 khi `[table]` ở dòng `line` không phải bảng Flow biết; rỗng = hợp lệ.
+fn table_problem(table: string, line: int) -> string {
+    let known = table_names()
+    if list.contains(known, table) {
+        return ""
+    }
+    return "E5004: Flow.toml:" + str(line) + ": bảng lạ [" + table + "]" + suggest.suggest_from(known, clone(table)) + " — bảng hợp lệ: " + str.join(known, ", ")
+}
+
+/// Lỗi E5004 khi `key` ở dòng `line` không thuộc `[table]`; rỗng = hợp lệ.
+fn key_problem(table: string, key: string, line: int) -> string {
+    let at = "E5004: Flow.toml:" + str(line) + ": "
+    if table == "" {
+        return at + "key '" + key + "' đứng trước bảng đầu tiên — đặt nó dưới một bảng, ví dụ [project]"
+    }
+    let known = table_keys(clone(table))
+    if len(known) == 0 || list.contains(known, key) {
+        return ""
+    }
+    let near = suggest.suggest_from(known, clone(key))
+    if table == "permissions" {
+        return at + "capability lạ '" + key + "' trong [permissions]" + near + " — xem registry/capabilities.toml"
+    }
+    return at + "[" + table + "] key lạ '" + key + "'" + near + " — chỉ nhận " + str.join(known, ", ")
+}
+
+/// Package đòi compiler mới hơn thì bảng/khoá lạ có thể là của bản mới: báo E5007 thay vì E5004.
+fn newer_flow_problem(borrow entries: list<Entry>) -> string {
+    var name = ""
+    var need = ""
+    for entry in entries {
+        if entry.section == "package" && entry.key == "name" {
+            name = unquote(clone(entry.value))
+        }
+        if entry.section == "package" && entry.key == "min_flow" {
+            need = unquote(clone(entry.value))
+        }
+    }
+    if need == "" || version_at_least(flow_version(), clone(need)) {
+        return ""
+    }
+    return "E5007: package '" + name + "' cần flow >= " + need + ", compiler này là " + flow_version()
+}
+
+/// `parse` cho `Flow.toml` của dependency: thông báo nêu đường dẫn file thay vì chỉ "Flow.toml".
+fn parse_at(text: string, path: string) -> result<Manifest, error> {
+    var failure = ""
+    try {
+        return ok(parse(text)?)
+    } catch e {
+        failure = e.message
+    }
+    return err(str.replace(failure, "Flow.toml:", path + ":"))
 }
 
 /// Đọc manifest từ text.
@@ -142,8 +218,12 @@ fn parse(text: string) -> result<Manifest, error> {
     var section = ""
     var current: list<string> = []
     var pending = ""
+    // Lỗi tên đầu tiên; báo sau vòng lặp để lỗi cú pháp và E5007 được ưu tiên.
+    var unknown = ""
+    var line_no = 0
 
     for raw in str.split(text, "\n") {
+        line_no += 1
         let line = str.trim(strip_comment(clone(raw)))
         if len(line) == 0 {
             continue
@@ -171,6 +251,9 @@ fn parse(text: string) -> result<Manifest, error> {
             }
             section = str.trim(str.substring(clone(line), 1, len(line) - 1)?)
             current = []
+            if unknown == "" {
+                unknown = table_problem(clone(section), line_no)
+            }
             continue
         }
         let eq = find_char(clone(line), "=", 0)
@@ -180,6 +263,9 @@ fn parse(text: string) -> result<Manifest, error> {
         let value = str.trim(cut(clone(line), eq + 1, len(line)))
         if len(value) == 0 {
             return err("Flow.toml: thiếu giá trị cho khoá: " + line)
+        }
+        if unknown == "" {
+            unknown = key_problem(clone(section), unquote(str.trim(cut(clone(line), 0, eq))), line_no)
         }
         // Mảng mở mà chưa đóng trên cùng dòng → gộp các dòng sau.
         if starts_with(clone(value), "[") && !str.contains(clone(value), "]") {
@@ -194,6 +280,13 @@ fn parse(text: string) -> result<Manifest, error> {
     }
     if len(section) > 0 {
         sections = push_section(sections, clone(section), clone(current))
+    }
+    if unknown != "" {
+        let newer = newer_flow_problem(entries)
+        if newer != "" {
+            return err(newer)
+        }
+        return err(unknown)
     }
     let has_project = len(section_of(clone(entries), "project")) > 0
     let has_package = len(section_of(clone(entries), "package")) > 0
@@ -234,9 +327,6 @@ fn parse(text: string) -> result<Manifest, error> {
     for table in sections {
         if table.name == "package_permissions" {
             manifest.packages_limited = true
-        } else if table.name != "package" && str.contains(table.name, "package") {
-            // Gõ sai tên bảng mà bỏ qua thì người viết tưởng đã giới hạn quyền.
-            return err("E5004: Flow.toml: bảng lạ [" + table.name + "] — giới hạn quyền của package viết ở [package_permissions]")
         }
     }
     if manifest.packages_limited && has_package {
@@ -271,10 +361,8 @@ fn parse(text: string) -> result<Manifest, error> {
             }
         } else if entry.section == "permissions" {
             let key = clone(entry.key)
-            var known_cap = false
             for cap in registry_data.capabilities() {
                 if cap.id == key {
-                    known_cap = true
                     let typed = str.trim(clone(entry.value))
                     if cap.boolean && typed != "true" && typed != "false" {
                         return err("E5004: Flow.toml: '" + clone(key) + "' là boolean, phải true/false, thấy " + typed)
@@ -283,9 +371,6 @@ fn parse(text: string) -> result<Manifest, error> {
                         return err("E5004: Flow.toml: '" + clone(key) + "' là capability scoped, phải là mảng glob (ví dụ [\"data/**\"]), thấy " + typed + " — `true` không cấp mọi đường dẫn")
                     }
                 }
-            }
-            if !known_cap {
-                return err("E5004: Flow.toml: capability lạ '" + clone(key) + "' trong [permissions] — xem registry/capabilities.toml")
             }
             if grants_capability(clone(entry.value)) {
                 list.push(manifest.grants, clone(entry.key))
@@ -308,7 +393,7 @@ fn parse(text: string) -> result<Manifest, error> {
                     return err("E5004: Flow.toml: [observability] api_spans phải true/false, thấy " + value)
                 }
                 manifest.api_spans = value == "true"
-            } else if key == "address" {
+            } else {
                 let address = unquote(clone(value))
                 if len(clone(address)) == 0 {
                     return err("E5004: Flow.toml: [observability] address rỗng")
@@ -318,13 +403,8 @@ fn parse(text: string) -> result<Manifest, error> {
                     return err("E5004: Flow.toml: [observability] address phải loopback (127.0.0.1/localhost/::1), thấy " + address)
                 }
                 manifest.obs_address = address
-            } else {
-                return err("E5004: Flow.toml: [observability] key lạ '" + key + "' (chỉ http, address, api_spans)")
             }
         } else if entry.section == "limits" || entry.section == "runtime" {
-            if !known_limit_key(clone(entry.section), clone(entry.key)) {
-                return err("E5004: Flow.toml: [" + clone(entry.section) + "] key lạ '" + clone(entry.key) + "' — xem specs/runtime.md")
-            }
             list.push(manifest.limit_keys, clone(entry.key))
             list.push(manifest.limit_values, str.trim(clone(entry.value)))
         }

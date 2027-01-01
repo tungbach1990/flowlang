@@ -1,0 +1,7 @@
+[project]
+name = "manifest_unknown_table"
+version = "0.1.0"
+src = "."
+
+[permision]
+"fs.read" = ["data/**"]

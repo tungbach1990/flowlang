@@ -1,0 +1,7 @@
+[project]
+name = "manifest_newer_min_flow"
+version = "0.1.0"
+src = "."
+
+[dependencies]
+future = "packages/future"

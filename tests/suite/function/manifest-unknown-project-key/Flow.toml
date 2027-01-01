@@ -1,0 +1,4 @@
+[project]
+name = "manifest_unknown_project_key"
+versoin = "0.1.0"
+src = "."

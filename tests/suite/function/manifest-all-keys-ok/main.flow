@@ -1,0 +1,4 @@
+// Ca dương: mọi bảng và khoá Flow.toml nhận (trừ tên capability, kiểm ở nơi khác) phải qua được check.
+use helper.lib
+
+print(lib.hello())

@@ -283,7 +283,7 @@ fn load_dep(ctx: LoadCtx, name: string, rel: string, borrow state: LoadState) ->
     } catch e {
         return err("E5004: dependency '" + name + "': không đọc được " + path)
     }
-    let parsed = manifest.parse(text)?
+    let parsed = manifest.parse_at(text, path)?
     if !parsed.is_package {
         return err("E5004: dependency '" + name + "' (" + root + ") phải có [package] trong Flow.toml")
     }

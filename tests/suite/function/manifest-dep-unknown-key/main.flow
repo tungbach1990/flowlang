@@ -1,0 +1,4 @@
+// Lỗi Flow.toml của dependency phải nêu file của dependency, không phải "Flow.toml" của app.
+use helper.lib
+
+print(lib.hello())

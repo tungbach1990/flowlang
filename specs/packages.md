@@ -108,6 +108,9 @@ gợi ý `as`. Tên gọi ở file này không ảnh hưởng file khác.
 6. Import vòng → **E2008** (in chuỗi file).
 7. `min_flow` lớn hơn phiên bản compiler → **E5007**. Không dùng `runtime_contract_version`.
 8. `Flow.toml` có `[package]` **và** `[project]` → E5004; `[package]` có `[permissions]` hoặc `[package_permissions]` → E5004.
+9. `Flow.toml` của package có bảng hoặc khoá lạ → **E5004**, nêu đường dẫn file đó. Nếu `min_flow` của package lớn hơn phiên bản
+   compiler thì báo **E5007** thay vì E5004: tên lạ có thể là của bản Flow mới hơn.
+10. `Flow.toml` không đọc hoặc không parse được thì dừng trước khi ghi `Flow.lock`; commit đã ghim giữ nguyên.
 
 ### 3.1 Chọn phiên bản
 

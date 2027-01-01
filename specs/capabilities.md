@@ -74,7 +74,10 @@ address = "127.0.0.1:9801"
 api_spans = true              # false: không đo từng lời gọi API (specs/observability.md §1.1)
 ```
 
-- Key lạ → E5004 (gồm cả key lạ trong `[limits]`, `[runtime]`, `[observability]`).
+- Bảng lạ, key lạ ở bất kỳ bảng nào (gồm `[project]`, `[package]`) và key đứng trước bảng đầu tiên → E5004 lúc check, kèm số dòng và
+  tên gần đúng. Bảng hợp lệ: `project`, `package`, `dependencies`, `permissions`, `package_permissions`, `limits`, `runtime`,
+  `observability`. `[project]` nhận `name`, `version`, `src`; `[package]` nhận `name`, `version`, `min_flow`; `[limits]` và `[runtime]`
+  cùng nhận `max_delete_entries`, `dry_run_required`, `max_concurrency`, `shutdown_timeout`, `keepalive_idle`, `max_workers`, `timeout`.
 - `[limits]` sai cú pháp (không phải int/bool đúng kiểu) → E5004 lúc build.
 - `[observability]`: `http`, `api_spans` phải bool, `address` phải chuỗi `host:port` loopback; `http = true`
   mà thiếu `address`, địa chỉ không loopback, hoặc `net.listen` không phủ địa chỉ đó →

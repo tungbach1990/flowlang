@@ -514,19 +514,18 @@ fn write_lock_if_changed(lock_path: string, picks: list<Picked>, cache: string) 
     return ok(())
 }
 
-/// Đọc và parse `<dir>/Flow.toml`; không đọc được thì trả `none()` để loader báo E5004 đúng chỗ.
-fn try_read_manifest(dir: string) -> option<Manifest> {
-    let file = load.join_dir(dir, "Flow.toml")
-    var out: option<Manifest> = none()
-    try {
-        if fs.exists(clone(file))? {
-            let text = fs.read_text(clone(file))?
-            out = some(manifest.parse(text)?)
-        }
-    } catch e {
-        out = none()
+/// Đọc và parse `<dir>/Flow.toml`; `none()` chỉ khi **không có** file (loader báo E5004 đúng chỗ). Lỗi đọc/parse phải lan ra:
+/// coi như "không có dependency" thì `resolve_for` ghi đè `Flow.lock` và mất commit đã ghim.
+fn try_read_manifest(dir: string, root: string) -> result<option<Manifest>, error> {
+    let file = load.join_dir(clone(dir), "Flow.toml")
+    if !fs.exists(clone(file))? {
+        return ok(none())
     }
-    return out
+    let text = fs.read_text(clone(file))?
+    if dir == root {
+        return ok(some(manifest.parse(text)?))
+    }
+    return ok(some(manifest.parse_at(text, file)?))
 }
 
 /// Lấy commit trong `Flow.lock` khi dòng lock khớp cùng tên, cùng nguồn và cùng phiên bản.
@@ -562,7 +561,7 @@ fn resolve_for(manifest_path: string, cache: string, offline: bool) -> result<ma
     while head < len(queue) {
         let item = clone(queue[head])
         head += 1
-        if let parsed = try_read_manifest(clone(item.dir)) {
+        if let parsed = try_read_manifest(clone(item.dir), clone(root_dir))? {
             var owner = clone(item.owner)
             if len(parsed.name) > 0 {
                 owner = clone(parsed.name)
@@ -645,7 +644,7 @@ fn resolve_for(manifest_path: string, cache: string, offline: bool) -> result<ma
     while r_head < len(reach_queue) {
         let cur_dir = clone(reach_queue[r_head])
         r_head += 1
-        if let parsed = try_read_manifest(clone(cur_dir)) {
+        if let parsed = try_read_manifest(clone(cur_dir), clone(root_dir))? {
             var i = 0
             while i < len(parsed.dep_names) {
                 let dep_name = clone(parsed.dep_names[i])
