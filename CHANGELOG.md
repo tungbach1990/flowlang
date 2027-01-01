@@ -76,6 +76,7 @@ Nhanh hơn (số đo: `docs/perf.md`, mục "Tầng `perf` của `suite`"): API 
 - Chương trình không còn ghi số dòng lúc chạy; lỗi vẫn kèm đúng dòng. Riêng "đệ quy quá sâu" nay chỉ dòng khai báo hàm thay vì dòng gọi.
 - Hàm đệ quy nhỏ đo stack hai tầng một lần. `s += a` rồi `s += b` liền nhau nối một lần.
 - Linux: mỗi thread giữ lại khối nhớ nhỏ vừa trả (tối đa 4 MiB) để dùng lại, tránh khoá của `malloc`.
+- Chuỗi tối đa 14 byte chép và so sánh không qua lời gọi hàm: sắp xếp và tra `map` với khoá ngắn nhanh hơn.
 - Cả 12 ca `suite perf` nay ≤ 1,10× Rust trên Windows và Linux (trước: 5 ca đỏ).
 
 ## 0.16.0 — 2027-01-01

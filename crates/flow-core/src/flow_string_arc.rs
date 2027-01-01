@@ -165,6 +165,7 @@ unsafe impl Sync for Lit {}
 
 #[derive(Clone)]
 enum Repr {
+    /// Byte sau `len` luôn bằng 0; [`small_key`] dựa vào điều này.
     Small(u8, [u8; INLINE]),
     Static(u32, Lit),
     Heap(Block),
@@ -175,14 +176,48 @@ const _: () = assert!(std::mem::size_of::<usize>() != 8 || std::mem::size_of::<F
 #[derive(Clone)]
 pub struct FlowString(Repr);
 
+/// Chép chuỗi ≤ [`INLINE`] byte, phần thừa bằng 0. Đọc đầu và cuối (chồng nhau ở giữa) thay cho `memcpy` có độ dài
+/// lúc chạy: lời gọi đó đắt hơn cả phép chép.
+#[inline]
+fn small(bytes: &[u8]) -> [u8; INLINE] {
+    debug_assert!(bytes.len() <= INLINE);
+    let len = bytes.len();
+    let all: u128 = if let (Some(head), Some(tail)) = (bytes.first_chunk(), bytes.last_chunk()) {
+        u128::from(u64::from_le_bytes(*head))
+            | u128::from(u64::from_le_bytes(*tail)) << (8 * (len - 8))
+    } else if let (Some(head), Some(tail)) = (bytes.first_chunk(), bytes.last_chunk()) {
+        u128::from(u32::from_le_bytes(*head))
+            | u128::from(u32::from_le_bytes(*tail)) << (8 * (len - 4))
+    } else if let [first, .., last] = bytes {
+        u128::from(*first)
+            | u128::from(bytes[len / 2]) << (8 * (len / 2))
+            | u128::from(*last) << (8 * (len - 1))
+    } else {
+        bytes.first().copied().map_or(0, u128::from)
+    };
+    let mut buf = [0u8; INLINE];
+    buf.copy_from_slice(&all.to_le_bytes()[..INLINE]);
+    buf
+}
+
+/// Khoá của chuỗi nằm trong giá trị: so khoá cho cùng kết quả như so từng byte. Hai số phủ đủ 14 byte (chồng nhau 2
+/// byte); độ dài phân biệt `"a"` với `"a\0"`.
+#[inline]
+fn small_key(len: u8, buf: &[u8; INLINE]) -> (u64, u64, u8) {
+    let [a, b, c, d, e, f, g, h, i, j, k, l, m, n] = *buf;
+    (
+        u64::from_be_bytes([a, b, c, d, e, f, g, h]),
+        u64::from_be_bytes([g, h, i, j, k, l, m, n]),
+        len,
+    )
+}
+
 impl FlowString {
     #[inline]
     pub fn new(text: &str) -> Self {
         let bytes = text.as_bytes();
         if bytes.len() <= INLINE {
-            let mut buf = [0u8; INLINE];
-            buf[..bytes.len()].copy_from_slice(bytes);
-            Self(Repr::Small(bytes.len() as u8, buf))
+            Self(Repr::Small(bytes.len() as u8, small(bytes)))
         } else {
             Self(Repr::Heap(Block::with(bytes, &[], bytes.len())))
         }
@@ -340,6 +375,9 @@ pub fn show<T: fmt::Display + ?Sized>(value: &T) -> FlowString {
 impl PartialEq for FlowString {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
+        if let (Repr::Small(len, buf), Repr::Small(other_len, other_buf)) = (&self.0, &other.0) {
+            return small_key(*len, buf) == small_key(*other_len, other_buf);
+        }
         self.as_str() == other.as_str()
     }
 }
@@ -356,6 +394,9 @@ impl PartialOrd for FlowString {
 impl Ord for FlowString {
     #[inline]
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        if let (Repr::Small(len, buf), Repr::Small(other_len, other_buf)) = (&self.0, &other.0) {
+            return small_key(*len, buf).cmp(&small_key(*other_len, other_buf));
+        }
         self.as_str().cmp(other.as_str())
     }
 }
@@ -697,6 +738,32 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_strings_copy_and_compare_like_str() {
+        let mut texts: Vec<String> = Vec::new();
+        for len in 0..=17 {
+            let text: String = ('a'..='z').take(len).collect();
+            for (from, to) in [("", ""), ("a", "\0"), ("b", "é"), ("h", "zz"), ("c", "")] {
+                texts.push(text.replace(from, to));
+            }
+            texts.push(text.clone() + "\0");
+        }
+        for a in &texts {
+            let left = FlowString::new(a);
+            assert_eq!(left.as_str(), a);
+            let mut grown = FlowString::new("");
+            for ch in a.chars() {
+                grown.push(ch);
+            }
+            assert_eq!(grown, left);
+            for b in &texts {
+                let right = FlowString::new(b);
+                assert_eq!(left.cmp(&right), a.cmp(b), "{a:?} và {b:?}");
+                assert_eq!(left == right, a == b, "{a:?} và {b:?}");
+            }
+        }
+    }
 
     #[test]
     fn cheap_clone_shares_storage_and_behaves_like_string() {
