@@ -1,0 +1,7 @@
+// `job` là từ khoá mềm (specs/grammar.pest) nên đặt tên biến và `return job` đều hợp lệ
+fn f() -> string {
+    let job = "x"
+    return job
+}
+
+print(f())

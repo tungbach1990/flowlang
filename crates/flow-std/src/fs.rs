@@ -67,11 +67,25 @@ pub fn read_text(path: &str) -> FlowResult<String> {
 pub fn write_text(path: &str, content: &str, overwrite: bool) -> FlowResult<()> {
     require("fs.write", path)?;
     let p = Path::new(path);
-    if !overwrite && p.exists() {
-        return Err(FlowError::new(
-            "E4001",
-            format!("fs.write_text {path}: file đã tồn tại và overwrite = false"),
-        ));
+    if !overwrite {
+        use std::io::Write;
+        let mut file = std_fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(p)
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::AlreadyExists {
+                    FlowError::new(
+                        "E4001",
+                        format!("fs.write_text {path}: file đã tồn tại và overwrite = false"),
+                    )
+                } else {
+                    io_err("fs.write_text", p, e)
+                }
+            })?;
+        return file
+            .write_all(content.as_bytes())
+            .map_err(|e| io_err("fs.write_text", p, e));
     }
     std_fs::write(p, content).map_err(|e| io_err("fs.write_text", p, e))
 }
@@ -86,11 +100,25 @@ pub fn read_bytes(path: &str) -> FlowResult<Vec<u8>> {
 pub fn write_bytes(path: &str, data: &[u8], overwrite: bool) -> FlowResult<()> {
     require("fs.write", path)?;
     let p = Path::new(path);
-    if !overwrite && p.exists() {
-        return Err(FlowError::new(
-            "E4001",
-            format!("fs.write_bytes {path}: file đã tồn tại và overwrite = false"),
-        ));
+    if !overwrite {
+        use std::io::Write;
+        let mut file = std_fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(p)
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::AlreadyExists {
+                    FlowError::new(
+                        "E4001",
+                        format!("fs.write_bytes {path}: file đã tồn tại và overwrite = false"),
+                    )
+                } else {
+                    io_err("fs.write_bytes", p, e)
+                }
+            })?;
+        return file
+            .write_all(data)
+            .map_err(|e| io_err("fs.write_bytes", p, e));
     }
     std_fs::write(p, data).map_err(|e| io_err("fs.write_bytes", p, e))
 }
@@ -114,22 +142,25 @@ pub fn append_text(path: &str, content: &str) -> FlowResult<()> {
 pub fn mkdir(path: &str, parents: bool) -> FlowResult<()> {
     require("fs.write", path)?;
     let target = Path::new(path);
-    if target.exists() {
-        return if target.is_dir() {
-            Ok(())
-        } else {
-            Err(FlowError::new(
-                "E4007",
-                format!("fs.mkdir: '{path}' đã tồn tại và không phải thư mục"),
-            ))
-        };
-    }
     let created = if parents {
-        std::fs::create_dir_all(target)
+        std_fs::create_dir_all(target)
     } else {
-        std::fs::create_dir(target)
+        std_fs::create_dir(target)
     };
-    created.map_err(|e| io_err("fs.mkdir", target, e))
+    match created {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            if target.is_dir() {
+                Ok(())
+            } else {
+                Err(FlowError::new(
+                    "E4007",
+                    format!("fs.mkdir: '{path}' đã tồn tại và không phải thư mục"),
+                ))
+            }
+        }
+        Err(e) => Err(io_err("fs.mkdir", target, e)),
+    }
 }
 
 pub fn exists(path: &str) -> FlowResult<bool> {
@@ -212,9 +243,22 @@ pub fn find(root: &str, glob: &str, older_than: Duration, limit: i64) -> FlowRes
 }
 
 pub fn delete(paths: &[String], limit: i64, dry_run: bool) -> FlowResult<DeleteReport> {
-    enforce_delete_policy(paths.len() as i64, dry_run)?;
-    let mut removed = Vec::new();
+    delete_with(paths, limit, dry_run, |path| require("fs.delete", path))
+}
 
+fn delete_with(
+    paths: &[String],
+    limit: i64,
+    dry_run: bool,
+    mut check: impl FnMut(&str) -> FlowResult<()>,
+) -> FlowResult<DeleteReport> {
+    enforce_delete_policy(paths.len() as i64, dry_run)?;
+    // Kiểm quyền toàn bộ danh sách trước khi xoá bất kỳ mục nào.
+    for path in paths {
+        check(path)?;
+    }
+
+    let mut removed = Vec::new();
     for path in paths {
         if removed.len() as i64 >= limit {
             return Err(FlowError::new(
@@ -222,18 +266,14 @@ pub fn delete(paths: &[String], limit: i64, dry_run: bool) -> FlowResult<DeleteR
                 format!("fs.delete vượt limit = {limit}"),
             ));
         }
-        require("fs.delete", path)?;
         let p = Path::new(path);
-        if !p.exists() {
-            continue;
-        }
+        let meta = match std_fs::symlink_metadata(p) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(io_err("fs.delete", p, e)),
+        };
         if !dry_run {
-            let meta = std_fs::metadata(p).map_err(|e| io_err("fs.delete", p, e))?;
-            if meta.is_dir() {
-                std_fs::remove_dir_all(p).map_err(|e| io_err("fs.delete", p, e))?;
-            } else {
-                std_fs::remove_file(p).map_err(|e| io_err("fs.delete", p, e))?;
-            }
+            remove_entry(p, &meta).map_err(|e| io_err("fs.delete", p, e))?;
         }
         removed.push(path.clone());
     }
@@ -245,19 +285,77 @@ pub fn delete(paths: &[String], limit: i64, dry_run: bool) -> FlowResult<DeleteR
     })
 }
 
+/// Xoá một mục mà không bao giờ đi theo symlink hay junction.
+fn remove_entry(p: &Path, meta: &std_fs::Metadata) -> std::io::Result<()> {
+    let ft = meta.file_type();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::{FileTypeExt, MetadataExt};
+        const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        let attrs = meta.file_attributes();
+        let is_reparse_dir =
+            (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        if ft.is_symlink_dir() || is_reparse_dir {
+            return std_fs::remove_dir(p);
+        }
+        if ft.is_symlink() {
+            return std_fs::remove_file(p);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if ft.is_symlink() {
+            return std_fs::remove_file(p);
+        }
+    }
+    if ft.is_dir() {
+        std_fs::remove_dir_all(p)
+    } else {
+        std_fs::remove_file(p)
+    }
+}
+
 pub fn copy(from: &str, to: &str, overwrite: bool) -> FlowResult<()> {
     require("fs.read", from)?;
     require("fs.write", to)?;
+    copy_unchecked(from, to, overwrite)
+}
+
+fn copy_unchecked(from: &str, to: &str, overwrite: bool) -> FlowResult<()> {
+    let src_path = Path::new(from);
     let dest = Path::new(to);
-    if !overwrite && dest.exists() {
-        return Err(FlowError::new(
-            "E4001",
-            format!("fs.copy {to}: đích đã tồn tại và overwrite = false"),
-        ));
+    if !overwrite {
+        let mut src = std_fs::File::open(src_path).map_err(|e| io_err("fs.copy", src_path, e))?;
+        let perms = src
+            .metadata()
+            .map_err(|e| io_err("fs.copy", src_path, e))?
+            .permissions();
+        let mut dst = std_fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dest)
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::AlreadyExists {
+                    FlowError::new(
+                        "E4001",
+                        format!("fs.copy {to}: đích đã tồn tại và overwrite = false"),
+                    )
+                } else {
+                    io_err("fs.copy", dest, e)
+                }
+            })?;
+        let copied = std::io::copy(&mut src, &mut dst).and_then(|_| dst.set_permissions(perms));
+        if let Err(e) = copied {
+            drop(dst);
+            let _ = std_fs::remove_file(dest);
+            return Err(io_err("fs.copy", dest, e));
+        }
+        return Ok(());
     }
-    std_fs::copy(from, dest)
+    std_fs::copy(src_path, dest)
         .map(|_| ())
-        .map_err(|e| io_err("fs.copy", Path::new(from), e))
+        .map_err(|e| io_err("fs.copy", src_path, e))
 }
 
 /// Glob tối giản: `*` (trong một segment), `?`, `**` (mọi segment).
@@ -421,5 +519,214 @@ mod mkdir_tests {
         let target = base.join("a").join("b");
         let error = mkdir(target.to_str().expect("utf8"), false).unwrap_err();
         assert_eq!(error.code, "E4007");
+    }
+
+    #[test]
+    fn concurrent_mkdir_without_parents_is_idempotent() {
+        let base = temp("concurrent");
+        std::fs::create_dir_all(&base).expect("base");
+        let target = base.join("shared");
+        let target_str = target.to_str().expect("utf8").to_string();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let b = std::sync::Arc::clone(&barrier);
+            let p = target_str.clone();
+            handles.push(std::thread::spawn(move || {
+                b.wait();
+                mkdir(&p, false)
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("thread").expect("mkdir song song");
+        }
+        assert!(target.is_dir());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod safety_tests {
+    use super::*;
+
+    fn temp(name: &str) -> std::path::PathBuf {
+        crate::init_test_grants();
+        let dir = std::env::temp_dir().join(format!("flow-fs-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    fn try_symlink_file(target: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, link).expect("symlink file");
+            true
+        }
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_file(target, link).is_ok()
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = (target, link);
+            false
+        }
+    }
+
+    fn try_symlink_dir(target: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, link).expect("symlink dir");
+            true
+        }
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_dir(target, link).is_ok()
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = (target, link);
+            false
+        }
+    }
+
+    #[test]
+    fn write_and_copy_refuse_existing_when_no_overwrite() {
+        let base = temp("no-overwrite");
+        let text_file = base.join("a.txt");
+        let text_path = text_file.to_str().expect("utf8");
+        write_text(text_path, "lan 1", false).expect("write_text");
+        let err = write_text(text_path, "lan 2", false).unwrap_err();
+        assert_eq!(err.code, "E4001");
+        assert_eq!(std::fs::read_to_string(&text_file).expect("read"), "lan 1");
+
+        let bin_file = base.join("b.bin");
+        let bin_path = bin_file.to_str().expect("utf8");
+        write_bytes(bin_path, b"1", false).expect("write_bytes");
+        let err = write_bytes(bin_path, b"2", false).unwrap_err();
+        assert_eq!(err.code, "E4001");
+        assert_eq!(std::fs::read(&bin_file).expect("read"), b"1");
+
+        let copied = base.join("c.txt");
+        let copied_path = copied.to_str().expect("utf8");
+        copy_unchecked(text_path, copied_path, false).expect("copy");
+        assert_eq!(std::fs::read_to_string(&copied).expect("read"), "lan 1");
+        let err = copy_unchecked(text_path, copied_path, false).unwrap_err();
+        assert_eq!(err.code, "E4001");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&text_file, std::fs::Permissions::from_mode(0o751))
+                .expect("chmod");
+            let perm_copy = base.join("perm.txt");
+            let perm_path = perm_copy.to_str().expect("utf8");
+            copy_unchecked(text_path, perm_path, false).expect("copy perms");
+            let mode = std::fs::metadata(&perm_copy)
+                .expect("meta")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o751);
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn write_and_copy_reject_broken_symlink_when_no_overwrite() {
+        let base = temp("broken-symlink");
+        let missing = base.join("missing.txt");
+        let link = base.join("link.txt");
+        if !try_symlink_file(&missing, &link) {
+            let _ = std::fs::remove_dir_all(&base);
+            return;
+        }
+        let link_str = link.to_str().expect("utf8");
+
+        let err = write_text(link_str, "x", false).unwrap_err();
+        assert_eq!(err.code, "E4001");
+        assert!(!missing.exists());
+
+        let err = write_bytes(link_str, b"x", false).unwrap_err();
+        assert_eq!(err.code, "E4001");
+        assert!(!missing.exists());
+
+        let src = base.join("src.txt");
+        std::fs::write(&src, "ok").expect("src");
+        let err = copy_unchecked(src.to_str().expect("utf8"), link_str, false).unwrap_err();
+        assert_eq!(err.code, "E4001");
+        assert!(!missing.exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn delete_checks_all_permissions_before_deleting_any() {
+        let base = temp("delete-all-check");
+        let ok_file = base.join("ok.txt");
+        let blocked = base.join("ngoai_scope.txt");
+        std::fs::write(&ok_file, "giu nguyen").expect("write");
+        let paths = vec![
+            ok_file.to_str().expect("utf8").to_string(),
+            blocked.to_str().expect("utf8").to_string(),
+        ];
+
+        let err = delete_with(&paths, 10, false, |path| {
+            if path.contains("ngoai_scope") {
+                Err(FlowError::new("E3002", "ngoai scope"))
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap_err();
+        assert_eq!(err.code, "E3002");
+        assert!(
+            ok_file.exists(),
+            "file hợp lệ không được xoá khi mục sau bị E3002"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn delete_removes_dir_symlink_without_touching_target() {
+        let base = temp("delete-dir-symlink");
+        let target_dir = base.join("target");
+        std::fs::create_dir_all(&target_dir).expect("target dir");
+        let keep = target_dir.join("keep.txt");
+        std::fs::write(&keep, "con nguyen").expect("keep");
+        let link = base.join("dir-link");
+        if !try_symlink_dir(&target_dir, &link) {
+            let _ = std::fs::remove_dir_all(&base);
+            return;
+        }
+
+        let paths = vec![link.to_str().expect("utf8").to_string()];
+        let report = delete_with(&paths, 10, false, |_| Ok(())).expect("delete symlink");
+        assert_eq!(report.count, 1);
+        assert!(std::fs::symlink_metadata(&link).is_err());
+        assert!(keep.exists(), "thư mục đích của symlink phải còn nguyên");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn delete_removes_broken_symlink() {
+        let base = temp("delete-broken-symlink");
+        let missing = base.join("missing.txt");
+        let link = base.join("broken");
+        if !try_symlink_file(&missing, &link) {
+            let _ = std::fs::remove_dir_all(&base);
+            return;
+        }
+
+        let paths = vec![link.to_str().expect("utf8").to_string()];
+        let report = delete_with(&paths, 10, false, |_| Ok(())).expect("delete broken");
+        assert_eq!(report.count, 1);
+        assert!(std::fs::symlink_metadata(&link).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

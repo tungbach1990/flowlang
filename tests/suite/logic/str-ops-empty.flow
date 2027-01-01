@@ -1,0 +1,32 @@
+// Kiểm tra split, replace, trim, index_of, contains, lines, repeat và url_encode/url_decode với trường hợp rỗng và biên.
+fn show_opt_int(o: option<int>) -> string {
+    if let v = o {
+        return str(v)
+    }
+    return "none"
+}
+
+let s1 = str.split("", ",")
+let s2 = str.split("a,,b,", ",")
+let s3 = str.split("ab", "")
+let s4 = str.split("", "")
+print(str(len(s1)) + " [" + str.join(s1, "|") + "] " + str(len(s2)) + " [" + str.join(s2, "|") + "]")
+print(str(len(s3)) + " [" + str.join(s3, "|") + "] " + str(len(s4)) + " [" + str.join(s4, "|") + "]")
+
+print(str.replace("aba", "a", "") + " " + str.replace("ab", "", "-") + " " + str.replace("", "", "x") + " " + str.replace("đường", "ờ", "ơ"))
+print(str(str.trim("") == "") + " " + str(str.trim("  \t\n  ") == "") + " [" + str.trim("  xin chào  ") + "]")
+print(show_opt_int(str.index_of("", "")) + " " + show_opt_int(str.index_of("abc", "")) + " " + show_opt_int(str.index_of("", "a")) + " " + show_opt_int(str.index_of("Đường", "ờ")) + " " + show_opt_int(str.index_of("a😀b🚀", "🚀")) + " " + show_opt_int(str.index_of("abc", "z")))
+print(str(str.contains("", "")) + " " + str(str.contains("abc", "")) + " " + str(str.contains("", "a")))
+
+let crlf = bytes.to_string(bytes.from_hex("610a620d0a630d0a")?)?
+print(str(len(str.lines(""))) + " " + str.join(str.lines(crlf), "|"))
+
+var rep_err = ""
+try {
+    print(str.repeat("a", -1)?)
+} catch e {
+    rep_err = e.code
+}
+print(str(str.repeat("ab", 0)? == "") + " " + str(str.repeat("", 5)? == "") + " " + str.repeat("Đ", 3)? + " " + rep_err)
+
+print(str.url_encode("AZaz09-._~") + " " + str.url_encode("a+b c") + " " + str.url_decode("a+b%20c")? + " " + str.url_decode("%c3%a0")?)

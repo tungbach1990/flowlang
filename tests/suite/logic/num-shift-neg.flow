@@ -1,0 +1,4 @@
+// Dịch bit với số âm phải báo E4005 lúc chạy (specs/types.md §1).
+let x = 1
+let s = -1
+print(x << s)

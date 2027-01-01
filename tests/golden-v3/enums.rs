@@ -6,6 +6,9 @@ use flow_core::{FlowError, FlowResult};
 use flow_core::core::ListPush;
 use flow_core::flow_string::{ToFlow, ToRust};
 thread_local! { static __FLOW_LINE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+thread_local! { static __FLOW_STACK: flow_core::runtime::StackCache = const { flow_core::runtime::StackCache::new() }; }
+#[inline(always)]
+fn __flow_enter() { __FLOW_STACK.with(|stack| stack.enter()); }
 fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
     match result {
         Err(e) if e.code == "E4005" || e.message.contains("index out of bounds") => {
@@ -23,12 +26,12 @@ enum Token {
     Eof,
 }
 
-fn describe(t: Token) -> flow_core::FlowString {
-    flow_core::runtime::enter();
+fn describe(t: &Token) -> flow_core::FlowString {
+    __flow_enter();
     __FLOW_LINE.with(|c| c.set(10));
-    return match t.clone() {
-        Token::Ident { value: v } => flow_core::concat(&["ident:", &*v]),
-        Token::Number { value: n } => flow_core::concat(&["number:", &*flow_core::show(&(n))]),
+    return match t {
+        Token::Ident { value: v } => { let v = v.clone(); flow_core::concat(&["ident:", &*v]) },
+        Token::Number { value: n } => { let n = *n; flow_core::concat(&["number:", &*flow_core::show(&(n))]) },
         Token::Eof => flow_core::FlowString::from_static("eof"),
     };
 }
@@ -42,11 +45,11 @@ fn main() {
     let __flow_result: FlowResult<()> = flow_core::runtime::run_large_stack(move || match std::panic::catch_unwind(
         std::panic::AssertUnwindSafe(|| -> FlowResult<()> {
             __FLOW_LINE.with(|c| c.set(17));
-            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", describe(Token::Ident { value: flow_core::FlowString::from_static("let") }))); flow_core::obs::end(__flow_span); };
+            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", describe(&Token::Ident { value: flow_core::FlowString::from_static("let") }))); flow_core::obs::end(__flow_span); };
             __FLOW_LINE.with(|c| c.set(18));
-            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", describe(Token::Number { value: 42i64 }))); flow_core::obs::end(__flow_span); };
+            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", describe(&Token::Number { value: 42i64 }))); flow_core::obs::end(__flow_span); };
             __FLOW_LINE.with(|c| c.set(19));
-            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", describe(Token::Eof))); flow_core::obs::end(__flow_span); };
+            { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", describe(&Token::Eof))); flow_core::obs::end(__flow_span); };
             flow_core::ok(())
         }),
     ) {

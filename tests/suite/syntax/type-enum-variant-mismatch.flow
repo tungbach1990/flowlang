@@ -1,0 +1,12 @@
+// Dựng variant enum sai kiểu đối số phải báo E2003.
+enum Shape {
+    Dot,
+    Rect(w: int, h: int),
+}
+
+let s = Shape.Rect(4, "5")
+let area = match s {
+    Shape.Dot => 0,
+    Shape.Rect(w, h) => w + h,
+}
+print(str(area))

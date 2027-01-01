@@ -1,0 +1,24 @@
+var state = 98765
+var acc = 0
+var total_bytes = 0
+let count = 500000
+var round = 0
+while round < 25 {
+    var buf = bytes.new()
+    var i = 0
+    while i < count {
+        state = (state * 1664525 + 1013904223) % 1000000007
+        bytes.push_u32(buf, state)
+        i += 1
+    }
+    total_bytes += bytes.len(buf)
+    var j = 0
+    while j < count {
+        let v = bytes.u32(buf, j * 4)
+        acc = (acc * 31 + v) % 1000000007
+        j += 1
+    }
+    round += 1
+}
+
+print(str(total_bytes) + " " + str(acc))

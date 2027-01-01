@@ -1,0 +1,40 @@
+// Ca dương tính: module gián tiếp dùng capability hợp lệ, đường dẫn chuẩn hoá trong scope (work/sub/../ok.txt, work/./ok.txt) được phép, và các biên xấu bị chặn E3002.
+use helper.io
+use fs
+
+fs.mkdir("work/sub", parents: true)?
+io.save("work/sub/../ok.txt", "safe")?
+let got = io.load("work/./ok.txt")?
+print("read=" + got)
+
+try {
+    fs.write_text("work/NUL", "x", overwrite: true)?
+    print("unexpected_nul")
+} catch e {
+    print("nul=" + e.code)
+}
+
+try {
+    fs.write_text("work/bad.", "x", overwrite: true)?
+    print("unexpected_dot")
+} catch e {
+    print("dot=" + e.code)
+}
+
+try {
+    let text = io.load("work/../escape.txt")?
+    print("unexpected_up=" + text)
+} catch e {
+    print("up=" + e.code)
+}
+
+try {
+    let text = io.load("work2/other.txt")?
+    print("unexpected_prefix=" + text)
+} catch e {
+    print("prefix=" + e.code)
+}
+
+let removed = io.remove("work/ok.txt")?
+print("removed=" + str(removed))
+print("exists=" + str(fs.exists("work/ok.txt")?))

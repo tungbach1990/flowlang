@@ -659,15 +659,14 @@ fn parse_expr(ctx: Ctx) -> result<ExprRef, error> {
 }
 
 fn expr_starts(token: Token) -> bool {
+    if is_ident_like(token.kind) {
+        return true
+    }
     return match token.kind {
-        TokenKind.Ident => true,
         TokenKind.Int => true,
         TokenKind.Float => true,
         TokenKind.Str => true,
         TokenKind.Duration => true,
-        TokenKind.KwTrue => true,
-        TokenKind.KwFalse => true,
-        TokenKind.KwMatch => true,
         TokenKind.LParen => true,
         TokenKind.LBracket => true,
         TokenKind.LBrace => true,
@@ -907,7 +906,10 @@ fn parse_stmt(ctx: Ctx) -> result<StmtRef, error> {
 
     if tok.kind == TokenKind.KwReturn {
         let after = bump(ctx)
-        if expr_starts(after.tokens[after.pos]) {
+        let next_tok = after.tokens[after.pos]
+        let soft_kw = is_ident_like(next_tok.kind) && next_tok.kind != TokenKind.Ident
+        let same_line = next_tok.line == tok.line
+        if (!soft_kw || same_line) && expr_starts(next_tok) {
             let value = parse_expr(after)?
             return ok(push_stmt(value.ctx, StmtKind.Return(value.id), tok.line, tok.column))
         }
@@ -965,7 +967,7 @@ fn parse_fn(ctx: Ctx) -> result<FnResult, error> {
         // `borrow` là **định danh**, không phải từ khoá: chỉ là marker khi sau nó là một định
         // danh khác (`borrow x: T`) hoặc `inout` (`borrow inout x: T` — chặn ngay).
         // Viết tại chỗ để khỏi truyền `Ctx` qua hàm (move).
-        if current.tokens[current.pos].kind == TokenKind.Ident && current.tokens[current.pos].text == "borrow" && current.pos + 1 < len(clone(current.tokens)) {
+        if current.tokens[current.pos].kind == TokenKind.Ident && current.tokens[current.pos].text == "borrow" && current.pos + 1 < len(current.tokens) {
             let next_kind = current.tokens[current.pos + 1].kind
             if next_kind == TokenKind.KwInout {
                 return err(tok.diag("E2017", "tham số không thể vừa là inout vừa là borrow — chọn một", current.tokens[current.pos].line, current.tokens[current.pos].column))
@@ -1191,35 +1193,31 @@ fn parse_job(ctx: Ctx) -> result<JobRun, error> {
 }
 /// Hint rẻ: chỉ cần biết chương trình có call `sleep(...)` để codegen chạy suy luận async.
 /// Quét token một lần (O(n)) thay vì clone AST trong walker.
-fn tokens_have_async(tokens: list<Token>) -> bool {
+fn tokens_have_async(borrow tokens: list<Token>) -> bool {
     var i = 0
     while i + 1 < len(tokens) {
-        let tok = tokens[i]
-        if tok.kind == TokenKind.Ident && tok.text == "sleep" && tokens[i + 1].kind == TokenKind.LParen {
-            return true
-        }
-        // Handler WebSocket: `conn.next()`/`conn.recv()` chờ message mà không giữ thread.
-        if tok.kind == TokenKind.Ident && tok.text == "WsConn" {
-            return true
-        }
-        if tok.kind == TokenKind.Ident && tok.text == "ws" && i + 2 < len(tokens) {
-            if tokens[i + 1].kind == TokenKind.Dot && tokens[i + 2].text == "connect" {
+        if tokens[i].kind == TokenKind.Ident {
+            if tokens[i].text == "sleep" && tokens[i + 1].kind == TokenKind.LParen {
                 return true
             }
-        }
-        if tok.kind == TokenKind.Ident && (tok.text == "fs" || tok.text == "process") && i + 3 < len(tokens) {
-            let fn_name = tokens[i + 2].text
-            if tokens[i + 1].kind == TokenKind.Dot && tokens[i + 3].kind == TokenKind.LParen {
-                if (tok.text == "fs" && (fn_name == "read_text" || fn_name == "write_text" || fn_name == "append_text")) || (tok.text == "process" && fn_name == "run") {
+            // Handler WebSocket: `conn.next()`/`conn.recv()` chờ message mà không giữ thread.
+            if tokens[i].text == "WsConn" {
+                return true
+            }
+            if tokens[i].text == "ws" && i + 2 < len(tokens) {
+                if tokens[i + 1].kind == TokenKind.Dot && tokens[i + 2].text == "connect" {
                     return true
                 }
             }
-        }
-        if tok.kind == TokenKind.Ident && tok.text == "http" && i + 3 < len(tokens) {
-            let second = tokens[i + 2]
-            let third = tokens[i + 3]
-            if tokens[i + 1].kind == TokenKind.Dot && (tokens[i + 2].text == "get" || tokens[i + 2].text == "post" || tokens[i + 2].text == "post_bytes") && tokens[i + 3].kind == TokenKind.LParen {
-                return true
+            if tokens[i].text == "process" && i + 3 < len(tokens) {
+                if tokens[i + 1].kind == TokenKind.Dot && tokens[i + 2].text == "run" && tokens[i + 3].kind == TokenKind.LParen {
+                    return true
+                }
+            }
+            if tokens[i].text == "http" && i + 3 < len(tokens) {
+                if tokens[i + 1].kind == TokenKind.Dot && (tokens[i + 2].text == "get" || tokens[i + 2].text == "post" || tokens[i + 2].text == "post_bytes") && tokens[i + 3].kind == TokenKind.LParen {
+                    return true
+                }
             }
         }
         i = i + 1
@@ -1240,7 +1238,7 @@ record AnnotationRun {
 fn parse_service_decl(ctx: Ctx) -> result<ServiceRun, error> {
     let start_line = ctx.tokens[ctx.pos].line
     let start_column = ctx.tokens[ctx.pos].column
-    var current = expect(clone(ctx), TokenKind.KwService, "service")?
+    var current = expect(ctx, TokenKind.KwService, "service")?
     let name = ident_text(current)?
     current = expect(name.ctx, TokenKind.LBrace, "{")?
     var settings: list<Setting> = []
@@ -1275,7 +1273,7 @@ fn parse_service_decl(ctx: Ctx) -> result<ServiceRun, error> {
 fn parse_annotation(ctx: Ctx) -> result<AnnotationRun, error> {
     let start_line = ctx.tokens[ctx.pos].line
     let start_column = ctx.tokens[ctx.pos].column
-    var current = expect(clone(ctx), TokenKind.At, "@")?
+    var current = expect(ctx, TokenKind.At, "@")?
     let first = ident_text(current)?
     current = first.ctx
     var target = ""
@@ -1307,7 +1305,7 @@ fn parse_annotation(ctx: Ctx) -> result<AnnotationRun, error> {
 
 /// Trần lồng của nguồn: ngoặc ( [ { và chuỗi toán tử một ngôi / lambda liên tiếp. Parser, checker và codegen đều
 /// đệ quy theo độ lồng; quá trần thì báo E1001 thay vì tràn stack (specs/errors.md E1001).
-fn check_nesting(tokens: list<Token>) -> result<unit, error> {
+fn check_nesting(borrow tokens: list<Token>) -> result<unit, error> {
     var depth = 0
     var unary_run = 0
     var lambda_run = 0
@@ -1345,7 +1343,7 @@ fn check_nesting(tokens: list<Token>) -> result<unit, error> {
 }
 
 fn parse_program(tokens: list<Token>) -> result<Program, error> {
-    check_nesting(clone(tokens))?
+    check_nesting(tokens)?
     var ctx = Ctx { tokens: tokens, pos: 0, exprs: [], stmts: [] }
     var uses: list<UseDecl> = []
     var enums: list<EnumDecl> = []
@@ -1441,7 +1439,7 @@ fn parse_program(tokens: list<Token>) -> result<Program, error> {
         }
     }
 
-    let has_async = tokens_have_async(clone(ctx.tokens))
+    let has_async = tokens_have_async(ctx.tokens)
     let lowered = contract.lower(LowerCtx { exprs: ctx.exprs, stmts: ctx.stmts, fns: [] }, fns)?
 
     return ok(Program {

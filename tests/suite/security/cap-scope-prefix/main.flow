@@ -1,0 +1,5 @@
+// E3002: tiền tố giống tên (data2/leak.txt) không khớp scope data/**.
+use fs
+
+fs.write_text("data2/leak.txt", "leak", overwrite: true)?
+print("ok")

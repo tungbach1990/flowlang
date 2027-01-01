@@ -1,0 +1,14 @@
+// Callback không thuần (gọi print) đưa cho shared.update bị từ chối lúc check với E2025.
+use shared
+
+fn box_num() -> int {
+    return 0
+}
+
+fn bad_inc(inout n: int) -> int {
+    print(n)
+    n += 1
+    return n
+}
+
+print(shared.update(box_num, bad_inc))

@@ -1,0 +1,9 @@
+// Gán ghép (+=) trên field của record đã move phải báo E2004.
+record Counter {
+    n: int,
+}
+
+var c = Counter { n: 1 }
+let moved = c
+print(str(moved.n))
+c.n += 1

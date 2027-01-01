@@ -891,35 +891,55 @@ fn build_project_dir(file: string, stem: string, bin: string) -> result<string, 
 /// Pin dependency của project sinh ra bằng `crates/runtime.lock` (lock của riêng
 /// flow-core + flow-std). Không dùng `--locked`: cargo được phép tỉa mục thừa khi
 /// tập feature của chương trình nhỏ hơn lock.
-fn pin_runtime_lock(project: string) -> result<unit, error> {
+/// Làm mới `Cargo.lock` khi `Cargo.toml` hoặc `runtime.lock` đổi; khi không có gì đổi
+/// thì không ghi file nào để giữ mtime cho warm build.
+fn pin_runtime_lock(project: string, manifest_changed: bool) -> result<unit, error> {
     let lock = join2(crate_dir()?, "runtime.lock")
     if !fs.exists(clone(lock))? {
         return ok(())
     }
     let dest = join2(clone(project), "Cargo.lock")
-    if fs.exists(clone(dest))? {
-        return ok(())
+    let stamp = join2(clone(project), ".runtime.lock")
+    let source_text = fs.read_text(clone(lock))?
+    var prev_lock = ""
+    var has_stamp = false
+    if fs.exists(clone(stamp))? {
+        try {
+            prev_lock = fs.read_text(clone(stamp))?
+            has_stamp = true
+        } catch e {
+            has_stamp = false
+        }
     }
-    fs.copy(clone(lock), clone(dest), overwrite: true)?
+    let runtime_changed = !has_stamp || prev_lock != clone(source_text)
+    if !fs.exists(clone(dest))? || manifest_changed || runtime_changed {
+        fs.copy(clone(lock), clone(dest), overwrite: true)?
+        if runtime_changed {
+            fs.write_text(clone(stamp), source_text, overwrite: true)?
+        }
+    }
     return ok(())
 }
 
-/// Ghi file chỉ khi nội dung đổi. Ghi lại cùng nội dung vẫn đổi mtime, làm cargo biên dịch lại
-/// cả chương trình (đo 2026-12-20: 0,6 s thay vì 0,15 s cho `todo-cli` không đổi).
-fn write_if_changed(path: string, text: string) -> result<unit, error> {
+/// Ghi file chỉ khi nội dung đổi. Trả `true` khi đã ghi, `false` khi giữ nguyên.
+/// Ghi lại cùng nội dung vẫn đổi mtime, làm cargo biên dịch lại cả chương trình
+/// (đo 2026-12-20: 0,6 s thay vì 0,15 s cho `todo-cli` không đổi).
+fn write_if_changed(path: string, text: string) -> result<bool, error> {
     if fs.exists(clone(path))? {
         var old = ""
+        var read_ok = false
         try {
             old = fs.read_text(clone(path))?
+            read_ok = true
         } catch e {
-            old = ""
+            read_ok = false
         }
-        if old == text {
-            return ok(())
+        if read_ok && old == text {
+            return ok(false)
         }
     }
     fs.write_text(path, text, overwrite: true)?
-    return ok(())
+    return ok(true)
 }
 
 record ModuleFiles {
@@ -978,14 +998,14 @@ fn build_compiled(compiled: Compile, file: string, out: string, release: bool, o
     if large {
         let files = module_files(compiled.parts)
         for module in files.modules {
-            write_if_changed(join3(clone(project), "src", module.module), module.text)?
+            let _ = write_if_changed(join3(clone(project), "src", module.module), module.text)?
         }
-        write_if_changed(join3(clone(project), "src", "main.rs"), with_gui(files.main, gui))?
+        let _ = write_if_changed(join3(clone(project), "src", "main.rs"), with_gui(files.main, gui))?
     } else {
-        write_if_changed(join3(clone(project), "src", "main.rs"), with_gui(compiled.rust, gui))?
+        let _ = write_if_changed(join3(clone(project), "src", "main.rs"), with_gui(compiled.rust, gui))?
     }
-    write_if_changed(join2(clone(project), "Cargo.toml"), cargo_manifest(clone(stem), clone(bin), clone(crates), features, core_features, large))?
-    pin_runtime_lock(clone(project))?
+    let manifest_changed = write_if_changed(join2(clone(project), "Cargo.toml"), cargo_manifest(clone(stem), clone(bin), clone(crates), features, core_features, large))?
+    pin_runtime_lock(clone(project), manifest_changed)?
 
     var args: list<string> = ["build", "--quiet"]
     if min_size {
@@ -1249,7 +1269,7 @@ fn contract_entry(package: string) -> result<string, error> {
     }
     let entry = "target/flow-test/contracts.flow"
     fs.mkdir("target/flow-test", parents: true)?
-    write_if_changed(entry, text)?
+    let _ = write_if_changed(entry, text)?
     return ok(entry)
 }
 
@@ -1924,6 +1944,7 @@ fn mkdir_parent(path: string) -> result<unit, error> {
 }
 fn build_web(file: string, out: string, release: bool, offline: bool, min_size: bool) -> result<string, error> {
     let compiled = compile_file(clone(file), true, "", false)?
+    let core_features = clone(compiled.core_features)
     let stem = sanitize(stem_of(clone(file)))
     let bin = stem + "_wasm"
     // Tên crate duy nhất theo đường dẫn (như `build_bin_name` của bản native): mọi demo
@@ -1937,10 +1958,15 @@ fn build_web(file: string, out: string, release: bool, offline: bool, min_size: 
     let crates = crate_dir()?
     let project = build_project_dir(clone(file), clone(bin), clone(lib))?
     fs.mkdir(join2(clone(project), "src"), parents: true)?
-    write_if_changed(join3(clone(project), "src", "main.rs"), clone(rust))?
-    let manifest = "[package]\nname = \"" + lib + "\"\nversion = \"0.1.0\"\nedition = \"2021\"\nautobins = false\n\n[workspace]\n\n[lib]\nname = \"" + lib + "\"\npath = \"src/main.rs\"\ncrate-type = [\"cdylib\"]\n\n[dependencies]\nflow-core = { path = " + json_quote(join2(clone(crates), "flow-core")) + ", default-features = false }\nflow-std = { path = " + json_quote(join2(clone(crates), "flow-std")) + ", default-features = false }\nwasm-bindgen = \"0.2.130\"\n\n[profile.dev]\ndebug = \"line-tables-only\"\nincremental = false\n\n[profile.dev.package.\"*\"]\ndebug = false\n\n[profile.release]\noverflow-checks = true\n\n[profile.min-size]\ninherits = \"release\"\nopt-level = \"z\"\nlto = true\ncodegen-units = 1\npanic = \"abort\"\nstrip = true\noverflow-checks = true\n"
-    write_if_changed(join2(clone(project), "Cargo.toml"), clone(manifest))?
-    pin_runtime_lock(clone(project))?
+    let _ = write_if_changed(join3(clone(project), "src", "main.rs"), clone(rust))?
+    // Chỉ truyền `time` cho wasm khi chương trình cần; không bao giờ bật `async`/`cron`/`alloc-stats`.
+    var core_line = "flow-core = { path = " + json_quote(join2(clone(crates), "flow-core")) + ", default-features = false }"
+    if str.contains(core_features, "\"time\"") {
+        core_line = "flow-core = { path = " + json_quote(join2(clone(crates), "flow-core")) + ", default-features = false, features = [\"time\"] }"
+    }
+    let manifest = "[package]\nname = \"" + lib + "\"\nversion = \"0.1.0\"\nedition = \"2021\"\nautobins = false\n\n[workspace]\n\n[lib]\nname = \"" + lib + "\"\npath = \"src/main.rs\"\ncrate-type = [\"cdylib\"]\n\n[dependencies]\n" + core_line + "\nflow-std = { path = " + json_quote(join2(clone(crates), "flow-std")) + ", default-features = false }\nwasm-bindgen = \"0.2.130\"\n\n[profile.dev]\ndebug = \"line-tables-only\"\nincremental = false\n\n[profile.dev.package.\"*\"]\ndebug = false\n\n[profile.release]\noverflow-checks = true\n\n[profile.min-size]\ninherits = \"release\"\nopt-level = \"z\"\nlto = true\ncodegen-units = 1\npanic = \"abort\"\nstrip = true\noverflow-checks = true\n"
+    let manifest_changed = write_if_changed(join2(clone(project), "Cargo.toml"), clone(manifest))?
+    pin_runtime_lock(clone(project), manifest_changed)?
 
     var args: list<string> = ["build", "--quiet", "--target", "wasm32-unknown-unknown"]
     var profile = "debug"
@@ -1987,11 +2013,14 @@ fn build_web(file: string, out: string, release: bool, offline: bool, min_size: 
     }
     let assets = join2(dir_of(clone(file)), "assets")
     if fs.exists(clone(assets))? {
-        let base = str.replace(clone(assets), "\\", "/")
+        let prefix = str.replace(clone(assets), "\\", "/") + "/"
         let files = fs.find(clone(assets), "**/*", limit: 2000)?
         for item in files {
             let normalized = str.replace(clone(item), "\\", "/")
-            let relative = str.replace(clone(normalized), clone(base) + "/", "")
+            var relative = clone(normalized)
+            if manifest.starts_with(clone(normalized), clone(prefix)) {
+                relative = manifest.cut(clone(normalized), len(clone(prefix)), len(clone(normalized)))
+            }
             let target = join3(clone(dist), "assets", clone(relative))
             mkdir_parent(clone(target))?
             fs.copy(clone(normalized), clone(target), overwrite: true)?
@@ -2076,7 +2105,6 @@ if len(args) == 0 {
             if len(file) == 0 {
                 file = default_entry("emit")?
             }
-            let compiled = compile_file(clone(file), false, "", false)?
             if want_ir {
                 // IR dựng **tại đây** (không phải trong `compile_file`): build không cần IR, đo được
                 // 18,8 s tiết kiệm cho mỗi lần build compiler (docs/perf.md §"IR khi build").
@@ -2084,6 +2112,7 @@ if len(args) == 0 {
                 // `print` tự thêm `\n`, còn IR đã kết thúc bằng `\n` — cắt để khớp seed **từng byte**.
                 print(trim_end(clone(ir.project_text(clone(project)))))
             } else {
+                let compiled = compile_file(clone(file), false, "", false)?
                 print(compiled.rust)
             }
         } else if command == "build" {
@@ -2617,7 +2646,8 @@ fn command_inspect(args: list<string>) -> result<unit, error> {
     }
     let caps_sorted = sort_text(clone(caps))
     if want_json {
-        print(inspect_json(clone(file), clone(apis), clone(caps_sorted), clone(destructive), clone(project.limits_text), calls_json(clone(project), clone(file))))
+        let limits_text = clone(project.limits_text)
+        print(inspect_json(clone(file), clone(apis), clone(caps_sorted), clone(destructive), limits_text, calls_json(project, clone(file))))
     } else {
         print("file: " + file)
         print("api: " + trim_end(clone(lines_of(clone(apis)))))
@@ -2652,39 +2682,54 @@ fn inspect_json(file: string, apis: list<string>, caps: list<string>, destructiv
 /// Từng lời gọi API có capability, kèm nguồn gốc lấy từ metadata của loader (không suy từ tên đã mangle):
 /// `package` ("" = app), `module`, `function` (hàm Flow chứa lời gọi), `api`, `capability`, `file`, `line`, `column`.
 fn calls_json(project: Project, entry_file: string) -> string {
+    var api_caps: map<string, list<string>> = {}
+    for api in registry_data.all() {
+        map.insert(api_caps, clone(api.id), clone(api.capabilities))
+    }
     var items: list<string> = []
     for unit in project.units {
-        items = program_calls(clone(unit.program), clone(unit.package), clone(unit.module_name), clone(unit.file), items)
+        items = program_calls(unit.program, clone(unit.package), clone(unit.module_name), clone(unit.file), items, api_caps)
     }
-    items = program_calls(clone(project.entry), "", "", entry_file, items)
+    items = program_calls(project.entry, "", "", entry_file, items, api_caps)
     return "[" + str.join(items, ",") + "]"
 }
 
-fn program_calls(program: Program, package: string, module: string, file: string, items: list<string>) -> list<string> {
+fn program_calls(borrow program: Program, package: string, module: string, file: string, items: list<string>, borrow api_caps: map<string, list<string>>) -> list<string> {
     var out = items
     for expr in program.exprs {
         out = match expr.kind {
-            ExprKind.Call(callee, args) => call_entry(clone(program), clone(expr), clone(callee), clone(package), clone(module), clone(file), out),
+            ExprKind.Call(callee, args) => call_entry(program, expr.line, expr.column, clone(callee), clone(package), clone(module), clone(file), out, api_caps),
             _ => out,
         }
     }
     return out
 }
 
-fn call_entry(program: Program, expr: Expr, callee: list<string>, package: string, module: string, file: string, items: list<string>) -> list<string> {
+fn call_entry(borrow program: Program, expr_line: int, expr_column: int, callee: list<string>, package: string, module: string, file: string, items: list<string>, borrow api_caps: map<string, list<string>>) -> list<string> {
     var out = items
-    let api = api_id_of(clone(callee))
-    let caps = caps_of_api(clone(api))
+    let name = str.join(callee, ".")
+    var api = ""
+    var caps: list<string> = []
+    if let found = map.get(api_caps, clone(name)) {
+        api = clone(name)
+        caps = found
+    } else {
+        let prefixed = "core." + name
+        if let found = map.get(api_caps, clone(prefixed)) {
+            api = prefixed
+            caps = found
+        }
+    }
     if len(clone(caps)) == 0 {
         return out
     }
     var holder = ""
     for decl in program.fns {
-        if decl.line <= expr.line {
+        if decl.line <= expr_line {
             holder = clone(decl.name)
         }
     }
-    list.push(out, "{\"package\":\"" + json_escape(package) + "\",\"module\":\"" + json_escape(module) + "\",\"function\":\"" + json_escape(holder) + "\",\"api\":\"" + json_escape(clone(api)) + "\",\"capability\":" + json_list(caps) + ",\"file\":\"" + json_escape(file) + "\",\"line\":" + str(expr.line) + ",\"column\":" + str(expr.column) + "}")
+    list.push(out, "{\"package\":\"" + json_escape(package) + "\",\"module\":\"" + json_escape(module) + "\",\"function\":\"" + json_escape(holder) + "\",\"api\":\"" + json_escape(clone(api)) + "\",\"capability\":" + json_list(caps) + ",\"file\":\"" + json_escape(file) + "\",\"line\":" + str(expr_line) + ",\"column\":" + str(expr_column) + "}")
     return out
 }
 

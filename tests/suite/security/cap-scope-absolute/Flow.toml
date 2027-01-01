@@ -1,0 +1,7 @@
+[project]
+name = "cap-scope-absolute"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"fs.read" = ["data/**"]

@@ -1,0 +1,11 @@
+// Vòng for che tên biến ngoài đã partial-move không được xoá dấu move của biến ngoài -> E2004.
+record Hop {
+    items: list<int>,
+}
+
+let item = Hop { items: [1, 2] }
+let t = item.items
+for item in [10, 20] {
+    print(str(item))
+}
+print(str(len(t)) + "," + str(len(item.items)))

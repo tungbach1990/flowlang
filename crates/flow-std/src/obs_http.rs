@@ -133,6 +133,7 @@ pub fn start(address: &str) -> FlowResult<()> {
     // top-level không bao giờ kết thúc (event loop GUI, vòng lặp dài) nên `ready()`
     // chưa chạy. Vì vậy start ngay rồi mới đăng ký để runtime drain được.
     service.start()?;
+    obs::enable_cpu_detail();
     match runtime::current() {
         Some(current) => current.register(service),
         None => Ok(()),

@@ -1,0 +1,5 @@
+// E3001: fs.copy cần cả fs.read lẫn fs.write; chỉ cấp fs.read phải bị chặn.
+use fs
+
+fs.copy("data/a.txt", "data/b.txt", overwrite: true)?
+print("ok")

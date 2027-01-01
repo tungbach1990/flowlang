@@ -1,0 +1,4 @@
+// Chữ dính liền sau số là literal sai, không phải hai câu lệnh `let x = 0` và `x10` (specs/errors.md E1004)
+let x10 = 7
+let x = 0x10
+print(x)

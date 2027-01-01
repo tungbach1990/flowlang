@@ -1,0 +1,57 @@
+// Tham số trần truyền vào hàm/API chỉ đọc và `bytes` đều được suy ra `borrow` (specs/language.md §4.4).
+use json
+
+record Rec {
+    n: int,
+}
+
+fn read_only(r: Rec) -> int {
+    return r.n
+}
+
+fn wrap(r: Rec) -> int {
+    return read_only(r)
+}
+
+fn map_info(m: map<string, int>) -> int {
+    var total = map.len(m)
+    if map.has(m, "a") {
+        total += 1
+    }
+    if let v = map.get(m, "a") {
+        total += v
+    }
+    return total
+}
+
+fn list_info(xs: list<int>) -> int {
+    var total = 0
+    if list.contains(xs, 2) {
+        total += 1
+    }
+    let sorted = list.sort(xs)
+    return total + sorted[0]
+}
+
+fn bytes_info(b: bytes) -> int {
+    return bytes.len(b) + len(bytes.to_hex(b))
+}
+
+fn json_info(r: Rec) -> string {
+    return json.stringify(r)
+}
+
+let rec = Rec { n: 7 }
+print(str(wrap(rec) + wrap(rec)))
+
+let scores = {"a": 10, "b": 20}
+print(str(map_info(scores) + map_info(scores)))
+
+let nums = [3, 1, 2]
+print(str(list_info(nums) + list_info(nums)))
+
+let raw = bytes.from_string("ab")
+print(str(bytes_info(raw) + bytes_info(raw)))
+
+print(json_info(rec))
+print(json_info(rec))

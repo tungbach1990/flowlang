@@ -1,0 +1,8 @@
+// Trả về chính tham số inout kiểu move phải bị từ chối bằng E2003 (specs/language.md §4.1).
+fn steal(inout xs: list<int>) -> list<int> {
+    return xs
+}
+
+var nums = [1, 2]
+let out = steal(inout nums)
+print(str(len(out)))

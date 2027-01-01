@@ -1,0 +1,56 @@
+// Ca dương tính chống báo oan cho E2020/E2021 và kiểm chặn CRLF header injection (E4005).
+use pg
+use redis
+use sql
+use http
+
+fn safe_tx(n: int, tx: PgTx) -> result<int, error> {
+    let rows = pg.tx_query(tx, "select $1", [sql.int(n)])?
+    let affected = pg.tx_execute(tx, "update t set v = $1", [sql.int(n)])?
+    return ok(len(rows) + affected)
+}
+
+try {
+    let rows = pg.query("select $1", [sql.int(42)])?
+    print("unexpected:" + str(len(rows)))
+} catch e {
+    print("pg_query=" + e.code)
+}
+
+try {
+    let affected = pg.execute("delete from t where id = $1", [sql.int(1)])?
+    print("unexpected:" + str(affected))
+} catch e {
+    print("pg_exec=" + e.code)
+}
+
+try {
+    let total = pg.transaction(1, safe_tx)?
+    print("unexpected:" + str(total))
+} catch e {
+    print("pg_tx=" + e.code)
+}
+
+try {
+    pg.connect("postgres://db.other:5432/app")?
+    print("unexpected_pg")
+} catch e {
+    print("pg_url=" + e.code)
+}
+
+try {
+    redis.connect("redis://redis.other:6379")?
+    print("unexpected_redis")
+} catch e {
+    print("redis_url=" + e.code)
+}
+
+let good_res = http.response(status: 200, body: "ok", headers: {"x-ok": "good"})?
+print("hdr_ok=" + str(good_res.status))
+
+try {
+    let bad_res = http.response(status: 200, body: "ok", headers: {"x-bad": "a\r\nb"})?
+    print("unexpected:" + str(bad_res.status))
+} catch e {
+    print("hdr_crlf=" + e.code)
+}

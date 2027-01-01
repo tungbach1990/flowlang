@@ -1,0 +1,25 @@
+// Kiểm tra chuỗi Unicode (tiếng Việt có dấu, emoji, chuỗi rỗng): len, chars, char_at, for, upper/lower, starts_with/ends_with.
+fn show_opt_str(o: option<string>) -> string {
+    if let v = o {
+        return v
+    }
+    return "none"
+}
+
+print(str(len("")) + " " + str(len(str.chars(""))) + " " + show_opt_str(str.char_at("", 0)) + " " + str(str.upper("") == "") + " " + str(str.lower("") == ""))
+
+let vn = "đường phố"
+print(str(len(vn)) + " " + str(bytes.len(bytes.from_string(vn))))
+print(str.upper(vn))
+print(str.lower("ĐƯỜNG PHỐ"))
+print(show_opt_str(str.char_at("đường", 0)) + " " + show_opt_str(str.char_at("đường", 2)) + " " + show_opt_str(str.char_at("đường", 5)) + " " + show_opt_str(str.char_at("đường", -1)))
+print(str(str.starts_with("Đường phố", "Đường")) + " " + str(str.starts_with("Đường phố", "đường")) + " " + str(str.starts_with("", "")) + " " + str(str.ends_with("Đường phố", "phố")) + " " + str(str.ends_with("Đường phố", "")))
+
+let emoji = "a😀b🚀"
+print(str(len(emoji)) + " " + str(bytes.len(bytes.from_string(emoji))) + " " + str.join(str.chars(emoji), "|") + " " + show_opt_str(str.char_at(emoji, 1)) + " " + show_opt_str(str.char_at(emoji, 3)))
+
+var seen: list<string> = []
+for ch in "đ😀" {
+    list.push(seen, ch)
+}
+print(str.join(seen, ","))

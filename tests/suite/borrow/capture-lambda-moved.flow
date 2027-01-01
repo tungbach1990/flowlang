@@ -1,0 +1,5 @@
+// Lambda trong HOF đọc biến ngoài đã bị move trước đó phải bị E2004 (specs/types.md §4).
+let xs = [1, 2, 3]
+let moved = xs
+let out = list.map([10, 20], x => x + len(xs))
+print(str(len(moved)) + "," + str(len(out)))

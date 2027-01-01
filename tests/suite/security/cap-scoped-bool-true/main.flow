@@ -1,0 +1,5 @@
+// E5004: gán true cho capability scoped (fs.read) bị từ chối lúc build.
+use fs
+
+let ok_exists = fs.exists("a.txt")?
+print(str(ok_exists))

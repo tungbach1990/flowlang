@@ -1,0 +1,69 @@
+// Trả về một phần của tham số (owned và borrow) và tham số mượn đi qua nhiều lớp hàm (specs/language.md §4.2, §4.4).
+record Inner {
+    score: int,
+    nums: list<int>,
+}
+
+record Bag {
+    label: string,
+    inner: Inner,
+    items: list<int>,
+}
+
+fn take_items(b: Bag) -> list<int> {
+    return b.items
+}
+
+fn take_inner(b: Bag) -> Inner {
+    return b.inner
+}
+
+fn read_score(borrow b: Bag) -> int {
+    return b.inner.score
+}
+
+fn copy_nums(borrow b: Bag) -> list<int> {
+    return clone(b.inner.nums)
+}
+
+fn b4(borrow b: Bag) -> int {
+    return b.inner.score + len(b.items)
+}
+
+fn b3(borrow b: Bag) -> int {
+    return b4(b) + len(b.inner.nums)
+}
+
+fn b2(borrow b: Bag) -> int {
+    return b3(b) + 1
+}
+
+fn b1(borrow b: Bag) -> int {
+    return b2(b) * 2
+}
+
+fn i3(b: Bag) -> int {
+    return b.inner.score + len(b.items)
+}
+
+fn i2(b: Bag) -> int {
+    return i3(b) + len(b.inner.nums)
+}
+
+fn i1(b: Bag) -> int {
+    return i2(b) + 10
+}
+
+let bag = Bag {
+    label: "hop",
+    inner: Inner { score: 5, nums: [10, 20] },
+    items: [1, 2, 3],
+}
+
+print("borrow_chain=" + str(b1(bag)) + "," + str(b1(bag)))
+print("infer_chain=" + str(i1(clone(bag))) + "," + str(i1(clone(bag))))
+print("borrow_part=" + str(read_score(bag)) + "," + str(len(copy_nums(bag))))
+
+let part_items = take_items(clone(bag))
+let part_inner = take_inner(bag)
+print("owned_part=" + str(len(part_items)) + "," + str(part_inner.score) + "," + str(part_inner.nums[1]))

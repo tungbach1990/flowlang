@@ -43,6 +43,7 @@ mod registry_data;
 mod runtime_lock;
 mod selfhost_cli;
 mod suite;
+mod suite_perf;
 mod wasm_check;
 mod ws_check;
 
@@ -147,9 +148,9 @@ enum Cmd {
     },
     /// Gate: package Flow thuần trong packages/ (flow test + tất định)
     CheckPackages,
-    /// Gate: bo test mot cua (unit/function/migration/selfbuild)
+    /// Gate: bộ test một cửa, chạy trước mỗi lần phát hành
     Suite {
-        /// Chi chay mot tang: unit|function|migration|selfbuild
+        /// Chỉ chạy một tầng: selfbuild|unit|function|syntax|borrow|logic|security|migration|rust|perf
         tier: Option<String>,
     },
     /// Gate: seed -> flowc1 -> flowc2 -> flowc3 (Flow CLI tự build chính nó)
@@ -251,7 +252,7 @@ fn main() -> ExitCode {
         Cmd::BootstrapCheck => bootstrap_check::run(&root),
         Cmd::DbCheck { backend } => db_check::run(&root, &backend),
         Cmd::CheckPackages => packages_check::run(&root),
-        Cmd::Suite { tier } => suite::run(&root, tier.as_deref()),
+        Cmd::Suite { tier } => suite::run(&root, tier.as_deref(), None),
         Cmd::EmitRegistry { out } => registry_data::run(&root, out.as_deref()),
         Cmd::ApiDoc { out } => apidoc::run(&root, out.as_deref()),
         Cmd::EmitApiTable { out } => apitab::run(&root, out.as_deref()),

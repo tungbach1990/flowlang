@@ -1,0 +1,6 @@
+// Ghi vào biến var bên ngoài trong thân parallel phải bị E2002 (specs/language.md §6).
+var total = 0
+parallel x in [1, 2, 3] limit 2 {
+    total += x
+}
+print(str(total))

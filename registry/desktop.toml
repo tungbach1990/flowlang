@@ -5,6 +5,7 @@
 module = "desktop"
 crate = "flow_std"
 version = "1.0.0"
+observability = "traced"
 
 [[api]]
 id = "desktop.window"

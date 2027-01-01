@@ -1,0 +1,185 @@
+// Enum có payload tự suy ra `borrow` (&Enum) và `match` mượn thay vì chép sâu (specs/language.md §4.4).
+
+enum Tree {
+    Leaf(value: int),
+    Node(value: int, left: Tree, right: Tree),
+}
+
+record Info {
+    label: string,
+    score: int,
+}
+
+enum Payload {
+    Empty,
+    Nums(items: list<int>),
+    Dict(entries: map<string, int>),
+    Meta(info: Info),
+    Text(msg: string),
+    Sub(tree: Tree),
+}
+
+record Holder {
+    id: int,
+    kind: Payload,
+}
+
+fn eval(t: Tree) -> int {
+    return match t {
+        Tree.Leaf(v) => v,
+        Tree.Node(v, l, r) => v + eval(l) + eval(r),
+    }
+}
+
+fn depth(t: Tree) -> int {
+    return match t {
+        Tree.Leaf(_) => 1,
+        Tree.Node(_, l, r) => 1 + max(depth(l), depth(r)),
+    }
+}
+
+fn sum_list(xs: list<int>) -> int {
+    var total = 0
+    for x in xs {
+        total += x
+    }
+    return total
+}
+
+fn sum_payload(p: Payload) -> int {
+    return match p {
+        Payload.Empty => 0,
+        Payload.Nums(xs) => sum_list(xs),
+        Payload.Dict(m) => map.len(m),
+        Payload.Meta(info) => info.score,
+        Payload.Text(s) => len(s),
+        Payload.Sub(tr) => eval(tr),
+    }
+}
+
+fn take_nums(p: Payload) -> list<int> {
+    return match p {
+        Payload.Nums(xs) => xs,
+        _ => [],
+    }
+}
+
+fn push_copy(xs: list<int>, extra: int) -> list<int> {
+    var copy = clone(xs)
+    list.push(copy, extra)
+    return copy
+}
+
+fn append_payload(p: Payload, extra: int) -> list<int> {
+    return match p {
+        Payload.Nums(xs) => push_copy(xs, extra),
+        _ => [extra],
+    }
+}
+
+fn holder_val(h: Holder) -> int {
+    return h.id + match h.kind {
+        Payload.Nums(xs) => len(xs),
+        Payload.Meta(info) => info.score,
+        Payload.Sub(tr) => eval(tr),
+        _ => 0,
+    }
+}
+
+fn elem_val(ps: list<Payload>, idx: int) -> int {
+    return match ps[idx] {
+        Payload.Nums(xs) => len(xs),
+        Payload.Text(s) => len(s),
+        Payload.Sub(tr) => eval(tr),
+        _ => -1,
+    }
+}
+
+fn bump_leaf(inout t: Tree, delta: int) {
+    let next = match t {
+        Tree.Leaf(v) => Tree.Leaf(v + delta),
+        Tree.Node(v, l, r) => Tree.Node(v + delta, l, r),
+    }
+    t = next
+}
+
+fn is_leaf_one(t: Tree) -> bool {
+    return t == Tree.Leaf(1)
+}
+
+fn same_tree(a: Tree, b: Tree) -> bool {
+    return a == b
+}
+
+fn keep_tree(t: Tree) -> Tree {
+    return t
+}
+
+fn fallback_tree(t: Tree) -> Tree {
+    return match t {
+        Tree.Leaf(v) => Tree.Leaf(v * 2),
+        other => other,
+    }
+}
+
+fn nested_val(p: Payload) -> int {
+    return match p {
+        Payload.Sub(tr) => match tr {
+            Tree.Leaf(v) => v * 10,
+            Tree.Node(v, l, r) => v + eval(l) + eval(r),
+        },
+        Payload.Meta(info) => info.score + len(info.label),
+        _ => 0,
+    }
+}
+
+fn apply_tree(f: fn(Tree) -> int, t: Tree) -> int {
+    return f(t)
+}
+
+fn leaf_or_zero(t: Tree) -> int {
+    return match t {
+        Tree.Leaf(v) => v,
+        _ => 0,
+    }
+}
+
+let t = Tree.Node(10, Tree.Node(5, Tree.Leaf(1), Tree.Leaf(2)), Tree.Leaf(3))
+print("tree=" + str(eval(t)) + "," + str(depth(t)) + "," + str(eval(t) + depth(t)))
+
+let p_nums = Payload.Nums([2, 4, 6])
+let p_dict = Payload.Dict({"a": 3, "b": 4})
+let p_meta = Payload.Meta(Info { label: "flow", score: 7 })
+let p_text = Payload.Text("hello")
+let p_sub = Payload.Sub(t)
+let p_empty = Payload.Empty
+print("payload=" + str(sum_payload(p_nums)) + "," + str(sum_payload(p_dict)) + "," + str(sum_payload(p_meta)) + "," + str(sum_payload(p_text)) + "," + str(sum_payload(p_sub)) + "," + str(sum_payload(p_empty)))
+
+let taken = take_nums(p_nums)
+let pushed = append_payload(p_nums, 99)
+print("list=" + str(len(taken)) + "," + str(taken[2]) + "," + str(len(pushed)) + "," + str(pushed[3]) + "," + str(sum_payload(p_nums)))
+
+let h = Holder { id: 100, kind: p_sub }
+let ps = [p_nums, p_text, p_sub, p_empty]
+print("places=" + str(holder_val(h)) + "," + str(elem_val(ps, 0)) + "," + str(elem_val(ps, 1)) + "," + str(elem_val(ps, 2)) + "," + str(elem_val(ps, 3)))
+
+var cur = Tree.Leaf(3)
+bump_leaf(inout cur, 7)
+var node = Tree.Node(1, Tree.Leaf(2), Tree.Leaf(3))
+bump_leaf(inout node, 4)
+print("inout=" + str(eval(cur)) + "," + str(eval(node)))
+
+print("eq=" + str(is_leaf_one(Tree.Leaf(1))) + "," + str(is_leaf_one(t)) + "," + str(same_tree(t, t)) + "," + str(same_tree(t, Tree.Leaf(1))))
+
+let v = 100
+let shadowed = match t {
+    Tree.Leaf(v) => v,
+    Tree.Node(v, _, _) => v + 1,
+}
+print("shadow=" + str(shadowed) + "," + str(v))
+
+print("ret=" + str(eval(keep_tree(t))) + "," + str(eval(fallback_tree(Tree.Leaf(4)))) + "," + str(eval(fallback_tree(t))))
+
+print("nested=" + str(nested_val(Payload.Sub(Tree.Leaf(5)))) + "," + str(nested_val(p_sub)) + "," + str(nested_val(p_meta)))
+
+print("fnval=" + str(apply_tree(leaf_or_zero, Tree.Leaf(9))) + "," + str(apply_tree(leaf_or_zero, t)))

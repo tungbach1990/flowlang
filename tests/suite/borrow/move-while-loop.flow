@@ -1,0 +1,8 @@
+// Move biến ngoài trong thân vòng while mà không gán lại phải báo E2004 (điểm bất động vòng lặp).
+var i = 0
+let nums = [1, 2, 3]
+while i < 2 {
+    let moved = nums
+    print(str(len(moved)))
+    i += 1
+}

@@ -1,0 +1,18 @@
+// process.run không qua shell: đối số chứa ;, &&, $(), | được truyền nguyên văn (không phụ thuộc nền).
+use os
+use process
+
+let args = os.args()
+if len(args) > 0 && args[0] == "child" {
+    print("count=" + str(len(args)))
+    var i = 1
+    while i < len(args) {
+        print("arg" + str(i) + "=" + args[i])
+        i += 1
+    }
+} else {
+    let exe = os.exe_path()?
+    let r = process.run(exe, args: ["child", "a;echo PWNED", "b && echo PWNED", "$(echo PWNED)", "x | y"], timeout: 10s)?
+    print("exit=" + str(r.exit_code))
+    print(str.replace(str.trim(r.stdout), "\r\n", "\n"))
+}

@@ -1,0 +1,36 @@
+record Note {
+    text: string,
+}
+
+fn add_tail(inout text: string) {
+    text += ""
+    text += " [\"đủ\"]\\"
+    text = text + "end"
+}
+
+var s = "start"
+s += ""
+s += " \"quote\" \\slash\\"
+s += "\ntiếng Việt"
+s = s + "!"
+print(s)
+
+var note = Note { text: "rec:" }
+note.text += ""
+note.text += "a\"b"
+note.text = note.text + "\\c"
+print(note.text)
+
+var xs = ["el0", "el1"]
+xs[0] += "-x"
+xs[1] += ""
+print(xs[0] + "|" + xs[1])
+
+var grid = [["p", "q"]]
+let idx = 0
+grid[idx][len(grid[idx]) - 1] += "-ok"
+print(grid[0][1])
+
+var io = "io"
+add_tail(inout io)
+print(io)

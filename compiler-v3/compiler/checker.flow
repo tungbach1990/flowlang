@@ -19,6 +19,8 @@ record St {
     env: map<string, string>,
     /// Tên gán được: `var` = true, `let`/tham số/biến vòng lặp = false (E2002).
     muts: map<string, bool>,
+    /// Tham số `inout` của hàm đang check (không được move ra, E2003).
+    inouts: map<string, bool>,
     /// API registry (id -> chữ ký) để bắt tên không tồn tại (E2001).
     apis: map<string, string>,
     /// API registry (id -> danh sách capability) để bắt thiếu quyền (E3001).
@@ -1204,6 +1206,7 @@ fn is_move_ty(borrow record_names: map<string, bool>, borrow opaque: map<string,
 record Snap {
     env: map<string, string>,
     muts: map<string, bool>,
+    inouts: map<string, bool>,
     moved: map<string, int>,
     borrowed: list<string>,
 }
@@ -1212,6 +1215,7 @@ fn restore(st: St, snap: Snap) -> St {
     var out = st
     out.env = snap.env
     out.muts = snap.muts
+    out.inouts = snap.inouts
     out.moved = snap.moved
     out.borrowed = snap.borrowed
     return out
@@ -1468,6 +1472,27 @@ fn enters_borrowed(borrow borrowed: list<string>, place: string) -> bool {
     return contains(borrowed, root)
 }
 
+/// `after` có ít nhất một place bị move mới (trên biến ngoài `env`, không phải biến vòng lặp `skip`)
+/// mà `before` chưa có không.
+fn moved_has_new(borrow before: map<string, int>, borrow after: map<string, int>, borrow env: map<string, string>, skip: string) -> bool {
+    if map.len(after) == 0 {
+        return false
+    }
+    for key in map.keys(after) {
+        let root = place_root(clone(key))
+        if len(skip) > 0 && root == skip {
+            continue
+        }
+        if !map.has(env, clone(root)) {
+            continue
+        }
+        if !map.has(before, key) {
+            return true
+        }
+    }
+    return false
+}
+
 /// Trạng thái sau vòng lặp: chạy thân một lần rồi hợp với trạng thái trước vòng (vòng có thể
 /// không chạy lần nào). `borrowed` trả về như trước vòng.
 fn loop_state(st: St, body: list<int>) -> result<St, error> {
@@ -1480,15 +1505,17 @@ fn loop_state_skip(st: St, body: list<int>, skip: string) -> result<St, error> {
     let outer_loops = st.loops
     var inside = st
     inside.loops = outer_loops + 1
-    let snap = Snap { env: clone(inside.env), muts: clone(inside.muts), moved: clone(inside.moved), borrowed: clone(inside.borrowed) }
+    let snap = Snap { env: clone(inside.env), muts: clone(inside.muts), inouts: clone(inside.inouts), moved: clone(inside.moved), borrowed: clone(inside.borrowed) }
     let first = check_block(inside, clone(body))?
-    // Lượt hai chỉ cần khi lượt một **sinh thêm** place bị move (bắt "move lại ở lần lặp sau").
-    // Không có move mới ⇒ thân vòng không đổi trạng thái ⇒ bỏ lượt hai (tránh 2^độ sâu).
-    let grew = map.len(first.moved) != map.len(snap.moved)
+    // Lượt hai chỉ cần khi lượt một **sinh thêm** place bị move trên biến ngoài (bắt "move lại ở lần lặp sau").
+    // Không có move mới ⇒ bỏ lượt hai (tránh 2^độ sâu), nhưng vẫn hợp `snap.moved` vì vòng có thể chạy 0 lần.
+    let grew = moved_has_new(snap.moved, first.moved, snap.env, clone(skip))
     if !grew {
         var unchanged = first
+        unchanged.moved = merge_moved(snap.moved, unchanged.moved)
         unchanged.env = clone(snap.env)
         unchanged.muts = clone(snap.muts)
+        unchanged.inouts = clone(snap.inouts)
         unchanged.borrowed = clone(snap.borrowed)
         unchanged.loops = outer_loops
         return ok(unchanged)
@@ -1505,6 +1532,7 @@ fn loop_state_skip(st: St, body: list<int>, skip: string) -> result<St, error> {
     merged.moved = moved
     merged.env = clone(snap.env)
     merged.muts = clone(snap.muts)
+    merged.inouts = clone(snap.inouts)
     merged.loops = outer_loops
     merged.borrowed = clone(snap.borrowed)
     return ok(merged)
@@ -1646,6 +1674,44 @@ fn ensure_alive(st: St, place: string, use_line: int) -> result<St, error> {
     return ok(st)
 }
 
+/// Báo E2004 nếu một tổ tiên nghiêm ngặt của `place` đã move (ví dụ `e.p` đã move mà gán `e.p.x = ...`).
+fn ensure_ancestors_alive(st: St, place: string, use_line: int) -> result<St, error> {
+    if map.len(st.moved) == 0 {
+        return ok(st)
+    }
+    for key in map.keys(st.moved) {
+        if starts(clone(place), clone(key) + ".") {
+            if let line = map.get(st.moved, clone(key)) {
+                if line > 0 {
+                    return err("E2004: '" + key + "' đã move ở dòng " + str(line) + " (dùng ở dòng " + str(use_line) + "); dùng clone(" + key + ") nếu cần bản sao")
+                }
+            }
+        }
+    }
+    return ok(st)
+}
+
+/// `root` có đang là tham số `inout` không.
+fn is_inout(borrow st: St, root: string) -> bool {
+    // Thân `parallel` lấy hẳn biến ngoài thì mỗi nhánh có bản chép riêng, không đụng tới nơi gọi.
+    if map.len(st.inouts) == 0 || contains(st.parallel_captures, clone(root)) {
+        return false
+    }
+    return map.get(st.inouts, root) == some(true)
+}
+
+/// Bỏ đánh dấu `inout` khi một binding cục bộ che tên tham số `inout`.
+fn clear_inout(inouts: map<string, bool>, name: string) -> map<string, bool> {
+    if map.len(inouts) == 0 {
+        return inouts
+    }
+    var out = inouts
+    if map.get(out, clone(name)) == some(true) {
+        map.insert(out, name, false)
+    }
+    return out
+}
+
 /// Move này có làm mất biến sau khối `try` không: có, trừ khi codegen chép biến đó (`codegen.keeps`).
 fn marks_try(borrow st: St, root: string) -> bool {
     if st.tries == 0 {
@@ -1664,15 +1730,23 @@ fn apply_move(st: St, id: int, ty: string) -> result<St, error> {
     if len(place) == 0 {
         return ok(st)
     }
+    // Phần tử qua chỉ số (`xs[0]`, `xs[0].f`) luôn được codegen clone vì Rust không move ra khỏi index.
+    if str.contains(clone(place), "[") {
+        return ok(st)
+    }
     if !is_move_ty(st.globals.record_names, st.globals.opaque, clone(ty)) {
         return ok(st)
+    }
+    let root = place_root(clone(place))
+    if is_inout(st, clone(root)) {
+        return err("E2003: không move '" + place + "' ra khỏi tham số inout '" + root + "' — dùng clone(" + place + ") nếu cần bản sao")
     }
     if enters_borrowed(st.borrowed, clone(place)) {
         return err("E2016: " + place + " đang được mượn (tham số `borrow` hoặc vòng `for`) — không move được")
     }
-    var next = st
-    let line = next.exprs[id].line
-    if marks_try(next, place_root(clone(place))) {
+    let line = st.exprs[id].line
+    var next = ensure_alive(st, clone(place), line)?
+    if marks_try(next, root) {
         map.insert(next.try_moved, clone(place), line)
     }
     next.moved = mark_place(next.moved, place, line)
@@ -1719,6 +1793,7 @@ fn build(program: Program) -> St {
     return St {
         env: {},
         muts: {},
+        inouts: {},
         apis: api_map(),
         caps: cap_map(),
         grants: {},
@@ -1991,6 +2066,9 @@ fn check_result_path(st: St, parts: list<string>, expr_id: int, head: string) ->
     let root = clone(parts[0])
     if !result_path_ok(st) {
         return err("E2003: '" + root + "' là result nhưng scope không có đường trả lỗi — dùng `try` hoặc hàm trả result")
+    }
+    if is_inout(st, clone(root)) {
+        return err("E2003: không move '" + root + "' ra khỏi tham số inout '" + root + "' — dùng clone(" + root + ") nếu cần bản sao")
     }
     if enters_borrowed(st.borrowed, clone(root)) {
         return err("E2016: " + root + " đang được mượn (tham số `borrow` hoặc vòng `for`) — không move được")
@@ -2556,13 +2634,14 @@ fn check_typed_lambda(st: St, owner: string, expr_id: int, param_ty: string, exp
         return ok(LambdaResult { st: st, ty: "unknown" })
     }
     reject_binding_name(clone(lam.param), "tham số lambda")?
-    let saved = Snap { env: clone(st.env), muts: clone(st.muts), moved: clone(st.moved), borrowed: clone(st.borrowed) }
+    let saved = Snap { env: clone(st.env), muts: clone(st.muts), inouts: clone(st.inouts), moved: clone(st.moved), borrowed: clone(st.borrowed) }
     let outer_lambda = st.lambda
     let outer_try_moved = clone(st.try_moved)
     var lambda_in = st
     lambda_in.lambda = outer_lambda + 1
     map.insert(lambda_in.env, clone(lam.param), clone(param_ty))
     map.insert(lambda_in.muts, clone(lam.param), false)
+    lambda_in.inouts = clear_inout(lambda_in.inouts, clone(lam.param))
     lambda_in.moved = revive_place(clone(lambda_in.moved), clone(lam.param))
     let body_has_index = expr_place_has_index(lambda_in.exprs, lam.body)
     let body = check_expr(lambda_in, lam.body)?
@@ -2606,13 +2685,14 @@ fn check_lambda(st: St, param: string, body: int) -> result<ExprResult, error> {
     // E3001/E2001 trong thân ngay lúc check, không để tới build (specs/errors.md E5003). Kiểu trả về vẫn unknown;
     // nơi có ngữ cảnh (list.map/filter/sort_by, tham số fn, let fn) kiểm lại bằng `check_typed_lambda`.
     reject_binding_name(clone(param), "tham số lambda")?
-    let saved = Snap { env: clone(st.env), muts: clone(st.muts), moved: clone(st.moved), borrowed: clone(st.borrowed) }
+    let saved = Snap { env: clone(st.env), muts: clone(st.muts), inouts: clone(st.inouts), moved: clone(st.moved), borrowed: clone(st.borrowed) }
     let outer_lambda = st.lambda
     let outer_try_moved = clone(st.try_moved)
     var lambda_in = st
     lambda_in.lambda = outer_lambda + 1
     map.insert(lambda_in.env, clone(param), "unknown")
     map.insert(lambda_in.muts, clone(param), false)
+    lambda_in.inouts = clear_inout(lambda_in.inouts, clone(param))
     lambda_in.moved = revive_place(clone(lambda_in.moved), clone(param))
     let checked = check_expr(lambda_in, body)?
     var body_st = checked.st
@@ -2754,7 +2834,7 @@ fn check_match(st: St, scrutinee: int, arms: list<Arm>) -> result<ExprResult, er
     if has_bind && !was_result {
         base = apply_move(base, scrutinee, clone(value.ty))?
     }
-    let snap = Snap { env: clone(base.env), muts: clone(base.muts), moved: clone(base.moved), borrowed: clone(base.borrowed) }
+    let snap = Snap { env: clone(base.env), muts: clone(base.muts), inouts: clone(base.inouts), moved: clone(base.moved), borrowed: clone(base.borrowed) }
     var state = base
     var moved = clone(snap.moved)
     var result_ty = "unknown"
@@ -2787,6 +2867,7 @@ fn check_match(st: St, scrutinee: int, arms: list<Arm>) -> result<ExprResult, er
     // Binding của arm cuối không được rò ra sau `match` (codegen chỉ bind trong arm).
     state.env = clone(snap.env)
     state.muts = clone(snap.muts)
+    state.inouts = clone(snap.inouts)
     return ok(ExprResult { ty: result_ty, st: state })
 }
 
@@ -2795,6 +2876,7 @@ fn bind_match_name(st: St, name: string, ty: string) -> result<St, error> {
     var next = st
     map.insert(next.env, clone(name), clone(ty))
     map.insert(next.muts, clone(name), false)
+    next.inouts = clear_inout(next.inouts, clone(name))
     next.moved = revive_place(clone(next.moved), clone(name))
     return ok(next)
 }
@@ -2828,6 +2910,9 @@ fn bind_variant(st: St, enum_name: string, variant: string, bindings: list<strin
         }
         list.push(seen_bindings, clone(binding))
         map.insert(next.env, binding, fields[i])
+        if binding != "_" {
+            next.inouts = clear_inout(next.inouts, clone(binding))
+        }
         i += 1
     }
     return ok(next)
@@ -3064,7 +3149,7 @@ fn check_call(st: St, callee: list<string>, args: list<Arg>, line: int) -> resul
         current = probe_sig.st
         user_fn_call = probe_sig.sig != none()
     }
-    if !user_fn_call {
+    if !user_fn_call && name != "clone" {
         var arg_check_index = 0
         for arg_ty in arg_types {
             if starts(clone(arg_ty), "result<") {
@@ -3965,6 +4050,7 @@ fn declare_skipped_let(st: St, mutable: bool, name: string, declared: string) ->
     }
     map.insert(next.env, name, final_ty)
     map.insert(next.muts, name, mutable)
+    next.inouts = clear_inout(next.inouts, clone(name))
     next.moved = revive_place(clone(next.moved), clone(name))
     return next
 }
@@ -4034,6 +4120,7 @@ fn empty_st() -> St {
     return St {
         env: {},
         muts: {},
+        inouts: {},
         apis: {},
         caps: {},
         grants: {},
@@ -4314,12 +4401,44 @@ fn check_let(st: St, mutable: bool, name: string, declared: string, value_id: in
             next = lambda_checked.st
         }
     }
-    map.insert(next.env, name, final_ty)
-    map.insert(next.muts, name, mutable)
-    // `let` cùng tên (shadow) làm place sống lại, rồi giá trị lấy từ place kiểu move thì move nó.
-    next.moved = revive_place(clone(next.moved), clone(name))
-    let moved = apply_move(next, value_id, clone(value.ty))?
+    // Move vế phải trước rồi mới gắn/hồi sinh vế trái (`let x = x` và `let x = ...` che `inout`).
+    var moved = apply_move(next, value_id, clone(value.ty))?
+    map.insert(moved.env, name, final_ty)
+    map.insert(moved.muts, name, mutable)
+    moved.inouts = clear_inout(moved.inouts, clone(name))
+    moved.moved = revive_place(clone(moved.moved), clone(name))
     return ok(moved)
+}
+
+fn assign_field_ty(borrow st: St, cur_ty: string, name: string) -> result<string, error> {
+    if cur_ty == "error" && name != "code" && name != "message" {
+        return err("E2009: error chỉ có field code/message, không có " + name)
+    }
+    if map.get(st.globals.enum_names, cur_ty) != none() {
+        return err("E2009: " + cur_ty + " là enum, không có field " + name)
+    }
+    if field_impossible(clone(cur_ty)) {
+        return err("E2009: " + cur_ty + " không có field " + name)
+    }
+    let next_ty = field_ty(st.records, clone(cur_ty), clone(name))
+    if next_ty == "unknown" && record_known(st.globals.record_names, clone(cur_ty)) {
+        return err("E2009: " + cur_ty + " không có field " + name)
+    }
+    return ok(next_ty)
+}
+
+fn assign_index_ty(cur_ty: string) -> result<string, error> {
+    if cur_ty != "unknown" && !starts(clone(cur_ty), "list<") {
+        return err("E2003: index trên kiểu " + cur_ty)
+    }
+    return list_elem(cur_ty)
+}
+
+fn assign_step_ty(borrow st: St, cur_ty: string, step: PlaceStep) -> result<string, error> {
+    return match step {
+        PlaceStep.Field(name) => assign_field_ty(st, cur_ty, name),
+        PlaceStep.Index(_) => assign_index_ty(cur_ty),
+    }
 }
 
 fn check_assign(st: St, place: Place, op: string, value_id: int) -> result<St, error> {
@@ -4353,12 +4472,22 @@ fn check_assign(st: St, place: Place, op: string, value_id: int) -> result<St, e
     var place_ty = "unknown"
     if let ty = base_ty {
         place_ty = ty
-        for step in place.steps {
-            place_ty = match step {
-                PlaceStep.Field(name) => field_ty(index_st.records, place_ty, name),
-                PlaceStep.Index(_) => list_elem(place_ty)?,
-            }
+        for step in clone(place.steps) {
+            place_ty = assign_step_ty(index_st, place_ty, step)?
         }
+    }
+    var prefix = clone(place.base)
+    var has_index = false
+    for step in clone(place.steps) {
+        let field_name = match step {
+            PlaceStep.Field(name) => clone(name),
+            PlaceStep.Index(_) => "",
+        }
+        if len(field_name) == 0 {
+            has_index = true
+            break
+        }
+        prefix = prefix + "." + field_name
     }
     if is_decode_call(index_st.exprs, value_id) {
         index_st.decode_to = value_ty(clone(place_ty))
@@ -4395,16 +4524,20 @@ fn check_assign(st: St, place: Place, op: string, value_id: int) -> result<St, e
     } else {
         return err("E2003: toán tử gán không hỗ trợ: " + op)
     }
-    // Gán vào place thì place đó sống lại; RHS lấy từ place kiểu move thì move place đó.
-    let key = place_key(clone(place))
+    // Move vế phải trước rồi mới kiểm/hồi sinh vế trái: ghi qua index hoặc `+=`/`-=` đòi place còn sống;
+    // gán trực tiếp đòi mọi tổ tiên còn sống rồi mới làm place đó sống lại.
     var next = value.st
-    if len(key) > 0 {
-        next.moved = revive_place(clone(next.moved), clone(key))
+    if !unwrapped {
+        next = apply_move(next, value_id, clone(value.ty))?
     }
-    if unwrapped {
-        return ok(next)
+    let use_line = next.exprs[value_id].line
+    if has_index || op != "=" {
+        next = ensure_alive(next, clone(prefix), use_line)?
+    } else {
+        next = ensure_ancestors_alive(next, clone(prefix), use_line)?
+        next.moved = revive_place(clone(next.moved), clone(prefix))
     }
-    return apply_move(next, value_id, clone(value.ty))
+    return ok(next)
 }
 
 fn check_if(st: St, cond: int, then: list<int>, otherwise: list<int>) -> result<St, error> {
@@ -4415,7 +4548,7 @@ fn check_if(st: St, cond: int, then: list<int>, otherwise: list<int>) -> result<
     // Hai nhánh chạy trên **cùng** trạng thái trước `if` (như seed); nhánh luôn thoát không tính
     // khi hợp nhất place đã move.
     let base = cond_value.st
-    let snap = Snap { env: clone(base.env), muts: clone(base.muts), moved: clone(base.moved), borrowed: clone(base.borrowed) }
+    let snap = Snap { env: clone(base.env), muts: clone(base.muts), inouts: clone(base.inouts), moved: clone(base.moved), borrowed: clone(base.borrowed) }
     let then_out = check_block(base, clone(then))?
     let then_probe = block_diverges(then_out, clone(then))
     var moved = clone(snap.moved)
@@ -4431,6 +4564,7 @@ fn check_if(st: St, cond: int, then: list<int>, otherwise: list<int>) -> result<
     var merged = else_probe.st
     merged.env = clone(snap.env)
     merged.muts = clone(snap.muts)
+    merged.inouts = clone(snap.inouts)
     merged.moved = moved
     merged.borrowed = clone(snap.borrowed)
     return ok(merged)
@@ -4459,11 +4593,12 @@ fn check_if_let(st: St, name: string, scrutinee: int, then: list<int>, otherwise
         return err("E2003: 'if let' cần option, thấy " + scrutinee_ty + " — dùng 'if' thường")
     }
     let base = moved_value
-    let snap = Snap { env: clone(base.env), muts: clone(base.muts), moved: clone(base.moved), borrowed: clone(base.borrowed) }
+    let snap = Snap { env: clone(base.env), muts: clone(base.muts), inouts: clone(base.inouts), moved: clone(base.moved), borrowed: clone(base.borrowed) }
     // Nhánh `then` luôn liên quan: nó bind thêm `name`.
     var then_in = base
     map.insert(then_in.env, name, option_elem(value_ty(clone(value.ty)))?)
     map.insert(then_in.muts, name, false)
+    then_in.inouts = clear_inout(then_in.inouts, clone(name))
     // Binding của `if let` là biến **mới** mỗi lần chạy ⇒ hồi sinh tên (giống `let`). Thiếu bước
     // này thì lượt lặp thứ hai của vòng `while`/`for` thấy tên đã move từ lượt trước (E2004 oan).
     then_in.moved = revive_place(clone(then_in.moved), clone(name))
@@ -4485,6 +4620,7 @@ fn check_if_let(st: St, name: string, scrutinee: int, then: list<int>, otherwise
     var merged = else_probe.st
     merged.env = clone(snap.env)
     merged.muts = clone(snap.muts)
+    merged.inouts = clone(snap.inouts)
     merged.moved = moved
     merged.borrowed = clone(snap.borrowed)
     return ok(merged)
@@ -4506,6 +4642,16 @@ fn check_for(st: St, name: string, iter: int, body: list<int>) -> result<St, err
     var current = value.st
     let scope_env = clone(current.env)
     let scope_muts = clone(current.muts)
+    let scope_inouts = clone(current.inouts)
+    let tried_before = clone(current.try_moved)
+    var saved_name_moved: map<string, int> = {}
+    for key in map.keys(current.moved) {
+        if place_root(clone(key)) == name {
+            if let line = map.get(current.moved, clone(key)) {
+                map.insert(saved_name_moved, key, line)
+            }
+        }
+    }
     let iter_ty = value_ty(clone(value.ty))
     let elem_ty = iterable_elem(clone(iter_ty), clone(name))?
     if starts(clone(iter_ty), "list<") && !clone_ty_basic(clone(elem_ty), current.globals.clone_types, current.globals.opaque) {
@@ -4513,9 +4659,10 @@ fn check_for(st: St, name: string, iter: int, body: list<int>) -> result<St, err
     }
     map.insert(current.env, name, elem_ty)
     map.insert(current.muts, name, false)
-    // Biến vòng lặp là **binding mới**: xoá dấu move còn sót của tên đó từ vòng trước.
-    // Thiếu bước này thì `for decl in a {…}` rồi `for decl in b {…}` bị báo oan E2004.
-    map.insert(current.moved, clone(name), 0)
+    current.inouts = clear_inout(current.inouts, clone(name))
+    // Biến vòng lặp là **binding mới**: bỏ dấu move của biến ngoài trùng tên trong thân vòng,
+    // rồi khôi phục lại sau vòng để không mất dấu move/partial-move của biến ngoài.
+    current.moved = revive_place(current.moved, clone(name))
     // `for x in xs` **mượn** `xs`: sửa/move `xs` trong thân là E2016 (mirror seed).
     let root = place_probe(current, iter)
     let saved_borrowed = clone(current.borrowed)
@@ -4524,8 +4671,14 @@ fn check_for(st: St, name: string, iter: int, body: list<int>) -> result<St, err
     }
     let state = loop_state_skip(current, body, clone(name))?
     var out = state
+    out.moved = revive_place(out.moved, clone(name))
+    if map.len(saved_name_moved) > 0 {
+        out.moved = merge_moved(out.moved, saved_name_moved)
+    }
+    out.try_moved = forget_local_move(out.try_moved, tried_before, clone(name))
     out.env = scope_env
     out.muts = scope_muts
+    out.inouts = scope_inouts
     out.borrowed = saved_borrowed
     return ok(out)
 }
@@ -4555,6 +4708,7 @@ fn check_parallel(st: St, name: string, iter: int, limit: int, body: list<int>) 
     var current = value.st
     let scope_env = clone(current.env)
     let scope_muts = clone(current.muts)
+    let scope_inouts = clone(current.inouts)
     let outer_parallel = current.parallel
     let outer_loops = current.parallel_loops
     let outer_captures = clone(current.parallel_captures)
@@ -4584,9 +4738,11 @@ fn check_parallel(st: St, name: string, iter: int, limit: int, body: list<int>) 
     }
     map.insert(inside.env, name, elem)
     map.insert(inside.muts, name, false)
+    inside.inouts = clear_inout(inside.inouts, clone(name))
     var after = check_block(inside, body)?
     after.env = scope_env
     after.muts = scope_muts
+    after.inouts = scope_inouts
     after.parallel = outer_parallel
     after.parallel_loops = outer_loops
     after.parallel_captures = outer_captures
@@ -4604,6 +4760,7 @@ fn check_try(st: St, body: list<int>, catch_name: string, catch_body: list<int>)
     let outer_tries = st.tries
     let scope_env = clone(st.env)
     let scope_muts = clone(st.muts)
+    let scope_inouts = clone(st.inouts)
     let outer_try_moved = clone(st.try_moved)
     let outer_keep = clone(st.try_keep)
     let exits = codegen.block_exits(st.exprs, st.stmt_nodes, st.ret, body)
@@ -4623,6 +4780,7 @@ fn check_try(st: St, body: list<int>, catch_name: string, catch_body: list<int>)
     // Biến khai báo trong thân try là local của closure: catch không thấy.
     current.env = clone(scope_env)
     current.muts = clone(scope_muts)
+    current.inouts = clone(scope_inouts)
     // Biến ngoài bị move trong thân (dù đã gán lại) coi như đã mất: `catch` và phần sau khối dùng lại là E2004.
     for place in map.keys(current.try_moved) {
         if map.has(scope_env, place_root(clone(place))) {
@@ -4635,10 +4793,12 @@ fn check_try(st: St, body: list<int>, catch_name: string, catch_body: list<int>)
     if catch_name != "" {
         reject_binding_name(clone(catch_name), "biến 'catch'")?
         map.insert(current.env, catch_name, "error")
+        current.inouts = clear_inout(current.inouts, clone(catch_name))
         current = check_block(current, catch_body)?
     }
     current.env = scope_env
     current.muts = scope_muts
+    current.inouts = scope_inouts
     current.tries = outer_tries
     return ok(current)
 }
@@ -4922,6 +5082,7 @@ fn unit_state(program: Program, globals: Globals, grant_caps: list<string>) -> S
     return St {
         env: {},
         muts: {},
+        inouts: {},
         apis: clone(globals.apis),
         caps: clone(globals.caps),
         grants: grants_map(grant_caps),
@@ -4960,6 +5121,7 @@ fn file_state(seed: St, program: Program) -> St {
     var st = seed
     st.env = {}
     st.muts = {}
+    st.inouts = {}
     st.moved = {}
     st.try_moved = {}
     st.try_keep = {}
@@ -5015,7 +5177,7 @@ fn check_contracts(st: St, borrow decl: FnDecl) -> result<St, error> {
     // Điều kiện không có đường trả lỗi: `err` trong điều kiện không được lẫn với `err` của hàm.
     current.ret = "unit"
     for clause in decl.contracts {
-        let problem = contract.clause_problem(current.exprs, clause.cond, current.globals.purity)
+        let problem = contract.clause_problem(current.exprs, clause.cond, current.globals.purity, decl.params)
         if problem != "" {
             return err(with_pos("E2024: điều kiện `" + clause.kind + "` phải thuần nhưng " + problem, clause.line, clause.column))
         }
@@ -5088,6 +5250,7 @@ fn check_fns(program: Program, seed: St) -> result<St, error> {
         // `muts` là scope của hàm: không reset thì `let c` ở hàm trước báo oan cho tham số `c`
         // của hàm sau (đã gặp với parser proto).
         st.muts = {}
+        st.inouts = {}
         // Mỗi hàm có scope move riêng (nếu không, move của hàm trước báo oan cho hàm sau).
         st.moved = {}
         st.borrowed = []
@@ -5096,6 +5259,9 @@ fn check_fns(program: Program, seed: St) -> result<St, error> {
             map.insert(st.env, param.name, param.ty)
             // Tham số inout sửa được: không phải let (khác tham số thường).
             map.insert(st.muts, param.name, param.ref_mut)
+            if param.ref_mut {
+                map.insert(st.inouts, clone(param.name), true)
+            }
             // Tham số `borrow` không được move trong thân (specs/language.md §4.2).
             if param.borrow {
                 list.push(st.borrowed, clone(param.name))
@@ -5905,6 +6071,7 @@ fn check_project_run(project: Project, skip_lines: list<int>, collect: bool) -> 
         check_map_key(clone(decl.ret), "kiểu trả về của '" + clone(decl.name) + "'")?
         st.env = {}
         st.muts = {}
+        st.inouts = {}
         st.moved = {}
         st.borrowed = []
         st.ret = decl.ret
@@ -5912,6 +6079,9 @@ fn check_project_run(project: Project, skip_lines: list<int>, collect: bool) -> 
             map.insert(st.env, param.name, param.ty)
             // Tham số inout sửa được: không phải let (khác tham số thường).
             map.insert(st.muts, param.name, param.ref_mut)
+            if param.ref_mut {
+                map.insert(st.inouts, clone(param.name), true)
+            }
             // Tham số `borrow` không được move trong thân (specs/language.md §4.2).
             if param.borrow {
                 list.push(st.borrowed, clone(param.name))
@@ -5927,6 +6097,7 @@ fn check_project_run(project: Project, skip_lines: list<int>, collect: bool) -> 
         }
     }
     st.env = {}
+    st.inouts = {}
     st.ret = "unit"
     st.top_level = true
     // Scope mới cho thân entry: `borrowed` còn sót từ `for` của hàm vừa check sẽ báo oan E2016
@@ -5945,6 +6116,7 @@ fn check_project_run(project: Project, skip_lines: list<int>, collect: bool) -> 
         var job_st = clone(st)
         job_st.env = {}
         job_st.muts = {}
+        job_st.inouts = {}
         job_st.moved = {}
         job_st.borrowed = []
         job_st.ret = "result<unit,error>"

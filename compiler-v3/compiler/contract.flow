@@ -651,6 +651,32 @@ fn declared_name(kind: StmtKind) -> string {
     }
 }
 
+fn pattern_declared_names(pattern: Pattern) -> list<string> {
+    return match pattern {
+        Pattern.Bind(name) => [name],
+        Pattern.Variant(enum_name, variant, bindings) => bindings,
+        _ => [],
+    }
+}
+
+fn arms_declared_names(borrow arms: list<Arm>) -> list<string> {
+    var out: list<string> = []
+    for arm in arms {
+        for name in pattern_declared_names(clone(arm.pattern)) {
+            list.push(out, name)
+        }
+    }
+    return out
+}
+
+fn expr_declared_names(kind: ExprKind) -> list<string> {
+    return match kind {
+        ExprKind.Lambda(param, body) => [param],
+        ExprKind.Match(scrutinee, arms) => arms_declared_names(arms),
+        _ => [],
+    }
+}
+
 /// Tham số và biến của hàm: tên trần trùng chúng là biến, không phải hàm dùng như giá trị.
 fn local_names(borrow program: Program, borrow decl: FnDecl) -> list<string> {
     var out: list<string> = []
@@ -659,6 +685,13 @@ fn local_names(borrow program: Program, borrow decl: FnDecl) -> list<string> {
     }
     for id in stmt_closure(program.stmt_nodes, clone(decl.body)) {
         list.push(out, declared_name(clone(program.stmt_nodes[id].kind)))
+    }
+    for id in body_exprs(program.exprs, program.stmt_nodes, clone(decl.body)) {
+        for name in expr_declared_names(clone(program.exprs[id].kind)) {
+            if name != "" {
+                list.push(out, name)
+            }
+        }
     }
     return out
 }
@@ -812,8 +845,17 @@ fn mutates_arg0(borrow name: string) -> bool {
     }
 }
 
-fn clause_problem(borrow exprs: list<Expr>, cond: int, borrow purity: Purity) -> string {
-    for id in expr_closure(exprs, [cond]) {
+fn clause_problem(borrow exprs: list<Expr>, cond: int, borrow purity: Purity, borrow params: list<Param>) -> string {
+    let ids = expr_closure(exprs, [cond])
+    var locals: list<string> = []
+    for id in ids {
+        for bound in expr_declared_names(clone(exprs[id].kind)) {
+            if bound != "" {
+                list.push(locals, bound)
+            }
+        }
+    }
+    for id in ids {
         let kind = clone(exprs[id].kind)
         var name = call_name(clone(kind))
         let reason = call_reason(purity, clone(name))
@@ -825,6 +867,9 @@ fn clause_problem(borrow exprs: list<Expr>, cond: int, borrow purity: Purity) ->
         }
         if name == "" {
             name = path_single(kind)
+            if has_name(params, clone(name)) || name == "result" || str.starts_with(clone(name), "old__") || has_text(locals, clone(name)) {
+                continue
+            }
         }
         if map.has(purity.inouts, clone(name)) {
             return "hàm '" + name + "' có tham số inout"

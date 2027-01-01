@@ -1,0 +1,87 @@
+let base = ["alpha", "beta", "gamma", "delta", "echo", "foxtrot", "golf", "hotel"]
+var vocab: list<string> = []
+var k = 0
+while k < 128 {
+    list.push(vocab, "w" + str(k) + "_" + base[k % 8])
+    k += 1
+}
+
+var lines: list<string> = []
+var state = 77
+var li = 0
+while li < 500 {
+    var line = ""
+    var wi = 0
+    while wi < 40 {
+        state = (state * 1103515245 + 12345) % 1000003
+        if wi > 0 {
+            if wi % 7 == 0 {
+                line += "  "
+            } else {
+                line += " "
+            }
+        }
+        line += vocab[state % 128]
+        wi += 1
+    }
+    list.push(lines, line)
+    li += 1
+}
+
+var total_words = 0
+var long_words = 0
+var with_a = 0
+var unique_sum = 0
+var probe_sum = 0
+
+var round = 0
+while round < 40 {
+    var words: list<string> = []
+    for line in lines {
+        for raw in str.split(line, " ") {
+            let w = str.trim(raw)
+            if len(w) > 0 {
+                total_words += 1
+                if len(w) >= 8 {
+                    long_words += 1
+                }
+                if str.contains(w, "a") {
+                    with_a += 1
+                }
+                list.push(words, w)
+            }
+        }
+    }
+
+    let sorted = list.sort(words)
+    var counts: map<string, int> = {}
+    let total = len(sorted)
+    if total > 0 {
+        var cur = sorted[0]
+        var run = 1
+        var idx = 1
+        while idx < total {
+            let item = sorted[idx]
+            if item == cur {
+                run += 1
+            } else {
+                map.insert(counts, cur, run)
+                cur = item
+                run = 1
+            }
+            idx += 1
+        }
+        map.insert(counts, cur, run)
+    }
+
+    unique_sum += map.len(counts)
+    if let c = map.get(counts, "w0_alpha") {
+        probe_sum += c
+    }
+    if let c = map.get(counts, "w63_hotel") {
+        probe_sum += c
+    }
+    round += 1
+}
+
+print(str(total_words) + " " + str(long_words) + " " + str(with_a) + " " + str(unique_sum) + " " + str(probe_sum))

@@ -1,0 +1,4 @@
+// Tràn số khi trừ dưới i64::MIN phải báo E4005 lúc chạy (specs/types.md §1).
+let min_i = -9223372036854775807 - 1
+let one = 1
+print(min_i - one)

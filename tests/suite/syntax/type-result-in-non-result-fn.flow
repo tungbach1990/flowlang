@@ -1,0 +1,7 @@
+// Dùng biểu thức trả result trong hàm không trả result phải báo E2003.
+fn parse_bad(s: string) -> int {
+    let n = int(s)
+    return n
+}
+
+print(str(parse_bad("42")))

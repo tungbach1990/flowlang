@@ -1,0 +1,31 @@
+// Sàng Eratosthenes trên list<bool> tới 50 triệu.
+fn sieve(n: int) -> string {
+    var marks: list<bool> = []
+    for i in list.range(0, n) {
+        list.push(marks, true)
+    }
+    var p = 2
+    while p * p < n {
+        if marks[p] {
+            var j = p * p
+            while j < n {
+                marks[j] = false
+                j += p
+            }
+        }
+        p += 1
+    }
+    var count = 0
+    var last = 0
+    var k = 2
+    while k < n {
+        if marks[k] {
+            count += 1
+            last = k
+        }
+        k += 1
+    }
+    return str(count) + " " + str(last)
+}
+
+print(sieve(50000000))

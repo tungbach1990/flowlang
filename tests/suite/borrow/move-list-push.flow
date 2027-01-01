@@ -1,0 +1,10 @@
+// list.push move phần tử vào list; dùng lại biến đã đẩy vào phải báo E2004.
+record Entry {
+    id: int,
+}
+
+var rows: list<Entry> = []
+let entry = Entry { id: 7 }
+list.push(rows, entry)
+print(str(len(rows)))
+print(str(entry.id))

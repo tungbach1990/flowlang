@@ -1,0 +1,20 @@
+// Kiểm tra SHA-256 (FIPS 180-4) và HMAC-SHA256 (RFC 4231 ca 1, 2, 6).
+let h_empty = bytes.sha256(bytes.from_string(""))
+print(str(bytes.len(h_empty)) + " " + bytes.to_hex(h_empty))
+
+let h_abc = bytes.sha256(bytes.from_string("abc"))
+print(str(bytes.len(h_abc)) + " " + bytes.to_hex(h_abc))
+
+let h_56 = bytes.sha256(bytes.from_string("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"))
+print(str(bytes.len(h_56)) + " " + bytes.to_hex(h_56))
+
+let key1 = bytes.from_hex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b")?
+let mac1 = bytes.hmac_sha256(key1, bytes.from_string("Hi There"))
+print(str(bytes.len(mac1)) + " " + bytes.to_hex(mac1))
+
+let mac2 = bytes.hmac_sha256(bytes.from_string("Jefe"), bytes.from_string("what do ya want for nothing?"))
+print(str(bytes.len(mac2)) + " " + bytes.to_hex(mac2))
+
+let key6 = bytes.from_hex(str.repeat("aa", 131)?)?
+let mac6 = bytes.hmac_sha256(key6, bytes.from_string("Test Using Larger Than Block-Size Key - Hash Key First"))
+print(str(bytes.len(mac6)) + " " + bytes.to_hex(mac6))

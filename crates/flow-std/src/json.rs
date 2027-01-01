@@ -32,10 +32,11 @@ pub fn get_at(value: &JsonValue, path: &str) -> Option<JsonValue> {
             current = current.get(name)?;
         }
         while !rest.is_empty() {
-            let close = rest.find(']')?;
-            let index: usize = rest.get(1..close)?.parse().ok()?;
+            let after = rest.strip_prefix('[')?;
+            let close = after.find(']')?;
+            let index: usize = after[..close].parse().ok()?;
             current = current.get(index)?;
-            rest = &rest[close + 1..];
+            rest = &after[close + 1..];
         }
     }
     Some(current.clone())
@@ -824,20 +825,23 @@ fn parse_steps(path: &str) -> FlowResult<Vec<Step>> {
             steps.push(Step::Key(name.to_string()));
         }
         while !rest.is_empty() {
-            let Some(close) = rest.find(']') else {
+            let Some(after) = rest.strip_prefix('[') else {
+                return Err(FlowError::new(
+                    "E4003",
+                    format!("json: path không hợp lệ trong {path:?}"),
+                ));
+            };
+            let Some(close) = after.find(']') else {
                 return Err(FlowError::new(
                     "E4003",
                     format!("json: path thiếu ']' trong {path:?}"),
                 ));
             };
-            let index: usize = rest
-                .get(1..close)
-                .and_then(|text| text.parse().ok())
-                .ok_or_else(|| {
-                    FlowError::new("E4003", format!("json: index không hợp lệ trong {path:?}"))
-                })?;
+            let index: usize = after[..close].parse().map_err(|_| {
+                FlowError::new("E4003", format!("json: index không hợp lệ trong {path:?}"))
+            })?;
             steps.push(Step::Index(index));
-            rest = &rest[close + 1..];
+            rest = &after[close + 1..];
         }
     }
     Ok(steps)
@@ -870,31 +874,43 @@ fn set_at(current: &JsonValue, steps: &[Step], new_value: JsonValue) -> FlowResu
     };
     match first {
         Step::Key(key) => {
-            let mut object = match current {
-                Value::Object(map) => map.clone(),
-                Value::Null => serde_json::Map::new(),
+            let map = match current {
+                Value::Object(map) => Some(map),
+                Value::Null => None,
                 other => {
                     return Err(FlowError::new(
                         "E4003",
-                        format!("json.set: không đi qua được object ở '{key}' (gặp {other})"),
+                        format!(
+                            "json.set: không đi qua được object ở '{key}' (gặp {})",
+                            kind_of(other)
+                        ),
                     ))
                 }
             };
-            let child = object.get(key).cloned().unwrap_or(Value::Null);
-            object.insert(key.clone(), set_at(&child, rest, new_value)?);
+            let child = map.and_then(|m| m.get(key)).unwrap_or(&Value::Null);
+            let updated = set_at(child, rest, new_value)?;
+            let mut object = serde_json::Map::new();
+            if let Some(map) = map {
+                for (k, v) in map {
+                    if k != key {
+                        object.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+            object.insert(key.clone(), updated);
             Ok(Value::Object(object))
         }
         Step::Index(index) => {
-            let mut items = match current {
-                Value::Array(items) => items.clone(),
-                other => {
-                    return Err(FlowError::new(
-                        "E4003",
-                        format!("json.set: không đi qua được array ở [{index}] (gặp {other})"),
-                    ))
-                }
+            let Value::Array(items) = current else {
+                return Err(FlowError::new(
+                    "E4003",
+                    format!(
+                        "json.set: không đi qua được array ở [{index}] (gặp {})",
+                        kind_of(current)
+                    ),
+                ));
             };
-            if *index >= items.len() {
+            let Some(child) = items.get(*index) else {
                 return Err(FlowError::new(
                     "E4003",
                     format!(
@@ -902,9 +918,13 @@ fn set_at(current: &JsonValue, steps: &[Step], new_value: JsonValue) -> FlowResu
                         items.len()
                     ),
                 ));
-            }
-            items[*index] = set_at(&items[*index], rest, new_value)?;
-            Ok(Value::Array(items))
+            };
+            let updated = set_at(child, rest, new_value)?;
+            let mut out = Vec::with_capacity(items.len());
+            out.extend_from_slice(&items[..*index]);
+            out.push(updated);
+            out.extend_from_slice(&items[*index + 1..]);
+            Ok(Value::Array(out))
         }
     }
 }
@@ -960,6 +980,50 @@ mod set_tests {
             set(&original, &deep, Value::from(1)).unwrap_err().code,
             "E4003"
         );
+    }
+
+    #[test]
+    fn set_error_reports_kind_without_leaking_value() {
+        let secret: JsonValue = parse(r#"{"tok":"canary-secret"}"#).expect("parse");
+        let err = set(&secret, "tok.x", Value::from(1)).unwrap_err();
+        assert_eq!(err.code, "E4003");
+        assert!(err.message.contains("string"), "{}", err.message);
+        assert!(!err.message.contains("canary-secret"), "{}", err.message);
+
+        let obj: JsonValue = parse(r#"{"a":{"b":1}}"#).expect("parse");
+        let err = set(&obj, "a[0]", Value::from(2)).unwrap_err();
+        assert_eq!(err.code, "E4003");
+        assert!(err.message.contains("object"), "{}", err.message);
+        assert!(!err.message.contains("\"b\""), "{}", err.message);
+    }
+
+    #[test]
+    fn malformed_bracket_paths_are_rejected() {
+        let doc: JsonValue = parse(r#"{"a":[[10,20],[30,40]]}"#).expect("parse");
+        assert_eq!(get_at(&doc, "a[0][1]"), Some(Value::from(20)));
+        assert_eq!(get_at(&doc, "a[0]x1]"), None);
+        assert_eq!(get_at(&doc, "a[0]foo"), None);
+
+        assert_eq!(
+            set(&doc, "a[0]x1]", Value::from(9)).unwrap_err().code,
+            "E4003"
+        );
+        assert_eq!(
+            set(&doc, "a[0]foo", Value::from(9)).unwrap_err().code,
+            "E4003"
+        );
+    }
+
+    #[test]
+    fn set_preserves_siblings_at_array_and_object_bounds() {
+        let doc: JsonValue = parse(r#"{"keep":1,"arr":[10,20,30]}"#).expect("parse");
+        let first = set(&doc, "arr[0]", Value::from(99)).expect("first");
+        assert_eq!(first["keep"], Value::from(1));
+        assert_eq!(first["arr"], parse("[99,20,30]").expect("parse"));
+
+        let last = set(&doc, "arr[2]", Value::from(88)).expect("last");
+        assert_eq!(last["arr"], parse("[10,20,88]").expect("parse"));
+        assert_eq!(doc["arr"], parse("[10,20,30]").expect("parse"));
     }
 }
 

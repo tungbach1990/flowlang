@@ -1,0 +1,4 @@
+borrow_chain=22,22
+infer_chain=20,20
+borrow_part=5,2
+owned_part=3,5,20

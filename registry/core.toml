@@ -6,10 +6,12 @@ crate = "flow_core"
 version = "1.6.0"
 # API của module này thuần (dùng được trong `requires`/`ensures`, docs/formal.md §2) trừ khi ghi `pure = false`.
 pure = true
+observability = "pure"
 
 [[api]]
 id = "core.print"
 pure = false
+observability = "traced"
 rust = "flow_core::core::print"
 description = "In giá trị ra stdout kèm newline"
 capabilities = []
@@ -79,6 +81,7 @@ returns = "datetime"
 [[api]]
 id = "core.sleep"
 pure = false
+observability = "traced"
 rust = "flow_core::core::sleep"
 description = "Ngủ theo duration; trả về sớm nếu nhận cancellation"
 capabilities = []

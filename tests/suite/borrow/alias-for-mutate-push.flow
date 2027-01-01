@@ -1,0 +1,6 @@
+// Dùng list.push sửa chính list đang bị vòng for lặp phải bị E2016 (specs/language.md §4, specs/types.md §4).
+var xs = [1, 2, 3]
+for x in xs {
+    list.push(xs, x)
+}
+print(str(len(xs)))

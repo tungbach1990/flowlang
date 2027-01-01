@@ -1,0 +1,6 @@
+[project]
+name = "cap-missing-pg"
+version = "0.1.0"
+src = "."
+
+[permissions]

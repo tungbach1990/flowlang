@@ -1,0 +1,2 @@
+// str.substring vượt độ dài ký tự Unicode phải báo E4005 (docs/api-reference.md).
+print(str.substring("đường", 0, 6)?)

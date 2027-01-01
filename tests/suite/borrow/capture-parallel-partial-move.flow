@@ -1,0 +1,15 @@
+// Move một field của record rồi mở parallel có dùng record đó phải bị E2004 dù thân chỉ đọc field khác (specs/language.md §6).
+record State {
+    a: list<int>,
+    b: list<int>,
+}
+
+let s = State { a: [1, 2], b: [3, 4] }
+let taken = s.a
+parallel i in [0, 1] limit 2 {
+    let n = len(s.b) + i
+    if n < 0 {
+        fail("unreachable")
+    }
+}
+print(str(len(taken)))

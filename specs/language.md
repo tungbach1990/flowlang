@@ -389,60 +389,22 @@ print(str(add2(1)) + "," + str(twice(x => x * 2, 3)) + "," + str(twice(inc, 1)))
 - Kiểu hàm lồng được trong container: `let fs: list<fn(int)->int> = [inc]; let f = fs[0]; f(1)`.
   Gọi trực tiếp phần tử `fs[0]` rồi thêm `(` liền sau chưa parse được — phải bind ra biến trước.
 
-### 4.1b Tham số **container** được mượn tự động
+### 4.1b Tham số được mượn tự động và luật move/clone
 
-Hàm không ghi vào tham số thì **container truyền vào là mượn**, không move — engine phát `&Vec<T>`
-ở chữ ký và `&arg` ở lời gọi (`flow emit` kiểm được):
+Luật suy ra `borrow` tự động (phạm vi kiểu, ngoại lệ, ví dụ) gộp về một nguồn duy nhất ở **§4.4**.
 
-```flow
-fn take(a: list<int>) -> int { return len(a) }
+Luật move và `Clone` chung cho container/literal:
 
-let xs = [1, 2]
-let n = take(xs)
-let m = take(xs)        // hợp lệ: `take` chỉ mượn `xs`
-print(str(n + m + len(xs)))
-```
-
-Đọc qua index (`xs[i]`, `ps[0].name`) **không move** tham số container — `bare_param` trong `compiler-v3/compiler/load.flow` trả `""` cho nhánh `ExprKind.Index`; codegen mượn thẳng phần tử khi chỉ đọc, và chép phần tử khi cần giá trị (§4.2).
-
-Áp dụng cho `list<…>`, `map<…>`, `string`. **Record thì move** như bình thường
-(`fn take_p(p: P)` + `take_p(p)` hai lần là `E2004`). Move qua `let`/gán vẫn bị bắt.
-`list.push(xs, v)`/`map.insert(m, k, v)` **move** giá trị `v` (dùng `v` sau đó → `E2004`; list/map
-đích chỉ bị mutate, không move). `some(v)`/`ok(v)`/`err(v)` cũng **move** `v`; borrow inference của
-tham số coi các call này là move.
-Phần tử list literal `[v]` và value map literal `{"k": v}` **move** `v` (giống record literal).
-Các thao tác clone phần tử ngầm — `xs[i]`, `for`/`parallel`
-trên list, `list.map`/`list.filter`/`list.sort`/`list.sort_by`/`list.concat`/`list.slice`, `map.get`
-value — cần phần tử/value `Clone` → `E2003` (WsConn hoặc record chứa nó).
-Thân `parallel` **dùng** một biến ngoài non-Clone (`WsConn` hoặc record chứa nó) → `E2003`; có trong scope mà không dùng thì không
-sao (từ 0.9.2; trước đó chỉ cần có trong scope là lỗi).
-`clone(x)` cần kiểu `Clone`: opaque khai `clone_ok = false` trong `registry/types.toml` (`WsConn`, `WsHub`),
-hoặc record/enum/container chứa nó → `E2003`.
-
-Luật mượn áp cho **mọi kiểu chứa container** ở bất kỳ độ sâu nào (`option<list<T>>` thành `&Option<Vec<T>>`
-trong Rust) và cả **record** không bị move trong thân (`fn total(c: Crate)` chỉ đọc field → `&Crate`), trừ enum và
-hàm đang được dùng như giá trị `fn(...)`.
-
-Thân hàm **move** tham số, hoặc move một field của nó, thì tham số đó là owned; người viết không phải ghi gì thêm:
-
-```flow
-fn first(o: option<list<string>>) -> int {
-    if let v = o {              // `if let` lấy list ra khỏi `o`: `first` nhận `o` theo giá trị
-        return len(v)
-    }
-    return 0
-}
-
-print(str(first(some(["a"]))))
-```
-
-Hệ quả ở nơi gọi: truyền cùng một biến vào hàm như vậy lần thứ hai là `E2004`; cần dùng lại thì `clone(o)`.
-`E2016` chỉ còn khi tham số ghi `borrow` **tường minh** mà thân hàm move nó (§4.3), hoặc move trong vòng `for`
-đang mượn.
-
-Vì sao: Flow không có reference cho người dùng, nên nếu container cũng move thì mọi lời gọi đọc sẽ
-phải `clone` cả list — chậm và dài. Đây là **khác biệt có chủ ý** so với Rust (`Vec<T>` mặc định
-move); đừng so trực tiếp với Rust khi viết test move (`docs/borrow-check.md` §4).
+- `list.push(xs, v)`/`map.insert(m, k, v)` **move** giá trị `v` (dùng `v` sau đó → `E2004`; list/map
+  đích chỉ bị mutate, không move). `some(v)`/`ok(v)`/`err(v)` cũng **move** `v`.
+- Phần tử list literal `[v]` và value map literal `{"k": v}` **move** `v` (giống record literal).
+- Các thao tác clone phần tử ngầm — `xs[i]`, `for`/`parallel`
+  trên list, `list.map`/`list.filter`/`list.sort`/`list.sort_by`/`list.concat`/`list.slice`, `map.get`
+  value — cần phần tử/value `Clone` → `E2003` (`WsConn` hoặc record chứa nó).
+- Thân `parallel` **dùng** một biến ngoài non-Clone (`WsConn` hoặc record chứa nó) → `E2003`; có trong scope mà không dùng thì không
+  sao (từ 0.9.2; trước đó chỉ cần có trong scope là lỗi).
+- `clone(x)` cần kiểu `Clone`: opaque khai `clone_ok = false` trong `registry/types.toml` (`WsConn`, `WsHub`),
+  hoặc record/enum/container chứa nó → `E2003`.
 
 ### 4.2 `borrow` — tham số chỉ đọc
 
@@ -507,16 +469,38 @@ Test thường trực: `tests/suite/function/borrow-move`.
 
 ### 4.4 Suy ra `borrow` tự động
 
-Compiler tự đổi tham số thành `borrow` khi thân hàm không move nó. Luật **không phụ thuộc kích thước chương trình**
-(trước 0.5.0 nó tắt khi quá 200 hàm hoặc 20 000 biểu thức, nên thêm một hàm có thể làm code cũ báo `E2004`).
-Suy luận chạy trên toàn project, kể cả hàm ở module khác:
+Compiler tự đổi tham số thành `borrow` (`&T` ở chữ ký, `&arg` ở lời gọi) khi thân hàm không move nó.
+Luật **không phụ thuộc kích thước chương trình** (trước 0.5.0 nó tắt khi quá 200 hàm hoặc 20 000 biểu thức,
+nên thêm một hàm có thể làm code cũ báo `E2004`). Suy luận chạy điểm bất động trên toàn project, kể cả hàm
+ở module khác.
 
-- Move tham số: `let`/gán/`return`/phần tử list, map/field record/`some`, `ok`, `err`/đối số của hàm khác.
-- Move **field** (`s.items`) cũng là move `s`, nếu field thuộc kiểu move. Truyền `s.items` cho hàm chỉ đọc nó thì
-  `s` vẫn được mượn; suy luận lặp tới khi ổn định nên đúng qua cả chuỗi hàm gọi nhau.
-- `if let`/`match` lấy payload kiểu move, và mọi chỗ dùng tham số `result<…>` trừ `clone(r)`, là move.
+**Phạm vi kiểu** (khớp `borrowable_ty` trong `compiler-v3/compiler/load.flow`):
+
+| Nhóm kiểu | Suy ra `borrow` tự động? | Ghi chú |
+|---|---|---|
+| `list<…>`, `map<…>`, `bytes` | **Có** | phát `&Vec<T>`, `&BTreeMap<…>`, `&Vec<u8>` |
+| `record` | **Có** | `fn total(c: Crate)` chỉ đọc → `&Crate` |
+| `option<…>`, `result<…>` | **Có** | mọi kiểu generic có `<…>` (kể cả `option<list<T>>` → `&Option<Vec<T>>`) |
+| `int`, `float`, `bool`, `duration`, `datetime`, `unit` | Không | kiểu copy vô hướng, truyền thẳng giá trị |
+| `string` | Không | `FlowString` clone O(1) |
+| `enum` | **Có** nếu có variant mang payload | `&Enum`; `match` trên biến/field mượn payload, chỉ chép field nào nhánh lấy hẳn giá trị; enum không payload truyền thẳng giá trị |
+| Kiểu opaque (`WsConn`, `WsHub`, `HttpRequest`, `PgTx`, …) | Không | quản lý tài nguyên / tay cầm riêng |
+| `fn(…) -> …` | Không | function pointer |
+| Tham số `inout` hoặc hàm dùng như giá trị `fn(...)` | Không | kể cả `mod.f` truyền từ module khác |
+
+**Khi nào một tham số bị tính là move (giữ owned, không suy ra `borrow`):**
+
+- `let`/gán/`return`/phần tử list literal `[v]`/value map literal `{"k": v}`/field record literal/`some(v)`, `ok(v)`, `err(v)`.
+- Truyền tham số trần hoặc field kiểu move vào:
+  - hàm người dùng nhận tham số đó theo giá trị;
+  - biến cục bộ/tham số kiểu `fn(...)` (kể cả khi trùng tên hàm top-level);
+  - API nhận theo giá trị hoặc sửa tại chỗ (`list.push`, `map.insert`, `shared.*`, `json.set` vị trí `new_value`, `pg.transaction`/`web.loop` vị trí `state`, các API có `pass != "ref"` trong registry, và các API không thuộc nhóm chỉ đọc).
+- Move **field** kiểu move (`s.items`) cũng là move `s`. Ngược lại, truyền tham số trần hay field vào hàm chỉ đọc hoặc API chỉ đọc (`len`, `map.len`, `map.get`, `map.has`, `list.contains`, `list.sort`, `bytes.len`, `bytes.u32`, `json.stringify`, …) thì **không** move; suy luận lặp tới khi ổn định nên đúng qua cả chuỗi hàm gọi nhau.
+- Đọc qua index (`xs[i]`, `ps[0].name`) **không** move container (`param_path` không đi qua `ExprKind.Index`; codegen mượn phần tử khi chỉ đọc và chép khi cần giá trị, §4.2), nhưng biểu thức chỉ số (kể cả ở vế trái phép gán `xs[take(p)] = 1`) vẫn được quét.
+- `if let`/`match` lấy payload kiểu move, và mọi chỗ dùng tham số hoặc field kiểu `result<…>` (trừ `clone(...)` hoặc truyền vào tham số khai `result<…>`).
 - Hàm có `ensures` được suy ra như hàm cùng thân không có contract: thêm contract không làm nơi gọi báo `E2004`.
-- Hàm được dùng như giá trị (`fn(T) -> U`, kể cả `mod.f` truyền từ module khác) không đổi chữ ký.
+
+Ví dụ chỉ đọc — được suy ra `borrow`, gọi nhiều lần không bị `E2004`:
 
 ```flow
 fn total(xs: list<int>) -> int {
@@ -526,9 +510,26 @@ fn total(xs: list<int>) -> int {
     }
     return n
 }
+
+let nums = [1, 2, 3]
+print(str(total(nums) + total(nums)))
 ```
 
-phát `fn total(xs: &Vec<i64>) -> i64` — người viết không khai `borrow`.
+Ví dụ có move trong thân — giữ owned, truyền lại biến lần hai là `E2004` (cần dùng lại thì `clone(o)`):
+
+```flow
+fn first(o: option<list<string>>) -> int {
+    if let v = o {              // `if let` lấy list ra khỏi `o`: `first` nhận `o` theo giá trị
+        return len(v)
+    }
+    return 0
+}
+
+print(str(first(some(["a"]))))
+```
+
+`E2016` chỉ xảy ra khi tham số ghi `borrow` **tường minh** mà thân hàm move nó (§4.3), hoặc move trong vòng `for` đang mượn.
+Vì sao: Flow không có reference cho người dùng, nên nếu container/record chỉ đọc cũng move thì mọi lời gọi đọc sẽ phải `clone` — chậm và dài. Đây là **khác biệt có chủ ý** so với Rust (`Vec<T>` mặc định move); đừng so trực tiếp với Rust khi viết test move (`docs/borrow-check.md` §4).
 
 Nhật ký 20 lượt thử (vì sao có ngưỡng, chỗ nào panic, hướng bỏ ngưỡng):
 `docs/borrow-check.md` §"Nhật ký suy ra borrow".

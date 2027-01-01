@@ -1,0 +1,4 @@
+// Chứng minh 'continue' ngoài vòng lặp bị từ chối bằng E1003 (specs/language.md §4)
+if true {
+    continue
+}

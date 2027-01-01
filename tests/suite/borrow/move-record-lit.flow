@@ -1,0 +1,9 @@
+// Đưa map vào field của record literal là move; dùng lại biến gốc phải báo E2004.
+record Store {
+    scores: map<string, int>,
+}
+
+let scores: map<string, int> = {"a": 10}
+let st = Store { scores: scores }
+print(str(map.len(st.scores)))
+print(str(map.len(scores)))

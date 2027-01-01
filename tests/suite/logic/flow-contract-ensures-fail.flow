@@ -1,0 +1,8 @@
+// Vi phạm ensures lúc chạy dừng với E4020.
+fn broken_abs(x: int) -> int
+    ensures result >= 0
+{
+    return x
+}
+
+print(broken_abs(-3))

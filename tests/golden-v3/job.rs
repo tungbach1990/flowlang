@@ -6,6 +6,9 @@ use flow_core::{FlowError, FlowResult};
 use flow_core::core::ListPush;
 use flow_core::flow_string::{ToFlow, ToRust};
 thread_local! { static __FLOW_LINE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+thread_local! { static __FLOW_STACK: flow_core::runtime::StackCache = const { flow_core::runtime::StackCache::new() }; }
+#[inline(always)]
+fn __flow_enter() { __FLOW_STACK.with(|stack| stack.enter()); }
 fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
     match result {
         Err(e) if e.code == "E4005" || e.message.contains("index out of bounds") => {
@@ -17,7 +20,7 @@ fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
 }
 
 async fn job__health() -> flow_core::FlowResult<()> {
-    flow_core::runtime::enter();
+    __flow_enter();
     __FLOW_LINE.with(|c| c.set(15));
     let r: flow_std::http::HttpResponse = flow_core::obs::call_result_async("http.get", async { flow_core::runtime::cancellable(async { flow_std::http::get_async(&flow_core::FlowString::from_static("https://example.com/health"), std::time::Duration::from_millis(2000u64), 0i64, &(std::collections::BTreeMap::<String, String>::new()).to_rust()).await }).await }).await?;
     __FLOW_LINE.with(|c| c.set(16));
@@ -26,7 +29,7 @@ async fn job__health() -> flow_core::FlowResult<()> {
 }
 
 fn job__nightly() -> flow_core::FlowResult<()> {
-    flow_core::runtime::enter();
+    __flow_enter();
     __FLOW_LINE.with(|c| c.set(20));
     flow_core::obs::call_unit("log.info", || flow_core::log_event("info", &flow_core::FlowString::from_static("chạy lúc 02:00 UTC"), &(std::collections::BTreeMap::<String, String>::new()).to_rust()));
     flow_core::ok(())

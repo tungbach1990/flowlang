@@ -1,0 +1,4 @@
+// math.dot với vector sai kích thước phải báo E4005 (docs/api-reference.md).
+use math
+
+print(math.dot([1.0, 2.0], [3.0, 4.0, 5.0])?)

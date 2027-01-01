@@ -1,0 +1,11 @@
+// Chứng minh thiếu dấu phẩy giữa hai field khi khởi tạo record bị từ chối bằng E1003
+record Pair {
+    a: int,
+    b: int,
+}
+
+let p = Pair {
+    a: 1
+    b: 2
+}
+print(str(p.a))

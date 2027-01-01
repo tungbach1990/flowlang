@@ -1,0 +1,2 @@
+// str.repeat với số lần lặp âm phải báo E4005 (docs/api-reference.md).
+print(str.repeat("ab", -1)?)

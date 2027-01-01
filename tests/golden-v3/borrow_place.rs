@@ -6,6 +6,9 @@ use flow_core::{FlowError, FlowResult};
 use flow_core::core::ListPush;
 use flow_core::flow_string::{ToFlow, ToRust};
 thread_local! { static __FLOW_LINE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+thread_local! { static __FLOW_STACK: flow_core::runtime::StackCache = const { flow_core::runtime::StackCache::new() }; }
+#[inline(always)]
+fn __flow_enter() { __FLOW_STACK.with(|stack| stack.enter()); }
 fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
     match result {
         Err(e) if e.code == "E4005" || e.message.contains("index out of bounds") => {
@@ -37,16 +40,16 @@ struct World {
 }
 
 fn cell(cells: &Vec<i64>, at: i64) -> i64 {
-    flow_core::runtime::enter();
+    __flow_enter();
     __FLOW_LINE.with(|c| c.set(24));
     return cells[at as usize];
 }
 
 fn hurt(mob: &mut Mob, by: i64) -> i64 {
-    flow_core::runtime::enter();
+    __flow_enter();
     __FLOW_LINE.with(|c| c.set(28));
     mob.hp -= by;
-    mob.name.push_str(&flow_core::FlowString::from_static("*"));
+    mob.name.push_str("*");
     return mob.hp;
 }
 
@@ -72,7 +75,7 @@ fn main() {
                     w.tick += x;
                 }
                 __FLOW_LINE.with(|c| c.set(48));
-                if flow_core::obs::call_value("core.map.has", || flow_core::core::map_has(&w.areas[a as usize].index, &key)) {
+                if flow_core::core::map_has(&w.areas[a as usize].index, &key) {
                     __FLOW_LINE.with(|c| c.set(49));
                     if let Some(m) = w.areas[a as usize].index.get(&key).cloned() {
                         __FLOW_LINE.with(|c| c.set(50));
@@ -85,9 +88,9 @@ fn main() {
             __FLOW_LINE.with(|c| c.set(56));
             w.areas[0i64 as usize].mobs[0i64 as usize].path.flow_push(w.tick);
             __FLOW_LINE.with(|c| c.set(57));
-            flow_core::obs::call_result("core.list.truncate", || flow_core::core::list_truncate(&mut w.areas[0i64 as usize].mobs[0i64 as usize].path, 5i64))?;
+            flow_core::core::list_truncate(&mut w.areas[0i64 as usize].mobs[0i64 as usize].path, 5i64)?;
             __FLOW_LINE.with(|c| c.set(58));
-            if let Some(last) = flow_core::obs::call_value("core.list.pop", || flow_core::core::list_pop(&mut w.areas[0i64 as usize].mobs[0i64 as usize].path)) {
+            if let Some(last) = flow_core::core::list_pop(&mut w.areas[0i64 as usize].mobs[0i64 as usize].path) {
                 __FLOW_LINE.with(|c| c.set(59));
                 { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::concat(&[&*flow_core::show(&(last)), " ", &*flow_core::show(&((w.areas[0i64 as usize].mobs[0i64 as usize].path.len() as i64)))]))); flow_core::obs::end(__flow_span); };
             }

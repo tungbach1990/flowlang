@@ -1,0 +1,10 @@
+// Vòng lặp số nguyên: LCG + trộn bit, giữ mọi giá trị trung gian trong i64.
+var acc = 1234567
+var mix = 89
+var i = 0
+while i < 80000000 {
+    acc = (acc * 1103515245 + 12345) % 2147483647
+    mix = (mix * 31 + (acc & 1023) + (i & 255)) % 1000000007
+    i += 1
+}
+print(str(acc) + " " + str(mix))

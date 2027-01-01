@@ -12,19 +12,66 @@ fn quote(text: &str) -> String {
     format!("{text:?}")
 }
 
-/// Đọc mọi API có `dispatch = "registry"` trong registry, sắp theo id.
-fn registry_apis(root: &Path) -> Result<Vec<toml::Value>, String> {
+/// Suy ra `traced` từ `observability` của API (ghi đè) hoặc đầu file module (kế thừa).
+fn resolve_traced(
+    id: &str,
+    module_obs: Option<&toml::Value>,
+    api_obs: Option<&toml::Value>,
+) -> Result<bool, String> {
+    let chosen = api_obs.or(module_obs);
+    match chosen.and_then(toml::Value::as_str) {
+        Some("traced") => Ok(true),
+        Some("pure") => Ok(false),
+        Some(other) => Err(format!(
+            "{id}: observability phải là \"traced\" hoặc \"pure\", thấy {other:?}"
+        )),
+        None if chosen.is_some() => Err(format!(
+            "{id}: observability phải là chuỗi \"traced\" hoặc \"pure\""
+        )),
+        None => Err(format!(
+            "{id}: thiếu observability (đặt ở đầu file module hoặc ở API)"
+        )),
+    }
+}
+
+/// Đọc mọi API có `dispatch = "registry"` trong registry kèm cờ `traced`, sắp theo id.
+fn registry_apis(root: &Path) -> Result<Vec<(toml::Value, bool)>, String> {
     let mut apis = Vec::new();
-    for (_, api) in crate::common::registry_apis(root)? {
-        let dispatched = api
-            .get("dispatch")
-            .and_then(|v| v.as_str())
-            .is_some_and(|value| value == "registry");
-        if dispatched {
-            apis.push(api);
+    for path in common::registry_paths(root)? {
+        let Some(module) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if matches!(module, "capabilities" | "types" | "features" | "rules") {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let text = common::registry_file(root, name)?;
+        let data = text
+            .parse::<toml::Value>()
+            .map_err(|e| format!("parse registry/{name}: {e}"))?;
+        let module_obs = data.get("observability");
+        let Some(list) = data.get("api").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        for api in list {
+            let dispatched = api
+                .get("dispatch")
+                .and_then(|v| v.as_str())
+                .is_some_and(|value| value == "registry");
+            if dispatched {
+                let id = api
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("<thiếu id>");
+                let traced = resolve_traced(id, module_obs, api.get("observability"))?;
+                apis.push((api.clone(), traced));
+            }
         }
     }
-    apis.sort_by_key(|api| {
+    apis.sort_by_key(|(api, _)| {
         api.get("id")
             .and_then(|v| v.as_str())
             .unwrap_or("")
@@ -106,9 +153,9 @@ pub fn render(root: &Path) -> Result<String, String> {
     source.push_str(
         "record ApiParam {\n    name: string,\n    ty: string,\n    pass: string,\n    default: string,\n}\n\n",
     );
-    source.push_str("record ApiSpec {\n    id: string,\n    rust: string,\n    returns: string,\n    params: list<ApiParam>,\n}\n\n");
+    source.push_str("record ApiSpec {\n    id: string,\n    rust: string,\n    returns: string,\n    traced: bool,\n    params: list<ApiParam>,\n}\n\n");
     source.push_str("fn api_specs() -> list<ApiSpec> {\n    return [\n");
-    for api in &apis {
+    for (api, traced) in &apis {
         let id = api.get("id").and_then(|v| v.as_str()).unwrap_or("");
         let rust = api.get("rust").and_then(|v| v.as_str()).unwrap_or("");
         let returns = api
@@ -140,10 +187,11 @@ pub fn render(root: &Path) -> Result<String, String> {
             }
         }
         source.push_str(&format!(
-            "        ApiSpec {{ id: {}, rust: {}, returns: {}, params: [{}] }},\n",
+            "        ApiSpec {{ id: {}, rust: {}, returns: {}, traced: {}, params: [{}] }},\n",
             quote(id),
             quote(rust),
             quote(returns),
+            traced,
             params
         ));
     }
@@ -190,4 +238,57 @@ pub fn run(root: &Path, out: Option<&Path>) -> bool {
     let shown = common::shown_path(root, &target);
     println!("OK — {} API vào {}", apis.len(), shown);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_traced_inherits_overrides_and_rejects_invalid() {
+        let pure = toml::Value::String("pure".to_string());
+        let traced = toml::Value::String("traced".to_string());
+        let off = toml::Value::String("off".to_string());
+        let wrong_ty = toml::Value::Boolean(true);
+
+        assert_eq!(
+            resolve_traced("core.str.join", Some(&pure), None),
+            Ok(false)
+        );
+        assert_eq!(
+            resolve_traced("core.print", Some(&pure), Some(&traced)),
+            Ok(true)
+        );
+        assert_eq!(resolve_traced("x.y", Some(&traced), Some(&pure)), Ok(false));
+        assert!(resolve_traced("x.y", None, None).is_err());
+        assert!(resolve_traced("x.y", Some(&pure), Some(&off)).is_err());
+        assert!(resolve_traced("x.y", None, Some(&wrong_ty)).is_err());
+    }
+
+    #[test]
+    fn render_is_deterministic_and_sets_traced_flag() {
+        let root = common::repo_root();
+        let first = render(&root).expect("render lần 1");
+        let second = render(&root).expect("render lần 2");
+        assert_eq!(first, second, "apitab::render phải tất định");
+        assert!(first.contains("traced: bool,"));
+        assert!(first.contains(
+            "id: \"core.bytes.push_u32\", rust: \"flow_core::core::bytes_push_u32\", returns: \"result<unit, error>\", traced: false,"
+        ));
+        assert!(first.contains(
+            "id: \"math.sin\", rust: \"flow_core::math::sin\", returns: \"float\", traced: false,"
+        ));
+        assert!(first.contains(
+            "id: \"core.now_ms\", rust: \"flow_core::core::now_ms\", returns: \"int\", traced: false,"
+        ));
+        assert!(first.contains(
+            "id: \"fs.read_bytes\", rust: \"flow_std::fs::read_bytes\", returns: \"result<bytes, error>\", traced: true,"
+        ));
+        assert!(first.contains(
+            "id: \"json.set\", rust: \"flow_std::json::set\", returns: \"result<JsonValue, error>\", traced: true,"
+        ));
+        assert!(first.contains(
+            "id: \"sql.int\", rust: \"flow_std::sql::int\", returns: \"SqlValue\", traced: true,"
+        ));
+    }
 }

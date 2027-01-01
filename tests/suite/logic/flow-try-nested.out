@@ -1,0 +1,9 @@
+outer-start:inner-ok:outer-after
+outer-start:inner-catch(c-zero):outer-after
+outer-start:inner-catch(c-zero):outer-catch(c-zero)
+42
+777
+caught:direct-err
+early
+from-inner-catch
+from-outer-catch

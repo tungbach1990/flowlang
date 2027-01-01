@@ -1,0 +1,52 @@
+// Tham số inout đi qua đệ quy và chuyển tiếp qua nhiều lớp hàm (specs/language.md §4.1).
+record Counter {
+    steps: int,
+    total: int,
+}
+
+fn countdown(inout acc: list<int>, n: int) {
+    if n <= 0 {
+        return
+    }
+    list.push(acc, n)
+    countdown(inout acc, n - 1)
+}
+
+fn leaf_counter(inout c: Counter, delta: int) {
+    c.steps += 1
+    c.total += delta
+}
+
+fn mid_counter(inout c: Counter, delta: int) {
+    leaf_counter(inout c, delta)
+    leaf_counter(inout c, delta * 2)
+}
+
+fn top_counter(inout c: Counter, delta: int) {
+    mid_counter(inout c, delta)
+}
+
+fn leaf_push(inout xs: list<int>, v: int) {
+    list.push(xs, v)
+}
+
+fn mid_push(inout xs: list<int>, v: int) {
+    leaf_push(inout xs, v)
+    leaf_push(inout xs, v + 10)
+}
+
+fn top_push(inout xs: list<int>, v: int) {
+    mid_push(inout xs, v)
+}
+
+var nums: list<int> = []
+countdown(inout nums, 4)
+print("rec=" + str(len(nums)) + ":" + str(nums[0]) + "," + str(nums[1]) + "," + str(nums[2]) + "," + str(nums[3]))
+
+var c = Counter { steps: 0, total: 1 }
+top_counter(inout c, 3)
+print("rec_fwd=" + str(c.steps) + "," + str(c.total))
+
+var items: list<int> = []
+top_push(inout items, 5)
+print("list_fwd=" + str(len(items)) + ":" + str(items[0]) + "," + str(items[1]))

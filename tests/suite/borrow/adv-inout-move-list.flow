@@ -1,0 +1,12 @@
+// Đưa tham số inout kiểu move vào list literal phải báo E2003.
+record Hop {
+    items: list<int>,
+}
+
+fn wrap(inout b: Hop) -> list<Hop> {
+    return [b]
+}
+
+var b = Hop { items: [1] }
+let xs = wrap(inout b)
+print(str(len(xs)))

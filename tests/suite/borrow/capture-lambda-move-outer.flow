@@ -1,0 +1,13 @@
+// Lambda không được move biến ngoài vào hàm nhận owned — phải bị E2003 (specs/language.md §4.1d).
+record Crate {
+    items: list<int>,
+}
+
+fn consume(b: Crate) -> int {
+    let owned = b
+    return len(owned.items)
+}
+
+let bag = Crate { items: [1, 2] }
+let out = list.map([1, 2], x => x + consume(bag))
+print(str(len(out)))

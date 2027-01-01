@@ -11,6 +11,7 @@ module = "gui"
 crate = "flow_std"
 version = "1.0.0"
 platform = "windows"
+observability = "traced"
 
 [[api]]
 id = "gui.msgbox"

@@ -171,15 +171,21 @@ liệu qua `flow-tools emit-registry` → `compiler-v3/compiler/registry_data.fl
 
 Bộ test một cửa nằm ở `tests/suite/` và chạy bằng `cargo run -p flow-tools -- suite`:
 
-| Tầng | Nội dung | Số ca hiện tại |
-|---|---|---|
-| unit | một khái niệm ngôn ngữ mỗi ca (`tests/suite/unit/*.flow`) | 31 |
-| function | tính năng dùng API thật (fs, json, log, quyền, `?`, move) | 68 |
-| migration | chương trình của bản 0.2.0 / 0.3.0 / 0.3.2 — phải còn chạy y như xưa | 10 |
-| selfbuild | seed → flowc1 → 2 → 3 → **4**; `flowc3` và `flowc4` phát Rust giống từng byte | 1 |
+| Tầng | Nội dung | Số ca | Thời gian |
+|---|---|---:|---:|
+| selfbuild | seed → flowc1 → 2 → 3 → **4**; `flowc3` và `flowc4` phát Rust giống từng byte | 1 | 185 s |
+| unit | một khái niệm ngôn ngữ mỗi ca | 31 | 4 s |
+| function | tính năng dùng API thật (fs, json, log, quyền, `?`, move) | 86 | 12 s |
+| syntax | cú pháp, khai báo, kiểu | 46 | 2 s |
+| borrow | move, `inout`, alias, bắt biến | 49 | 2 s |
+| logic | số học, chuỗi, bytes, collection, json, contract, parallel | 47 | 4 s |
+| security | capability, path traversal, SQL, bí mật | 23 | 3 s |
+| migration | chương trình của bản cũ, phải còn chạy y như xưa | 10 | 2 s |
+| rust | `cargo test` của `flow-core`, `flow-std`, `flow-cli` | — | 89 s |
+| perf | Flow không chậm hơn Rust quá 10% | 12 | 54 s |
 
-Thời gian đo trên máy Windows x64 (ấm, `flowc3` có sẵn): unit 11,4 s · function 6,1 s · migration
-3,6 s · selfbuild **105,9 s** · tổng ~127 s.
+Đo 2027-01-01, i7-14700K, Windows x64, cache ấm; các ca chạy song song. Quy ước từng tầng: `tests/suite/README.md`.
+Bản Linux (§6.5) chạy cả tầng `rust` và `perf` trong Docker: **chưa chạy thử** từ khi thêm hai tầng này.
 
 Quy trình, theo thứ tự:
 

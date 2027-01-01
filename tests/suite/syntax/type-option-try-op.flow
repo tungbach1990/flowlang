@@ -1,0 +1,4 @@
+// Dùng toán tử ? lên option<T> (không phải result) phải báo E2003.
+let maybe: option<int> = some(7)
+let v = maybe?
+print(str(v))

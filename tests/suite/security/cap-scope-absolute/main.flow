@@ -1,0 +1,5 @@
+// E3002: đường dẫn tuyệt đối bị chặn khi scope chỉ cấp đường dẫn tương đối data/**.
+use fs
+
+let text = fs.read_text("/etc/passwd")?
+print(text)

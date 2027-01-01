@@ -1,0 +1,7 @@
+// Viết thừa inout ở lời gọi khi hàm không khai báo tham số inout phải bị E2017 (specs/language.md §4.1).
+fn read_val(n: int) -> int {
+    return n + 1
+}
+
+var v = 4
+print(str(read_val(inout v)))

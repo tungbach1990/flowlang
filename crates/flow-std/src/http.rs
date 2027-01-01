@@ -164,6 +164,8 @@ pub fn download(url: &str, dest: &str, timeout: Duration, overwrite: bool) -> Fl
     let parsed = parse_url("http.download", url)?;
     require_network("http.download", &parsed)?;
     require_fs_write(dest)?;
+    let part = format!("{dest}.part");
+    require_fs_write_part(&part)?;
 
     let path = Path::new(dest);
     if !overwrite && path.exists() {
@@ -195,15 +197,60 @@ fn download_blocking(
     parsed: reqwest::Url,
     dest: &str,
     timeout: Duration,
-    _overwrite: bool,
+    overwrite: bool,
 ) -> FlowResult<()> {
     let owned_dest = dest.to_string();
-    flow_core::runtime::block_on(download_async(parsed, owned_dest, timeout))
+    flow_core::runtime::block_on(download_async(parsed, owned_dest, timeout, overwrite))
 }
 
-async fn download_async(parsed: reqwest::Url, dest: String, timeout: Duration) -> FlowResult<()> {
+/// Guard xoá tệp `.part` mà chính `http.download` vừa tạo trên mọi đường lỗi/huỷ.
+struct PartGuard {
+    path: String,
+    armed: bool,
+}
+
+impl PartGuard {
+    fn new(path: String) -> Self {
+        Self { path, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for PartGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Chép `from` sang `to` chưa tồn tại; chép dở thì xoá `to` do chính ta vừa tạo.
+fn copy_to_new(from: &str, to: &str) -> std::io::Result<()> {
+    let mut source = std::fs::File::open(from)?;
+    let mut target = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)?;
+    let copied = std::io::copy(&mut source, &mut target);
+    drop(target);
+    if let Err(e) = copied {
+        let _ = std::fs::remove_file(to);
+        return Err(e);
+    }
+    Ok(())
+}
+
+async fn download_async(
+    parsed: reqwest::Url,
+    dest: String,
+    timeout: Duration,
+    overwrite: bool,
+) -> FlowResult<()> {
     let client = shared_async_client()?;
-    let response = client
+    let mut response = client
         .get(parsed)
         .timeout(timeout)
         .send()
@@ -224,12 +271,41 @@ async fn download_async(parsed: reqwest::Url, dest: String, timeout: Duration) -
             format!("http.download {dest}: {e}"),
         )
     };
-    // Ghi vào `<dest>.part` rồi rename: tải hỏng giữa chừng không phá file đích đang có.
+    // Ghi vào `<dest>.part` rồi hoàn tất sang `dest`: tải hỏng giữa chừng không phá file đích.
     let part = format!("{dest}.part");
-    let mut file = std::fs::File::create(&part).map_err(io_error)?;
-    let mut response = response;
+    let file = if overwrite {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&part)
+            .map_err(io_error)?
+    } else {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&part)
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::AlreadyExists {
+                    error(
+                        "http.download",
+                        "E4001",
+                        false,
+                        format!(
+                            "http.download {dest}: tệp tạm '{part}' đã tồn tại và overwrite = false"
+                        ),
+                    )
+                } else {
+                    io_error(e)
+                }
+            })?
+    };
+    // Chỉ gắn guard sau khi chính ta mở/tạo `.part` thành công để không xoá `.part` của người khác.
+    let mut guard = PartGuard::new(part.clone());
     let written: FlowResult<()> = async {
         use std::io::Write;
+        // Di chuyển `file` vào khối này để handle luôn đóng trước khi `guard` drop (quan trọng trên Windows).
+        let mut file = file;
         while let Some(chunk) = response
             .chunk()
             .await
@@ -240,15 +316,40 @@ async fn download_async(parsed: reqwest::Url, dest: String, timeout: Duration) -
         file.flush().map_err(io_error)
     }
     .await;
-    drop(file);
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(&part);
-        return Err(e);
+    written?;
+    if overwrite {
+        std::fs::rename(&part, &dest).map_err(io_error)?;
+        guard.disarm();
+        Ok(())
+    } else {
+        // `hard_link` không đè `dest` nếu tệp đích vừa xuất hiện trong lúc tải.
+        match std::fs::hard_link(&part, &dest) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&part);
+                guard.disarm();
+                Ok(())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(error(
+                "http.download",
+                "E4001",
+                false,
+                format!("http.download {dest}: đích đã tồn tại và overwrite = false"),
+            )),
+            // Ổ đĩa không có hard link (exFAT, vài ổ mạng): chép sang đích mở bằng `create_new`, vẫn không đè.
+            Err(_) => copy_to_new(&part, &dest).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::AlreadyExists {
+                    error(
+                        "http.download",
+                        "E4001",
+                        false,
+                        format!("http.download {dest}: đích đã tồn tại và overwrite = false"),
+                    )
+                } else {
+                    io_error(e)
+                }
+            }),
+        }
     }
-    std::fs::rename(&part, &dest).map_err(|e| {
-        let _ = std::fs::remove_file(&part);
-        io_error(e)
-    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -458,13 +559,27 @@ fn shared_async_client() -> FlowResult<&'static reqwest::Client> {
     }
 }
 
+/// Định dạng URL an toàn cho thông điệp lỗi: chỉ giữ scheme, host, port, path
+/// (bỏ userinfo, query, fragment để không rò token/mật khẩu).
+fn safe_url(url: &Url) -> String {
+    let scheme = url.scheme();
+    match url.host_str() {
+        Some(host) => match url.port() {
+            Some(port) => format!("{scheme}://{host}:{port}{}", url.path()),
+            None => format!("{scheme}://{host}{}", url.path()),
+        },
+        None => format!("{scheme}:{}", url.path()),
+    }
+}
+
 fn parse_url(operation: &str, url: &str) -> FlowResult<Url> {
     Url::parse(url).map_err(|e| {
+        // Không in nguyên văn `url` vì chuỗi chưa parse được có thể chứa userinfo/query nhạy cảm.
         error(
             operation,
             "E4001",
             false,
-            format!("{operation} {url}: URL không hợp lệ: {e}"),
+            format!("{operation}: URL không hợp lệ: {e}"),
         )
     })
 }
@@ -475,18 +590,63 @@ pub(crate) fn network_key(url: &Url) -> Option<String> {
     Some(format!("{host}:{port}{}", url.path()))
 }
 
-/// Redirect chỉ được theo khi đích mới cũng nằm trong scope `network.http`; tối đa 10 bước như mặc định reqwest.
+#[derive(Debug)]
+struct RedirectDenied {
+    code: &'static str,
+    message: &'static str,
+}
+
+impl std::fmt::Display for RedirectDenied {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message)
+    }
+}
+
+impl std::error::Error for RedirectDenied {}
+
+fn check_redirect(previous: &[Url], next: &Url) -> Result<(), RedirectDenied> {
+    if previous.len() > 10 {
+        return Err(RedirectDenied {
+            code: "E4001",
+            message: "http: quá 10 redirect",
+        });
+    }
+    if next.scheme() == "http" && previous.iter().any(|prev| prev.scheme() == "https") {
+        return Err(RedirectDenied {
+            code: "E3002",
+            message: "network.http: từ chối redirect hạ cấp https xuống http",
+        });
+    }
+    let allowed =
+        network_key(next).is_some_and(|key| flow_core::grants::allows("network.http", &key));
+    if allowed {
+        Ok(())
+    } else {
+        Err(RedirectDenied {
+            code: "E3002",
+            message: "network.http: redirect tới đích ngoài scope được cấp trong Flow.toml",
+        })
+    }
+}
+
+fn redirect_denied_code(err: &dyn std::error::Error) -> Option<&'static str> {
+    let mut current = err.source();
+    while let Some(source) = current {
+        if let Some(denied) = source.downcast_ref::<RedirectDenied>() {
+            return Some(denied.code);
+        }
+        current = source.source();
+    }
+    None
+}
+
+/// Redirect chỉ được theo khi đích mới nằm trong scope `network.http`, không hạ cấp https → http,
+/// và tối đa 10 bước như mặc định reqwest.
 fn redirect_policy() -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(|attempt| {
-        if attempt.previous().len() >= 10 {
-            return attempt.error("http: quá 10 redirect");
-        }
-        let allowed = network_key(attempt.url())
-            .is_some_and(|key| flow_core::grants::allows("network.http", &key));
-        if allowed {
-            attempt.follow()
-        } else {
-            attempt.error("network.http: redirect tới đích ngoài scope được cấp trong Flow.toml")
+        match check_redirect(attempt.previous(), attempt.url()) {
+            Ok(()) => attempt.follow(),
+            Err(denied) => attempt.error(denied),
         }
     })
 }
@@ -497,7 +657,7 @@ fn require_network(operation: &str, url: &Url) -> FlowResult<()> {
             operation,
             "E4001",
             false,
-            format!("{operation} {url}: URL không có host"),
+            format!("{operation} {}: URL không có host", safe_url(url)),
         ));
     };
     if flow_core::grants::allows("network.http", &key) {
@@ -529,11 +689,28 @@ fn require_fs_write(dest: &str) -> FlowResult<()> {
     }
 }
 
+fn require_fs_write_part(part: &str) -> FlowResult<()> {
+    if flow_core::grants::allows("fs.write", part) {
+        Ok(())
+    } else {
+        Err(error(
+            "http.download",
+            "E3002",
+            false,
+            format!(
+                "fs.write: '{part}' ngoài scope được cấp trong Flow.toml (http.download cần quyền ghi tệp tạm '{part}')"
+            ),
+        ))
+    }
+}
+
 pub(crate) fn network_error(operation: &str, e: reqwest::Error) -> FlowError {
+    let e = e.without_url();
     if e.is_redirect() {
+        let code = redirect_denied_code(&e).unwrap_or("E4001");
         return error(
             operation,
-            "E3002",
+            code,
             false,
             format!("{operation}: redirect: {e}"),
         );
@@ -1158,6 +1335,12 @@ pub(crate) fn parse_head(buffer: &[u8], header_end: usize) -> FlowResult<ParsedH
             if content_length.is_some() {
                 return Err(FlowError::new("E4005", "Content-Length trùng"));
             }
+            if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(FlowError::new(
+                    "E4005",
+                    format!("Content-Length không hợp lệ: {value}"),
+                ));
+            }
             content_length = Some(value.parse::<usize>().map_err(|_| {
                 FlowError::new("E4005", format!("Content-Length không hợp lệ: {value}"))
             })?);
@@ -1166,7 +1349,13 @@ pub(crate) fn parse_head(buffer: &[u8], header_end: usize) -> FlowResult<ParsedH
             transfer_encoding = true;
         }
         if name == "host" {
+            if host_seen {
+                return Err(FlowError::new("E4005", "Host trùng"));
+            }
             host_seen = true;
+        }
+        if name == "origin" && map.contains_key("origin") {
+            return Err(FlowError::new("E4005", "Origin trùng"));
         }
         map.insert(name, value);
     }
@@ -1353,5 +1542,92 @@ mod accept_tests {
                 .join()
                 .expect("worker phải thoát sau khi được đánh thức");
         }
+    }
+
+    #[test]
+    fn parse_head_rejects_duplicate_host_origin_and_non_digit_content_length() {
+        let dup_host = b"GET / HTTP/1.1\r\nHost: evil.example\r\nHost: 127.0.0.1\r\n\r\n";
+        let err = parse_head(dup_host, dup_host.len())
+            .err()
+            .expect("phải từ chối Host trùng");
+        assert_eq!(err.code, "E4005");
+
+        let dup_origin = b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://a.example\r\nOrigin: https://b.example\r\n\r\n";
+        let err = parse_head(dup_origin, dup_origin.len())
+            .err()
+            .expect("phải từ chối Origin trùng");
+        assert_eq!(err.code, "E4005");
+
+        for bad in ["+5", "-1", "5a", ""] {
+            let req =
+                format!("POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {bad}\r\n\r\n");
+            let err = parse_head(req.as_bytes(), req.len())
+                .err()
+                .expect("Content-Length không toàn chữ số phải lỗi");
+            assert_eq!(err.code, "E4005", "bad={bad:?}");
+        }
+
+        let ok = b"POST /x HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://a.example\r\nContent-Length: 42\r\n\r\n";
+        let head = parse_head(ok, ok.len()).expect("header hợp lệ");
+        assert_eq!(head.content_length, 42);
+    }
+
+    #[test]
+    fn copy_to_new_never_overwrites() {
+        let dir = std::env::temp_dir().join(format!("flow-dl-copy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let from = dir.join("a.part");
+        let to = dir.join("a");
+        std::fs::write(&from, "moi").expect("write");
+        let (from, to) = (from.to_string_lossy(), to.to_string_lossy());
+        copy_to_new(&from, &to).expect("copy");
+        assert_eq!(std::fs::read_to_string(&*to).expect("read"), "moi");
+        std::fs::write(&*to, "cu").expect("write");
+        let e = copy_to_new(&from, &to).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&*to).expect("read"), "cu");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn safe_url_and_parse_url_redact_secrets() {
+        let url = Url::parse("https://user:pass@api.example.com:8443/v1/items?token=SECRET#frag")
+            .expect("parse");
+        let safe = safe_url(&url);
+        assert_eq!(safe, "https://api.example.com:8443/v1/items");
+        assert!(!safe.contains("pass"));
+        assert!(!safe.contains("SECRET"));
+        assert!(!safe.contains("frag"));
+
+        let err = parse_url(
+            "http.get",
+            "http://user:pass@bad host:99999/a?token=SECRET#frag",
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "E4001");
+        assert!(!err.message.contains("pass"), "{}", err.message);
+        assert!(!err.message.contains("SECRET"), "{}", err.message);
+        assert!(!err.message.contains("frag"), "{}", err.message);
+
+        let hostless = Url::parse("mailto:user@example.com?token=SECRET#frag").expect("parse");
+        let err = require_network("http.get", &hostless).unwrap_err();
+        assert_eq!(err.code, "E4001");
+        assert!(!err.message.contains("SECRET"), "{}", err.message);
+        assert!(!err.message.contains("frag"), "{}", err.message);
+    }
+
+    #[test]
+    fn check_redirect_rejects_https_downgrade_and_over_ten_hops() {
+        let prev = [Url::parse("https://api.example.com/start").expect("https")];
+        let next = Url::parse("http://api.example.com/downgrade").expect("http");
+        let denied = check_redirect(&prev, &next).unwrap_err();
+        assert_eq!(denied.code, "E3002");
+
+        let eleven: Vec<Url> = (0..11)
+            .map(|i| Url::parse(&format!("http://127.0.0.1:8080/hop/{i}")).expect("url"))
+            .collect();
+        let next_hop = Url::parse("http://127.0.0.1:8080/hop/11").expect("url");
+        let denied = check_redirect(&eleven, &next_hop).unwrap_err();
+        assert_eq!(denied.code, "E4001");
     }
 }

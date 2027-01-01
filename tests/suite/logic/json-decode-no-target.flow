@@ -1,0 +1,4 @@
+// json.decode không có kiểu đích tường minh bị chặn lúc check với E2003.
+use json
+
+let x = json.decode("{\"a\":1}")

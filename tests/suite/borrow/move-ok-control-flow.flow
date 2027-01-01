@@ -1,0 +1,85 @@
+// Các luồng điều khiển hợp lệ quanh move: nhánh thoát sớm (if/if let), match hai nhánh cùng dùng một biến, while/for gán lại mỗi vòng, try/catch với clone.
+record State {
+    vals: list<int>,
+}
+
+fn consume(s: State) -> int {
+    var out = s.vals
+    list.push(out, 100)
+    return len(out)
+}
+
+fn consume_double(s: State) -> int {
+    var out = s.vals
+    list.push(out, 200)
+    return len(out) * 2
+}
+
+// 1. if nhánh thoát sớm bằng return không lan move ra ngoài
+fn check_if_diverge(flag: bool) -> int {
+    let s = State { vals: [1, 2] }
+    if flag {
+        return consume(s)
+    }
+    return len(s.vals)
+}
+
+// 2. if let nhánh thoát sớm bằng return không lan move ra ngoài
+fn check_if_let_diverge(opt: option<int>) -> int {
+    let s = State { vals: [1, 2, 3] }
+    if let bonus = opt {
+        return consume(s) + bonus
+    }
+    return len(s.vals)
+}
+
+// 3. match hai nhánh cùng move một biến (chỉ chạy đúng một nhánh)
+fn check_match_both(flag: bool) -> int {
+    let s = State { vals: [10, 20] }
+    return match flag {
+        true => consume(s),
+        false => consume_double(s),
+    }
+}
+
+// 4. while và for move rồi gán lại ở cuối mỗi vòng
+fn check_loops() -> string {
+    var cur = State { vals: [1] }
+    var acc = 0
+    var i = 0
+    while i < 3 {
+        let taken = cur
+        acc += len(taken.vals)
+        cur = State { vals: [i, i + 1] }
+        i += 1
+    }
+    var for_acc = 0
+    for k in list.range(0, 2) {
+        let taken2 = cur
+        for_acc += taken2.vals[0] + k
+        cur = State { vals: [k + 10] }
+    }
+    return str(acc) + "," + str(for_acc) + "," + str(cur.vals[0])
+}
+
+// 5. try/catch với clone giữ biến gốc nguyên vẹn
+fn fail_consume(s: State) -> result<State, error> {
+    if len(s.vals) > 0 {
+        return err("fail")
+    }
+    return ok(s)
+}
+
+var base = State { vals: [7, 8] }
+var caught = ""
+try {
+    base = fail_consume(clone(base))?
+} catch e {
+    caught = e.message + ":" + str(len(base.vals)) + "," + str(base.vals[0])
+}
+
+print("if:" + str(check_if_diverge(true)) + "," + str(check_if_diverge(false)))
+print("if_let:" + str(check_if_let_diverge(some(5))) + "," + str(check_if_let_diverge(none())))
+print("match:" + str(check_match_both(true)) + "," + str(check_match_both(false)))
+print("loops:" + check_loops())
+print("try:" + caught + "|" + str(len(base.vals)) + "," + str(base.vals[1]))

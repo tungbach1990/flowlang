@@ -1,0 +1,80 @@
+// Mô phỏng N-body 3D bằng record và sửa tại chỗ (inout) trên list<Body>.
+record Body {
+    x: float,
+    y: float,
+    z: float,
+    vx: float,
+    vy: float,
+    vz: float,
+    mass: float,
+}
+
+fn step(inout bodies: list<Body>, dt: float) {
+    let n = len(bodies)
+    var i = 0
+    while i < n {
+        let ix = bodies[i].x
+        let iy = bodies[i].y
+        let iz = bodies[i].z
+        let im = bodies[i].mass
+        var dvx = 0.0
+        var dvy = 0.0
+        var dvz = 0.0
+        var j = i + 1
+        while j < n {
+            let dx = ix - bodies[j].x
+            let dy = iy - bodies[j].y
+            let dz = iz - bodies[j].z
+            let d2 = dx * dx + dy * dy + dz * dz + 0.01
+            let mag = dt / (d2 * d2)
+            let jm = bodies[j].mass * mag
+            dvx -= dx * jm
+            dvy -= dy * jm
+            dvz -= dz * jm
+            let im_mag = im * mag
+            bodies[j].vx += dx * im_mag
+            bodies[j].vy += dy * im_mag
+            bodies[j].vz += dz * im_mag
+            j += 1
+        }
+        bodies[i].vx += dvx
+        bodies[i].vy += dvy
+        bodies[i].vz += dvz
+        i += 1
+    }
+    var k = 0
+    while k < n {
+        bodies[k].x += bodies[k].vx * dt
+        bodies[k].y += bodies[k].vy * dt
+        bodies[k].z += bodies[k].vz * dt
+        k += 1
+    }
+}
+
+let n = 600
+var bodies: list<Body> = []
+var i = 0
+while i < n {
+    list.push(bodies, Body {
+            x: float((i * 37 + 11) % 100 - 50) * 0.1,
+            y: float((i * 53 + 19) % 100 - 50) * 0.1,
+            z: float((i * 71 + 23) % 100 - 50) * 0.1,
+            vx: float((i * 13 + 5) % 21 - 10) * 0.01,
+            vy: float((i * 17 + 7) % 21 - 10) * 0.01,
+            vz: float((i * 29 + 3) % 21 - 10) * 0.01,
+            mass: float((i % 7) + 1) * 0.1,
+        })
+    i += 1
+}
+
+var s = 0
+while s < 600 {
+    step(inout bodies, 0.001)
+    s += 1
+}
+
+var checksum = 0.0
+for b in bodies {
+    checksum += b.x + b.y + b.z + b.vx + b.vy + b.vz
+}
+print(round(checksum * 10000.0))

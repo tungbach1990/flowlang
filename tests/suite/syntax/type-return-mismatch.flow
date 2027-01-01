@@ -1,0 +1,6 @@
+// Hàm khai báo trả string nhưng return int phải báo E2003.
+fn greet(n: int) -> string {
+    return n + 1
+}
+
+print(greet(3))

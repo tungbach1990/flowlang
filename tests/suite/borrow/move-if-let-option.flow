@@ -1,0 +1,8 @@
+// if let lấy payload kiểu move ra khỏi option là move; dùng lại option sau đó phải báo E2004.
+let opt: option<list<int>> = some([10, 20])
+if let xs = opt {
+    print(str(len(xs)))
+}
+if let ys = opt {
+    print(str(len(ys)))
+}

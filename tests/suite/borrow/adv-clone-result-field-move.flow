@@ -1,0 +1,9 @@
+// clone(r.items) với r: result<Hop, error> phải unwrap và move r nên dùng lại r? báo E2004.
+record Hop {
+    items: list<int>,
+}
+
+let r: result<Hop, error> = ok(Hop { items: [1, 2] })
+let a = clone(r.items)
+let b = r?
+print(str(len(a)) + "," + str(len(b.items)))

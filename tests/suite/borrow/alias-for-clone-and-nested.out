@@ -1,0 +1,6 @@
+for_other=3:2,6;xs=4:10,99
+for_clone=4:10,20
+clone_list=4,2;40,3
+clone_map=1,1;9,2
+clone_rec=7,goc;70,sao
+nested=1,25,13

@@ -222,15 +222,18 @@ Còn thiếu (bước 4.6 của `specs/grpc.md`): encode/decode protobuf theo fi
 sinh lời gọi `flow_std::protobuf::Writer/Reader` từ field number trong `.proto`.
 ## 4. Truyền giá trị vào tham số (bắt buộc từ 2026-12-11)
 
-Tham số **không** `inout`/`borrow` là **owned**: truyền một record/list/map/bytes vào đó là
-**move**, dùng lại sau lời gọi là `E2004`.
+Tham số **không** `inout`/`borrow` là **owned** khi thân hàm move nó (hoặc kiểu không thuộc phạm vi
+suy ra `borrow` — xem `specs/language.md` §4.4): truyền một record/list/map/bytes vào đó là
+**move**, dùng lại sau lời gọi là `E2004`. Nếu thân hàm chỉ đọc thì compiler tự suy ra `borrow`
+nên gọi nhiều lần vẫn hợp lệ.
 
 ```flow
-fn take(b: Box) -> int { return b.n }
+fn take(b: Box) -> Box { return b }
 
 let box = Box { n: 1 }
-print(str(take(box)))
-print(str(take(box)))   // E2004: 'box' đã move ở dòng …
+let kept = take(box)
+print(str(kept.n))
+print(str(take(box).n))   // E2004: 'box' đã move ở dòng …
 ```
 
 Kiểu copy (`int`, `float`, `bool`, `string`, `duration`, `time`, `path`) truyền bao nhiêu lần cũng

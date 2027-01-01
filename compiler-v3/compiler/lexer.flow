@@ -54,14 +54,14 @@ fn keyword_kind(word: string) -> option<TokenKind> {
     }
 }
 
-fn unescape_one(c: string) -> string {
+fn unescape_one(c: string) -> option<string> {
     return match c {
-        "n" => "\n",
-        "t" => "\t",
-        "r" => "\r",
-        "\"" => "\"",
-        "\\" => "\\",
-        _ => c,
+        "n" => some("\n"),
+        "t" => some("\t"),
+        "r" => some("\r"),
+        "\"" => some("\""),
+        "\\" => some("\\"),
+        _ => none(),
     }
 }
 
@@ -211,6 +211,13 @@ fn tokenize(source: string) -> result<list<Token>, error> {
                 end += 1
                 kind = TokenKind.Duration
             }
+            if end < total && is_ident_char(chars[end]) {
+                while end < total && is_ident_char(chars[end]) {
+                    text = text + chars[end]
+                    end += 1
+                }
+                return err(tok.diag("E1004", "literal số/duration không hợp lệ: " + text, start_line, start_column))
+            }
             list.push(tokens, Token { kind: kind, text: text, line: start_line, column: start_column })
             column += end - pos
             pos = end
@@ -241,16 +248,17 @@ fn tokenize(source: string) -> result<list<Token>, error> {
                     break
                 }
                 if ch == "\\" {
+                    let esc_line = cur_line
+                    let esc_col = cur_column - 1
                     if end + 1 >= total {
-                        return err(tok.diag("E1004", "escape ở cuối file", start_line, start_column))
+                        return err(tok.diag("E1004", "escape ở cuối file", esc_line, esc_col))
                     }
-                    text = text + unescape_one(chars[end + 1])
-                    if chars[end + 1] == "\n" {
-                        cur_line += 1
-                        cur_column = 1
+                    if let decoded = unescape_one(chars[end + 1]) {
+                        text = text + decoded
                     } else {
-                        cur_column += 1
+                        return err(tok.diag("E1004", "escape không hợp lệ: \\" + chars[end + 1] + " (chỉ hỗ trợ \\n, \\t, \\r, \\\", \\\\)", esc_line, esc_col))
                     }
+                    cur_column += 1
                     end += 2
                     continue
                 }

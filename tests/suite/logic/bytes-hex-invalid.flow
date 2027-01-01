@@ -1,0 +1,3 @@
+// bytes.from_hex với độ dài lẻ phải báo E4005 (docs/api-reference.md).
+let b = bytes.from_hex("abc")?
+print(bytes.to_text(b))

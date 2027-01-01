@@ -1,0 +1,80 @@
+// Các trường hợp inout hợp lệ: sửa field, đọc field khác cùng record, trao đổi hai field, index động, hai list khác nhau, biểu thức đọc cùng gốc (specs/language.md §4.1).
+record Pair {
+    a: int,
+    b: int,
+}
+
+record Labels {
+    first: string,
+    second: string,
+}
+
+record Mob {
+    hp: int,
+}
+
+record World {
+    left: list<int>,
+    right: list<int>,
+    mobs: list<Mob>,
+}
+
+fn bump(inout n: int) {
+    n += 1
+}
+
+fn add_to(inout dst: int, src: int) {
+    dst += src
+}
+
+fn double_val(n: int) -> int {
+    return n * 2
+}
+
+fn swap_int(inout x: int, inout y: int) {
+    let tmp = x
+    x = y
+    y = tmp
+}
+
+fn swap_str(inout x: string, inout y: string) {
+    let tmp = x
+    x = y
+    y = tmp
+}
+
+fn transfer(inout from: int, inout to: int, amount: int) {
+    from -= amount
+    to += amount
+}
+
+var p = Pair { a: 3, b: 7 }
+bump(inout p.a)
+add_to(inout p.a, p.b)
+print("pair=" + str(p.a) + "," + str(p.b))
+
+swap_int(inout p.a, inout p.b)
+print("swapped=" + str(p.a) + "," + str(p.b))
+
+var lbl = Labels { first: "trai", second: "phai" }
+swap_str(inout lbl.first, inout lbl.second)
+print("labels=" + lbl.first + "," + lbl.second)
+
+var n = 5
+add_to(inout n, double_val(n))
+print("expr=" + str(n))
+
+var w = World {
+    left: [10, 20, 30],
+    right: [1, 2, 3],
+    mobs: [Mob { hp: 50 }, Mob { hp: 15 }],
+}
+let i = 1
+let j = 2
+transfer(inout w.left[i], inout w.right[j], 4)
+print("lists=" + str(w.left[1]) + "," + str(w.right[2]))
+
+let target = 0
+let source = 1
+add_to(inout w.mobs[target].hp, w.mobs[source].hp)
+print("mob=" + str(w.mobs[0].hp) + "," + str(w.mobs[1].hp))

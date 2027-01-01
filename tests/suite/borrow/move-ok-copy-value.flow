@@ -1,0 +1,84 @@
+// Kiểu copy (int/float/bool/duration/option<int>), string/enum có ngữ nghĩa value, và vòng for mượn list.
+enum Packet {
+    Empty,
+    Payload(nums: list<int>, label: string),
+}
+
+record CopyBox {
+    n: int,
+    ok_flag: bool,
+    wait: duration,
+    opt: option<int>,
+    text: string,
+}
+
+fn keep_int(x: int) -> int {
+    return x + 1
+}
+
+fn keep_str(s: string) -> string {
+    return s + "_end"
+}
+
+fn packet_sum(p: Packet) -> int {
+    return match p {
+        Packet.Empty => 0,
+        Packet.Payload(nums, _) => len(nums),
+    }
+}
+
+// 1. Kiểu copy
+var n1 = 10
+let n2 = n1
+n1 = 25
+var f1 = 1.5
+let f2 = f1
+f1 = 9.5
+var b1 = true
+let b2 = b1
+b1 = false
+let d1 = 250ms
+let d2 = d1
+let o1: option<int> = some(7)
+let o2 = o1
+var ov1 = 0
+if let v = o1 {
+    ov1 = v
+}
+var ov2 = 0
+if let v = o2 {
+    ov2 = v
+}
+let cb = CopyBox { n: n2, ok_flag: b2, wait: d2, opt: o1, text: "hi" }
+print("copy:" + str(n1) + "," + str(n2) + "," + str(keep_int(n2) + keep_int(n2)) + "|" + str(f2) + "|" + str(b1) + "," + str(b2) + "|" + str(int(d1)) + "," + str(int(d2)) + "|" + str(ov1) + "," + str(ov2) + "|" + str(cb.n))
+
+// 2. String có ngữ nghĩa value
+var s1 = "flow"
+let s2 = s1
+let s3 = keep_str(s1)
+let s4 = keep_str(s1)
+s1 += "_mut"
+print("str:" + s1 + "|" + s2 + "|" + s3 + "|" + s4)
+
+// 3. Enum (kể cả có payload list<int>) có ngữ nghĩa value: match và truyền hàm nhiều lần
+let pkt = Packet.Payload([3, 4, 5], "tag")
+let pkt2 = pkt
+let m1 = match pkt {
+    Packet.Empty => "empty",
+    Packet.Payload(nums, label) => label + ":" + str(len(nums)),
+}
+let m2 = match pkt {
+    Packet.Empty => "empty",
+    Packet.Payload(nums, label) => label + ":" + str(nums[2]),
+}
+let sum_both = packet_sum(pkt) + packet_sum(pkt2)
+print("enum:" + m1 + "|" + m2 + "|" + str(sum_both))
+
+// 4. Vòng for mượn list, sau vòng vẫn dùng và sửa được
+var nums = [2, 4, 6]
+var acc = 0
+for x in nums {
+    acc += x
+}
+list.push(nums, 8)
+print("for_borrow:" + str(acc) + "|" + str(len(nums)) + "," + str(nums[3]))

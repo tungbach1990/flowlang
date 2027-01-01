@@ -1,0 +1,13 @@
+// match trên enum bỏ sót một variant phải báo E2005.
+enum Light {
+    Red,
+    Yellow,
+    Green,
+}
+
+let cur = Light.Red
+let name = match cur {
+    Light.Red => "stop",
+    Light.Green => "go",
+}
+print(name)

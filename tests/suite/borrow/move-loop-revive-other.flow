@@ -1,0 +1,15 @@
+// Gán lại `a` trong vòng không che việc `b` bị move lại ở lượt sau (docs/borrow-check.md §3)
+fn mk() -> list<int> {
+    return [1]
+}
+
+var a = mk()
+let b = mk()
+let first = a
+var i = 0
+while i < 2 {
+    a = mk()
+    let c = b
+    i += len(c)
+}
+print(i + len(first))

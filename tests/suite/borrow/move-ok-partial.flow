@@ -1,0 +1,34 @@
+// Partial move hợp lệ: dùng field anh em, dùng field lồng khác nhánh, và gán lại field đã move để cả record sống lại.
+record Pair {
+    left: list<int>,
+    right: list<int>,
+}
+
+record Outer {
+    inner: Pair,
+    tag: string,
+}
+
+fn consume_pair(p: Pair) -> int {
+    var ls = p.left
+    list.push(ls, 100)
+    return len(ls) * 10 + ls[0] + len(p.right)
+}
+
+// 1. Move p.left rồi dùng và sửa p.right
+var p = Pair { left: [1, 2], right: [3, 4, 5] }
+var taken_left = p.left
+list.push(taken_left, 99)
+let r_before = len(p.right)
+p.right = [30, 40]
+print("sibling:" + str(len(taken_left)) + "," + str(taken_left[2]) + "|" + str(r_before) + "," + str(len(p.right)) + "," + str(p.right[1]))
+
+// 2. Gán lại p.left làm cả record p sống lại và độc lập với taken_left
+p.left = [7, 8]
+let total = consume_pair(p)
+print("revived:" + str(total) + "|" + str(taken_left[0]))
+
+// 3. Partial move lồng 2 cấp: move o.inner.left, vẫn đọc được o.inner.right và o.tag
+let o = Outer { inner: Pair { left: [11], right: [22, 33] }, tag: "ok" }
+let moved_nested = o.inner.left
+print("nested:" + str(moved_nested[0]) + "|" + str(o.inner.right[1]) + "|" + o.tag)

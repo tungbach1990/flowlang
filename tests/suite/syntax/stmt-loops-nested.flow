@@ -1,0 +1,56 @@
+// Kiểm tra for/while lồng nhau, break/continue chỉ thoát vòng trong, và for trên list/string/map
+var sum = 0
+for i in [1, 2, 3] {
+    for j in [10, 20, 30, 40] {
+        if j == 20 {
+            continue
+        }
+        if j == 40 {
+            break
+        }
+        sum += i * j
+    }
+}
+print("for_nested=" + str(sum))
+
+var w_hits = 0
+var a = 0
+while a < 3 {
+    a += 1
+    var b = 0
+    while b < 4 {
+        b += 1
+        if b == 2 {
+            continue
+        }
+        if b == 4 {
+            break
+        }
+        w_hits += a * 10 + b
+    }
+}
+print("while_nested=" + str(w_hits))
+
+var mix = 0
+var k = 0
+while k < 2 {
+    k += 1
+    for v in [1, 2, 3] {
+        if v == 2 {
+            continue
+        }
+        mix += k * v
+    }
+}
+print("mix=" + str(mix))
+
+var chars_out = ""
+for ch in "ab" {
+    chars_out += "[" + ch + "]"
+}
+var keys_out = ""
+let m = {"b": 2, "a": 1, "c": 3}
+for key in m {
+    keys_out += key
+}
+print(chars_out + " " + keys_out)

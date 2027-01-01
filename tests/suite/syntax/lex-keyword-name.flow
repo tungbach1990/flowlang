@@ -1,0 +1,3 @@
+// Chứng minh từ khoá Rust ('where') làm tên biến bị từ chối bằng E1001 (specs/language.md §4)
+let where = 1
+print(str(where))

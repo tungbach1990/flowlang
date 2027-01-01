@@ -1,0 +1,14 @@
+// Kiểm tra biên int (i64::MIN/MAX), min/max/abs, chia và modulo số âm không tràn.
+let max_i = 9223372036854775807
+let min_i = -9223372036854775807 - 1
+
+print(str(max_i) + " " + str(min_i))
+print(str(max_i + 0) + " " + str(max_i - 1) + " " + str(min_i + 0) + " " + str(min_i + 1))
+print(str(max_i - max_i) + " " + str(min_i - min_i) + " " + str(max_i + min_i))
+print(str(min_i * 1) + " " + str(max_i * -1) + " " + str(min_i * 0))
+print(str(-max_i) + " " + str(-(min_i + 1)))
+print(str(abs(0)) + " " + str(abs(-42)) + " " + str(abs(max_i)) + " " + str(abs(min_i + 1)))
+print(str(min(min_i, max_i)) + " " + str(max(min_i, max_i)) + " " + str(min(-5, -2)) + " " + str(max(-5, -2)))
+print(str(7 / 2) + " " + str(-7 / 2) + " " + str(7 / -2) + " " + str(-7 / -2))
+print(str(7 % 2) + " " + str(-7 % 2) + " " + str(7 % -2) + " " + str(-7 % -2))
+print(str(min_i / 1) + " " + str(min_i / 2) + " " + str(min_i % 2) + " " + str(0 / -5) + " " + str(0 % -5))

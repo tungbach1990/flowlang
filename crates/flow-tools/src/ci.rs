@@ -24,19 +24,15 @@ pub fn run(root: &Path, quick: bool) -> bool {
     gate!("checker-parity", crate::checker_parity::run(root));
     gate!("golden", crate::golden::run(root, false));
     gate!("check-build-parity", crate::build_parity::run(root, !quick));
-    gate!("suite-unit", crate::suite::run(root, Some("unit")));
-    gate!("suite-function", crate::suite::run(root, Some("function")));
-    gate!(
-        "suite-migration",
-        crate::suite::run(root, Some("migration"))
-    );
+    for tier in crate::suite::CASE_TIERS {
+        gate!(tier, crate::suite::run(root, Some(tier), None));
+    }
     gate!("bootstrap-check", crate::bootstrap_check::run(root));
     if !quick {
         gate!("e2e", crate::e2e::run(root));
-        gate!(
-            "suite-selfbuild",
-            crate::suite::run(root, Some("selfbuild"))
-        );
+        for tier in ["selfbuild", "rust", "perf"] {
+            gate!(tier, crate::suite::run(root, Some(tier), None));
+        }
     }
 
     if failed.is_empty() {

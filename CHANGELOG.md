@@ -48,12 +48,29 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 
 ## Chưa phát hành
 
-### Thêm
+Làm theo `docs/agyadvice.md`. `RUNTIME_CONTRACT_VERSION` 13 → 14: build lại chương trình bằng Flow mới.
+
+Thêm:
 
 - Vật động và nhân vật đổ bóng nắng: `cast: true` ở `gfx.draw`, `gfx.draw_batch`, `gfx.sprite` (mặc định `false`). Bóng của sprite quay theo mặt trời,
-  gãy theo tường, nhiều lớp hình chồng nhau không đậm thêm. `gfx.instances(..., cast: false)`: nhóm chỉ nhận bóng (`specs/wasm.md` §12.4b).
+  gãy theo tường, nhiều lớp hình chồng nhau không đậm thêm. `gfx.instances(..., cast: false)`: nhóm chỉ nhận bóng (`specs/wasm.md` §12.4b). Không dùng `cast` thì hình như cũ.
 
-Không dùng `cast` thì hình như cũ. `RUNTIME_CONTRACT_VERSION` 13 → 14: build lại chương trình bằng Flow mới. Không phải sửa mã nguồn.
+Có thể phải sửa mã nguồn (trước đây chạy sai hoặc build hỏng với `E5003`):
+
+- Số dính chữ (`0x10`, `10sec`) và escape lạ (`"\q"`) → `E1004`.
+- Move field hay `return` tham số `inout`, và đưa một giá trị vào hai tham số owned của cùng lời gọi → `E2003`/`E2004`. Ghi qua chỉ số vào field đã move → `E2004`.
+- `http.download` cần quyền `fs.write` cho cả `<dest>.part`, và không đè `.part` có sẵn khi `overwrite = false`.
+- HTTP client không theo chuyển hướng từ `https` sang `http` (`E3002`) và dừng sau 10 lần chuyển hướng (`E4001`). Server từ chối `Host`/`Origin` lặp và `Content-Length` không thuần số.
+
+Sửa lỗi:
+
+- PostgreSQL bỏ kết nối rảnh đã đứt thay vì báo lỗi mãi; job panic hoặc bị huỷ không còn làm tắt app chờ hết hạn; `process.run` đồng bộ dừng ngay khi app tắt.
+- `fs.write_*`/`copy` với `overwrite: false` không còn khe giữa lúc kiểm và lúc ghi; `fs.delete` kiểm quyền cả danh sách trước khi xoá.
+- Lỗi của `json.set`, `http.*`, gRPC không lộ giá trị, query, mật khẩu trong URL hay lỗi nội bộ.
+- `time.*` build được cho web. `clone(r)` không move `r` kiểu `result`. `return job` không bị cắt câu.
+- Hàm chỉ đọc `map`/`bytes`/enum không còn làm nơi gọi báo `E2004`.
+
+Nhanh hơn (số đo: `docs/perf.md`, mục "Tầng `perf` của `suite`"): API thuần không mở span, `match` trên enum mượn thay vì chép, kiểm stack đầu hàm rẻ hơn.
 
 ## 0.16.0 — 2027-01-01
 

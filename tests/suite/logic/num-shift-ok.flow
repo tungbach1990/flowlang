@@ -1,0 +1,7 @@
+// Kiểm tra dịch bit ở biên hợp lệ (0, 62, 63, số âm) và phép bit &, |, ^ cùng độ ưu tiên.
+let max_i = 9223372036854775807
+let min_i = -9223372036854775807 - 1
+
+print(str(1 << 0) + " " + str(1 << 62) + " " + str(1 << 63) + " " + str(0 << 63))
+print(str(1 >> 0) + " " + str(max_i >> 63) + " " + str(min_i >> 63) + " " + str(-8 >> 1) + " " + str(-1 >> 63))
+print(str(1 << 2 + 1) + " " + str(5 & 3) + " " + str(5 | 2) + " " + str(5 ^ 3))

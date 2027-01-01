@@ -1,0 +1,67 @@
+// parallel với limit cho kết quả tất định qua shared state, hỗ trợ list rỗng và lan lỗi vào try/catch.
+use shared
+
+record Pair {
+    k: string,
+    v: int,
+}
+
+fn total_cell() -> int {
+    return 0
+}
+
+fn map_cell() -> map<string, int> {
+    return {}
+}
+
+fn add_total(inout acc: int, delta: int) -> unit {
+    acc += delta
+}
+
+fn put_pair(inout m: map<string, int>, p: Pair) -> unit {
+    map.insert(m, p.k, p.v)
+}
+
+fn format_map(borrow m: map<string, int>) -> string {
+    var parts: list<string> = []
+    for k in m {
+        if let v = map.get(m, k) {
+            list.push(parts, k + "=" + str(v))
+        }
+    }
+    return str.join(parts, ",")
+}
+
+fn fail_on_neg(x: int) -> result<int, error> {
+    if x < 0 {
+        return err("neg:" + str(x))
+    }
+    return ok(x * 2)
+}
+
+let nums = list.range(1, 21)
+parallel x in nums limit 4 {
+    shared.update(total_cell, add_total, x)
+}
+print(shared.get(total_cell))
+
+let keys = ["ccc", "a", "dddd", "bb"]
+parallel k in keys limit 2 {
+    shared.update(map_cell, put_pair, Pair { k: k, v: len(k) * 10 })
+}
+print(shared.read(map_cell, format_map))
+
+let empty: list<int> = []
+parallel x in empty limit 2 {
+    shared.update(total_cell, add_total, x)
+}
+print(shared.get(total_cell))
+
+try {
+    parallel x in [1, -7, 3] limit 2 {
+        let _ = fail_on_neg(x)
+    }
+    print("unexpected")
+} catch e {
+    print(e.code + ":" + e.message)
+}

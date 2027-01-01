@@ -1,0 +1,22 @@
+var m: map<string, int> = {}
+let n = 250000
+var i = 0
+while i < n {
+    let k = (i * 100003 + 7) % n
+    map.insert(m, "k_" + str(k), i * 3 + 1)
+    i += 1
+}
+
+var total = 0
+var hits = 0
+var j = 0
+while j < 500000 {
+    let probe = (j * 200003 + 13) % 300000
+    if let v = map.get(m, "k_" + str(probe)) {
+        total += v
+        hits += 1
+    }
+    j += 1
+}
+
+print(str(map.len(m)) + " " + str(hits) + " " + str(total))

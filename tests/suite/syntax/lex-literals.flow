@@ -1,0 +1,30 @@
+// Kiểm tra literal hợp lệ: chuỗi + escape, int biên, float, duration 5 đơn vị, bool, từ khoá mềm làm tên
+let empty = ""
+let escaped = "a\"b\\c\td\ne"
+print("len_empty=" + str(len(empty)))
+print(escaped)
+
+let zero = 0
+let max_i64 = 9223372036854775807
+let min_like = -9223372036854775807
+print(str(zero) + " " + str(max_i64) + " " + str(min_like))
+
+let f1 = 0.5
+let f2 = 3.25
+let f3 = -1.5
+print(str(f1 + f2) + " " + str(f3))
+
+print(str(int(0ms)) + " " + str(int(500ms)) + " " + str(int(2s)) + " " + str(int(3m)) + " " + str(int(1h)) + " " + str(int(1d)))
+
+let t = true
+let f = false
+print(str(t) + " " + str(f))
+
+// Từ khoá mềm của Flow không trùng từ khoá Rust vẫn dùng làm tên biến được
+let job = "ok"
+let limit = 10
+let record = 20
+let every = 30
+let borrow = 40
+let cron = "daily"
+print(job + " " + str(limit + record + every + borrow) + " " + cron)

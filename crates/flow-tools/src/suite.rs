@@ -1,4 +1,4 @@
-//! Gate `suite` — bộ test một cửa, chạy sau mỗi version: **unit · function · migration · selfbuild**.
+//! Gate `suite` — bộ test một cửa, chạy trước mỗi lần phát hành. Danh sách tầng: `tests/suite/README.md`.
 //!
 //! Vì sao một lệnh: trước đây mỗi tầng nằm một nơi (`flow test`, `e2e`, `check-*`, `selfhost*`), nên
 //! "đã chạy hết chưa" phải nhớ. Từ đây, `flow-tools suite` là câu trả lời duy nhất, và
@@ -17,6 +17,8 @@
 //! ca và không phụ thuộc cwd của người chạy.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::Instant;
 
 use crate::common;
@@ -33,26 +35,27 @@ fn indent(text: &str) -> String {
     text.lines().map(|line| format!("    {line}\n")).collect()
 }
 
+#[derive(Default)]
 struct Report {
+    /// Dòng kết quả chưa in; ca chạy song song nên người gọi in theo thứ tự.
+    log: String,
     passed: usize,
     failed: Vec<String>,
 }
 
 impl Report {
     fn new() -> Self {
-        Report {
-            passed: 0,
-            failed: Vec::new(),
-        }
+        Report::default()
     }
 
     fn ok(&mut self, label: &str) {
         self.passed += 1;
-        println!("ok {label}");
+        self.log.push_str(&format!("ok {label}\n"));
     }
 
     fn fail(&mut self, label: &str, why: String) {
-        println!("FAIL {label}\n{}", indent(&why));
+        self.log
+            .push_str(&format!("FAIL {label}\n{}\n", indent(&why)));
         self.failed.push(label.to_string());
     }
 }
@@ -65,6 +68,20 @@ fn build_and_run(
 ) -> (common::Run, Option<common::Run>) {
     let _ = std::fs::create_dir_all(scratch.join("build"));
     let out = scratch.join(exe("main"));
+    // Binary của lần chạy trước không được lẫn vào kết quả lần này.
+    if out.exists() {
+        if let Err(e) = std::fs::remove_file(&out) {
+            let stderr = format!("không xoá được {}: {e}", out.display());
+            return (
+                common::Run {
+                    code: -1,
+                    stdout: String::new(),
+                    stderr,
+                },
+                None,
+            );
+        }
+    }
     let built = match common::exec(
         binary,
         &[
@@ -243,52 +260,134 @@ fn collect_tier(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     (files, dirs)
 }
 
-pub fn run(root: &Path, only: Option<&str>) -> bool {
-    let binary = common::gate_compiler(root);
-    if !binary.is_file() {
-        println!("FAIL: thiếu compiler {}", binary.display());
-        return false;
+/// Chạy `work` trên mọi phần tử, tối đa [`MAX_WORKERS`] cùng lúc; kết quả theo thứ tự `items`.
+fn parallel<T: Send>(items: &[PathBuf], work: impl Fn(&Path) -> T + Sync) -> Vec<T> {
+    let workers = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .min(MAX_WORKERS);
+    let next = AtomicUsize::new(0);
+    let done: Mutex<Vec<(usize, T)>> = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some(item) = items.get(index) else {
+                    return;
+                };
+                let result = work(item);
+                done.lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .push((index, result));
+            });
+        }
+    });
+    let mut done = done
+        .into_inner()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    done.sort_by_key(|(index, _)| *index);
+    done.into_iter().map(|(_, result)| result).collect()
+}
+
+/// Mọi ca `.flow` của một tầng, chạy song song. Mỗi ca có thư mục riêng và tên binary riêng (băm theo đường
+/// dẫn nguồn), nên không ghi đè nhau; kết quả in theo thứ tự ca, không theo thứ tự xong.
+fn run_cases(report: &mut Report, binary: &Path, tier: &str, dir: &Path, work: &Path) {
+    let (mut cases, dirs) = collect_tier(dir);
+    for entry in dirs {
+        if tier == "migration" {
+            // migration/<phiên bản>/<tên>/main.flow
+            cases.extend(collect_tier(&entry).1);
+        } else {
+            cases.push(entry);
+        }
+    }
+    let done = parallel(&cases, |case| {
+        let mut one = Report::new();
+        if case.is_dir() {
+            run_dir_case(&mut one, binary, tier, case, work);
+        } else {
+            run_file_case(&mut one, binary, tier, case, work);
+        }
+        one
+    });
+    for one in done {
+        print!("{}", one.log);
+        report.passed += one.passed;
+        report.failed.extend(one.failed);
+    }
+}
+
+/// Tầng `perf`: build song song, rồi đo từng ca một khi không còn build nào chạy.
+fn perf_cases(report: &mut Report, binary: &Path, dir: &Path, work: &Path) {
+    let (_, dirs) = collect_tier(dir);
+    let scratch = |case: &Path| work.join(case.file_name().unwrap_or_default());
+    let built = parallel(&dirs, |case| {
+        crate::suite_perf::build_case(binary, case, &scratch(case))
+    });
+    for (case, pair) in dirs.iter().zip(built) {
+        let label = format!(
+            "perf/{}",
+            case.file_name().unwrap_or_default().to_string_lossy()
+        );
+        match pair.and_then(|pair| crate::suite_perf::measure(&pair, &scratch(case))) {
+            Ok(line) => report.ok(&format!("{label}: {line}")),
+            Err(why) => report.fail(&label, why),
+        }
+    }
+}
+
+/// Test Rust của runtime và CLI. Không gồm `flow-tools`: chính nó đang chạy nên Windows không cho ghi đè.
+fn rust_tests(report: &mut Report, root: &Path) {
+    let args = [
+        "test",
+        "-q",
+        "--no-fail-fast",
+        "-p",
+        "flow-core",
+        "-p",
+        "flow-std",
+        "-p",
+        "flow-cli",
+    ];
+    match common::exec("cargo", &args, root) {
+        Ok(run) if run.ok() => report.ok("rust"),
+        Ok(run) => report.fail("rust", common::tail(&run.detail(), 6000)),
+        Err(e) => report.fail("rust", format!("không chạy được cargo: {e}")),
+    }
+}
+
+/// Số ca chạy cùng lúc. Nhiều hơn chỉ xếp hàng ở khoá build của cargo.
+const MAX_WORKERS: usize = 8;
+
+/// Các tầng gồm ca `.flow` + `.out`/`.err`, theo thứ tự chạy.
+pub const CASE_TIERS: [&str; 7] = [
+    "unit",
+    "function",
+    "syntax",
+    "borrow",
+    "logic",
+    "security",
+    "migration",
+];
+
+/// Chạy một tầng (`only`) hoặc tất cả. `given`: compiler phải thử (binary sắp đóng gói); `None` = `flowc3` của repo.
+pub fn run(root: &Path, only: Option<&str>, given: Option<&Path>) -> bool {
+    let known =
+        |tier: &str| CASE_TIERS.contains(&tier) || matches!(tier, "selfbuild" | "rust" | "perf");
+    if let Some(tier) = only {
+        if !known(tier) {
+            println!("FAIL: không có tầng `{tier}`");
+            return false;
+        }
     }
     let suite_dir = root.join("tests").join("suite");
     let work = root.join("target").join("suite").join("work");
     let want = |tier: &str| only.is_none_or(|value| value == tier);
 
-    println!("compiler: {}", binary.display());
     let started = Instant::now();
     let mut report = Report::new();
     let mut summary: Vec<String> = Vec::new();
 
-    for tier in ["unit", "function", "migration"] {
-        if !want(tier) {
-            continue;
-        }
-        let dir = suite_dir.join(tier);
-        let tier_started = Instant::now();
-        let passed_before = report.passed;
-        let failed_before = report.failed.len();
-        let (files, dirs) = collect_tier(&dir);
-        for file in &files {
-            run_file_case(&mut report, &binary, tier, file, &work);
-        }
-        for entry in &dirs {
-            if tier == "migration" {
-                // migration/<phiên bản>/<tên>/main.flow
-                let (_, cases) = collect_tier(entry);
-                for case in cases {
-                    run_dir_case(&mut report, &binary, tier, &case, &work);
-                }
-            } else {
-                run_dir_case(&mut report, &binary, tier, entry, &work);
-            }
-        }
-        summary.push(format!(
-            "{tier}: {} đạt, {} hỏng ({:.1} s)",
-            report.passed - passed_before,
-            report.failed.len() - failed_before,
-            tier_started.elapsed().as_secs_f64()
-        ));
-    }
-
+    // Trước mọi tầng khác: nó dựng lại flowc3, nên các tầng sau thử compiler của mã hiện tại, không phải bản cũ.
     if want("selfbuild") {
         let started_self = Instant::now();
         match selfbuild(root) {
@@ -304,6 +403,54 @@ pub fn run(root: &Path, only: Option<&str>) -> bool {
                 summary.push("selfbuild: hỏng".to_string());
             }
         }
+    }
+
+    print!("{}", std::mem::take(&mut report.log));
+    let binary = given
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| common::gate_compiler(root));
+    if !binary.is_file() {
+        println!("FAIL: thiếu compiler {}", binary.display());
+        return false;
+    }
+    println!("compiler: {}", binary.display());
+    if given.is_none() {
+        if let Some(stale) = crate::checker_parity::stale_since(root, &binary) {
+            println!(
+                "FAIL: compiler cũ hơn {stale}, kết quả sẽ sai — chạy `suite selfbuild` rồi thử lại"
+            );
+            return false;
+        }
+    }
+
+    for tier in CASE_TIERS.into_iter().chain(["rust", "perf"]) {
+        if !want(tier) {
+            continue;
+        }
+        let tier_started = Instant::now();
+        let passed_before = report.passed;
+        let failed_before = report.failed.len();
+        match tier {
+            "rust" => rust_tests(&mut report, root),
+            "perf" => perf_cases(
+                &mut report,
+                &binary,
+                &suite_dir.join(tier),
+                &work.join(tier),
+            ),
+            _ => run_cases(&mut report, &binary, tier, &suite_dir.join(tier), &work),
+        }
+        print!("{}", std::mem::take(&mut report.log));
+        let passed = report.passed - passed_before;
+        let failed = report.failed.len() - failed_before;
+        if passed + failed == 0 {
+            report.fail(tier, "tầng không có ca nào".to_string());
+            print!("{}", std::mem::take(&mut report.log));
+        }
+        summary.push(format!(
+            "{tier}: {passed} đạt, {failed} hỏng ({:.1} s)",
+            tier_started.elapsed().as_secs_f64()
+        ));
     }
 
     println!();

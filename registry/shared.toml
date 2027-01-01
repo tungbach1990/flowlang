@@ -6,6 +6,7 @@
 module = "shared"
 crate = "flow_core"
 version = "1.0.0"
+observability = "traced"
 
 [[api]]
 id = "shared.get"

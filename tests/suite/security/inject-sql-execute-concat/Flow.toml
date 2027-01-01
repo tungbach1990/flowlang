@@ -1,0 +1,7 @@
+[project]
+name = "inject-sql-execute-concat"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"db.postgres" = ["localhost:5432"]

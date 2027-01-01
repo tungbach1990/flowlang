@@ -1,0 +1,3 @@
+// So sánh trực tiếp int với float phải báo E2003.
+let same = 1 == 1.0
+print(str(same))

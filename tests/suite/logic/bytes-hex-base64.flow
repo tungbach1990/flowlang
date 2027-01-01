@@ -1,0 +1,35 @@
+// Kiểm tra hex và base64 chuẩn RFC 4648 (khứ hồi) cùng các chuỗi sai dạng trả E4005.
+print(str(bytes.to_hex(bytes.new()) == "") + " " + bytes.to_hex(bytes.from_hex("000aFF")?) + " " + str(bytes.equal(bytes.from_hex("4142")?, bytes.from_string("AB"))))
+
+let inputs = ["", "f", "fo", "foo", "foob", "fooba", "foobar"]
+var encoded: list<string> = []
+var ok_round: list<string> = []
+for s in inputs {
+    let raw = bytes.from_string(s)
+    let b64 = bytes.to_base64(raw)
+    list.push(encoded, b64)
+    let back = bytes.from_base64(b64)?
+    list.push(ok_round, str(bytes.equal(raw, back)))
+}
+print(str.join(encoded, "|"))
+print(str.join(ok_round, " "))
+
+var hex_errs: list<string> = []
+for bad in ["abc", "0aZz", "0a1g"] {
+    try {
+        print(bytes.to_text(bytes.from_hex(bad)?))
+    } catch e {
+        list.push(hex_errs, e.code)
+    }
+}
+print(str.join(hex_errs, " "))
+
+var b64_errs: list<string> = []
+for bad in ["Zg=", "Zh==", "Zm9=", "Zg==Zg==", "Z===", "ab$d"] {
+    try {
+        print(bytes.to_text(bytes.from_base64(bad)?))
+    } catch e {
+        list.push(b64_errs, e.code)
+    }
+}
+print(str.join(b64_errs, " "))

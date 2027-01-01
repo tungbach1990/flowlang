@@ -1,0 +1,8 @@
+// Giá trị field của record sai kiểu (int thay vì string) phải báo E2003.
+record Label {
+    text: string,
+    weight: int,
+}
+
+let item = Label { text: 123, weight: 1 }
+print(str(item.weight))

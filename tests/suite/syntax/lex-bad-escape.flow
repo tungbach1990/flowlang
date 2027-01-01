@@ -1,0 +1,3 @@
+// Chứng minh escape không hợp lệ (\q) trong chuỗi bị từ chối bằng E1004 (specs/types.md §1, specs/grammar.pest)
+let s = "hello\qworld"
+print(s)

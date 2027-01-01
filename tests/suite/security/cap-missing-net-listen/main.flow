@@ -1,0 +1,8 @@
+// E3001: gọi http.serve khi thiếu net.listen phải bị chặn lúc check.
+use http
+
+fn hi(req: HttpRequest) -> result<HttpResponse, error> {
+    return http.response(status: 200, body: "ok")
+}
+
+http.serve(address: "127.0.0.1:18080", handler: hi)?

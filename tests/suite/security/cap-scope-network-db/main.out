@@ -1,0 +1,5 @@
+http_host=E3002
+http_port=E3002
+listen_port=E3002
+pg_host=E3002
+redis_host=E3002

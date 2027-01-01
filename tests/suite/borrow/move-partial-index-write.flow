@@ -1,0 +1,9 @@
+// Ghi qua chỉ số vào field đã move không làm field sống lại mà phải báo E2004.
+record Holder {
+    items: list<int>,
+}
+
+var h = Holder { items: [10, 20] }
+let taken = h.items
+print(str(len(taken)))
+h.items[0] = 99

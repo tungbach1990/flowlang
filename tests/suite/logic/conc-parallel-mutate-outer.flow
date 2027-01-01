@@ -1,0 +1,6 @@
+// Sửa biến ngoài trong thân parallel bị chặn lúc check với E2002.
+var total = 0
+parallel x in [1, 2, 3] limit 2 {
+    total += x
+}
+print(total)

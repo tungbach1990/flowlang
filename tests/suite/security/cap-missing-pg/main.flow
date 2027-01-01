@@ -1,0 +1,5 @@
+// E3001: gọi pg.connect khi thiếu db.postgres phải bị chặn lúc check.
+use pg
+
+pg.connect("postgres://localhost:5432/app", tls: "disable")?
+print("ok")

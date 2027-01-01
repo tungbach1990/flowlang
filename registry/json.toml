@@ -6,6 +6,7 @@ crate = "flow_std"
 version = "1.2.0"
 # API của module này thuần (dùng được trong `requires`/`ensures`, docs/formal.md §2) trừ khi ghi `pure = false`.
 pure = true
+observability = "traced"
 
 [[api]]
 id = "json.parse"

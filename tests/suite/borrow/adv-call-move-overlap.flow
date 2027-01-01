@@ -1,0 +1,17 @@
+// Truyền hai place chồng nhau (r và r.items) cho hai tham số owned phải báo E2004.
+record Hop {
+    items: list<int>,
+}
+
+record Both {
+    box_: Hop,
+    extra: list<int>,
+}
+
+fn consume(a: Hop, b: list<int>) -> Both {
+    return Both { box_: a, extra: b }
+}
+
+let r = Hop { items: [1, 2] }
+let both = consume(r, r.items)
+print(str(len(both.box_.items) + len(both.extra)))

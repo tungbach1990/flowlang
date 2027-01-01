@@ -1,0 +1,3 @@
+// Chứng minh chuỗi chưa đóng tới cuối file bị từ chối bằng E1004
+let s = "chuỗi chưa đóng
+print(s)

@@ -1,0 +1,46 @@
+// Map: thứ tự khoá tăng dần (BTreeMap), ghi đè khoá, kiểm tra/đọc/xoá khoá thiếu và có sẵn.
+var empty: map<string, int> = {}
+print(map.len(empty))
+print(len(map.keys(empty)))
+print(map.has(empty, "x"))
+
+var m: map<string, int> = {}
+map.insert(m, "z", 1)
+map.insert(m, "a", 2)
+map.insert(m, "m", 3)
+map.insert(m, "b", 4)
+print(map.len(m))
+print(str.join(map.keys(m), ","))
+
+var iter_out: list<string> = []
+for k in m {
+    if let v = map.get(m, k) {
+        list.push(iter_out, k + "=" + str(v))
+    }
+}
+print(str.join(iter_out, ","))
+
+map.insert(m, "a", 99)
+print(map.len(m))
+if let v = map.get(m, "a") {
+    print(v)
+}
+
+print(map.has(m, "missing"))
+if let v = map.get(m, "missing") {
+    print("bad " + str(v))
+} else {
+    print("get-none")
+}
+if let v = map.remove(m, "missing") {
+    print("bad " + str(v))
+} else {
+    print("remove-none")
+}
+
+if let old = map.remove(m, "m") {
+    print("removed=" + str(old))
+}
+print(map.has(m, "m"))
+print(map.len(m))
+print(str.join(map.keys(m), ","))

@@ -1,0 +1,6 @@
+// Gọi hàm người dùng thiếu đối số phải báo E2003.
+fn sum_two(a: int, b: int) -> int {
+    return a + b
+}
+
+print(str(sum_two(10)))

@@ -1,0 +1,8 @@
+// Gán vào field không tồn tại của record phải báo E2009.
+record R {
+    a: int,
+}
+
+var r = R { a: 1 }
+r.nope = 2
+print(str(r.a))

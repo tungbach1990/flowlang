@@ -1,0 +1,3 @@
+// bytes.push ngoài khoảng 0..255 phải báo E4005 (specs/types.md §3).
+var b = bytes.new()
+bytes.push(b, 256)?

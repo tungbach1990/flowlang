@@ -1,0 +1,4 @@
+// Chia số nguyên cho 0 phải báo E4005 lúc chạy (specs/types.md §1).
+let a = 10
+let z = 0
+print(a / z)

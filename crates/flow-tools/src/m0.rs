@@ -238,6 +238,89 @@ fn default_matches(ptype: &str, value: &Value) -> bool {
     }
 }
 
+/// API bắt buộc `observability = "traced"` (specs/observability.md §3).
+fn must_be_traced(id: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "fs.", "process.", "json.", "desktop.", "vision.", "gui.", "pg.", "redis.", "ws.", "sql.",
+        "log.",
+    ];
+    const EXACT: &[&str] = &[
+        "http.get",
+        "http.post",
+        "http.post_bytes",
+        "http.download",
+        "http.serve",
+        "os.env.get",
+        "core.print",
+        "core.sleep",
+    ];
+    PREFIXES.iter().any(|prefix| id.starts_with(prefix)) || EXACT.contains(&id)
+}
+
+/// Kiểm `observability` ở đầu file module (tuỳ chọn, nhưng nếu có phải là `"traced"` hoặc `"pure"`).
+fn check_module_observability(name: &str, value: Option<&Value>) -> Result<Option<String>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    match value.as_str() {
+        Some("traced") => Ok(Some("traced".to_string())),
+        Some("pure") => Ok(Some("pure".to_string())),
+        Some(other) => Err(format!(
+            "{name}: observability={other:?} không hợp lệ (chỉ nhận \"traced\" hoặc \"pure\")"
+        )),
+        None => Err(format!(
+            "{name}: observability phải là chuỗi \"traced\" hoặc \"pure\""
+        )),
+    }
+}
+
+/// Kiểm `observability` hiệu lực của một API sau khi kế thừa từ cấp module.
+fn check_api_observability(
+    tag: &str,
+    aid: &str,
+    module_obs: Option<&str>,
+    api: &Value,
+    api_caps: &[String],
+) -> Result<(), String> {
+    let effective = match api.get("observability") {
+        Some(value) => match value.as_str() {
+            Some("traced") => "traced",
+            Some("pure") => "pure",
+            Some(other) => {
+                return Err(format!(
+                    "{tag}: observability={other:?} không hợp lệ (chỉ nhận \"traced\" hoặc \"pure\")"
+                ));
+            }
+            None => {
+                return Err(format!(
+                    "{tag}: observability phải là chuỗi \"traced\" hoặc \"pure\""
+                ));
+            }
+        },
+        None => match module_obs {
+            Some(obs) => obs,
+            None => {
+                return Err(format!(
+                    "{tag}: thiếu observability (đặt ở đầu file module hoặc ở API)"
+                ));
+            }
+        },
+    };
+
+    if effective == "pure" {
+        let destructive = api
+            .get("destructive")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !api_caps.is_empty() || destructive || must_be_traced(aid) {
+            return Err(format!(
+                "{tag}: API có capability, destructive hoặc thuộc nhóm bắt buộc không được `observability = \"pure\"`"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Đọc mảng chuỗi ở khoá `key` của một API (bỏ phần tử không phải chuỗi).
 fn string_list(api: &Value, key: &str) -> Vec<String> {
     api.get(key)
@@ -629,6 +712,13 @@ impl Checker {
         if data.get("pure").is_some_and(|value| !value.is_bool()) {
             self.fail(format!("{name}: pure phải là bool"));
         }
+        let module_obs = match check_module_observability(&name, data.get("observability")) {
+            Ok(obs) => obs,
+            Err(msg) => {
+                self.fail(msg);
+                None
+            }
+        };
 
         let apis = data
             .get("api")
@@ -640,15 +730,17 @@ impl Checker {
         }
 
         for api in &apis {
-            self.check_api(&name, module, api, caps, known, ids);
+            self.check_api(&name, module, module_obs.as_deref(), api, caps, known, ids);
         }
     }
 
-    /// Kiểm một API: id, rust, mô tả, capability, tham số, returns và mutates.
+    /// Kiểm một API: id, rust, mô tả, capability, observability, tham số, returns và mutates.
+    #[allow(clippy::too_many_arguments)]
     fn check_api(
         &mut self,
         name: &str,
         module: &str,
+        module_obs: Option<&str>,
         api: &Value,
         caps: &HashMap<String, String>,
         known: &BTreeSet<String>,
@@ -707,6 +799,10 @@ impl Checker {
             self.fail(format!(
                 "{tag}: API có capability hoặc destructive không được `pure = true`"
             ));
+        }
+
+        if let Err(msg) = check_api_observability(&tag, aid, module_obs, api, &api_caps) {
+            self.fail(msg);
         }
 
         let params = self.check_api_params(&tag, api);
@@ -1967,5 +2063,52 @@ mod tests {
         assert!(is_runtime_cap_exempt("thread.spawn"));
         assert!(!is_runtime_cap_exempt("process.spawn"));
         assert!(!is_runtime_cap_exempt("ui.show"));
+    }
+
+    #[test]
+    fn observability_checks_inheritance_and_forbidden_pure() {
+        assert_eq!(check_module_observability("m.toml", None), Ok(None));
+        assert_eq!(
+            check_module_observability("m.toml", Some(&Value::String("pure".into()))),
+            Ok(Some("pure".to_string()))
+        );
+        assert_eq!(
+            check_module_observability("m.toml", Some(&Value::String("traced".into()))),
+            Ok(Some("traced".to_string()))
+        );
+        assert!(check_module_observability("m.toml", Some(&Value::String("off".into()))).is_err());
+        assert!(check_module_observability("m.toml", Some(&Value::Boolean(true))).is_err());
+
+        let plain: Value = toml::from_str("id = \"core.bytes.push_u32\"").expect("toml");
+        assert!(check_api_observability("t", "core.bytes.push_u32", None, &plain, &[]).is_err());
+        assert!(
+            check_api_observability("t", "core.bytes.push_u32", Some("pure"), &plain, &[]).is_ok()
+        );
+
+        let bad_off: Value = toml::from_str("observability = \"off\"").expect("toml");
+        assert!(
+            check_api_observability("t", "core.str.join", Some("pure"), &bad_off, &[]).is_err()
+        );
+
+        let pure_api: Value = toml::from_str("observability = \"pure\"").expect("toml");
+        let fs_caps = vec!["fs.read".to_string()];
+        assert!(check_api_observability("t", "fs.read_text", None, &pure_api, &fs_caps).is_err());
+        assert!(check_api_observability("t", "json.parse", None, &pure_api, &[]).is_err());
+        assert!(check_api_observability("t", "sql.int", None, &pure_api, &[]).is_err());
+        assert!(check_api_observability("t", "core.print", Some("pure"), &plain, &[]).is_err());
+        assert!(check_api_observability("t", "core.sleep", Some("pure"), &plain, &[]).is_err());
+
+        let traced_override: Value = toml::from_str("observability = \"traced\"").expect("toml");
+        assert!(
+            check_api_observability("t", "core.print", Some("pure"), &traced_override, &[]).is_ok()
+        );
+
+        let destructive_pure: Value =
+            toml::from_str("destructive = true\nobservability = \"pure\"").expect("toml");
+        assert!(check_api_observability("t", "custom.op", None, &destructive_pure, &[]).is_err());
+
+        let cap_pure: Value = toml::from_str("observability = \"pure\"").expect("toml");
+        let env_caps = vec!["env.read".to_string()];
+        assert!(check_api_observability("t", "custom.op", None, &cap_pure, &env_caps).is_err());
     }
 }

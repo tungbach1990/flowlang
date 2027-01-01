@@ -1,0 +1,8 @@
+// Vừa truyền inout vừa đọc trực tiếp cùng một biến trong một lời gọi phải bị E2017 (specs/language.md §4.1).
+fn add_to(inout dst: int, src: int) {
+    dst += src
+}
+
+var a = 5
+add_to(inout a, a)
+print(str(a))

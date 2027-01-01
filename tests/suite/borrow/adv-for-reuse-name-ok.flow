@@ -1,0 +1,16 @@
+// Hai vòng for liên tiếp dùng cùng tên biến vòng lặp (kể cả vòng đầu move biến đó) phải hợp lệ.
+record Decl {
+    n: int,
+}
+
+let a = [Decl { n: 1 }, Decl { n: 2 }]
+let b = [Decl { n: 3 }, Decl { n: 4 }]
+var total = 0
+for decl in a {
+    let moved = decl
+    total += moved.n
+}
+for decl in b {
+    total += decl.n
+}
+print(str(total))

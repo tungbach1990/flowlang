@@ -1,0 +1,10 @@
+// Nhánh match trả về biến kiểu move sẽ move biến đó; dùng lại sau match phải báo E2004.
+let flag = true
+let left = [1, 2]
+let right = [3, 4, 5]
+let picked = match flag {
+    true => left,
+    false => right,
+}
+print(str(len(picked)))
+print(str(len(left)))

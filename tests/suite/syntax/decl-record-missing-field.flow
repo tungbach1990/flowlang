@@ -1,0 +1,8 @@
+// Khởi tạo record thiếu field bắt buộc phải báo E2009.
+record Point2 {
+    x: int,
+    y: int,
+}
+
+let p = Point2 { x: 1 }
+print(str(p.x))

@@ -25,6 +25,36 @@ fn too_large_error(stream: &str) -> FlowError {
     err
 }
 
+fn cancelled_error(cmd: &str) -> FlowError {
+    let mut err = FlowError::new("E4006", format!("process.run {cmd}: bị hủy"));
+    err.operation = "process.run".to_string();
+    err
+}
+
+/// Huỷ task đọc pipe khi `run_async` bị drop, timeout hoặc thoát vì lỗi.
+#[cfg(feature = "async")]
+struct AbortOnDrop(Option<tokio::task::AbortHandle>);
+
+#[cfg(feature = "async")]
+impl AbortOnDrop {
+    fn new(handle: &tokio::task::JoinHandle<Vec<u8>>) -> Self {
+        Self(Some(handle.abort_handle()))
+    }
+
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+#[cfg(feature = "async")]
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        if let Some(handle) = self.0.take() {
+            handle.abort();
+        }
+    }
+}
+
 /// Đọc tối đa `MAX_CAPTURE + 1` byte; `true` tức đã vượt trần (phần dư bị bỏ).
 fn read_capped<R: Read>(stream: R) -> (Vec<u8>, bool) {
     let mut bytes = Vec::new();
@@ -77,6 +107,26 @@ pub fn run(
     timeout: Duration,
     env: &BTreeMap<String, String>,
     stream: bool,
+) -> FlowResult<ProcessResult> {
+    run_with_cancel(
+        cmd,
+        args,
+        cwd,
+        timeout,
+        env,
+        stream,
+        flow_core::runtime::cancelled,
+    )
+}
+
+fn run_with_cancel(
+    cmd: &str,
+    args: &[String],
+    cwd: Option<&str>,
+    timeout: Duration,
+    env: &BTreeMap<String, String>,
+    stream: bool,
+    is_cancelled: impl Fn() -> bool,
 ) -> FlowResult<ProcessResult> {
     if !flow_core::grants::allows("process.spawn", cmd) {
         return Err(FlowError::new(
@@ -139,6 +189,11 @@ pub fn run(
     });
     let start = Instant::now();
     let status = loop {
+        if is_cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(cancelled_error(cmd));
+        }
         if out_overflow.load(Ordering::SeqCst) || err_overflow.load(Ordering::SeqCst) {
             let label = if out_overflow.load(Ordering::SeqCst) {
                 "stdout"
@@ -147,12 +202,7 @@ pub fn run(
             };
             let _ = child.kill();
             let _ = child.wait();
-            if let Some(handle) = out_reader.take() {
-                let _ = handle.join();
-            }
-            if let Some(handle) = err_reader.take() {
-                let _ = handle.join();
-            }
+            // Không join reader thread: tiến trình cháu có thể vẫn giữ mở pipe.
             return Err(too_large_error(label));
         }
         match child.try_wait() {
@@ -172,10 +222,14 @@ pub fn run(
                 std::thread::sleep(Duration::from_millis(5));
             }
             Err(e) => {
-                return Err(FlowError::new(
+                let _ = child.kill();
+                let _ = child.wait();
+                let mut err = FlowError::new(
                     "E4001",
                     format!("process.run {cmd}: chờ tiến trình lỗi: {e}"),
-                ))
+                );
+                err.operation = "process.run".to_string();
+                return Err(err);
             }
         }
     };
@@ -288,6 +342,9 @@ pub async fn run_async(
         }
     });
 
+    let mut out_guard = AbortOnDrop::new(&out_task);
+    let mut err_guard = AbortOnDrop::new(&err_task);
+
     let start = Instant::now();
     let status = loop {
         if out_overflow.load(Ordering::SeqCst) || err_overflow.load(Ordering::SeqCst) {
@@ -298,8 +355,8 @@ pub async fn run_async(
             };
             let _ = child.kill().await;
             let _ = child.wait().await;
-            let _ = out_task.await;
-            let _ = err_task.await;
+            // `out_guard`/`err_guard` sẽ abort hai task đọc pipe; không await để tránh treo nếu
+            // tiến trình cháu còn giữ mở pipe.
             return Err(too_large_error(label));
         }
         if !timeout.is_zero() && start.elapsed() >= timeout {
@@ -330,9 +387,11 @@ pub async fn run_async(
     let stdout_bytes = out_task
         .await
         .map_err(|e| FlowError::new("E4001", format!("process.run {cmd}: đọc stdout lỗi: {e}")))?;
+    out_guard.disarm();
     let stderr_bytes = err_task
         .await
         .map_err(|e| FlowError::new("E4001", format!("process.run {cmd}: đọc stderr lỗi: {e}")))?;
+    err_guard.disarm();
     if out_overflow.load(Ordering::SeqCst) || err_overflow.load(Ordering::SeqCst) {
         let label = if out_overflow.load(Ordering::SeqCst) {
             "stdout"
@@ -599,5 +658,92 @@ mod lifecycle_tests {
         let entries = list().expect("list");
         assert!(!entries.is_empty(), "phải có ít nhất tiến trình hiện tại");
         assert!(entries.iter().all(|entry| entry.contains_key("pid")));
+    }
+}
+
+#[cfg(test)]
+mod cancel_tests {
+    use super::*;
+
+    fn sleep_command() -> (&'static str, Vec<String>) {
+        #[cfg(windows)]
+        {
+            ("ping", vec!["-n".into(), "11".into(), "127.0.0.1".into()])
+        }
+        #[cfg(not(windows))]
+        {
+            ("sleep", vec!["10".to_string()])
+        }
+    }
+
+    #[test]
+    fn run_cancels_and_reaps_child_without_global_flag() {
+        crate::init_test_grants();
+        let (cmd, args) = sleep_command();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let trigger = Arc::clone(&cancelled);
+        let setter = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            trigger.store(true, Ordering::Release);
+        });
+
+        let start = Instant::now();
+        let err = run_with_cancel(
+            cmd,
+            &args,
+            None,
+            Duration::from_secs(10),
+            &BTreeMap::new(),
+            false,
+            || cancelled.load(Ordering::Acquire),
+        )
+        .unwrap_err();
+        setter.join().expect("setter thread");
+
+        assert_eq!(err.code, "E4006");
+        assert_eq!(err.operation, "process.run");
+        assert!(!err.retryable);
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "huỷ tiến trình phải thoát nhanh, mất {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[cfg(feature = "async")]
+    #[test]
+    fn abort_on_drop_cancels_pending_task() {
+        flow_core::runtime::block_on(async {
+            let task = tokio::spawn(async { std::future::pending::<Vec<u8>>().await });
+            let guard = AbortOnDrop::new(&task);
+            drop(guard);
+            let err = task.await.unwrap_err();
+            assert!(err.is_cancelled());
+        });
+    }
+
+    #[cfg(feature = "async")]
+    #[test]
+    fn run_async_drop_and_timeout_return_promptly() {
+        crate::init_test_grants();
+        let (cmd, args) = sleep_command();
+        let env = BTreeMap::new();
+        flow_core::runtime::block_on(async {
+            let start = Instant::now();
+            let dropped = tokio::time::timeout(
+                Duration::from_millis(80),
+                run_async(cmd, &args, None, Duration::from_secs(10), &env, false),
+            )
+            .await;
+            assert!(dropped.is_err(), "future phải bị timeout ngoài drop");
+            assert!(start.elapsed() < Duration::from_secs(3));
+
+            let start = Instant::now();
+            let err = run_async(cmd, &args, None, Duration::from_millis(80), &env, false)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, "E4002");
+            assert!(start.elapsed() < Duration::from_secs(3));
+        });
     }
 }

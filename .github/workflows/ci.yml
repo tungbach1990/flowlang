@@ -108,10 +108,14 @@ jobs:
         run: cargo run -q -p flow-cli -- test
 
       # Một cửa: unit + function + migration (selfbuild chạy ở job `selfhost`).
-      - name: suite (unit, function, migration)
+      - name: suite (các tầng ca .flow)
         run: |
           cargo run -q -p flow-tools -- suite unit
           cargo run -q -p flow-tools -- suite function
+          cargo run -q -p flow-tools -- suite syntax
+          cargo run -q -p flow-tools -- suite borrow
+          cargo run -q -p flow-tools -- suite logic
+          cargo run -q -p flow-tools -- suite security
           cargo run -q -p flow-tools -- suite migration
 
       # Move checker phải cùng kết luận với borrow checker của Rust trên bộ ca

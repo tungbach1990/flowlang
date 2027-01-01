@@ -1,0 +1,3 @@
+// Chứng minh literal số nguyên vượt i64::MAX bị từ chối bằng E2003
+let big = 9223372036854775808
+print(str(big))

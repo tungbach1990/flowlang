@@ -1,0 +1,4 @@
+// Lambda bắt biến var bên ngoài khi dùng làm giá trị fn(...) phải bị E2003 (specs/language.md §4.1d).
+var step = 3
+let add_step: fn(int) -> int = x => x + step
+print(str(add_step(10)))

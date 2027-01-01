@@ -6,6 +6,9 @@ use flow_core::{FlowError, FlowResult};
 use flow_core::core::ListPush;
 use flow_core::flow_string::{ToFlow, ToRust};
 thread_local! { static __FLOW_LINE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+thread_local! { static __FLOW_STACK: flow_core::runtime::StackCache = const { flow_core::runtime::StackCache::new() }; }
+#[inline(always)]
+fn __flow_enter() { __FLOW_STACK.with(|stack| stack.enter()); }
 fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
     match result {
         Err(e) if e.code == "E4005" || e.message.contains("index out of bounds") => {

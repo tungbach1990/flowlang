@@ -1,0 +1,5 @@
+// Dùng if let trên giá trị không phải option (int) phải báo E2003.
+let n = 5
+if let x = n {
+    print(str(x))
+}

@@ -1,0 +1,49 @@
+// Kiểm tra biểu thức, lời gọi, list/map/record literal và truy cập place trải nhiều dòng
+record Pack {
+    name: string,
+    items: list<int>,
+}
+
+fn combine(a: int, b: int, c: int) -> int {
+    return a
+    + b * 2
+    + c
+}
+
+let total = 1
++ 2
++ 3 * 4
+
+let flag = true
+&& (10
+    > 5)
+|| false
+
+let res = combine(
+    1,
+    2,
+    3,
+)
+
+let nums = [
+    10,
+    20,
+    30,
+]
+
+let scores = {
+    "a": 1,
+    "b": 2,
+}
+
+let pack = Pack {
+    name: "pkg",
+    items: nums,
+}
+
+let picked = pack
+.items
+[1]
+
+print(str(total) + " " + str(flag) + " " + str(res))
+print(pack.name + " " + str(picked) + " " + str(len(scores)))

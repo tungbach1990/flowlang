@@ -1,0 +1,14 @@
+// Biến ngoài bị move trong thân try không được dùng trong catch (thân có thể lỗi sau chỗ move): E2004.
+fn fail_after(xs: list<int>) -> result<list<int>, error> {
+    if len(xs) > 0 {
+        return err("loi")
+    }
+    return ok(xs)
+}
+
+var nums = [1, 2]
+try {
+    nums = fail_after(nums)?
+} catch e {
+    print(e.message + ":" + str(len(nums)))
+}

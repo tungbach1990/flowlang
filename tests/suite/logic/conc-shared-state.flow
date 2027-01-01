@@ -1,0 +1,67 @@
+// shared.*: get/set/read/update (có và không có arg), hai ô cùng kiểu độc lập, và cập nhật nguyên tử.
+use shared
+
+fn counter_a() -> int {
+    return 10
+}
+
+fn counter_b() -> int {
+    return 100
+}
+
+fn inc(inout n: int) -> int {
+    n += 1
+    return n
+}
+
+fn add_by(inout n: int, delta: int) -> int {
+    n += delta
+    return n
+}
+
+fn read_val(borrow n: int) -> int {
+    return n
+}
+
+fn read_plus(borrow n: int, offset: int) -> int {
+    return n + offset
+}
+
+record Entry {
+    key: string,
+    val: int,
+}
+
+fn store() -> map<string, int> {
+    return {}
+}
+
+fn put_entry(inout m: map<string, int>, e: Entry) -> int {
+    map.insert(m, e.key, e.val)
+    return map.len(m)
+}
+
+fn sum_store(borrow m: map<string, int>) -> int {
+    var total = 0
+    for k in m {
+        if let v = map.get(m, k) {
+            total += v
+        }
+    }
+    return total
+}
+
+print(shared.get(counter_a))
+print(shared.get(counter_b))
+print(shared.update(counter_a, inc))
+print(shared.update(counter_a, add_by, 5))
+print(shared.read(counter_a, read_val))
+print(shared.read(counter_a, read_plus, 4))
+print(shared.get(counter_b))
+
+shared.set(counter_b, 250)
+print(shared.get(counter_b))
+
+print(shared.update(store, put_entry, Entry { key: "x", val: 7 }))
+print(shared.update(store, put_entry, Entry { key: "y", val: 13 }))
+print(shared.read(store, sum_store))

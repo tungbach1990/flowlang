@@ -385,6 +385,105 @@ fn generated_project_copies_runtime_lock() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn runtime_lock_refreshes_on_manifest_or_lock_change_and_keeps_mtime() {
+    let dir = temp_dir("runtime-lock-refresh");
+    std::fs::write(dir.join("main.flow"), "print(\"a\")\n").expect("ghi nguồn");
+    let first = run_in(&dir, &["build", "main.flow", "--out", "app.exe"]);
+    assert!(
+        first.status.success(),
+        "build lần 1 fail: {}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+
+    let builds = dir.join("target").join("flow-build");
+    let project_dir = std::fs::read_dir(&builds)
+        .expect("đọc target/flow-build")
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.join("Cargo.lock").is_file())
+        .expect("phải có thư mục project chứa Cargo.lock");
+    let lock_path = project_dir.join("Cargo.lock");
+    let stamp_path = project_dir.join(".runtime.lock");
+    assert!(stamp_path.is_file(), "phải ghi dấu .runtime.lock");
+
+    // 1. Rebuild không đổi Cargo.toml / runtime.lock: giữ nguyên mtime của Cargo.lock.
+    let mtime_before = std::fs::metadata(&lock_path)
+        .expect("metadata Cargo.lock")
+        .modified()
+        .expect("mtime Cargo.lock");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let same = run_in(
+        &dir,
+        &["build", "main.flow", "--offline", "--out", "app.exe"],
+    );
+    assert!(
+        same.status.success(),
+        "rebuild không đổi fail: {}",
+        String::from_utf8_lossy(&same.stderr)
+    );
+    let mtime_same = std::fs::metadata(&lock_path)
+        .expect("metadata Cargo.lock")
+        .modified()
+        .expect("mtime Cargo.lock");
+    assert_eq!(
+        mtime_before, mtime_same,
+        "không đổi Cargo.toml hay runtime.lock thì không được ghi lại Cargo.lock"
+    );
+
+    // 2. Thêm `sleep(1ms)` làm Cargo.toml đổi (bật feature `async`): phải làm mới Cargo.lock
+    // từ runtime.lock để build `--offline` thành công với cache đã ấm.
+    std::fs::write(dir.join("main.flow"), "sleep(1ms)\nprint(\"b\")\n").expect("sửa nguồn");
+    let with_async = run_in(
+        &dir,
+        &["build", "main.flow", "--offline", "--out", "app.exe"],
+    );
+    assert!(
+        with_async.status.success(),
+        "build --offline sau khi thêm async phải làm mới Cargo.lock: {}",
+        String::from_utf8_lossy(&with_async.stderr)
+    );
+    let lock_with_async = std::fs::read_to_string(&lock_path).expect("đọc Cargo.lock");
+    assert!(
+        lock_with_async.contains("name = \"tokio\""),
+        "Cargo.lock sau khi thêm async phải có tokio"
+    );
+
+    // 3. Đổi dấu `.runtime.lock` (giả lập runtime.lock mới hơn): phải làm mới Cargo.lock dù Cargo.toml không đổi.
+    let mtime_before_stamp = std::fs::metadata(&lock_path)
+        .expect("metadata Cargo.lock")
+        .modified()
+        .expect("mtime Cargo.lock");
+    std::fs::write(&stamp_path, "# stale runtime.lock\n").expect("ghi dấu cũ");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let refreshed = run_in(
+        &dir,
+        &["build", "main.flow", "--offline", "--out", "app.exe"],
+    );
+    assert!(
+        refreshed.status.success(),
+        "rebuild sau khi đổi runtime.lock fail: {}",
+        String::from_utf8_lossy(&refreshed.stderr)
+    );
+    let mtime_after_stamp = std::fs::metadata(&lock_path)
+        .expect("metadata Cargo.lock")
+        .modified()
+        .expect("mtime Cargo.lock");
+    assert_ne!(
+        mtime_before_stamp, mtime_after_stamp,
+        "khi runtime.lock đổi thì Cargo.lock phải được ghi lại"
+    );
+    let runtime_lock =
+        std::fs::read_to_string(repo_root().join("crates/runtime.lock")).expect("đọc runtime.lock");
+    let updated_stamp = std::fs::read_to_string(&stamp_path).expect("đọc .runtime.lock");
+    assert_eq!(
+        updated_stamp, runtime_lock,
+        ".runtime.lock phải được cập nhật khớp crates/runtime.lock"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Khoá toàn bộ đường ống: check -> codegen -> cargo -> binary chạy đúng.
 /// Test này chậm (gọi cargo thật), nên chỉ build một ví dụ nhỏ nhất.
 #[test]

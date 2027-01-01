@@ -1,0 +1,2 @@
+let d = 10ms2
+print(str(d))

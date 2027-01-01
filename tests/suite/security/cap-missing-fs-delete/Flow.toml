@@ -1,0 +1,9 @@
+[project]
+name = "cap-missing-fs-delete"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"fs.read" = ["data/**"]
+"fs.write" = ["data/**"]
+"fs.delete" = []

@@ -1,0 +1,9 @@
+// E3002: đường dẫn tính lúc chạy vẫn bị kiểm scope và chặn nếu thoát khỏi data/**.
+use fs
+
+let root = "data"
+let climb = ".."
+let name = "secret.txt"
+let target = root + "/" + climb + "/" + name
+fs.write_text(target, "leak", overwrite: true)?
+print("ok")

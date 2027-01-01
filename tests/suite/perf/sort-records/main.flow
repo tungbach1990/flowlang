@@ -1,0 +1,40 @@
+record Item {
+    id: int,
+    score: int,
+    weight: int,
+    group: int,
+}
+
+fn checksum(items: list<Item>) -> int {
+    var acc = 0
+    for item in items {
+        acc = (acc * 31 + item.id + item.score) % 1000000007
+    }
+    return acc
+}
+
+var items: list<Item> = []
+var state = 42
+let n = 600000
+var i = 0
+while i < n {
+    state = (state * 1103515245 + 12345) % 1000003
+    let score = state
+    state = (state * 1103515245 + 12345) % 1000003
+    let weight = state
+    let group = (score + weight) % 1024
+    list.push(items, Item { id: i, score: score, weight: weight, group: group })
+    i += 1
+}
+
+let by_score = list.sort_by(items, x => x.score)
+let by_weight = list.sort_by(items, x => x.weight, desc: true)
+let by_group = list.sort_by(items, x => x.group)
+let by_mix = list.sort_by(items, x => x.score + x.weight)
+
+let c1 = checksum(by_score)
+let c2 = checksum(by_weight)
+let c3 = checksum(by_group)
+let c4 = checksum(by_mix)
+
+print(str(len(items)) + " " + str(c1) + " " + str(c2) + " " + str(c3) + " " + str(c4))

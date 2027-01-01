@@ -5,6 +5,7 @@
 module = "fs"
 crate = "flow_std"
 version = "1.1.0"
+observability = "traced"
 
 [[api]]
 id = "fs.read_text"

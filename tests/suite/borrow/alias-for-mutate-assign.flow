@@ -1,0 +1,6 @@
+// Gán vào phần tử của list đang bị vòng for lặp phải bị E2016 (specs/language.md §4, specs/types.md §4).
+var xs = [1, 2, 3]
+for x in xs {
+    xs[0] = x + 1
+}
+print(str(xs[0]))

@@ -1,0 +1,3 @@
+// Chứng minh thiếu dấu ')' đóng biểu thức ngoặc bị từ chối bằng E1003
+let x = (1 + 2
+    print(str(x))

@@ -1,0 +1,9 @@
+// Đặt ensures trước requires ở chữ ký hàm phải báo E1001.
+fn double_pos(n: int) -> int
+    ensures result >= 0
+    requires n >= 0
+{
+    return n * 2
+}
+
+print(str(double_pos(3)))

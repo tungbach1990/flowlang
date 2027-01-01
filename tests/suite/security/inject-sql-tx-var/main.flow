@@ -1,0 +1,12 @@
+// E2020: pg.tx_query đòi câu SQL là string literal trực tiếp, không nhận biến.
+use pg
+use sql
+
+fn run_tx(n: int, tx: PgTx) -> result<int, error> {
+    let query = "select $1"
+    let rows = pg.tx_query(tx, query, [sql.int(n)])?
+    return ok(len(rows))
+}
+
+let total = pg.transaction(1, run_tx)?
+print(str(total))

@@ -1,0 +1,4 @@
+// Lambda capture biến ngoài khi gán làm giá trị fn(T) -> U phải báo E2003.
+let offset = 10
+let add_off: fn(int) -> int = x => x + offset
+print(str(add_off(5)))

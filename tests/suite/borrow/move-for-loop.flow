@@ -1,0 +1,10 @@
+// Move biến ngoài trong thân vòng for mà không gán lại phải báo E2004.
+record Bag {
+    count: int,
+}
+
+let bag = Bag { count: 4 }
+for i in list.range(0, 2) {
+    let moved = bag
+    print(str(moved.count + i))
+}

@@ -1,0 +1,3 @@
+fn pick(i: int) -> int {
+    return i + 1
+}

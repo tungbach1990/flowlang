@@ -1,0 +1,9 @@
+// Gán lại trong while không đảm bảo biến sống sau vòng (vòng có thể chạy 0 lần) -> E2004.
+var a = [1]
+let t = a
+var i = 0
+while i < 1 {
+    a = [2]
+    i += 1
+}
+print(str(len(t)) + "," + str(len(a)))

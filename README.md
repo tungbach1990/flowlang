@@ -168,7 +168,7 @@ cargo run -p flow-tools -- mutate [--limit N] [--seed N]  # đột biến file .
 cargo run -p flow-tools -- determinism  # hai tiến trình riêng phát Rust giống từng byte (codegen tất định)
 cargo run -p flow-tools -- perf-check     # compiler tuyến tính theo số hàm + trần thời gian `check`
 cargo run -p flow-tools -- bootstrap-check # phần duy nhất seed Rust phải hiểu: build flowc từ compiler-v3
-cargo run -p flow-tools -- suite           # unit + function + migration + selfbuild (bắt buộc trước khi phát hành)
+cargo run -p flow-tools -- suite           # 10 tầng, gồm cú pháp, borrow, an toàn, hiệu năng so với Rust (bắt buộc trước khi phát hành)
 cargo run -p flow-tools -- ci --quick      # chạy tay bộ gate CI (bỏ build/e2e/selfbuild; không cần remote)
 cargo run -p flow-tools -- ci              # đầy đủ: thêm check-build-parity build, e2e, selfbuild
 cargo run -p flow-tools -- benchmark      # 50 task benchmark (+ --write-kpi)
@@ -226,7 +226,7 @@ registry/*.toml         256 API, source of truth; `flow api`/`flow ai context` �
 examples/               28 chương trình mẫu
 bench/wasm/             benchmark worker pool + đường nóng kiểu game (Chrome headless)
 bench/wasm-web/         benchmark P3 (200 nhân vật + 2000 hạt) + demo web.*
-tests/suite/            bộ test hành vi (unit/function/migration), chạy bằng `flow-tools suite`
+tests/suite/            bộ test trước phát hành (tầng: tests/suite/README.md), chạy bằng `flow-tools suite`
 tests/benchmark/        50 task benchmark + harness (`tasks.toml`, chạy bằng `flow-tools`)
 docs/                   hướng dẫn viết code, api-reference (tự sinh), perf, kpi, sizes
 compiler-v3/            compiler self-host viết bằng Flow (lexer → parser → checker → IR → codegen)

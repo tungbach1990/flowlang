@@ -1,0 +1,16 @@
+use fs
+
+fn save(path: string, content: string) -> result<unit, error> {
+    fs.write_text(path, content, overwrite: true)?
+    return ok(())
+}
+
+fn load(path: string) -> result<string, error> {
+    let text = fs.read_text(path)?
+    return ok(text)
+}
+
+fn remove(path: string) -> result<int, error> {
+    let report = fs.delete(path, dry_run: false)?
+    return ok(report.count)
+}

@@ -1,0 +1,25 @@
+// Đọc kiểu copy từ inout, clone(inout), và biến cục bộ che tên inout đều hợp lệ.
+record Hop {
+    items: list<int>,
+}
+
+fn read_copy(inout n: int) -> int {
+    n += 1
+    return n
+}
+
+fn copy_box(inout b: Hop) -> Hop {
+    return clone(b)
+}
+
+fn shadow_box(inout b: Hop) -> Hop {
+    let b = Hop { items: [9, 8, 7] }
+    return b
+}
+
+var n = 4
+let r1 = read_copy(inout n)
+var b = Hop { items: [1, 2] }
+let r2 = copy_box(inout b)
+let r3 = shadow_box(inout b)
+print(str(r1) + "," + str(len(r2.items)) + "," + str(len(r3.items)))

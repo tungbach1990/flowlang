@@ -511,13 +511,13 @@ impl Conn {
     /// Client đang sống; nếu kết nối đã chết thì nối lại **một** lần.
     async fn client(&self, op: &str) -> FlowResult<(Arc<Client>, Arc<AtomicBool>, Arc<StmtCache>)> {
         let mut live = self.state.lock().await;
-        if live.dead.load(Ordering::Acquire) {
+        if live.dead.load(Ordering::Acquire) || live.client.is_closed() {
             // A timeout sent an asynchronous cancel. Prefer a clean idle connection so a late
             // cancel cannot reach the replacement client; the retired client is never reused.
             if let Some(idle) = pop_idle(self) {
                 *live = Live {
                     client: idle.client,
-                    dead: Arc::new(AtomicBool::new(false)),
+                    dead: idle.dead,
                     stmts: idle.stmts,
                 };
                 self.stats.tx_reused.fetch_add(1, Ordering::Relaxed);
@@ -601,7 +601,7 @@ impl Service for PgService {
             .filter(|(_, c)| {
                 c.state
                     .try_lock()
-                    .map(|l| l.dead.load(Ordering::Acquire))
+                    .map(|l| l.dead.load(Ordering::Acquire) || l.client.is_closed())
                     .unwrap_or(false)
             })
             .map(|(name, _)| name.clone())
@@ -1093,9 +1093,10 @@ fn grow(target: &Arc<Conn>) {
         if let Ok(permit) = t.slots.clone().try_acquire_owned() {
             let room = t.idle.lock().unwrap_or_else(|p| p.into_inner()).len() < t.slots_max;
             if room {
+                let dead = Arc::new(AtomicBool::new(false));
                 let opened = tokio::time::timeout(
                     t.connect_timeout,
-                    open(&t.config, &t.connector, Arc::new(AtomicBool::new(false))),
+                    open(&t.config, &t.connector, dead.clone()),
                 )
                 .await;
                 match opened {
@@ -1105,7 +1106,7 @@ fn grow(target: &Arc<Conn>) {
                             &t,
                             IdleConn {
                                 client: Arc::new(client),
-                                dead: Arc::new(AtomicBool::new(false)),
+                                dead,
                                 stmts: Arc::new(StmtCache::default()),
                                 since: Instant::now(),
                             },
@@ -1148,7 +1149,7 @@ where
 {
     if target.shared_busy.load(Ordering::Acquire) > 0 {
         if let Ok(permit) = target.slots.clone().try_acquire_owned() {
-            if let Some(idle) = pop_idle(&target) {
+            if let Some(mut idle) = pop_idle(&target) {
                 target.stats.borrows.fetch_add(1, Ordering::Relaxed);
                 let result = work(idle.client.clone(), idle.dead.clone(), idle.stmts.clone()).await;
                 // Quá hạn đã gửi cancel bất đồng bộ; lệnh có trạng thái phiên — đều không trả lại.
@@ -1156,7 +1157,12 @@ where
                     Ok(_) => true,
                     Err(e) => e.code != "E4002" && e.code != "E4003",
                 };
-                if clean && stateless_op(sql) && !idle.client.is_closed() {
+                if clean
+                    && stateless_op(sql)
+                    && !idle.dead.load(Ordering::Acquire)
+                    && !idle.client.is_closed()
+                {
+                    idle.since = Instant::now();
                     push_idle(&target, idle);
                 }
                 drop(permit);
@@ -1260,6 +1266,7 @@ pub struct PgTx {
 
 struct TxInner {
     client: Arc<Client>,
+    dead: Arc<AtomicBool>,
     stmts: Arc<StmtCache>,
     connector: Connector,
     closed: AtomicBool,
@@ -1338,7 +1345,7 @@ pub fn transaction<T>(
     flow_core::obs::note_api("conn", conn);
     flow_core::obs::note_api("op", "TRANSACTION");
     flow_core::obs::note_api("isolation", isolation);
-    let (permit, client, stmts) = run(OP, async move {
+    let (permit, client, dead, stmts) = run(OP, async move {
         if t2.slots.available_permits() == 0 {
             t2.stats.tx_waits.fetch_add(1, Ordering::Relaxed);
         }
@@ -1368,12 +1375,13 @@ pub fn transaction<T>(
             }
             if idle.client.batch_execute(begin).await.is_ok() {
                 t2.stats.tx_reused.fetch_add(1, Ordering::Relaxed);
-                return Ok((permit, idle.client, idle.stmts));
+                return Ok((permit, idle.client, idle.dead, idle.stmts));
             }
         }
+        let dead = Arc::new(AtomicBool::new(false));
         let client = tokio::time::timeout(
             t2.connect_timeout,
-            open(&t2.config, &t2.connector, Arc::new(AtomicBool::new(false))),
+            open(&t2.config, &t2.connector, dead.clone()),
         )
         .await
         .map_err(|_| {
@@ -1399,11 +1407,17 @@ pub fn transaction<T>(
             .batch_execute(begin)
             .await
             .map_err(|e| map_error(OP, &e))?;
-        Ok((permit, Arc::new(client), Arc::new(StmtCache::default())))
+        Ok((
+            permit,
+            Arc::new(client),
+            dead,
+            Arc::new(StmtCache::default()),
+        ))
     })?;
     let tx = PgTx {
         inner: Arc::new(TxInner {
             client,
+            dead,
             stmts,
             connector: target.connector.clone(),
             closed: AtomicBool::new(false),
@@ -1447,6 +1461,7 @@ pub fn transaction<T>(
         if done.is_ok()
             && !flow_core::runtime::cancelled()
             && !inner.tainted.load(Ordering::Acquire)
+            && !inner.dead.load(Ordering::Acquire)
             && !inner.client.is_closed()
             && matches!(
                 tokio::time::timeout(
@@ -1461,7 +1476,7 @@ pub fn transaction<T>(
             if idle.len() < pool.slots_max {
                 idle.push(IdleConn {
                     client: inner.client.clone(),
-                    dead: Arc::new(AtomicBool::new(false)),
+                    dead: inner.dead.clone(),
                     // DISCARD ALL đã xoá statement phía server ⇒ cache client cũng phải mới.
                     stmts: Arc::new(StmtCache::default()),
                     since: Instant::now(),
@@ -2000,6 +2015,86 @@ mod tests {
         assert!(idle_usable_state(false, false, old, Duration::ZERO));
         // Biên: đúng bằng ttl thì coi là hết hạn.
         assert!(!idle_usable_state(false, false, ttl, ttl));
+    }
+
+    /// Hồi quy **opt-in**: `IdleConn` được nâng lên `Live` phải giữ nguyên `dead` từ `open(...)`
+    /// và `PgService::health()` / `Conn::client()` phải phát hiện khi server đóng kết nối.
+    ///
+    /// ```text
+    /// FLOW_TEST_PG_URL=postgresql://… cargo test -p flow-std --features db-postgres \
+    ///   --lib pg::tests::promoted_idle_conn_detects_server_close -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "cần server PostgreSQL thật (FLOW_TEST_PG_URL)"]
+    fn promoted_idle_conn_detects_server_close() {
+        let Ok(url) = std::env::var("FLOW_TEST_PG_URL") else {
+            panic!("đặt FLOW_TEST_PG_URL");
+        };
+        let name = "promoted_dead";
+        connect(
+            &url,
+            name,
+            "disable",
+            2,
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+            Duration::ZERO,
+        )
+        .unwrap_or_else(|e| panic!("connect: {}", e.message));
+
+        transaction(
+            (),
+            |(), tx| {
+                let rows = tx_query(&tx, "select 1 as one", &[], Duration::from_secs(5), 10)?;
+                assert_eq!(rows.len(), 1);
+                Ok(())
+            },
+            name,
+            "read_committed",
+        )
+        .unwrap_or_else(|e| panic!("transaction: {} {}", e.code, e.message));
+
+        let err = query(
+            "select pg_sleep(0.2)",
+            &[],
+            name,
+            Duration::from_millis(20),
+            10,
+        )
+        .expect_err("phải quá hạn");
+        assert_eq!(err.code, "E4002", "{}", err.message);
+
+        let rows = query("select 1 as one", &[], name, Duration::from_secs(5), 10)
+            .unwrap_or_else(|e| panic!("nâng idle: {} {}", e.code, e.message));
+        assert_eq!(rows.len(), 1);
+
+        let _ = query(
+            "select pg_terminate_backend(pg_backend_pid())",
+            &[],
+            name,
+            Duration::from_secs(5),
+            10,
+        );
+
+        let mut degraded = false;
+        for _ in 0..40 {
+            if matches!(
+                PgService.health(),
+                ServiceHealth::Degraded(ref msg) if msg.contains(name)
+            ) {
+                degraded = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            degraded,
+            "PgService::health() phải báo Degraded sau pg_terminate_backend"
+        );
+
+        let rows = query("select 1 as one", &[], name, Duration::from_secs(5), 10)
+            .unwrap_or_else(|e| panic!("tự nối lại thất bại: {} {}", e.code, e.message));
+        assert_eq!(rows.len(), 1);
     }
 
     #[test]

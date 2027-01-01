@@ -1,0 +1,27 @@
+// Thứ tự đánh giá đối số từ trái sang phải (specs/language.md §9), kể cả khi kết hợp inout.
+fn tag(label: string, val: int) -> int {
+    print("arg:" + label)
+    return val
+}
+
+fn combine(a: int, b: int, c: int) -> int {
+    print("body")
+    return a * 100 + b * 10 + c
+}
+
+fn bump_and_add(inout acc: int, delta: int) -> int {
+    acc += delta
+    return acc
+}
+
+fn read_acc(x: int) -> int {
+    print("read:" + str(x))
+    return x + 5
+}
+
+let res = combine(tag("first", 1), tag("second", 2), tag("third", 3))
+print(res)
+
+var acc = 10
+let after = bump_and_add(inout acc, read_acc(acc))
+print(str(acc) + "," + str(after))

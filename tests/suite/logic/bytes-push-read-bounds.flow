@@ -1,0 +1,97 @@
+// Kiểm tra bytes push/read (u8, u16, u32, f32), slice, to_string ở đúng biên và bắt E4005 khi ngoài biên.
+var b = bytes.new()
+print(str(bytes.len(b)) + " " + bytes.to_text(b) + " " + str(bytes.to_string(b)? == ""))
+
+bytes.push(b, 0)?
+bytes.push(b, 255)?
+bytes.push_u16(b, 0)?
+bytes.push_u16(b, 65535)?
+bytes.push_u32(b, 0)?
+bytes.push_u32(b, 4294967295)?
+bytes.push_f32(b, 1.5)?
+bytes.push_f32(b, -0.5)?
+
+print(str(bytes.len(b)) + " " + bytes.to_text(b))
+print(str(bytes.u16(b, 2)?) + " " + str(bytes.u16(b, 4)?) + " " + str(bytes.u32(b, 6)?) + " " + str(bytes.u32(b, 10)?) + " " + str(bytes.f32(b, 14)?) + " " + str(bytes.f32(b, 18)?))
+print(str(bytes.len(bytes.slice(b, 0, 0)?)) + " " + str(bytes.len(bytes.slice(b, 22, 22)?)) + " " + bytes.to_hex(bytes.slice(b, 0, 2)?))
+
+var codes: list<string> = []
+try {
+    bytes.push(b, -1)?
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    bytes.push(b, 256)?
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    bytes.push_u16(b, -1)?
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    bytes.push_u16(b, 65536)?
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    bytes.push_u32(b, -1)?
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    bytes.push_u32(b, 4294967296)?
+} catch e {
+    list.push(codes, e.code)
+}
+let huge = 10000000000.0 * 10000000000.0 * 10000000000.0 * 10000000000.0
+try {
+    bytes.push_f32(b, huge)?
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    print(bytes.u16(b, -1)?)
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    print(bytes.u16(b, 21)?)
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    print(bytes.u32(b, 19)?)
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    print(bytes.f32(b, 19)?)
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    print(bytes.to_text(bytes.slice(b, -1, 1)?))
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    print(bytes.to_text(bytes.slice(b, 3, 2)?))
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    print(bytes.to_text(bytes.slice(b, 0, 23)?))
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    let bad_utf8 = bytes.from_hex("fffe")?
+    print(bytes.to_string(bad_utf8)?)
+} catch e {
+    list.push(codes, e.code)
+}
+print(str.join(codes, " "))
+print(str(bytes.len(b)))

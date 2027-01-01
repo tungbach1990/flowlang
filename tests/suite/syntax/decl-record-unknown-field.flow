@@ -1,0 +1,7 @@
+// Khởi tạo record với field không tồn tại phải báo E2009.
+record Tag {
+    name: string,
+}
+
+let t = Tag { name: "v1", extra: 9 }
+print(t.name)

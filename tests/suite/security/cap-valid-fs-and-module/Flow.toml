@@ -1,0 +1,9 @@
+[project]
+name = "cap-valid-fs-and-module"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"fs.read" = ["work/**"]
+"fs.write" = ["work/**"]
+"fs.delete" = ["work/**"]

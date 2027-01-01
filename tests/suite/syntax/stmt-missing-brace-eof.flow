@@ -1,0 +1,3 @@
+// Chứng minh thiếu dấu '}' đóng khối ở cuối file (EOF) bị từ chối bằng E1002
+if true {
+    print("chưa đóng")

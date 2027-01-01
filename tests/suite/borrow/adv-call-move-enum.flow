@@ -1,0 +1,15 @@
+// Constructor enum move cùng một record hai lần phải báo E2004.
+record Item {
+    score: int,
+}
+
+enum Pair {
+    Both(first: Item, second: Item),
+}
+
+let it = Item { score: 5 }
+let p = Pair.Both(it, it)
+let total = match p {
+    Pair.Both(a, b) => a.score + b.score,
+}
+print(str(total))

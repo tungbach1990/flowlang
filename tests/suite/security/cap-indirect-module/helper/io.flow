@@ -1,0 +1,6 @@
+use fs
+
+fn load(path: string) -> result<string, error> {
+    let text = fs.read_text(path)?
+    return ok(text)
+}

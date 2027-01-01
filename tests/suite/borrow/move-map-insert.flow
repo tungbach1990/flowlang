@@ -1,0 +1,10 @@
+// map.insert move giá trị vào map; dùng lại biến đã chèn phải báo E2004.
+record Entry {
+    id: int,
+}
+
+var tbl: map<string, Entry> = {}
+let entry = Entry { id: 9 }
+map.insert(tbl, "k", entry)
+print(str(map.len(tbl)))
+print(str(entry.id))

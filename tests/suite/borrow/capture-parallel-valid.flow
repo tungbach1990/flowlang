@@ -1,0 +1,21 @@
+// parallel hợp lệ: mượn chung biến let và var bên ngoài chỉ đọc, sửa biến var cục bộ trong thân, và dùng sau clone(w.a) (specs/language.md §6).
+record State {
+    a: list<int>,
+    b: list<int>,
+}
+
+let nums = [10, 20, 30]
+var bonus = 5
+let state = State { a: [1, 2], b: [3, 4, 5] }
+let copied_a = clone(state.a)
+
+parallel item in [1, 2, 3] limit 2 {
+    var local = item * bonus + len(nums) + len(state.b)
+    local += 1
+    if local <= 0 {
+        fail("unreachable")
+    }
+}
+
+bonus += 1
+print("after_parallel=" + str(len(nums)) + "," + str(bonus) + "," + str(len(copied_a)) + "," + str(len(state.a)) + "," + str(len(state.b)))

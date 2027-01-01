@@ -1,0 +1,12 @@
+// Hai đối số inout vào cùng một list dù chỉ số khác nhau phải bị từ chối bằng E2017 (specs/language.md §4.1).
+fn swap_int(inout a: int, inout b: int) {
+    let tmp = a
+    a = b
+    b = tmp
+}
+
+var xs = [1, 2, 3]
+let i = 0
+let j = 2
+swap_int(inout xs[i], inout xs[j])
+print(str(xs[0]))

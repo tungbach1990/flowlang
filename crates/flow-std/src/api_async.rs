@@ -328,8 +328,57 @@ async fn serve_one(
         }
     };
 
+    let (head, header_end) = match within_deadline(
+        tokio::time::timeout(HEADER_DEADLINE, read_head(stream, buffer)).await,
+        "timeout: hết hạn đọc request",
+    ) {
+        Ok(value) => value,
+        Err(error) => {
+            flow_core::obs::begin_trace("request", "http");
+            write_error(stream, &error).await;
+            flow_core::obs::end_trace(&Err(error.clone()));
+            return Err(error);
+        }
+    };
+    // Từ chối theo `Content-Length`, trước khi đọc body vào bộ nhớ.
+    if head.content_length > state.max_body {
+        let error = FlowError::new("E4005", "too_large: body vượt max_body của service");
+        flow_core::obs::begin_trace("request", "http");
+        write_error(stream, &error).await;
+        flow_core::obs::end_trace(&Err(error.clone()));
+        return Err(error);
+    }
+
+    // Nhận diện gRPC trước khi mở trace để không gọi `begin_trace` chồng lên trace HTTP
+    // (tránh rò `active_now` và `TASK_NOTES`).
+    let grpc_content_type = head
+        .headers
+        .get("content-type")
+        .cloned()
+        .unwrap_or_default();
+    let grpc_service = stream
+        .local_addr()
+        .ok()
+        .and_then(|local| crate::api::service_for_listener(&local.to_string()))
+        .unwrap_or_default();
+    if crate::grpc::is_grpc_request(&grpc_content_type)
+        && crate::grpc::find(&head.path, &grpc_service).is_some()
+    {
+        return serve_grpc(
+            stream,
+            state,
+            buffer,
+            served,
+            head,
+            header_end,
+            grpc_service,
+            grpc_content_type,
+        )
+        .await;
+    }
+
     flow_core::obs::begin_trace("request", "http");
-    let result = serve_request(stream, state, buffer, served, waited_us).await;
+    let result = serve_request(stream, state, buffer, served, waited_us, head, header_end).await;
     // `end_trace` nhận `FlowResult<()>`: giữ kết nối không phải là lỗi.
     let status = match &result {
         Ok(_) => Ok(()),
@@ -427,105 +476,101 @@ fn keep_alive_allowed(head: &ParsedHead, state: &State, served: usize) -> bool {
     head.version >= 1 || has("keep-alive")
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn serve_grpc(
+    stream: &mut TcpStream,
+    state: &State,
+    buffer: &mut Vec<u8>,
+    served: usize,
+    head: ParsedHead,
+    header_end: usize,
+    grpc_service: String,
+    grpc_content_type: String,
+) -> FlowResult<Next> {
+    let payload = match within_deadline(
+        tokio::time::timeout(
+            BODY_DEADLINE,
+            read_body_bytes(stream, buffer, header_end, head.content_length),
+        )
+        .await,
+        "timeout: hết hạn đọc body gRPC",
+    ) {
+        Ok(value) => value,
+        Err(error) => {
+            flow_core::obs::begin_trace("grpc", "unary");
+            write_error(stream, &error).await;
+            flow_core::obs::end_trace(&Err(error.clone()));
+            return Err(error);
+        }
+    };
+    let keep_alive = keep_alive_allowed(&head, state, served);
+    // Trace riêng cho gRPC (specs/observability.md): `kind: "grpc"`, kèm path + status.
+    // Tên metric theo method cần tên `&'static str` nên v1 chỉ ghi trong trace.
+    flow_core::obs::begin_trace("grpc", "unary");
+    flow_core::obs::note_current("path", &head.path);
+    flow_core::obs::note_current("grpc_method", crate::grpc::method_of(&head.path));
+    flow_core::obs::note_current("req_bytes", payload.len().to_string());
+    let span = flow_core::obs::span("grpc.response");
+    let mut outcome: FlowResult<()> = Ok(());
+    let ctx = flow_core::obs::current_ctx();
+    let route_path = head.path.clone();
+    let route_service = grpc_service;
+    let content_type = grpc_content_type;
+    // Handler gRPC là hàm Flow đồng bộ: chạy trên blocking pool để không giữ worker tokio (#25, docs/pony.md S6).
+    let dispatched = flow_core::runtime::blocking_call(move || {
+        if let Some(ctx) = &ctx {
+            flow_core::obs::adopt(ctx);
+        }
+        Ok(crate::grpc::dispatch(
+            &route_path,
+            &route_service,
+            &content_type,
+            &payload,
+        ))
+    })
+    .await;
+    let dispatched = match dispatched {
+        Ok(value) => value,
+        Err(error) => {
+            flow_core::obs::end(span);
+            let failed: FlowResult<()> = Err(error.clone());
+            flow_core::obs::end_trace(&failed);
+            return Err(error);
+        }
+    };
+    if let Some(response) = dispatched {
+        let status = response.grpc_status();
+        flow_core::obs::note_current("grpc_status", status.to_string());
+        flow_core::obs::note_current("res_bytes", response.body.len().to_string());
+        if status != crate::grpc::STATUS_OK {
+            outcome = Err(FlowError::new("E4014", format!("grpc-status {status}")));
+        }
+        let written = write_grpc(stream, &response, keep_alive).await;
+        if let Err(error) = &written {
+            if outcome.is_ok() {
+                outcome = Err(error.clone());
+            }
+        }
+        flow_core::obs::end(span);
+        flow_core::obs::end_trace(&outcome);
+        written?;
+        return Ok(Next::keep(keep_alive));
+    }
+    flow_core::obs::end(span);
+    flow_core::obs::end_trace(&outcome);
+    Ok(Next::keep(keep_alive))
+}
+
 async fn serve_request(
     stream: &mut TcpStream,
     state: &State,
     buffer: &mut Vec<u8>,
     served: usize,
     waited_us: u128,
+    head: ParsedHead,
+    header_end: usize,
 ) -> FlowResult<Next> {
     let read_span = flow_core::obs::phase("phase.read_request");
-    let (head, header_end) = match within_deadline(
-        tokio::time::timeout(HEADER_DEADLINE, read_head(stream, buffer)).await,
-        "timeout: hết hạn đọc request",
-    ) {
-        Ok(value) => value,
-        Err(error) => return abort_read(stream, read_span, error).await,
-    };
-    // Từ chối theo `Content-Length`, trước khi đọc body vào bộ nhớ.
-    if head.content_length > state.max_body {
-        let error = FlowError::new("E4005", "too_large: body vượt max_body của service");
-        return abort_read(stream, read_span, error).await;
-    }
-    // gRPC unary (P4.7b): payload là **byte tuỳ ý**, không đi qua `String` được. Nhận diện
-    // bằng `Content-Type` **trước** khi đọc body, đọc thẳng ra `Vec<u8>`, ghi thẳng ra socket.
-    let grpc_content_type = head
-        .headers
-        .get("content-type")
-        .cloned()
-        .unwrap_or_default();
-    let grpc_service = stream
-        .local_addr()
-        .ok()
-        .and_then(|local| crate::api::service_for_listener(&local.to_string()))
-        .unwrap_or_default();
-    if crate::grpc::is_grpc_request(&grpc_content_type)
-        && crate::grpc::find(&head.path, &grpc_service).is_some()
-    {
-        let payload = match within_deadline(
-            tokio::time::timeout(
-                BODY_DEADLINE,
-                read_body_bytes(stream, buffer, header_end, head.content_length),
-            )
-            .await,
-            "timeout: hết hạn đọc body gRPC",
-        ) {
-            Ok(value) => value,
-            Err(error) => return abort_read(stream, read_span, error).await,
-        };
-        flow_core::obs::end(read_span);
-        let keep_alive = keep_alive_allowed(&head, state, served);
-        // Trace riêng cho gRPC (specs/observability.md): `kind: "grpc"`, kèm path + status.
-        // Tên metric theo method cần tên `&'static str` nên v1 chỉ ghi trong trace.
-        flow_core::obs::begin_trace("grpc", "unary");
-        flow_core::obs::note_current("path", &head.path);
-        flow_core::obs::note_current("grpc_method", crate::grpc::method_of(&head.path));
-        flow_core::obs::note_current("req_bytes", payload.len().to_string());
-        let span = flow_core::obs::span("grpc.response");
-        let mut outcome: FlowResult<()> = Ok(());
-        let ctx = flow_core::obs::current_ctx();
-        let route_path = head.path.clone();
-        let route_service = grpc_service.clone();
-        let content_type = grpc_content_type.clone();
-        // Handler gRPC là hàm Flow đồng bộ: chạy trên blocking pool để không giữ worker tokio (#25, docs/pony.md S6).
-        let dispatched = flow_core::runtime::blocking_call(move || {
-            if let Some(ctx) = &ctx {
-                flow_core::obs::adopt(ctx);
-            }
-            Ok(crate::grpc::dispatch(
-                &route_path,
-                &route_service,
-                &content_type,
-                &payload,
-            ))
-        })
-        .await;
-        let dispatched = match dispatched {
-            Ok(value) => value,
-            Err(error) => {
-                flow_core::obs::end(span);
-                let failed: FlowResult<()> = Err(error.clone());
-                flow_core::obs::end_trace(&failed);
-                return Err(error);
-            }
-        };
-        if let Some(response) = dispatched {
-            let status = response.grpc_status();
-            flow_core::obs::note_current("grpc_status", status.to_string());
-            flow_core::obs::note_current("res_bytes", response.body.len().to_string());
-            if status != crate::grpc::STATUS_OK {
-                outcome = Err(FlowError::new("E4014", format!("grpc-status {status}")));
-            }
-            let written = write_grpc(stream, &response, keep_alive).await;
-            flow_core::obs::end(span);
-            flow_core::obs::end_trace(&outcome);
-            written?;
-            return Ok(Next::keep(keep_alive));
-        }
-        flow_core::obs::end(span);
-        flow_core::obs::end_trace(&outcome);
-        return Ok(Next::keep(keep_alive));
-    }
     let body = match within_deadline(
         tokio::time::timeout(
             BODY_DEADLINE,
@@ -750,15 +795,18 @@ async fn write_grpc(
     });
     let mut bytes = head.into_bytes();
     bytes.extend_from_slice(&response.body);
-    tokio::time::timeout(WRITE_DEADLINE, stream.write_all(&bytes))
-        .await
-        .map_err(|_| FlowError::new("E4001", "timeout: hết hạn ghi response gRPC"))?
-        .map_err(|e| FlowError::new("E4001", format!("không ghi được response gRPC: {e}")))?;
-    stream
-        .flush()
-        .await
-        .map_err(|e| FlowError::new("E4001", format!("không flush được: {e}")))?;
-    Ok(())
+    tokio::time::timeout(WRITE_DEADLINE, async {
+        stream
+            .write_all(&bytes)
+            .await
+            .map_err(|e| FlowError::new("E4001", format!("không ghi được response gRPC: {e}")))?;
+        stream
+            .flush()
+            .await
+            .map_err(|e| FlowError::new("E4001", format!("không flush được: {e}")))
+    })
+    .await
+    .map_err(|_| FlowError::new("E4001", "timeout: hết hạn ghi response gRPC"))?
 }
 
 /// Đọc body theo `Content-Length` dạng **byte thô** và giữ byte thừa cho request kế tiếp.

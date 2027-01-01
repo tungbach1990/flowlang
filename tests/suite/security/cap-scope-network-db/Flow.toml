@@ -1,0 +1,10 @@
+[project]
+name = "cap-scope-network-db"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"network.http" = ["allowed.example:443/**"]
+"net.listen" = ["127.0.0.1:18080"]
+"db.postgres" = ["db.allowed:5432"]
+"db.redis" = ["redis.allowed:6379"]

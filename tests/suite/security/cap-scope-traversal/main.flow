@@ -1,0 +1,5 @@
+// E3002: đường dẫn data/../escape.txt sau chuẩn hoá thoát khỏi scope data/**.
+use fs
+
+fs.write_text("data/../escape.txt", "leak", overwrite: true)?
+print("ok")

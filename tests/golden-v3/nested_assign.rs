@@ -6,6 +6,9 @@ use flow_core::{FlowError, FlowResult};
 use flow_core::core::ListPush;
 use flow_core::flow_string::{ToFlow, ToRust};
 thread_local! { static __FLOW_LINE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+thread_local! { static __FLOW_STACK: flow_core::runtime::StackCache = const { flow_core::runtime::StackCache::new() }; }
+#[inline(always)]
+fn __flow_enter() { __FLOW_STACK.with(|stack| stack.enter()); }
 fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
     match result {
         Err(e) if e.code == "E4005" || e.message.contains("index out of bounds") => {
@@ -38,12 +41,12 @@ struct Wave {
 }
 
 fn spawn(name: flow_core::FlowString) -> Enemy {
-    flow_core::runtime::enter();
+    __flow_enter();
     return Enemy { pos: Vec2 { x: 0f64, y: 0f64 }, vx: 10f64, hp: 3i64, name: name.clone() };
 }
 
 fn step(wave: Wave, dt: f64) -> Wave {
-    flow_core::runtime::enter();
+    __flow_enter();
     let mut w: Wave = wave;
     let mut i: i64 = 0i64;
     while (i < (w.enemies.len() as i64)) {

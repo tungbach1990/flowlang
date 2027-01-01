@@ -1,0 +1,4 @@
+// Chia i64::MIN cho -1 tràn số phải báo E4005 lúc chạy (specs/types.md §1).
+let min_i = -9223372036854775807 - 1
+let neg1 = -1
+print(min_i / neg1)

@@ -1,0 +1,10 @@
+// clone(r) trên result không move r và giữ kiểu result<T, error>.
+fn copy_res(r: result<int, error>) -> result<int, error> {
+    return clone(r)
+}
+
+let r: result<int, error> = ok(7)
+let a = clone(r)?
+let b = clone(r)?
+let c = copy_res(r)?
+print(str(a) + "," + str(b) + "," + str(c))

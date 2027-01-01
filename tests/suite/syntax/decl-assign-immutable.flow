@@ -1,0 +1,4 @@
+// Gán lại giá trị vào biến let (bất biến) phải báo E2002.
+let count = 1
+count = 2
+print(str(count))

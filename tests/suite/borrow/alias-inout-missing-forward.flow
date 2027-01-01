@@ -1,0 +1,12 @@
+// Chuyển tiếp tham số inout sang hàm con nhưng thiếu từ khoá inout ở lời gọi phải bị E2017 (specs/language.md §4.1).
+fn inner(inout n: int) {
+    n += 1
+}
+
+fn outer(inout n: int) {
+    inner(n)
+}
+
+var v = 0
+outer(inout v)
+print(str(v))

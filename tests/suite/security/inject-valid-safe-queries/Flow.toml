@@ -1,0 +1,8 @@
+[project]
+name = "inject-valid-safe-queries"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"db.postgres" = ["db.allowed:5432"]
+"db.redis" = ["redis.allowed:6379"]

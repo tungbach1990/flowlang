@@ -1,0 +1,69 @@
+// Gán lại làm sống lại, shadow, clone (list/map/record/bytes), push/insert/record literal/toán tử ? với clone — kiểm giá trị chống alias.
+record Bag {
+    items: list<int>,
+    tag: string,
+}
+
+// 1. Gán lại biến đã move làm sống lại; sửa hai bản độc lập
+var xs = [1, 2]
+var ys = xs
+list.push(ys, 3)
+xs = [10, 20]
+list.push(xs, 30)
+print("revive:" + str(len(ys)) + "," + str(ys[2]) + "|" + str(len(xs)) + "," + str(xs[2]))
+
+// 2. Shadow tên biến đã move
+let sh = [7, 8]
+let kept_sh = sh
+let sh = [9]
+print("shadow:" + str(len(kept_sh)) + "," + str(kept_sh[0]) + "|" + str(len(sh)) + "," + str(sh[0]))
+
+// 3. Clone list, map, record, bytes và sửa riêng từng bản
+var a_list = [1, 2]
+let b_list = clone(a_list)
+list.push(a_list, 99)
+print("clone_list:" + str(len(a_list)) + "," + str(a_list[2]) + "|" + str(len(b_list)) + "," + str(b_list[1]))
+
+var a_map: map<string, int> = {"k": 1}
+let b_map = clone(a_map)
+map.insert(a_map, "k", 42)
+map.insert(a_map, "z", 2)
+var bk = 0
+if let v = map.get(b_map, "k") {
+    bk = v
+}
+print("clone_map:" + str(map.len(a_map)) + "|" + str(map.len(b_map)) + "," + str(bk))
+
+var a_bag = Bag { items: [5], tag: "goc" }
+let b_bag = clone(a_bag)
+a_bag.items = [5, 6]
+a_bag.tag = "sua"
+print("clone_rec:" + a_bag.tag + "," + str(len(a_bag.items)) + "|" + b_bag.tag + "," + str(len(b_bag.items)))
+
+var a_bytes = bytes.from_string("ab")
+let b_bytes = clone(a_bytes)
+bytes.push(a_bytes, 99)?
+print("clone_bytes:" + str(bytes.len(a_bytes)) + "," + bytes.to_string(a_bytes)? + "|" + str(bytes.len(b_bytes)) + "," + bytes.to_string(b_bytes)?)
+
+// 4. list.push, map.insert, record literal với clone
+var rows: list<Bag> = []
+var tbl: map<string, Bag> = {}
+var item = Bag { items: [1], tag: "v1" }
+list.push(rows, clone(item))
+map.insert(tbl, "one", clone(item))
+let holder_lit = Bag { items: clone(item.items), tag: "lit" }
+item.items = [1, 2, 3]
+item.tag = "v2"
+var tbl_len = 0
+if let got = map.get(tbl, "one") {
+    tbl_len = len(got.items)
+}
+print("containers:" + str(len(rows[0].items)) + "," + rows[0].tag + "|" + str(tbl_len) + "|" + str(len(holder_lit.items)) + "|" + str(len(item.items)) + "," + item.tag)
+
+// 5. Toán tử ? trên hai result độc lập (clone(res): ca move-result-clone)
+let res: result<list<int>, error> = ok([10, 20])
+let same: result<list<int>, error> = ok([10, 20])
+var first = same?
+list.push(first, 30)
+let second = res?
+print("try_op:" + str(len(first)) + "," + str(first[2]) + "|" + str(len(second)) + "," + str(second[1]))

@@ -1,0 +1,4 @@
+// Gán qua chỉ số trên kiểu không phải list phải báo E2003.
+var x = 1
+x[0] = 2
+print(str(x))

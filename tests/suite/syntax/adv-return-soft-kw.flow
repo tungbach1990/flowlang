@@ -1,0 +1,30 @@
+fn get_job() -> string {
+    let job = "ok"
+    return job
+}
+
+fn get_limit() -> int {
+    let limit = 42
+    return limit
+}
+
+fn bare_return(flag: bool) {
+    if flag {
+        return
+        let after = 1
+        print(str(after))
+    }
+    print("after")
+}
+
+fn keep_dur(d: duration) -> int {
+    return 1
+}
+
+print(get_job())
+print(str(get_limit()))
+bare_return(true)
+bare_return(false)
+let f = 1.5
+print(str(f))
+print(str(keep_dur(5ms)))

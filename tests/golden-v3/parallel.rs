@@ -6,6 +6,9 @@ use flow_core::{FlowError, FlowResult};
 use flow_core::core::ListPush;
 use flow_core::flow_string::{ToFlow, ToRust};
 thread_local! { static __FLOW_LINE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+thread_local! { static __FLOW_STACK: flow_core::runtime::StackCache = const { flow_core::runtime::StackCache::new() }; }
+#[inline(always)]
+fn __flow_enter() { __FLOW_STACK.with(|stack| stack.enter()); }
 fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
     match result {
         Err(e) if e.code == "E4005" || e.message.contains("index out of bounds") => {
@@ -58,7 +61,7 @@ async fn __flow_main() -> FlowResult<()> {
                             let _flow_permit = __flow_permit;
                             let url = __flow_item;
                             let __flow_result: FlowResult<()> = flow_core::runtime::block_on(async move {
-                                flow_core::runtime::enter();
+                                __flow_enter();
                                     let __flow_try: FlowResult<()> = async {
                                             __FLOW_LINE.with(|c| c.set(13));
                                             let r: flow_std::http::HttpResponse = flow_core::obs::call_result_async("http.get", async { flow_core::runtime::cancellable(async { flow_std::http::get_async(&url.clone(), std::time::Duration::from_millis(3000u64), 0i64, &(std::collections::BTreeMap::<String, String>::new()).to_rust()).await }).await }).await?;

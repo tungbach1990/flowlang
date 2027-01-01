@@ -1,0 +1,10 @@
+// Truyền inout chính list đang bị vòng for lặp phải bị E2016 (specs/language.md §4.1).
+fn append_zero(inout xs: list<int>) {
+    list.push(xs, 0)
+}
+
+var xs = [1, 2]
+for x in xs {
+    append_zero(inout xs)
+}
+print(str(len(xs)))

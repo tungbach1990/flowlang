@@ -88,7 +88,7 @@ Một span hoàn tất sinh đúng một dòng JSON trên stderr (qua exporter �
 | `thread` | định danh thread ổn định trong process |
 | `start_us` | **offset bắt đầu so với gốc trace**, micro giây (tương đương `span.start.us` của Elastic APM) — đủ để vẽ waterfall dưới ms |
 | `dur_us` | thời lượng (wall), micro giây |
-| `cpu_us` | **CPU time của thread** trong span (user+kernel), micro giây. `dur_us - cpu_us` = thời gian bị chặn. Đo bằng `GetThreadTimes`/`clock_gettime(CLOCK_THREAD_CPUTIME_ID)`; lỗi syscall ⇒ 0. Windows phân giải ~15,6 ms |
+| `cpu_us` | **CPU time của thread** trong span (user+kernel), micro giây. `dur_us - cpu_us` = thời gian bị chặn. Chỉ đo khi bật `[observability]` (`obs_http::start`) hoặc xuất span ra stderr (`FLOW_OBS=stderr` / `flow run --trace`); ngược lại ⇒ 0 (caller đọc trực tiếp `obs::recent_spans()` mà không bật các đường trên cũng thấy `0`). Đo bằng `GetThreadTimes`/`clock_gettime(CLOCK_THREAD_CPUTIME_ID)`; lỗi syscall ⇒ 0. Windows phân giải ~15,6 ms |
 | `alloc_bytes`, `alloc_count` | **RAM thật của span**: byte và số lần cấp phát của thread trong span (global allocator đếm, thread-local). Là *churn*, không phải RSS. Chỉ bật khi feature `alloc-stats` (compiler bật khi chương trình có `[observability]`); thiếu feature ⇒ 0 |
 | `status` | `ok`, `error`, `aborted` (`aborted` = `return`/`?`/cancel cắt ngang) |
 | `code`, `error` | chỉ khi `status = error`; đã sanitize |
@@ -157,12 +157,23 @@ trong cùng một API cần ETW/eBPF (ngoài V1).
 
 Registry là source of truth. Mỗi API khai báo:
 
-- `observability = "traced" | "pure"` — **không** có giá trị `off`.
+- `observability = "traced" | "pure"` — **không** có giá trị `off`. Có thể đặt ở đầu file
+  `registry/<module>.toml` để áp dụng cho cả module và ghi đè ở từng `[[api]]`; bắt buộc có
+  giá trị sau kế thừa (thiếu hoặc giá trị lạ là lỗi `check-m0`). Khoá này độc lập với
+  `pure = true` của contract `requires`/`ensures` (ví dụ `json.*` thuần cho contract nhưng vẫn
+  bắt buộc `observability = "traced"`).
 - `fields` — danh sách field được phép ghi (xem §4).
 
-Phạm vi bắt buộc: `fs.*`, `http.*`, `process.*`, `os.env.get`, `json.*`, `desktop.*`,
-`vision.*`, `gui.*`, `print`, `log.*`. Không tạo span cho toán tử, `list.*`, `str.*` — đó là
-biểu thức thuần, span cho chúng chỉ làm nhiễu APM và tăng overhead.
+Phạm vi `observability = "pure"` (codegen không bọc span `obs::call_*`): `core.bytes.*`,
+`core.str.*`, `core.list.*`, `core.map.*`, `core.path.*` (chỉ xử lý chuỗi), `core.time.*`,
+`core.now`, `core.now_ms`, các hàm tính toán thuần trong RAM của `core`, và `math.*`. Không tạo
+span cho toán tử và các hàm thuần này — span cho chúng chỉ làm nhiễu APM và tăng overhead.
+
+Phạm vi bắt buộc `observability = "traced"` (`check-m0` báo lỗi nếu khai `"pure"`): mọi API có
+`capabilities` không rỗng, có `destructive = true`, hoặc thuộc `fs.*`, `http.get`, `http.post`,
+`http.post_bytes`, `http.download`, `http.serve`, `process.*`, `os.env.get`, `json.*`, `sql.*`,
+`desktop.*`, `vision.*`, `gui.*`, `pg.*`, `redis.*`, `ws.*`, `core.print`, `core.sleep`,
+`log.*`. Các API còn lại mặc định giữ `"traced"`.
 
 `pg.*` (và `sql.*` khi gọi qua registry) đi qua wrapper chung `flow_core::obs::call_result`/`call_value`
 của codegen: span mang **id API** và mã lỗi, **không** mang đối số (không SQL, không tham số, không URL).

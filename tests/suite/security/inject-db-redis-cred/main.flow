@@ -1,0 +1,5 @@
+// E2021: redis.connect cấm URL literal chứa mật khẩu (kể cả dạng :password@host).
+use redis
+
+redis.connect("redis://:secret123@localhost:6379", tls: "disable")?
+print("ok")

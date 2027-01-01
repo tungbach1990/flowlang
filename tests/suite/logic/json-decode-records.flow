@@ -1,0 +1,50 @@
+// json.decode/stringify: record lồng, option (thiếu khoá và null), enum, map, type_, lỗi sai kiểu/thiếu khoá/null.
+use json
+
+enum Role { Admin, Member }
+
+record Addr {
+    city: string,
+    zip: option<string>,
+}
+
+record User {
+    id: int,
+    type_: string,
+    score: float,
+    role: Role,
+    addr: Addr,
+    tags: list<string>,
+    meta: map<string, int>,
+    note: option<string>,
+}
+
+let raw = "{\"id\":\"old\",\"id\":42,\"type\":\"pro\",\"score\":5,\"role\":\"Admin\",\"addr\":{\"city\":\"Hanoi\"},\"tags\":[\"x\",\"y\"],\"meta\":{\"b\":2,\"a\":1},\"note\":null,\"extra\":[1,2]}"
+let u: User = json.decode(raw)
+let s = json.stringify(u)
+print(s)
+
+let u2: User = json.decode(s)
+print(u == u2)
+
+let tree = json.parse(s)
+if let city = json.get_at(tree, "addr.city") {
+    print(str(city))
+}
+
+let bad_cases = [
+    "{\"id\":1,\"type\":\"pro\",\"score\":1,\"role\":\"Admin\",\"addr\":{\"city\":123},\"tags\":[],\"meta\":{}}",
+    "{\"id\":1,\"score\":1,\"role\":\"Admin\",\"addr\":{\"city\":\"H\"},\"tags\":[],\"meta\":{}}",
+    "{\"id\":null,\"type\":\"pro\",\"score\":1,\"role\":\"Admin\",\"addr\":{\"city\":\"H\"},\"tags\":[],\"meta\":{}}",
+    "{\"id\":1.5,\"type\":\"pro\",\"score\":1,\"role\":\"Admin\",\"addr\":{\"city\":\"H\"},\"tags\":[],\"meta\":{}}",
+    "{\"id\":1,\"type\":\"pro\",\"score\":1,\"role\":\"Guest\",\"addr\":{\"city\":\"H\"},\"tags\":[],\"meta\":{}}",
+    "{",
+]
+for raw_bad in bad_cases {
+    try {
+        let bad_u: User = json.decode(raw_bad)
+        print("unexpected " + bad_u.type_)
+    } catch e {
+        print(e.code)
+    }
+}

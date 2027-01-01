@@ -1,0 +1,4 @@
+// Chỉ số bằng độ dài list (ngoài biên) gây lỗi runtime E4001.
+let xs = [10, 20, 30]
+let i = 3
+print(xs[i])

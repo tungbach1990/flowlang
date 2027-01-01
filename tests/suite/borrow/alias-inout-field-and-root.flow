@@ -1,0 +1,13 @@
+// Truyền inout một field và đọc trực tiếp record gốc trong cùng lời gọi phải bị E2017 (specs/language.md §4.1).
+record Pair {
+    a: int,
+    b: int,
+}
+
+fn add_pair(inout target: int, borrow p: Pair) {
+    target += p.a + p.b
+}
+
+var p = Pair { a: 2, b: 3 }
+add_pair(inout p.a, p)
+print(str(p.a))

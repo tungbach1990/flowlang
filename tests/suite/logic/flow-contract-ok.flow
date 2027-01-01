@@ -1,0 +1,53 @@
+// Contract requires/ensures hợp lệ: hàm thuần, hàm inout dùng old(x), hàm trả result (ensures chỉ kiểm khi ok), và đệ quy.
+fn clamp(x: int, lo: int, hi: int) -> int
+    requires lo <= hi
+    ensures result >= lo && result <= hi
+    ensures x < lo || x > hi || result == x
+{
+    return max(lo, min(x, hi))
+}
+
+fn push_one(inout xs: list<int>, v: int)
+    ensures len(xs) == len(old(xs)) + 1
+    ensures xs[len(xs) - 1] == v
+{
+    list.push(xs, v)
+}
+
+fn safe_div(a: int, b: int) -> result<int, error>
+    requires a >= 0
+    ensures b > 0 && result >= 0
+{
+    if b <= 0 {
+        return err("non-positive divisor")
+    }
+    return ok(a / b)
+}
+
+fn fact(n: int) -> int
+    requires n >= 0 && n <= 12
+    ensures result >= 1
+{
+    if n <= 1 {
+        return 1
+    }
+    return n * fact(n - 1)
+}
+
+print(clamp(-5, 0, 10))
+print(clamp(4, 0, 10))
+print(clamp(25, 0, 10))
+
+var xs = [10, 20]
+push_one(inout xs, 30)
+print(str(len(xs)) + ":" + str(xs[2]))
+
+print(safe_div(15, 4))
+try {
+    print(safe_div(15, 0))
+} catch e {
+    print("err:" + e.code)
+}
+
+print(fact(0))
+print(fact(5))

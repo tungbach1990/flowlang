@@ -1,0 +1,52 @@
+// Các trường hợp thật sự move (shared.set, index vế trái gán, biến fn che tên hàm)
+// phải giữ tham số là owned, không suy ra `borrow` gây E2016 oan.
+use shared
+
+record Rec {
+    n: int,
+}
+
+record Holder {
+    items: list<int>,
+}
+
+fn slot() -> list<int> {
+    return []
+}
+
+fn take_rec(r: Rec) -> int {
+    let owned = r
+    return owned.n
+}
+
+fn f(r: Rec) -> int {
+    return r.n
+}
+
+fn store_list(xs: list<int>) {
+    shared.set(slot, xs)
+}
+
+fn store_field(h: Holder) {
+    shared.set(slot, h.items)
+}
+
+fn put_at(p: Rec) -> int {
+    var arr = [0, 0, 0]
+    arr[take_rec(p)] = 9
+    return arr[1]
+}
+
+fn call_shadow(r: Rec) -> int {
+    let f: fn(Rec) -> int = take_rec
+    return f(r)
+}
+
+store_list([1, 2, 3])
+print(str(len(shared.get(slot))))
+
+store_field(Holder { items: [4, 5] })
+print(str(len(shared.get(slot))))
+
+print(str(put_at(Rec { n: 1 })))
+print(str(call_shadow(Rec { n: 8 })))

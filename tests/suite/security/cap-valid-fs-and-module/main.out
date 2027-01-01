@@ -1,0 +1,7 @@
+read=safe
+nul=E3002
+dot=E3002
+up=E3002
+prefix=E3002
+removed=1
+exists=false

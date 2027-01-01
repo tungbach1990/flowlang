@@ -903,7 +903,7 @@ Body của request dạng byte (http.serve cần binary = true để nhận body
 
 ### `http.download(url: string, dest: string, timeout: duration = "30s", overwrite: bool = false) -> result<unit, error>`
 
-Tải URL về file; từ chối nếu đích tồn tại và overwrite = false
+Tải URL về file qua file tạm <dest>.part (cần fs.write cho cả hai); overwrite = false thì đích đã có là lỗi
 
 - capability: `network.http`, `fs.write` · lỗi: `E4001`, `E4002`, `E4003`, `E4004` · **phá huỷ** (kiểm tra kỹ trước khi chạy) · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 

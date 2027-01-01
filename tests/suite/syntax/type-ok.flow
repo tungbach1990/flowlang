@@ -1,0 +1,97 @@
+// Các ca hợp lệ về kiểu: fn(T)->U, option, result, match đủ nhánh, so sánh cùng kiểu.
+enum State {
+    Idle,
+    Busy(code: int),
+}
+
+enum Dir {
+    North,
+    South,
+}
+
+record Pair {
+    a: int,
+    b: int,
+}
+
+fn triple(x: int) -> int {
+    return x * 3
+}
+
+fn apply_twice(f: fn(int) -> int, x: int) -> int {
+    return f(f(x))
+}
+
+fn safe_div(a: int, b: int) -> result<int, error> {
+    if b == 0 {
+        return err("div0")
+    }
+    return ok(a / b)
+}
+
+fn chain_div(a: int, b: int) -> result<int, error> {
+    let q = safe_div(a, b)
+    return ok(q + 1)
+}
+
+// Kiểu hàm fn(T) -> U: lambda có ngữ cảnh, tên hàm 1 tham số, list<fn>, HOF capture
+let inc: fn(int) -> int = x => x + 1
+print("fn=" + str(inc(4)) + "," + str(apply_twice(x => x + 2, 1)) + "," + str(apply_twice(triple, 2)))
+
+let ops: list<fn(int) -> int> = [inc, triple]
+let first_op = ops[0]
+let second_op = ops[1]
+print("list_fn=" + str(first_op(10)) + "," + str(second_op(4)))
+
+let base = 100
+let shifted = list.map([1, 2], x => x + base)
+print("hof=" + str(shifted[0]) + "," + str(shifted[1]))
+
+// option với if let
+let opt_a: option<int> = some(9)
+let opt_b: option<int> = none()
+if let v = opt_a {
+    print("opt_a=" + str(v))
+}
+if let v = opt_b {
+    print("opt_b=" + str(v))
+} else {
+    print("opt_b=none")
+}
+
+// result tự propagate + try/catch
+let ok_val = chain_div(10, 2)
+print("res_ok=" + str(ok_val))
+try {
+    let bad_val = chain_div(10, 0)
+    print("res_bad=" + str(bad_val))
+} catch e {
+    print("res_err=" + e.message)
+}
+
+// match exhaustive: enum, bool, int, string
+let st = State.Busy(42)
+let st_text = match st {
+    State.Idle => "idle",
+    State.Busy(code) => "busy:" + str(code),
+}
+let flag_text = match true {
+    true => "yes",
+    false => "no",
+}
+let num_text = match 2 {
+    1 => "one",
+    _ => "other",
+}
+let str_text = match "hi" {
+    "hi" => "greet",
+    _ => "else",
+}
+print("match=" + st_text + "," + flag_text + "," + num_text + "," + str_text)
+
+// So sánh cùng kiểu & ép kiểu tường minh
+let cmp_int = 2 == 2 && 1 < 2
+let cmp_flt = float(1) == 1.0 && 1.5 < 2.5
+let cmp_rec = Pair { a: 1, b: 2 } == Pair { a: 1, b: 2 }
+let cmp_enum = Dir.North == Dir.North
+print("cmp=" + str(cmp_int) + "," + str(cmp_flt) + "," + str(cmp_rec) + "," + str(cmp_enum))

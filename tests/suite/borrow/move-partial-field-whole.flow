@@ -1,0 +1,11 @@
+// Move một field của record rồi dùng cả record (partial move) phải báo E2004.
+record Pair {
+    left: list<int>,
+    right: list<int>,
+}
+
+let p = Pair { left: [1, 2], right: [3, 4] }
+let taken = p.left
+print(str(len(taken)))
+let whole = p
+print(str(len(whole.right)))

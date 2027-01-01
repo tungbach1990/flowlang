@@ -1,0 +1,13 @@
+// Hồi sinh đúng field đã move, gán field anh em, và hồi sinh cả record đều hợp lệ.
+record R {
+    a: list<int>,
+    b: int,
+}
+
+var r = R { a: [1], b: 2 }
+let y = r.a
+r.a = [10, 20]
+let z = r.a
+r.b = 5
+r = R { a: [30, 40, 50], b: 6 }
+print(str(len(y)) + "," + str(len(z)) + "," + str(len(r.a)) + "," + str(r.b))

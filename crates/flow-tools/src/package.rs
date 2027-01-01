@@ -66,7 +66,7 @@ pub fn run(root: &Path, out: Option<&Path>, skip_build: bool) -> bool {
             return false;
         }
     };
-    let Some(version) = preflight(root) else {
+    let Some(version) = preflight(root, given.as_deref()) else {
         return false;
     };
     let Some(dest) = prepare_dest(root, out, &version) else {
@@ -178,15 +178,15 @@ fn smoke_in(dest: &Path, work: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Chạy gate `suite`, kiểm lock/notices và đọc version gói.
-fn preflight(root: &Path) -> Option<String> {
+/// Chạy gate `suite`, kiểm lock/notices và đọc version gói. `given` là binary sẽ đóng gói (nếu có sẵn): `suite` thử đúng file đó.
+fn preflight(root: &Path, given: Option<&Path>) -> Option<String> {
     // Gate: không đóng gói khi bộ test chưa xanh. `FLOW_SKIP_SUITE=1` chỉ để debug và luôn in cảnh
     // báo, để không ai tưởng gói đã được kiểm.
     if std::env::var("FLOW_SKIP_SUITE").is_ok() {
         println!("CẢNH BÁO: bỏ qua `suite` (FLOW_SKIP_SUITE) — gói này chưa được kiểm.");
     } else {
         println!("=== bộ test trước khi đóng gói (`suite`)");
-        if !crate::suite::run(root, None) {
+        if !crate::suite::run(root, None, given) {
             println!("FAIL: `suite` đỏ — không đóng gói.");
             return None;
         }

@@ -1,0 +1,8 @@
+// Module hợp lệ: use, alias `as`, kiểu record/enum dùng tên trần trong cùng app.
+use kit.calc
+use kit.fmt_num as fmt
+
+let a = calc.compute(Mode.Flat, Scale { factor: 4 })
+let b = calc.compute(Mode.Mul(3), Scale { factor: 4 })
+print(fmt.tag(a))
+print(fmt.tag(b))

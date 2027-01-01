@@ -1,0 +1,13 @@
+// Ghi field con của field đã move phải báo E2004.
+record Pos {
+    x: int,
+}
+
+record Entity {
+    p: Pos,
+}
+
+var e = Entity { p: Pos { x: 1 } }
+let p = e.p
+print(str(p.x))
+e.p.x = 2

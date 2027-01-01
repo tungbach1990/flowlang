@@ -1,0 +1,5 @@
+// E3001: capability của module gọi gián tiếp qua hàm vẫn phải khai trong Flow.toml của app.
+use helper.io
+
+let content = io.load("data/a.txt")?
+print(content)

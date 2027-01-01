@@ -1,0 +1,36 @@
+// Lambda hợp lệ: HOF bắt biến let và var chỉ đọc, đọc xs[i], clone biến ngoài, fn thuần không capture, và match bind che biến ngoài (specs/language.md §4.1d).
+record Crate {
+    items: list<int>,
+}
+
+fn consume(b: Crate) -> int {
+    let owned = b
+    return len(owned.items)
+}
+
+fn apply_fn(f: fn(int) -> int, v: int) -> int {
+    return f(v)
+}
+
+fn make_triple() -> fn(int) -> int {
+    return x => x * 3
+}
+
+var factor = 3
+let offset = 1
+let nums = [2, 4, 6]
+let mapped = list.map(nums, x => x * factor + offset)
+factor = 5
+let filtered = list.filter(nums, x => x >= factor - 1)
+print("hof_var=" + str(mapped[0]) + "," + str(mapped[2]) + ";filt=" + str(len(filtered)) + ":" + str(filtered[0]))
+
+let weights = [10, 20, 30]
+let weighted = list.map([0, 2], i => weights[i] + len(weights))
+let bag = Crate { items: [1, 2, 3, 4] }
+let cloned = list.map([1, 2], x => x + consume(clone(bag)))
+print("hof_read=" + str(weighted[0]) + "," + str(weighted[1]) + ";clone=" + str(cloned[0]) + "," + str(cloned[1]) + ";box=" + str(len(bag.items)))
+
+let y = 99
+let pure_f: fn(int) -> int = x => match x { y => y + 1 }
+let triple = make_triple()
+print("pure=" + str(pure_f(4)) + "," + str(apply_fn(x => x + 10, 5)) + "," + str(triple(6)) + "," + str(y))

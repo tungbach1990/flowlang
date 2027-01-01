@@ -107,7 +107,7 @@ duration   = @{ int_lit ~ ("ms" | "s" | "m" | "h" | "d") }
 float_lit  = @{ ASCII_DIGIT+ ~ "." ~ ASCII_DIGIT+ }
 int_lit    = @{ ASCII_DIGIT+ }
 bool_lit   = { kw_true | kw_false }
-string     = @{ "\"" ~ ("\\\"" | "\\\\" | "\\n" | "\\t" | !("\"" | "\\") ~ ANY)* ~ "\"" }
+string     = @{ "\"" ~ ("\\\"" | "\\\\" | "\\n" | "\\t" | "\\r" | !("\"" | "\\") ~ ANY)* ~ "\"" }
 
 // Từ khóa MỀM. `ident` chấp nhận cả từ khóa; cấu trúc được nhận diện bằng
 // thứ tự rule (use_decl/fn_decl/job_decl/... trước stmt) và boundary

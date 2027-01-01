@@ -1,0 +1,7 @@
+[project]
+name = "inject-process-no-shell"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"process.spawn" = true

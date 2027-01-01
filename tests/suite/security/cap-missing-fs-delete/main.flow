@@ -1,0 +1,5 @@
+// E3001: capability scoped với danh sách rỗng [] nghĩa là không cấp gì.
+use fs
+
+let report = fs.delete("data/a.txt", dry_run: true)?
+print(str(report.count))

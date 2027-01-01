@@ -1,0 +1,41 @@
+let parts = [
+    "alpha",
+    "bravo_01",
+    "charlie_22",
+    "delta",
+    "echo_004",
+    "foxtrot_99",
+    "golf_7",
+    "hotel_1234",
+    "india_x",
+    "juliet_05",
+    "kilo",
+    "lima_888",
+    "mike_12",
+    "november_0",
+    "oscar_3",
+    "papa_456",
+]
+
+var state = 1337
+var total_len = 0
+var hits = 0
+var round = 0
+while round < 50 {
+    var out = ""
+    var i = 0
+    while i < 400000 {
+        state = (state * 1103515245 + 12345) % 1000003
+        let idx = state % 16
+        out += parts[idx]
+        out += ","
+        i += 1
+    }
+    total_len += len(out)
+    if str.contains(out, "november_0,oscar_3") {
+        hits += 1
+    }
+    round += 1
+}
+
+print(str(total_len) + " " + str(hits))

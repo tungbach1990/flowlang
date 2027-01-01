@@ -7,6 +7,7 @@ crate = "flow_core"
 version = "1.1.0"
 # API của module này thuần (dùng được trong `requires`/`ensures`, docs/formal.md §2) trừ khi ghi `pure = false`.
 pure = true
+observability = "pure"
 
 [[api]]
 id = "math.vec3"

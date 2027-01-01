@@ -1,0 +1,7 @@
+[project]
+name = "inject-db-redis-cred"
+version = "0.1.0"
+src = "."
+
+[permissions]
+"db.redis" = ["localhost:6379"]

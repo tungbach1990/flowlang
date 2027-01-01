@@ -1,0 +1,4 @@
+// Import module không tồn tại phải báo E2007.
+use missing_pkg.helper
+
+print("never")

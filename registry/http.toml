@@ -4,6 +4,7 @@
 module = "http"
 crate = "flow_std"
 version = "1.1.0"
+observability = "traced"
 
 [[api]]
 id = "http.get"
@@ -74,7 +75,7 @@ dispatch = "registry"
 [[api]]
 id = "http.download"
 rust = "flow_std::http::download"
-description = "Tải URL về file; từ chối nếu đích tồn tại và overwrite = false"
+description = "Tải URL về file qua file tạm <dest>.part (cần fs.write cho cả hai); overwrite = false thì đích đã có là lỗi"
 capabilities = ["network.http", "fs.write"]
 destructive = true
 params = [

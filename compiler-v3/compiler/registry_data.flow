@@ -1627,7 +1627,7 @@ fn all() -> list<ApiInfo> {
             id: "http.download",
             module: "http",
             signature: "http.download(url: string, dest: string, timeout: duration = \"30s\", overwrite: bool = false) -> result<unit, error>",
-            description: "Tải URL về file; từ chối nếu đích tồn tại và overwrite = false",
+            description: "Tải URL về file qua file tạm <dest>.part (cần fs.write cho cả hai); overwrite = false thì đích đã có là lỗi",
             capabilities: ["network.http", "fs.write"],
             errors: ["E4001", "E4002", "E4003", "E4004"],
             destructive: true,

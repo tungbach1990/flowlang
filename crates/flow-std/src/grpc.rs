@@ -6,8 +6,8 @@
 //!
 //! Hợp đồng (xem `specs/grpc.md` §7):
 //! - Request body = chuỗi khung; lấy **khung đầu** làm payload unary.
-//! - Handler trả `Ok(bytes)` → `grpc-status: 0`; `Err` → `grpc-status: 13` (INTERNAL) kèm
-//!   message đã percent-encode.
+//! - Handler trả `Ok(bytes)` → `grpc-status: 0`; `Err` → log `error.message` phía server,
+//!   client chỉ nhận `grpc-status: 13` (INTERNAL) kèm thông điệp chung có mã lỗi đã percent-encode.
 //! - Body hỏng / không có khung → `grpc-status: 3` (INVALID_ARGUMENT).
 //! - Khung nén → `grpc-status: 12` (UNIMPLEMENTED); v1 không nhận nén.
 //! - HTTP status **luôn 200**: lỗi nghiệp vụ nằm ở `grpc-status`, không ở HTTP status.
@@ -98,7 +98,15 @@ where
     }
     let payload = match handler(first.payload) {
         Ok(payload) => payload,
-        Err(error) => return failure(STATUS_INTERNAL, &error.message),
+        Err(error) => {
+            let mut fields = std::collections::BTreeMap::new();
+            fields.insert("code".to_string(), error.code.clone());
+            if !error.operation.is_empty() {
+                fields.insert("operation".to_string(), error.operation.clone());
+            }
+            flow_core::log_event("error", &error.message, &fields);
+            return failure(STATUS_INTERNAL, &format!("lỗi nội bộ ({})", error.code));
+        }
     };
     let mut out = frame(&payload);
     if web {
@@ -246,7 +254,7 @@ mod tests {
     fn handler_error_is_status_13_not_http_500() {
         let body = frame(b"x");
         let response = unary("application/grpc-web+proto", &body, |_| {
-            Err(FlowError::new("E4001", "hỏng chuyện"))
+            Err(FlowError::new("E4001", "C:\\secret\\db"))
         });
         assert_eq!(response.status, 200);
         let frames = parse_frames(&response.body).expect("parse");
@@ -254,8 +262,33 @@ mod tests {
         assert!(frames[0].trailer);
         let trailer = String::from_utf8(frames[0].payload.to_vec()).expect("utf8");
         assert!(trailer.contains("grpc-status: 13"), "{trailer}");
+        assert!(trailer.contains("E4001"), "{trailer}");
+        assert!(
+            !trailer.contains("secret"),
+            "không được rò message nội bộ: {trailer}"
+        );
         // UTF-8 không phải ASCII in được → percent-encode.
         assert!(trailer.contains('%'), "{trailer}");
+
+        let native = unary("application/grpc", &body, |_| {
+            Err(FlowError::new("E4001", "C:\\secret\\db"))
+        });
+        assert_eq!(native.status, 200);
+        assert!(native
+            .headers
+            .iter()
+            .any(|(k, v)| k == "grpc-status" && v == "13"));
+        let msg = native
+            .headers
+            .iter()
+            .find(|(k, _)| k == "grpc-message")
+            .map(|(_, v)| v.as_str())
+            .expect("có grpc-message");
+        assert!(msg.contains("E4001"), "{msg}");
+        assert!(
+            !msg.contains("secret"),
+            "không được rò message nội bộ: {msg}"
+        );
     }
 
     #[test]

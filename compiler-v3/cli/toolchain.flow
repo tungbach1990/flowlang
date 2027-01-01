@@ -196,41 +196,120 @@ fn usable_cache(dir: string) -> result<string, error> {
     return ok(chosen)
 }
 
-/// Giữ khoá cài đặt `lock` (tệp chứa pid của tiến trình `flow` đang cài). Hai lần `flow run` đầu tiên
-/// chạy song song thì một bên cài, bên kia chờ; khoá của tiến trình đã chết được dọn.
-fn acquire(lock: string) -> result<unit, error> {
+/// Tạo tệp khoá độc quyền tại `lock_path` và ghi PID tiến trình cha (`flow`).
+/// Trả về mã thoát của lệnh hệ thống (`0` = đã tạo và ghi xong).
+fn create_lock_file(lock_path: string) -> result<int, error> {
     var env: map<string, string> = {}
-    map.insert(env, "FLOW_LOCK", clone(lock))
+    map.insert(env, "FLOW_LOCK", lock_path)
+    if is_windows() {
+        let script = "$ErrorActionPreference='Stop'; $p=([wmi]\"Win32_Process.Handle='$PID'\").ParentProcessId; $b=[Text.Encoding]::ASCII.GetBytes(\"$p\"); try{$f=[IO.File]::Open($env:FLOW_LOCK,'CreateNew','Write','Read')}catch{exit 3}; $f.Write($b,0,$b.Length); $f.Close()"
+        let ran = powershell(script, env, false)?
+        return ok(ran.exit_code)
+    } else {
+        let ran = process.run("sh", args: ["-c", "set -C; echo $PPID > \"$FLOW_LOCK\""], env: env)?
+        return ok(ran.exit_code)
+    }
+}
+
+fn path_exists(target: string) -> bool {
+    var found = false
+    try {
+        found = fs.exists(target)?
+    } catch e {
+        found = false
+    }
+    return found
+}
+
+/// Đọc PID chủ khoá: `> 0` nếu có PID hợp lệ, `0` nếu tệp rỗng/chưa ghi xong, `-1` nếu tệp đã biến mất.
+fn read_lock_owner(lock_path: string) -> int {
+    var owner = 0
+    try {
+        let parsed = int(str.trim(fs.read_text(clone(lock_path))?))?
+        if parsed > 0 {
+            owner = parsed
+        }
+    } catch e {
+        if !path_exists(lock_path) {
+            owner = -1
+        } else {
+            owner = 0
+        }
+    }
+    return owner
+}
+
+fn lock_timeout_error(lock: string, owner: int, reap: string) -> string {
+    var detail = "E5001: quá thời gian chờ khoá cài đặt (30 phút): " + lock
+    if owner > 0 {
+        detail = detail + " (PID " + str(owner) + ")"
+    } else {
+        detail = detail + " (không rõ PID)"
+    }
+    if path_exists(clone(reap)) {
+        detail = detail + "; tệp dọn khoá còn tồn tại: " + reap
+    }
+    return detail
+}
+
+/// Giữ khoá cài đặt `lock` (tệp chứa pid của tiến trình `flow` đang cài). Hai lần `flow run` đầu tiên
+/// chạy song song thì một bên cài, bên kia chờ; khoá của tiến trình đã chết được dọn qua `<lock>.reap`
+/// để tránh hai tiến trình cùng xoá nhầm khoá mới của nhau.
+fn acquire(lock: string) -> result<unit, error> {
+    let reap = clone(lock) + ".reap"
+    let started = int(now())
+    let timeout_ms = 30 * 60 * 1000
     var told = false
     var empty = 0
     while true {
-        var code = 0
-        if is_windows() {
-            let script = "$ErrorActionPreference='Stop'; $p=([wmi]\"Win32_Process.Handle='$PID'\").ParentProcessId; $b=[Text.Encoding]::ASCII.GetBytes(\"$p\"); try{$f=[IO.File]::Open($env:FLOW_LOCK,'CreateNew','Write','Read')}catch{exit 3}; $f.Write($b,0,$b.Length); $f.Close()"
-            let ran = powershell(script, clone(env), false)?
-            code = ran.exit_code
-        } else {
-            let ran = process.run("sh", args: ["-c", "set -C; echo $PPID > \"$FLOW_LOCK\""], env: clone(env))?
-            code = ran.exit_code
-        }
+        let code = create_lock_file(clone(lock))?
         if code == 0 {
             return ok(())
         }
         if !fs.exists(clone(lock))? {
             return err("E5001: không tạo được " + lock + " (mã " + str(code) + ") — kiểm tra quyền ghi thư mục này")
         }
-        var owner = 0
-        try {
-            owner = int(str.trim(fs.read_text(clone(lock))?))?
-        } catch e {
-            // Bên kia vừa tạo tệp, chưa kịp ghi pid; nếu cứ trống mãi thì coi như đã chết.
-            owner = 0
-            empty += 1
+        let owner = read_lock_owner(clone(lock))
+        if owner < 0 {
+            empty = 0
+            if int(now()) - started >= timeout_ms {
+                return err(lock_timeout_error(clone(lock), 0, clone(reap)))
+            }
+            continue
         }
-        if (owner > 0 && !process.exists(owner)) || empty > 5 {
-            fs.delete([clone(lock)], limit: 1, dry_run: false)?
+        if owner > 0 {
             empty = 0
         } else {
+            // Bên kia vừa tạo tệp, chưa kịp ghi pid; nếu cứ trống mãi thì coi như đã chết.
+            empty += 1
+        }
+        if int(now()) - started >= timeout_ms {
+            return err(lock_timeout_error(clone(lock), owner, clone(reap)))
+        }
+        var should_sleep = true
+        if (owner > 0 && !process.exists(owner)) || empty > 5 {
+            let reap_code = create_lock_file(clone(reap))?
+            if reap_code == 0 {
+                var reap_failure = ""
+                try {
+                    let recheck = read_lock_owner(clone(lock))
+                    if recheck >= 0 && ((recheck > 0 && !process.exists(recheck)) || (recheck == 0 && empty > 5)) {
+                        fs.delete([clone(lock)], limit: 1, dry_run: false)?
+                    }
+                } catch e {
+                    if path_exists(clone(lock)) {
+                        reap_failure = e.message
+                    }
+                }
+                release(clone(reap))
+                if len(reap_failure) > 0 {
+                    return err(reap_failure)
+                }
+                empty = 0
+                should_sleep = false
+            }
+        }
+        if should_sleep {
             if !told {
                 say("một tiến trình flow khác đang cài bộ dịch mã máy, đang chờ…")?
                 told = true

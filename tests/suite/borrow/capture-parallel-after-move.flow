@@ -1,0 +1,10 @@
+// Thân parallel dùng biến ngoài đã bị move trước đó phải bị E2004 (specs/types.md §4, specs/language.md §6).
+let xs = [1, 2, 3]
+let taken = xs
+parallel i in [0, 1] limit 2 {
+    let n = len(xs) + i
+    if n < 0 {
+        fail("unreachable")
+    }
+}
+print(str(len(taken)))

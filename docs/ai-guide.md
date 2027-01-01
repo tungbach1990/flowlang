@@ -130,7 +130,7 @@ tên `record`/`enum` bạn khai (enum được đệ quy trực tiếp — xem �
 | Muốn | Viết trong Flow |
 |---|---|
 | `&mut T` (hàm sửa tại chỗ, không clone) | `fn f(inout x: T)`; gọi `f(inout biến)`. Chỉ dùng khi **cần sửa**; đọc thôi thì để tham số thường |
-| `a ? b : c` | `match` để **chọn giá trị**: `match c { true => a, _ => b }`. `if`/`else` giữ cho side effect hoặc nhiều bước. **`if` không phải biểu thức** — `let x = if …` là `E1001` |
+| `a ? b : c` | `match` để **chọn giá trị**: `match c { true => a, _ => b }`. `if`/`else` giữ cho side effect hoặc nhiều bước. **`if` không phải biểu thức** — `let x = if …` là `E1003` |
 | `"x = ${x}"` (nội suy) | `"x = " + str(x)` |
 | sửa một field/ô trong record lồng nhau | gán thẳng place: `w.enemies[i].pos.x += dx` (gốc phải `var`; gán qua index không làm phần đã move sống lại) |
 | `arr.push(v)` | `list.push(arr, v)` (arr phải `var`) |

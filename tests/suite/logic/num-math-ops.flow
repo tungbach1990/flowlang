@@ -1,0 +1,62 @@
+// Kiểm tra math.*: vec3, mat4, lượng giác, căn bậc hai, random_int đơn điểm và lỗi biên E4005.
+use math
+
+fn show_vec(v: list<float>) -> string {
+    return str.join(list.map(v, x => str(x)), " ")
+}
+
+let a = math.vec3(1.0, 2.0, 3.0)
+let b = math.vec3(4.0, 5.0, 6.0)
+print(show_vec(math.add(a, b)?))
+print(show_vec(math.sub(b, a)?))
+print(show_vec(math.scale(a, 2.0)?))
+print(str(math.dot(a, b)?))
+print(show_vec(math.cross(a, b)?))
+print(str(math.length(math.vec3(3.0, 4.0, 0.0))?))
+print(show_vec(math.normalize(math.vec3(0.0, 0.0, 0.0))?))
+print(show_vec(math.normalize(math.vec3(0.0, 5.0, 0.0))?))
+
+let id = math.mat4_identity()
+print(str(len(id)) + " " + str(id[0]) + " " + str(id[5]) + " " + str(id[10]) + " " + str(id[15]))
+let t = math.mat4_translate(1.0, 2.0, 3.0)
+let s = math.mat4_scale(2.0, 2.0, 2.0)
+let m = math.mat4_mul(s, t)?
+print(str(m[12]) + " " + str(m[13]) + " " + str(m[14]) + " " + str(m[15]))
+
+print(str(math.sin(0.0)) + " " + str(math.cos(0.0)) + " " + str(math.sqrt(9.0)) + " " + str(math.sqrt(0.0)) + " " + str(math.atan2(0.0, 1.0)))
+
+let min_i = -9223372036854775807 - 1
+print(str(math.random_int(42, 42)?) + " " + str(math.random_int(min_i, min_i)?))
+
+var codes: list<string> = []
+try {
+    let v = math.add([1.0, 2.0], a)?
+    print(len(v))
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    let v = math.mat4_perspective(1.0, 1.5, 0.0, 10.0)?
+    print(len(v))
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    let v = math.mat4_look_at(a, a, math.vec3(0.0, 1.0, 0.0))?
+    print(len(v))
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    let v = math.random_int(5, 4)?
+    print(v)
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    let v = math.length([1.0 / 0.0, 0.0, 0.0])?
+    print(v)
+} catch e {
+    list.push(codes, e.code)
+}
+print(str.join(codes, " "))

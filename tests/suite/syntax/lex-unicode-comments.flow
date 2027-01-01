@@ -1,0 +1,9 @@
+// Chú thích ở đầu file có tiếng Việt và ký tự đặc biệt: "nháy" // lồng
+let vn = "Xin chào" // chú thích cuối dòng
+// dòng chú thích độc lập
+let mixed = "A🚀B"
+let jp = "日本語"
+print(vn + " " + str(len(vn)))
+print(mixed + " " + str(len(mixed)))
+print(jp + " " + str(len(jp)))
+// chú thích ở cuối file không xuống dòng

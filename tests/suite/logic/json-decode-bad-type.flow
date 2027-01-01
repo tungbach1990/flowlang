@@ -1,0 +1,13 @@
+// json.decode gặp sai kiểu ở trường lồng nhau báo lỗi runtime E4005.
+use json
+
+record Inner {
+    count: int,
+}
+
+record Outer {
+    inner: Inner,
+}
+
+let bad: Outer = json.decode("{\"inner\":{\"count\":\"not-an-int\"}}")
+print(bad.inner.count)

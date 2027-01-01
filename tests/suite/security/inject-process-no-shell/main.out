@@ -1,0 +1,6 @@
+exit=0
+count=5
+arg1=a;echo PWNED
+arg2=b && echo PWNED
+arg3=$(echo PWNED)
+arg4=x | y

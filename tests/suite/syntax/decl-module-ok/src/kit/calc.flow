@@ -1,0 +1,19 @@
+record Scale {
+    factor: int,
+}
+
+enum Mode {
+    Flat,
+    Mul(by: int),
+}
+
+fn bump(x: int) -> int {
+    return x + 1
+}
+
+fn compute(m: Mode, s: Scale) -> int {
+    return match m {
+        Mode.Flat => bump(s.factor),
+        Mode.Mul(by) => bump(s.factor) * by,
+    }
+}

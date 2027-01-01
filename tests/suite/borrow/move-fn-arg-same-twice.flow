@@ -1,0 +1,17 @@
+// Truyền cùng một record cho hai tham số owned trong một lời gọi phải báo E2004.
+record Item {
+    score: int,
+}
+
+record Pair {
+    first: Item,
+    second: Item,
+}
+
+fn make_pair(a: Item, b: Item) -> Pair {
+    return Pair { first: a, second: b }
+}
+
+let it = Item { score: 5 }
+let p = make_pair(it, it)
+print(str(p.first.score + p.second.score))

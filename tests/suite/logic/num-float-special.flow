@@ -1,0 +1,17 @@
+// Kiểm tra float đặc biệt: inf, -inf, NaN, -0.0, làm tròn round(), cắt int(), và sắp xếp total_cmp.
+use math
+
+let inf = 1.0 / 0.0
+let ninf = -1.0 / 0.0
+let nan = 0.0 / 0.0
+let sqrt_neg = math.sqrt(-1.0)
+
+print(str(inf) + " " + str(ninf) + " " + str(nan) + " " + str(sqrt_neg))
+print(str(nan == nan) + " " + str(nan != nan) + " " + str(inf > 1000000.0) + " " + str(ninf < -1000000.0) + " " + str(0.0 == -0.0))
+print(str(0.0) + " " + str(-0.0) + " " + str(1.5) + " " + str(-2.25))
+print(str(round(2.5)) + " " + str(round(-2.5)) + " " + str(round(0.5)) + " " + str(round(-0.5)) + " " + str(round(2.4)) + " " + str(round(-2.4)) + " " + str(round(0.0)))
+print(str(int(2.9)) + " " + str(int(-2.9)) + " " + str(int(0.0)) + " " + str(int(-0.9)))
+
+let sorted = list.sort([2.5, nan, -0.0, 0.0, -1.5])
+let texts = list.map(sorted, x => str(x))
+print(str.join(texts, " "))

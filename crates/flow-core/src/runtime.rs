@@ -994,6 +994,26 @@ pub(crate) fn stack_budget() -> usize {
     STACK.with(|stack| stack.budget.get())
 }
 
+/// Địa chỉ khung stack của nơi gọi. Đọc thẳng thanh ghi: lấy địa chỉ một biến cục bộ buộc mỗi lời gọi hàm
+/// Flow ghi biến đó ra stack, tốn hơn cả phép so trong [`enter`] (số đo: `docs/perf.md`, ca `calls`).
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn frame_address() -> usize {
+    let here: usize;
+    // SAFETY: chỉ chép `rsp` vào thanh ghi khác; không đụng bộ nhớ, stack hay cờ.
+    unsafe {
+        std::arch::asm!("mov {}, rsp", out(reg) here, options(nomem, nostack, preserves_flags));
+    }
+    here
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+#[inline(always)]
+fn frame_address() -> usize {
+    let marker = 0u8;
+    std::hint::black_box(&marker) as *const u8 as usize
+}
+
 #[inline(never)]
 fn stack_marker() -> usize {
     let marker = 0u8;
@@ -1069,12 +1089,54 @@ pub fn tick() {
 /// ghi đỉnh mới, nên kết quả giống hệt đo đầy đủ.
 #[inline(always)]
 pub fn enter() {
-    let marker = 0u8;
-    let here = std::hint::black_box(&marker) as *const u8 as usize;
+    let here = frame_address();
     if STACK.with(|stack| stack.top.get().wrapping_sub(here) > stack.budget.get()) {
         measure_stack(here);
     }
     tick();
+}
+
+/// Bản sao mốc stack nằm trong crate sinh ra, làm cùng việc với [`enter`]. Trên Windows, đọc thread-local của
+/// crate khác là một lời gọi hàm; đặt bản sao ngay trong chương trình thì chỉ còn một lần đọc bộ nhớ.
+///
+/// Số gốc vẫn ở `STACK`: vượt bản sao thì [`StackCache::refill`] đo đầy đủ rồi chép lại. Property test đổi trần
+/// giữa chừng vẫn đúng vì lúc đó `ATTENTION` bật, [`tick`] đi đường đầy đủ.
+pub struct StackCache {
+    top: std::cell::Cell<usize>,
+    budget: std::cell::Cell<usize>,
+}
+
+impl StackCache {
+    /// Chưa đo: lần `enter` đầu tiên luôn rẽ vào `refill`.
+    #[allow(clippy::new_without_default)]
+    pub const fn new() -> Self {
+        Self {
+            top: std::cell::Cell::new(0),
+            budget: std::cell::Cell::new(0),
+        }
+    }
+
+    #[inline(always)]
+    pub fn enter(&self) {
+        let here = frame_address();
+        if self.top.get().wrapping_sub(here) > self.budget.get() {
+            self.refill(here);
+        }
+        tick();
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn refill(&self, here: usize) {
+        // `stack_exhausted` xoá đỉnh gốc. Trả lại đỉnh đã biết trước khi đo, nếu không khung đang ở sâu này
+        // thành đỉnh mới và lần đệ quy quá sâu thứ hai tràn stack thật.
+        STACK.with(|stack| stack.top.set(stack.top.get().max(self.top.get())));
+        check_stack(here);
+        STACK.with(|stack| {
+            self.top.set(stack.top.get());
+            self.budget.set(stack.budget.get());
+        });
+    }
 }
 
 #[cold]
@@ -2088,6 +2150,39 @@ mod tests {
         })
         .join()
         .expect("thread đo stack");
+    }
+
+    #[test]
+    fn stack_cache_catches_every_deep_recursion_on_one_thread() {
+        #[inline(never)]
+        fn recurse(cache: &StackCache, levels: u32) -> u32 {
+            let pad = [levels; 256];
+            std::hint::black_box(&pad);
+            cache.enter();
+            let below = if levels == 0 {
+                0
+            } else {
+                recurse(cache, levels - 1)
+            };
+            below + std::hint::black_box(&pad)[0] % 2
+        }
+        std::thread::Builder::new()
+            .stack_size(4 * 1024 * 1024)
+            .spawn(|| {
+                set_stack_budget(1024 * 1024);
+                let cache = StackCache::new();
+                // Lần hai phải dừng ở cùng độ sâu: `stack_exhausted` đã xoá đỉnh gốc sau lần đầu.
+                for round in 0..3 {
+                    recurse(&cache, 50);
+                    let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        recurse(&cache, 1_000_000)
+                    }));
+                    assert!(stopped.is_err(), "lượt {round} không dừng");
+                }
+            })
+            .expect("tạo thread")
+            .join()
+            .expect("thread đệ quy không được panic");
     }
 
     #[test]

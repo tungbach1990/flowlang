@@ -1,0 +1,5 @@
+// E3001: cấp fs.read không kéo theo fs.write.
+use fs
+
+fs.write_text("data/out.txt", "xin chao", overwrite: true)?
+print("ok")

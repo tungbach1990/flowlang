@@ -86,6 +86,19 @@ pub fn tick() {}
 #[inline(always)]
 pub fn enter() {}
 
+/// Như bản native, nhưng wasm chưa đo stack nên không giữ gì.
+pub struct StackCache;
+
+impl StackCache {
+    #[allow(clippy::new_without_default)]
+    pub const fn new() -> Self {
+        Self
+    }
+
+    #[inline(always)]
+    pub fn enter(&self) {}
+}
+
 /// Wasm không có thread stack lớn: chạy thẳng `f` (trần stack chưa đo trên wasm, `specs/runtime.md`).
 pub fn run_large_stack<F, R>(f: F) -> R
 where

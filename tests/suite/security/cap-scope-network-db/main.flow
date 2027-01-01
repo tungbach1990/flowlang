@@ -1,0 +1,43 @@
+// E3002: host/port ngoài scope của network.http, net.listen, db.postgres, db.redis bị chặn trước khi mở kết nối.
+use http
+use pg
+use redis
+
+fn hi(req: HttpRequest) -> result<HttpResponse, error> {
+    return http.response(status: 200, body: "ok")
+}
+
+try {
+    let r = http.get("http://blocked.example:80/a", timeout: 1s, retries: 0)?
+    print("unexpected:" + str(r.status))
+} catch e {
+    print("http_host=" + e.code)
+}
+
+try {
+    let r = http.get("https://allowed.example:8443/a", timeout: 1s, retries: 0)?
+    print("unexpected:" + str(r.status))
+} catch e {
+    print("http_port=" + e.code)
+}
+
+try {
+    http.serve(address: "127.0.0.1:18081", handler: hi)?
+    print("unexpected")
+} catch e {
+    print("listen_port=" + e.code)
+}
+
+try {
+    pg.connect("postgres://db.other:5432/app")?
+    print("unexpected")
+} catch e {
+    print("pg_host=" + e.code)
+}
+
+try {
+    redis.connect("redis://redis.other:6379")?
+    print("unexpected")
+} catch e {
+    print("redis_host=" + e.code)
+}

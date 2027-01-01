@@ -64,6 +64,12 @@ pub fn sub(a: &[f64], b: &[f64]) -> FlowResult<Vec<f64>> {
 pub fn scale(a: &[f64], k: f64) -> FlowResult<Vec<f64>> {
     let a = to_f32(a, "scale")?;
     check_vec3(&a, "scale")?;
+    if !k.is_finite() {
+        return Err(FlowError::new(
+            "E4005",
+            "math.scale: có giá trị không hữu hạn",
+        ));
+    }
     let k = k as f32;
     Ok(a.iter().map(|v| (v * k) as f64).collect())
 }
@@ -163,10 +169,17 @@ pub fn mat4_rotate_y(radians: f64) -> Vec<f64> {
 
 /// Ma trận phối cảnh (giống `gluPerspective`), `fov_y` theo radian.
 pub fn mat4_perspective(fov_y: f64, aspect: f64, near: f64, far: f64) -> FlowResult<Vec<f64>> {
-    if aspect == 0.0 || near <= 0.0 || far <= near {
+    if !(fov_y.is_finite() && aspect.is_finite() && near.is_finite() && far.is_finite()) {
         return Err(FlowError::new(
             "E4005",
-            "math.mat4_perspective cần aspect != 0, near > 0, far > near",
+            "math.mat4_perspective: có giá trị không hữu hạn",
+        ));
+    }
+    let pi = std::f64::consts::PI;
+    if fov_y <= 0.0 || fov_y >= pi || aspect == 0.0 || near <= 0.0 || far <= near {
+        return Err(FlowError::new(
+            "E4005",
+            "math.mat4_perspective cần 0 < fov_y < PI, aspect != 0, near > 0, far > near",
         ));
     }
     let f = 1.0 / ((fov_y as f32) / 2.0).tan();
@@ -322,6 +335,35 @@ mod tests {
         assert!(mat4_perspective(1.0, 1.5, 1.0, 0.5).is_err());
         let m = mat4_perspective(1.0, 1.5, 0.1, 100.0).expect("ok");
         assert!(close(m[11], -1.0));
+    }
+
+    #[test]
+    fn scale_rejects_non_finite_factor() {
+        let v = vec3(1.0, 2.0, 3.0);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(scale(&v, bad).expect_err("non-finite k").code, "E4005");
+        }
+    }
+
+    #[test]
+    fn perspective_rejects_non_finite_and_out_of_range_fov() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let err = mat4_perspective(bad, 1.5, 0.1, 100.0).expect_err("fov");
+            assert_eq!(err.code, "E4005");
+            let err = mat4_perspective(1.0, bad, 0.1, 100.0).expect_err("aspect");
+            assert_eq!(err.code, "E4005");
+            let err = mat4_perspective(1.0, 1.5, bad, 100.0).expect_err("near");
+            assert_eq!(err.code, "E4005");
+            let err = mat4_perspective(1.0, 1.5, 0.1, bad).expect_err("far");
+            assert_eq!(err.code, "E4005");
+        }
+        let pi = std::f64::consts::PI;
+        for bad_fov in [0.0, -0.5, pi, pi + 0.1, 60.0] {
+            let err = mat4_perspective(bad_fov, 1.5, 0.1, 100.0).expect_err("fov range");
+            assert_eq!(err.code, "E4005");
+        }
+        let err = mat4_perspective(1.0, 0.0, 0.1, 100.0).expect_err("zero aspect");
+        assert_eq!(err.code, "E4005");
     }
 
     #[test]

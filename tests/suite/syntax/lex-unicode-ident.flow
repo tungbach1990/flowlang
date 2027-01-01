@@ -1,0 +1,3 @@
+// Chứng minh định danh chứa ký tự Unicode ngoài ASCII bị từ chối bằng E1001 (specs/grammar.pest)
+let biến = 1
+print(str(biến))

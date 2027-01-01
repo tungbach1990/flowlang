@@ -1,0 +1,5 @@
+// E3001: gọi redis.connect khi thiếu db.redis phải bị chặn lúc check.
+use redis
+
+redis.connect("redis://localhost:6379", tls: "disable")?
+print("ok")

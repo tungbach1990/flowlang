@@ -1,0 +1,33 @@
+// Sắp xếp ổn định: list.sort_by tăng dần và desc: true giữ thứ tự phần tử cùng khoá; list.sort cho int/string/float.
+record Task {
+    name: string,
+    prio: int,
+}
+
+fn names(xs: list<Task>) -> string {
+    return str.join(list.map(xs, t => t.name), ",")
+}
+
+let tasks = [
+    Task { name: "a", prio: 2 },
+    Task { name: "b", prio: 1 },
+    Task { name: "c", prio: 2 },
+    Task { name: "d", prio: 1 },
+    Task { name: "e", prio: 3 },
+    Task { name: "f", prio: 2 },
+]
+
+let asc = list.sort_by(tasks, t => t.prio)
+let dsc = list.sort_by(tasks, t => t.prio, desc: true)
+print(names(asc))
+print(names(dsc))
+print(names(tasks))
+
+let nums = [3, -1, 0, 2, -1]
+print(str.join(list.map(list.sort(nums), x => str(x)), ","))
+
+let words = ["ban", "ao", "ca", "an"]
+print(str.join(list.sort(words), ","))
+
+let floats = [2.5, -1.5, 0.25, -0.5]
+print(str.join(list.map(list.sort(floats), x => str(x)), ","))

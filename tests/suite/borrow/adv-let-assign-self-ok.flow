@@ -1,0 +1,6 @@
+// Shadow chính mình (`let xs = xs`) và gán chính mình (`ys = ys`) phải giữ biến mới còn sống.
+let xs = [1, 2]
+let xs = xs
+var ys = [3, 4, 5]
+ys = ys
+print(str(len(xs)) + "," + str(len(ys)))

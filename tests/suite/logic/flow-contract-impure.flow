@@ -1,0 +1,8 @@
+// Gọi API không thuần (now_ms) trong điều kiện contract bị từ chối lúc check với E2024.
+fn bad_contract(x: int) -> int
+    requires now_ms() > 0
+{
+    return x
+}
+
+print(bad_contract(1))

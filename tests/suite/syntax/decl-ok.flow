@@ -1,0 +1,74 @@
+// Các ca hợp lệ về khai báo: record, enum đệ quy, var, shadowing, contract, named args API, đủ nhánh return.
+record Boxed {
+    label: string,
+    count: int,
+}
+
+enum Tree {
+    Leaf(n: int),
+    Branch(left: Tree, right: Tree),
+}
+
+fn tree_sum(t: Tree) -> int {
+    return match t {
+        Tree.Leaf(n) => n,
+        Tree.Branch(l, r) => tree_sum(l) + tree_sum(r),
+    }
+}
+
+fn clamp_pos(n: int, ceiling: int) -> int
+    requires n >= 0 && ceiling >= 0
+    ensures result >= 0 && result <= ceiling
+{
+    if n > ceiling {
+        return ceiling
+    } else {
+        return n
+    }
+}
+
+fn append_one(inout xs: list<int>, v: int)
+    ensures len(xs) == len(old(xs)) + 1
+{
+    list.push(xs, v)
+}
+
+fn must_pos(n: int) -> int {
+    if n > 0 {
+        return n * 2
+    } else {
+        fail("khong duong")
+    }
+}
+
+// Record & gán vào var + field của var
+var b = Boxed { label: "ok", count: 2 }
+b.count += 3
+print(b.label + ":" + str(b.count))
+
+// Enum đệ quy dựng theo vị trí
+let t = Tree.Branch(Tree.Leaf(4), Tree.Branch(Tree.Leaf(5), Tree.Leaf(6)))
+print("tree=" + str(tree_sum(t)))
+
+// Shadowing trong khối con và cùng scope
+let shadow = 10
+if true {
+    let shadow = "inner"
+    print("inner=" + shadow)
+}
+print("outer=" + str(shadow))
+let shadow = shadow + 5
+print("rebound=" + str(shadow))
+
+// Contract hợp lệ (requires trước ensures, dùng result và old)
+print("clamp=" + str(clamp_pos(12, 7)))
+var nums = [1, 2]
+append_one(inout nums, 3)
+print("len=" + str(len(nums)))
+
+// Nhánh return đủ với fail diverging
+print("pos=" + str(must_pos(4)))
+
+// Named args hợp lệ cho API dựng sẵn
+let desc = list.sort_by([3, 1, 2], x => x, desc: true)
+print("sorted=" + str(desc[0]) + "," + str(desc[1]) + "," + str(desc[2]))

@@ -1,0 +1,56 @@
+// Kiểm tra chuyển kiểu int()/float()/bool()/str() ở các biên hợp lệ và lỗi E4005.
+print(str(int("0")?) + " " + str(int("-0")?) + " " + str(int("  42  ")?) + " " + str(int("+7")?) + " " + str(int("9223372036854775807")?) + " " + str(int("-9223372036854775808")?))
+print(str(float("0")?) + " " + str(float("-0.5")?) + " " + str(float("  3.25 ")?) + " " + str(float("1e2")?) + " " + str(float("inf")?) + " " + str(float("-inf")?) + " " + str(float("NaN")?))
+print(str(bool("true")?) + " " + str(bool("false")?) + " " + str(bool(" true ")?))
+print(str(float(0)) + " " + str(float(-42)) + " " + str(int(1500ms)) + " " + str(int(2s)))
+
+var codes: list<string> = []
+try {
+    let v = int("")?
+    print(v)
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    let v = int("9223372036854775808")?
+    print(v)
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    let v = int("-9223372036854775809")?
+    print(v)
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    let v = int("12.3")?
+    print(v)
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    let v = float("")?
+    print(v)
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    let v = float("abc")?
+    print(v)
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    let v = bool("True")?
+    print(v)
+} catch e {
+    list.push(codes, e.code)
+}
+try {
+    let v = bool("1")?
+    print(v)
+} catch e {
+    list.push(codes, e.code)
+}
+print(str.join(codes, " "))

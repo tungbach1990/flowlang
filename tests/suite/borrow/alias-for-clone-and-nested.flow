@@ -1,0 +1,62 @@
+// Các thao tác hợp lệ: sửa list khác trong for, sửa sau for, lặp trên clone(xs), clone rồi sửa không ảnh hưởng bản gốc, gán qua index lồng xs[i].a.b.
+record Leaf {
+    val: int,
+}
+
+record Node {
+    a: Leaf,
+    name: string,
+}
+
+var xs = [1, 2, 3]
+var ys: list<int> = []
+for x in xs {
+    list.push(ys, x * 2)
+}
+list.push(xs, 99)
+xs[0] = 10
+print("for_other=" + str(len(ys)) + ":" + str(ys[0]) + "," + str(ys[2]) + ";xs=" + str(len(xs)) + ":" + str(xs[0]) + "," + str(xs[3]))
+
+var zs = [1, 2]
+for z in clone(zs) {
+    list.push(zs, z * 10)
+}
+print("for_clone=" + str(len(zs)) + ":" + str(zs[2]) + "," + str(zs[3]))
+
+let orig_list = [4, 5]
+var copy_list = clone(orig_list)
+list.push(copy_list, 6)
+copy_list[0] = 40
+print("clone_list=" + str(orig_list[0]) + "," + str(len(orig_list)) + ";" + str(copy_list[0]) + "," + str(len(copy_list)))
+
+var orig_map: map<string, int> = { "k": 1 }
+var copy_map = clone(orig_map)
+map.insert(copy_map, "k", 9)
+map.insert(copy_map, "m", 2)
+var ov = 0
+if let v = map.get(orig_map, "k") {
+    ov = v
+}
+var cv = 0
+if let v = map.get(copy_map, "k") {
+    cv = v
+}
+print("clone_map=" + str(ov) + "," + str(map.len(orig_map)) + ";" + str(cv) + "," + str(map.len(copy_map)))
+
+let orig_node = Node { a: Leaf { val: 7 }, name: "goc" }
+var copy_node = clone(orig_node)
+copy_node.a.val = 70
+copy_node.name = "sao"
+print("clone_rec=" + str(orig_node.a.val) + "," + orig_node.name + ";" + str(copy_node.a.val) + "," + copy_node.name)
+
+var nodes = [
+    Node { a: Leaf { val: 1 }, name: "n0" },
+    Node { a: Leaf { val: 2 }, name: "n1" },
+    Node { a: Leaf { val: 3 }, name: "n2" },
+]
+var idx = 1
+nodes[idx].a.val = 20
+nodes[idx].a.val += 5
+idx = 2
+nodes[idx].a.val += 10
+print("nested=" + str(nodes[0].a.val) + "," + str(nodes[1].a.val) + "," + str(nodes[2].a.val))

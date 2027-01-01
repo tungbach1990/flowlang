@@ -401,6 +401,16 @@ struct Open {
 /// `[observability] api_spans = false`: không đo từng lời gọi API (specs/observability.md §1.1).
 static API_SPANS: AtomicBool = AtomicBool::new(true);
 
+/// Chỉ đo CPU time của thread khi có nơi đọc (dashboard `[observability]` hoặc
+/// xuất span ra stderr) — bỏ 2 syscall mỗi span trên đường mặc định (`specs/observability.md` §2).
+static CPU_DETAIL: AtomicBool = AtomicBool::new(false);
+
+/// Bật đo `cpu_us` cho các span mở sau thời điểm này (`obs_http::start` và `obs::init`
+/// khi `FLOW_OBS=stderr` gọi).
+pub fn enable_cpu_detail() {
+    CPU_DETAIL.store(true, Ordering::Relaxed);
+}
+
 /// Bật/tắt span của từng lời gọi API; codegen gọi đúng một lần, trước `init`. `FLOW_OBS=stderr` bật lại.
 pub fn api_spans(on: bool) {
     API_SPANS.store(on || spans_export_enabled(), Ordering::Relaxed);
@@ -426,35 +436,40 @@ fn begin(kind: &'static str, name: &'static str) -> Option<Open> {
     if now_active > ACTIVE_SPANS {
         global.active_overflow.fetch_add(1, Ordering::Relaxed);
     }
-    let (trace, seq, parent) = with_active(|slot| {
+    let now = Instant::now();
+    let (trace, seq, parent, start_us) = with_active(|slot| {
         let current = slot.get_or_insert_with(|| Active {
             trace: TRACE_IDS.fetch_add(1, Ordering::Relaxed),
             seq: Arc::new(AtomicU32::new(0)),
             stack: Vec::new(),
-            started: Instant::now(),
+            started: now,
         });
         let seq = current.seq.fetch_add(1, Ordering::AcqRel);
         let parent = current.stack.last().copied();
         current.stack.push(seq);
-        (current.trace, seq, parent)
-    });
-    let start_us = with_active(|active| {
-        active
-            .as_ref()
-            .map(|current| Instant::now().duration_since(current.started).as_micros() as u64)
-            .unwrap_or(0)
+        let start_us = now
+            .saturating_duration_since(current.started)
+            .as_micros()
+            .min(u128::from(u64::MAX)) as u64;
+        (current.trace, seq, parent, start_us)
     });
     with_notes(|notes| notes.push(Vec::new()));
+    let start_ms = if parent.is_none() { epoch_ms() } else { 0 };
+    let cpu_start_us = if CPU_DETAIL.load(Ordering::Relaxed) {
+        crate::cpu::thread_cpu_us()
+    } else {
+        None
+    };
     Some(Open {
         trace,
         seq,
         parent,
         kind,
         name,
-        start: Instant::now(),
-        start_ms: epoch_ms(),
+        start: now,
+        start_ms,
         start_us,
-        cpu_start_us: crate::cpu::thread_cpu_us(),
+        cpu_start_us,
         alloc_start: crate::alloc::snapshot(),
         fields: Vec::new(),
     })
@@ -544,6 +559,7 @@ fn finish(mut open: Open, status: Status, code: Option<String>) {
     });
     take_notes(&mut open);
     let dur_us = open.start.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
+    let (alloc_end_bytes, alloc_end_count) = crate::alloc::snapshot();
     let span = Span {
         trace: open.trace,
         seq: open.seq,
@@ -557,12 +573,8 @@ fn finish(mut open: Open, status: Status, code: Option<String>) {
             .cpu_start_us
             .and_then(|start| crate::cpu::thread_cpu_us().map(|end| end.saturating_sub(start)))
             .unwrap_or(0),
-        alloc_bytes: crate::alloc::snapshot()
-            .0
-            .saturating_sub(open.alloc_start.0),
-        alloc_count: crate::alloc::snapshot()
-            .1
-            .saturating_sub(open.alloc_start.1),
+        alloc_bytes: alloc_end_bytes.saturating_sub(open.alloc_start.0),
+        alloc_count: alloc_end_count.saturating_sub(open.alloc_start.1),
         dur_us,
         status,
         code,
@@ -863,6 +875,10 @@ pub(crate) fn spans_export_enabled() -> bool {
 }
 /// Khởi động collector + writer thread. Idempotent.
 pub fn init(program: &str) {
+    let export_spans = spans_export_enabled();
+    if export_spans {
+        enable_cpu_detail();
+    }
     let global: &'static Global = OBS.get_or_init(|| Global {
         state: Mutex::new(State {
             program: program.to_string(),
@@ -887,7 +903,7 @@ pub fn init(program: &str) {
             last_error_us: 0,
             last_drop_us: 0,
             writer_error: String::new(),
-            export_spans: spans_export_enabled(),
+            export_spans,
         }),
         wake: Condvar::new(),
         active_now: AtomicUsize::new(0),
@@ -900,6 +916,44 @@ pub fn init(program: &str) {
 }
 
 static WRITER_STARTED: AtomicBool = AtomicBool::new(false);
+
+fn drain_batch(queue: &mut VecDeque<Queued>, queue_bytes: &mut usize) -> (Vec<Queued>, usize) {
+    let queue_len = queue.len();
+    let batch: Vec<Queued> = queue.drain(..).collect();
+    *queue_bytes = 0;
+    (batch, queue_len)
+}
+
+fn prepare_batch(batch: Vec<Queued>, export_spans: bool) -> (Vec<u8>, Vec<QueuedSpan>) {
+    let mut out: Vec<u8> = if export_spans {
+        Vec::with_capacity(batch.len() * 192)
+    } else {
+        Vec::new()
+    };
+    let mut spans: Vec<QueuedSpan> = Vec::new();
+    for item in batch {
+        match item {
+            // Dòng đã render sẵn: ghi nguyên, không cộng dồn.
+            Queued::Line(text) => {
+                out.extend_from_slice(text.as_bytes());
+                out.push(b'\n');
+            }
+            Queued::Span(queued) => {
+                // Metrics/ring vẫn cần span; chỉ dòng text là tuỳ cờ export.
+                if export_spans {
+                    out.extend_from_slice(render_span_line(&queued.span).as_bytes());
+                    out.push(b'\n');
+                }
+                spans.push(queued);
+            }
+        }
+    }
+    (out, spans)
+}
+
+fn can_recover(degraded: bool, queue_len: usize, now_us: u64, last_drop_us: u64) -> bool {
+    degraded && queue_len * 2 < QUEUE_EVENTS && now_us.saturating_sub(last_drop_us) > 5_000_000
+}
 
 fn global_writer(global: &'static Global) {
     let spawned = std::thread::Builder::new()
@@ -922,12 +976,12 @@ fn global_writer(global: &'static Global) {
                     state = next;
                 }
                 // Lấy **cả lô** dưới một lần khoá: thread nghiệp vụ không phải chờ
-                // trong lúc dựng dòng/ghi.
-                let batch: Vec<Queued> = state.queue.drain(..).collect();
-                state.queue_bytes = 0;
+                // trong lúc dựng dòng/ghi. Đọc `queue_len` trước khi `drain` để recovery
+                // phản ánh đúng backlog thực tế (specs/observability.md §5).
+                let inner = &mut *state;
+                let (batch, queue_len) = drain_batch(&mut inner.queue, &mut inner.queue_bytes);
                 // Snapshot các counter cần cho recovery trước khi nhả lock.
                 let now = now_us(global, &state);
-                let queue_len = state.queue.len();
                 let export_spans = state.export_spans;
                 // Đánh dấu "đang ghi" TRƯỚC khi nhả khoá: từ đây tới lúc cộng dồn
                 // xong, `shutdown` không được thấy idle (nếu không sẽ bỏ lô đang xử lý).
@@ -935,28 +989,12 @@ fn global_writer(global: &'static Global) {
                 drop(state);
 
                 // Dựng dòng cho cả lô rồi ghi MỘT lần: 6000 span trước đây là 6000
-                // syscall write (đo được ~1,5 us/dòng). Giữ lock stderr cho cả lô:
-                // `eprintln!` của runtime cũng dùng cùng lock.
-                let mut out: Vec<u8> = Vec::with_capacity(batch.len() * 192);
-                let mut spans: Vec<QueuedSpan> = Vec::new();
-                for item in batch {
-                    match item {
-                        // Dòng đã render sẵn: ghi nguyên, không cộng dồn.
-                        Queued::Line(text) => {
-                            out.extend_from_slice(text.as_bytes());
-                            out.push(b'\n');
-                        }
-                        Queued::Span(queued) => {
-                            // Metrics/ring vẫn cần span; chỉ dòng text là tuỳ cờ export.
-                            if export_spans {
-                                out.extend_from_slice(render_span_line(&queued.span).as_bytes());
-                                out.push(b'\n');
-                            }
-                            spans.push(queued);
-                        }
-                    }
-                }
-                let written = {
+                // syscall write (đo được ~1,5 us/dòng). Khi không có gì để ghi thì
+                // không cấp phát `out` và bỏ qua khoá stderr.
+                let (out, spans) = prepare_batch(batch, export_spans);
+                let written = if out.is_empty() {
+                    Ok(())
+                } else {
                     let mut handle = stderr.lock();
                     handle.write_all(&out)
                 };
@@ -966,10 +1004,7 @@ fn global_writer(global: &'static Global) {
                         state.written = state.written.saturating_add(spans.len() as u64);
                         state.last_success_us = now;
                         // Recovery: backlog < 50%, write thành công, không drop mới 5s.
-                        if state.degraded
-                            && queue_len * 2 < QUEUE_EVENTS
-                            && now.saturating_sub(state.last_drop_us) > 5_000_000
-                        {
+                        if can_recover(state.degraded, queue_len, now, state.last_drop_us) {
                             state.degraded = false;
                             state.writer_error.clear();
                         }
@@ -1217,5 +1252,114 @@ mod tests {
             assert_ne!(a, b, "hai task phải có trace riêng");
             assert!(current_ctx().is_none(), "sau scope không rò trace");
         });
+    }
+
+    #[test]
+    fn cpu_detail_off_by_default_and_measures_when_enabled() {
+        init("test-cpu");
+        let prev = CPU_DETAIL.load(Ordering::Relaxed);
+        CPU_DETAIL.store(false, Ordering::Relaxed);
+        let off = begin("api", "cpu.off").expect("span khi tắt cpu_detail");
+        assert!(
+            off.cpu_start_us.is_none(),
+            "tắt cpu_detail thì không gọi thread_cpu_us"
+        );
+        finish(off, Status::Ok, None);
+
+        enable_cpu_detail();
+        assert!(CPU_DETAIL.load(Ordering::Relaxed));
+        let on = begin("api", "cpu.on").expect("span khi bật cpu_detail");
+        if crate::cpu::thread_cpu_us().is_some() {
+            assert!(
+                on.cpu_start_us.is_some(),
+                "bật cpu_detail phải lấy mốc CPU của thread"
+            );
+        }
+        finish(on, Status::Ok, None);
+        CPU_DETAIL.store(prev, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn root_span_has_start_ms_and_child_span_is_zero() {
+        init("test-start-ms");
+        assert!(begin_trace("request", "root"));
+        with_root(|slot| {
+            let root = slot.as_ref().expect("root span");
+            assert!(root.parent.is_none());
+            assert!(root.start_ms > 0, "span gốc phải có start_ms");
+        });
+        let child = begin("api", "child.op").expect("child span");
+        assert!(child.parent.is_some());
+        assert_eq!(child.start_ms, 0, "span con không gọi epoch_ms");
+        finish(child, Status::Ok, None);
+        end_trace(&Ok(()));
+        assert!(current_ctx().is_none());
+    }
+
+    #[test]
+    fn drain_batch_reports_len_before_drain_and_recovery_respects_half_queue() {
+        let mut queue = VecDeque::new();
+        queue.push_back(Queued::Line("a".to_string()));
+        queue.push_back(Queued::Line("b".to_string()));
+        queue.push_back(Queued::Line("c".to_string()));
+        let mut queue_bytes = 6;
+        let (batch, queue_len) = drain_batch(&mut queue, &mut queue_bytes);
+        assert_eq!(queue_len, 3);
+        assert_eq!(batch.len(), 3);
+        assert!(queue.is_empty());
+        assert_eq!(queue_bytes, 0);
+
+        assert!(
+            !can_recover(true, QUEUE_EVENTS / 2, 10_000_000, 0),
+            "backlog >= 50% không được tự thoát degraded"
+        );
+        assert!(can_recover(true, QUEUE_EVENTS / 2 - 1, 10_000_000, 0));
+        assert!(!can_recover(true, 1, 5_000_000, 0));
+        assert!(!can_recover(false, 0, 10_000_000, 0));
+    }
+
+    #[test]
+    fn prepare_batch_skips_out_allocation_when_nothing_to_write() {
+        let sample = || Span {
+            trace: 1,
+            seq: 1,
+            parent: None,
+            kind: "api",
+            name: "fs.read_text",
+            thread: 1,
+            start_ms: 0,
+            start_us: 0,
+            cpu_us: 0,
+            alloc_bytes: 0,
+            alloc_count: 0,
+            dur_us: 5,
+            status: Status::Ok,
+            code: None,
+            fields: Vec::new(),
+        };
+        let (out, spans) = prepare_batch(
+            vec![Queued::Span(QueuedSpan {
+                span: sample(),
+                bytes: 160,
+            })],
+            false,
+        );
+        assert!(out.is_empty());
+        assert_eq!(out.capacity(), 0, "không cấp phát out khi không có gì ghi");
+        assert_eq!(spans.len(), 1);
+
+        let (out_export, spans_export) = prepare_batch(
+            vec![Queued::Span(QueuedSpan {
+                span: sample(),
+                bytes: 160,
+            })],
+            true,
+        );
+        assert!(!out_export.is_empty());
+        assert_eq!(spans_export.len(), 1);
+
+        let (out_line, spans_line) = prepare_batch(vec![Queued::Line("hello".to_string())], false);
+        assert_eq!(out_line, b"hello\n");
+        assert!(spans_line.is_empty());
     }
 }

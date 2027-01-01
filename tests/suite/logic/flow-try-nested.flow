@@ -1,0 +1,91 @@
+// try/catch lồng nhau, lan lỗi qua nhiều tầng hàm, và return trong try (rời hàm, catch không chạy).
+fn step_c(x: int) -> result<int, error> {
+    if x == 0 {
+        return err("c-zero")
+    }
+    return ok(100 / x)
+}
+
+fn step_b(x: int) -> result<int, error> {
+    let v = step_c(x)
+    return ok(v + 1)
+}
+
+fn step_a(x: int) -> result<int, error> {
+    return ok(step_b(x) * 2)
+}
+
+fn nested_catch(mode: int) -> string {
+    var out = ""
+    try {
+        out = out + "outer-start:"
+        try {
+            if mode == 1 {
+                let _ = step_a(0)
+            }
+            if mode == 2 {
+                let _ = step_a(0)
+            }
+            out = out + "inner-ok:"
+        } catch e {
+            out = out + "inner-catch(" + e.message + "):"
+            if mode == 2 {
+                let _ = step_c(0)
+            }
+        }
+        out = out + "outer-after"
+    } catch e {
+        out = out + "outer-catch(" + e.message + ")"
+    }
+    return out
+}
+
+fn return_in_try(n: int) -> result<int, error> {
+    try {
+        if n < 0 {
+            return err("direct-err")
+        }
+        if n == 0 {
+            return ok(777)
+        }
+        let v = step_a(n)
+        return ok(v)
+    } catch e {
+        return ok(-1)
+    }
+}
+
+fn return_from_nested_try(n: int) -> string {
+    try {
+        try {
+            if n == 1 {
+                return "early"
+            }
+            let _ = step_c(0)
+        } catch e {
+            if n == 2 {
+                return "from-inner-catch"
+            }
+            let _ = step_c(0)
+        }
+    } catch e {
+        return "from-outer-catch"
+    }
+    return "end"
+}
+
+print(nested_catch(0))
+print(nested_catch(1))
+print(nested_catch(2))
+
+print(return_in_try(5))
+print(return_in_try(0))
+try {
+    print(return_in_try(-1))
+} catch e {
+    print("caught:" + e.message)
+}
+
+print(return_from_nested_try(1))
+print(return_from_nested_try(2))
+print(return_from_nested_try(3))

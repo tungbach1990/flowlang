@@ -1,0 +1,9 @@
+fn=5,5,18
+list_fn=11,12
+hof=101,102
+opt_a=9
+opt_b=none
+res_ok=6
+res_err=div0
+match=busy:42,yes,other,greet
+cmp=true,true,true,true

@@ -19,8 +19,6 @@ pub const MAX_JOB_WORKERS: usize = 64;
 const MIN_INTERVAL: Duration = Duration::from_millis(1);
 /// Nhịp kiểm cancellation trong lúc chờ.
 const WAIT_SLICE: Duration = Duration::from_millis(50);
-/// Trần đếm mốc bị lỡ mỗi lần, tránh vòng lặp dài khi interval rất nhỏ.
-const MAX_MISSED_PER_TICK: u64 = 10_000;
 
 #[derive(Debug, Clone)]
 pub enum JobSchedule {
@@ -155,11 +153,17 @@ impl Service for JobScheduler {
                         run_job(&shared, name, schedule, run);
                     }));
                     if let Err(payload) = outcome {
-                        crate::runtime::log_panic(&format!("job {name}"), payload.as_ref());
-                        shared.died.store(true, Ordering::Release);
+                        if crate::runtime::fatal_kind(payload.as_ref())
+                            != Some(crate::runtime::FatalKind::Cancelled)
+                        {
+                            crate::runtime::log_panic(&format!("job {name}"), payload.as_ref());
+                            shared.died.store(true, Ordering::Release);
+                        }
                     }
                 })
                 .map_err(|error| {
+                    // Dừng các thread job đã spawn trước đó vì scheduler sẽ không được drain.
+                    self.shared.stop.store(true, Ordering::Release);
                     FlowError::new(
                         "E4011",
                         format!("không tạo được thread cho job '{name}': {error}"),
@@ -217,13 +221,42 @@ fn run_job(
     }
 }
 
+/// Giữ `running` và span root nhất quán ngay cả khi `run()` unwind (panic hoặc `Cancelled`).
+struct RunGuard<'a> {
+    shared: &'a Shared,
+    closed: bool,
+}
+
+impl<'a> RunGuard<'a> {
+    fn new(shared: &'a Shared, name: &'static str) -> Self {
+        shared.running.fetch_add(1, Ordering::AcqRel);
+        crate::obs::begin_trace("job", name);
+        RunGuard {
+            shared,
+            closed: false,
+        }
+    }
+
+    fn finish(mut self, result: &FlowResult<()>) {
+        crate::obs::end_trace(result);
+        self.closed = true;
+    }
+}
+
+impl Drop for RunGuard<'_> {
+    fn drop(&mut self) {
+        if !self.closed {
+            crate::obs::end_trace(&Err(FlowError::new("E4001", "job panic")));
+        }
+        self.shared.running.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// Chạy một lượt job: đếm `running`, bọc trace `job`, log lỗi. Trả `true` nếu job thành công.
 fn run_once(shared: &Shared, name: &'static str, run: fn() -> FlowResult<()>) -> bool {
-    shared.running.fetch_add(1, Ordering::AcqRel);
-    crate::obs::begin_trace("job", name);
+    let guard = RunGuard::new(shared, name);
     let result = run();
-    crate::obs::end_trace(&result);
-    shared.running.fetch_sub(1, Ordering::AcqRel);
+    guard.finish(&result);
     let ok = result.is_ok();
     if let Err(error) = result {
         crate::log_event(
@@ -233,6 +266,24 @@ fn run_once(shared: &Shared, name: &'static str, run: fn() -> FlowResult<()>) ->
         );
     }
     ok
+}
+
+/// Tính mốc kế tiếp và số lượt bị bỏ O(1), luôn giữ `next > now` để không bù dồn.
+fn advance_schedule(prev: Instant, now: Instant, interval: Duration) -> (Instant, u64) {
+    let mut next = prev + interval;
+    if next > now {
+        return (next, 0);
+    }
+    let behind = now.duration_since(next).as_nanos();
+    let step = interval.as_nanos().max(1);
+    let skips = behind / step + 1;
+    let missed = skips.min(u128::from(u64::MAX)) as u64;
+    next = skips
+        .checked_mul(step)
+        .and_then(|ns| u64::try_from(ns).ok())
+        .and_then(|ns| next.checked_add(Duration::from_nanos(ns)))
+        .unwrap_or(now + interval);
+    (next, missed)
 }
 
 /// Lịch fixed-rate: mốc kế tiếp cộng dồn từ mốc trước, không dựa vào thời điểm
@@ -257,14 +308,9 @@ fn run_every(shared: &Shared, name: &'static str, interval: Duration, run: fn() 
 
         let ok = run_once(shared, name, run);
 
-        // Mốc kế tiếp = mốc cũ + interval; nếu đã trôi qua thì đếm missed.
-        next += interval;
-        let now = Instant::now();
-        let mut missed = 0u64;
-        while next <= now && missed < MAX_MISSED_PER_TICK {
-            next += interval;
-            missed += 1;
-        }
+        // Mốc kế tiếp = mốc cũ + interval; nếu đã trôi qua thì đếm missed O(1), không bù dồn.
+        let (advanced, missed) = advance_schedule(next, Instant::now(), interval);
+        next = advanced;
         shared.record(name, 1, if ok { 0 } else { 1 }, missed);
     }
 }
@@ -408,5 +454,100 @@ mod tests {
         let scheduler = JobScheduler::new(specs);
         let error = scheduler.start().unwrap_err();
         assert_eq!(error.code, "E4011");
+    }
+
+    fn panic_run() -> FlowResult<()> {
+        panic!("job boom");
+    }
+
+    static CANCEL_SEEN: AtomicBool = AtomicBool::new(false);
+
+    fn cancel_run() -> FlowResult<()> {
+        CANCEL_SEEN.store(true, Ordering::Release);
+        std::panic::panic_any(crate::runtime::FatalSignal {
+            kind: crate::runtime::FatalKind::Cancelled,
+            message: String::new(),
+        });
+    }
+
+    #[test]
+    fn panicking_job_marks_failed_and_drains_without_timeout() {
+        let scheduler = JobScheduler::new(vec![JobSpec {
+            name: "boom",
+            schedule: JobSchedule::Every(Duration::from_millis(5)),
+            run: panic_run,
+        }]);
+        scheduler.start().expect("start");
+        let handles: Vec<_> = scheduler
+            .threads
+            .lock()
+            .expect("threads")
+            .drain(..)
+            .collect();
+        for handle in handles {
+            handle.join().expect("join");
+        }
+        assert!(matches!(scheduler.health(), ServiceHealth::Failed(_)));
+        assert_eq!(scheduler.shared.running.load(Ordering::Acquire), 0);
+        assert_eq!(
+            scheduler.drain(Instant::now() + Duration::from_millis(500)),
+            DrainOutcome::Done
+        );
+    }
+
+    #[test]
+    fn cancelled_job_does_not_mark_died_and_drains_cleanly() {
+        CANCEL_SEEN.store(false, Ordering::Release);
+        let scheduler = JobScheduler::new(vec![JobSpec {
+            name: "cancel",
+            schedule: JobSchedule::Every(Duration::from_millis(5)),
+            run: cancel_run,
+        }]);
+        scheduler.start().expect("start");
+        let handles: Vec<_> = scheduler
+            .threads
+            .lock()
+            .expect("threads")
+            .drain(..)
+            .collect();
+        for handle in handles {
+            handle.join().expect("join");
+        }
+        assert!(CANCEL_SEEN.load(Ordering::Acquire));
+        assert_eq!(scheduler.health(), ServiceHealth::Healthy);
+        assert!(!scheduler.shared.died.load(Ordering::Acquire));
+        assert_eq!(scheduler.shared.running.load(Ordering::Acquire), 0);
+        assert_eq!(
+            scheduler.drain(Instant::now() + Duration::from_millis(500)),
+            DrainOutcome::Done
+        );
+    }
+
+    #[test]
+    fn advance_schedule_skips_large_backlog_in_one_step() {
+        let base = Instant::now();
+        let interval = Duration::from_millis(1);
+
+        let (next, missed) = advance_schedule(base, base + Duration::from_micros(500), interval);
+        assert_eq!(missed, 0);
+        assert_eq!(next, base + interval);
+
+        let exact_now = base + interval;
+        let (next, missed) = advance_schedule(base, exact_now, interval);
+        assert_eq!(missed, 1);
+        assert_eq!(next, base + Duration::from_millis(2));
+        assert!(next > exact_now);
+
+        let far_now = base + Duration::from_secs(20);
+        let (next, missed) = advance_schedule(base, far_now, interval);
+        assert_eq!(missed, 20_000);
+        assert_eq!(next, base + Duration::from_millis(20_001));
+        assert!(next > far_now);
+
+        let mid_now = base + Duration::from_secs(20) + Duration::from_micros(500);
+        let (next, missed) = advance_schedule(base, mid_now, interval);
+        assert_eq!(missed, 20_000);
+        assert_eq!(next, base + Duration::from_millis(20_001));
+        assert!(next > mid_now);
     }
 }

@@ -1,0 +1,4 @@
+// Tràn số khi cộng vượt i64::MAX phải báo E4005 lúc chạy (specs/types.md §1).
+let a = 9223372036854775807
+let b = 1
+print(a + b)

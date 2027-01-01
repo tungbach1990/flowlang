@@ -1,0 +1,5 @@
+// E3001: process.spawn = false phải chặn process.run lúc check.
+use process
+
+let r = process.run("git", args: ["--version"])?
+print(str(r.exit_code))

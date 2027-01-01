@@ -1,0 +1,8 @@
+// Dùng parallel trong hàm không trả result (và không bọc try) bị chặn lúc check với E2003.
+fn run_items(xs: list<int>) {
+    parallel x in xs limit 2 {
+        let _ = x + 1
+    }
+}
+
+run_items([1, 2])

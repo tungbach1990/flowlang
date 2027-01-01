@@ -1,0 +1,8 @@
+// Đối số inout là biểu thức tạm chứ không phải place phải bị từ chối bằng E2017 (specs/language.md §4.1).
+fn bump(inout n: int) {
+    n += 1
+}
+
+var n = 5
+bump(inout n + 1)
+print(str(n))

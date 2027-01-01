@@ -11,7 +11,7 @@ file đó; registry API tham chiếu tên ở đây.
 | `fs.write` | list glob đường dẫn | tạo/ghi/append/copy đích |
 | `fs.delete` | list glob đường dẫn | xóa |
 | `process.spawn` | boolean | chạy tiến trình con |
-| `network.http` | list `host:port[/path]**` | gọi HTTP ra ngoài. Redirect được theo tối đa 10 bước, mỗi bước kiểm lại scope `network.http`; đích ngoài scope là `E3002`. |
+| `network.http` | list `host:port[/path]**` | gọi HTTP ra ngoài. Redirect được theo tối đa 10 bước (vượt quá là `E4001`), mỗi bước kiểm lại scope `network.http` và từ chối hạ cấp `https` → `http`; đích ngoài scope hoặc hạ cấp là `E3002`. |
 | `net.listen` | list `host:port` | mở cổng TCP nhận kết nối vào (`http.serve`, cổng giám sát) |
 | `env.read` | boolean | đọc biến môi trường |
 | `window.manage` | boolean | liệt kê/tiêu điểm cửa sổ |
@@ -139,7 +139,7 @@ build và chạy định kỳ trên Linux.
 | `os.env.get` | `env.read` |
 | `os.args`, `os.platform`, `os.hostname`, `os.read_line`, `os.read_all` | không cần |
 | `network.http` | `http.get`, `http.post` |
-| `network.http` + `fs.write` (đích) | `http.download` |
+| `network.http` + `fs.write` (`<dest>` và `<dest>.part`) | `http.download` |
 | `net.listen` | `http.serve`; cổng giám sát của `[observability]` |
 | `desktop.window`, `desktop.windows`, `desktop.foreground`, `desktop.focus` | `window.manage` |
 | `desktop.click`, `desktop.move` | `input.mouse` |
@@ -157,6 +157,13 @@ build và chạy định kỳ trên Linux.
 | `web.*` | `web.canvas` (chỉ kiểm lúc check, wasm) |
 | `gfx.*` | `web.gpu` (chỉ kiểm lúc check, wasm); `gfx.texture` từ **máy chủ khác** cần thêm `network.http` (kiểm lúc chạy, `E3002`) |
 | `core.*`, `json.*`, `log.*` | không cần |
+
+**Luật tệp tạm của `http.download`:** kiểm `fs.write` cho cả `<dest>` lẫn `<dest>.part` **trước**
+khi mở mạng; thiếu quyền cho `<dest>.part` trả `E3002` và nêu rõ cần cấp quyền cho `<dest>.part`.
+Khi `overwrite = false`, `<dest>.part` được mở bằng `create_new` (đã tồn tại → `E4001`, nêu tên
+file và không xoá tệp có sẵn) và bước hoàn tất không được đè `<dest>` vừa xuất hiện trong lúc tải.
+Khi `overwrite = true`, được thay `<dest>.part` cũ còn sót. Mọi đường lỗi sau khi chính
+`http.download` tạo `<dest>.part` đều xoá tệp tạm đó; không xoá `.part` của người khác.
 ## Fail-safe: không manifest hoặc `[permissions]` rỗng ⇒ deny-all
 
 Binary Flow **luôn** gọi `flow_core::grants::init_grants_literal(...)` khi khởi động, kể cả khi

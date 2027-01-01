@@ -1,0 +1,8 @@
+// Hàm trả giá trị thiếu return ở nhánh else phải báo E2003.
+fn positive_only(n: int) -> int {
+    if n > 0 {
+        return n
+    }
+}
+
+print(str(positive_only(5)))

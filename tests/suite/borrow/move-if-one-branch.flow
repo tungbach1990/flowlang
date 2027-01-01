@@ -1,0 +1,10 @@
+// Move biến trong một nhánh if không thoát hẳn rồi dùng sau khối if/else phải báo E2004.
+let flag = true
+let nums = [1, 2, 3]
+if flag {
+    let taken = nums
+    print(str(len(taken)))
+} else {
+    print("khong move")
+}
+print(str(len(nums)))

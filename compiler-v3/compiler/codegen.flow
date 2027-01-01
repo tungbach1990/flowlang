@@ -36,6 +36,8 @@ record G {
     enum_boxed: map<string, string>,
     /// Field kiểu string của variant: "Enum.Variant" -> chỉ số ("0,2"). Tên gắn vào nó đọc nhiều lần được.
     enum_texts: map<string, string>,
+    /// Kiểu từng field của variant theo thứ tự: "Enum.Variant" -> ["int", "Tree", ...].
+    enum_field_tys: map<string, list<string>>,
     /// Kiểu trả về của hàm đang phát (`unit` cho top-level) — dùng cho `fail` (`fail::<RET>`).
     ret: string,
     /// Bảng API sinh từ registry (dựng một lần trong `emit_project`, khoá cả id đầy đủ và tên bỏ `core.`).
@@ -395,6 +397,9 @@ fn header_with(allow_non_camel: bool) -> string {
     out = out + "use flow_core::core::ListPush;\n"
     out = out + "use flow_core::flow_string::{ToFlow, ToRust};\n"
     out = out + "thread_local! { static __FLOW_LINE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }\n"
+    out = out + "thread_local! { static __FLOW_STACK: flow_core::runtime::StackCache = const { flow_core::runtime::StackCache::new() }; }\n"
+    out = out + "#[inline(always)]\n"
+    out = out + "fn __flow_enter() { __FLOW_STACK.with(|stack| stack.enter()); }\n"
     out = out + "fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {\n"
     out = out + "    match result {\n"
     out = out + "        Err(e) if e.code == \"E4005\" || e.message.contains(\"index out of bounds\") => {\n"
@@ -687,6 +692,23 @@ fn enum_text_map(borrow enums: list<EnumDecl>) -> map<string, string> {
             }
             if len(indexes) > 0 {
                 map.insert(out, decl.name + "." + variant.name, join_text(indexes, ","))
+            }
+        }
+    }
+    return out
+}
+
+/// Kiểu từng field của từng variant theo thứ tự: "Enum.Variant" -> ["int", "Tree", ...].
+fn enum_field_tys_map(borrow enums: list<EnumDecl>) -> map<string, list<string>> {
+    var out: map<string, list<string>> = {}
+    for decl in enums {
+        for variant in decl.variants {
+            var tys: list<string> = []
+            for field in variant.fields {
+                list.push(tys, clone(field.ty))
+            }
+            if len(tys) > 0 {
+                map.insert(out, decl.name + "." + variant.name, tys)
             }
         }
     }
@@ -1235,6 +1257,7 @@ fn emit_binary(g: G, op: string, left: int, right: int) -> result<EE, error> {
     var rhs_text = rhs.text
     let lhs_ref = is_borrow_param(rhs.g, left)
     let rhs_ref = is_borrow_param(rhs.g, right)
+    let lhs_is_ref = lhs_ref && !hold
     // Rust không so được `&T` với `T`: một vế là tham số `borrow` thì lấy giá trị sau con trỏ.
     let logic = op == "&&" || op == "||"
     if hold {
@@ -1242,7 +1265,7 @@ fn emit_binary(g: G, op: string, left: int, right: int) -> result<EE, error> {
     } else if lhs_ref && (logic || (is_compare(op) && !rhs_ref)) {
         lhs_text = "*" + lhs_text
     }
-    if rhs_ref && (logic || (is_compare(op) && !lhs_ref)) {
+    if rhs_ref && (logic || (is_compare(op) && !lhs_is_ref)) {
         rhs_text = "*" + rhs_text
     }
     return ok(EE { text: "(" + lhs_text + " " + op + " " + rhs_text + ")", ty: binary_ty(op, lhs_ty, rhs.ty), g: rhs.g })
@@ -1563,9 +1586,160 @@ fn arms_compare_only(borrow arms: list<Arm>) -> bool {
     return has_text
 }
 
+record ArmBind {
+    prefix: string,
+    g: G,
+}
+
+fn pattern_has_bindings(borrow pattern: Pattern) -> bool {
+    return match pattern {
+        Pattern.Variant(_, _, bindings) => len(bindings) > 0,
+        _ => false,
+    }
+}
+
+fn pattern_binds_name(borrow pattern: Pattern, root: string) -> bool {
+    return match pattern {
+        Pattern.Bind(name) => name == root,
+        Pattern.Variant(_, _, bindings) => list_has(bindings, root),
+        _ => false,
+    }
+}
+
+/// `match` mượn scrutinee (`match &(x)`) thay vì chép cả enum.
+fn can_borrow_match(borrow g: G, scrutinee: int, borrow arms: list<Arm>) -> bool {
+    let key = place_key(g, scrutinee)
+    if key == "" || root_is_result(g, key) {
+        return false
+    }
+    let enum_ty = place_elem_ty(g, scrutinee)
+    if !map.has(g.enum_names, enum_ty) {
+        return false
+    }
+    let root = key_root(key)
+    var has_variant_bind = false
+    for arm in arms {
+        if pattern_has_bindings(arm.pattern) {
+            has_variant_bind = true
+        }
+        if pattern_binds_name(arm.pattern, clone(root)) {
+            return false
+        }
+        if expr_touches(g, arm.body, clone(key), "value") {
+            return false
+        }
+    }
+    return has_variant_bind
+}
+
+fn bind_borrow_arm(g: G, pattern: Pattern, enum_ty: string, body_id: int) -> ArmBind {
+    return match pattern {
+        Pattern.Bind(name) => ArmBind { prefix: "", g: bind_ref(g, name, enum_ty) },
+        Pattern.Variant(enum_name, variant, bindings) => bind_borrow_variant(g, enum_name, variant, bindings, body_id),
+        _ => ArmBind { prefix: "", g: g },
+    }
+}
+
+fn bind_borrow_variant(g: G, enum_name: string, variant: string, bindings: list<string>, body_id: int) -> ArmBind {
+    let key = enum_name + "." + variant
+    var field_tys: list<string> = []
+    if let found = map.get(g.enum_field_tys, clone(key)) {
+        field_tys = found
+    }
+    var boxed: list<string> = []
+    if let raw_boxed = map.get(g.enum_boxed, key) {
+        boxed = str.split(raw_boxed, ",")
+    }
+    var current = g
+    var prefix = ""
+    var position = 0
+    for binding in bindings {
+        if binding != "_" {
+            var ty = "unknown"
+            if position < len(field_tys) {
+                ty = clone(field_tys[position])
+            }
+            if list_has(boxed, str(position)) {
+                prefix = prefix + "let " + binding + " = &**" + binding + "; "
+                current = bind_ref(current, binding, ty)
+            } else if as_copy_ty(clone(ty)) {
+                prefix = prefix + "let " + binding + " = *" + binding + "; "
+                current = bind_local(current, binding, ty)
+            } else if ty == "string" {
+                prefix = prefix + "let " + binding + " = " + binding + ".clone(); "
+                current = bind_local(current, binding, ty)
+            } else if map.has(current.enum_names, clone(ty)) {
+                current = bind_ref(current, binding, ty)
+            } else if heavy_ty(current, clone(ty)) || ty == "bytes" {
+                if lambda_reads(inout current, clone(binding), clone(ty), body_id) {
+                    current = bind_ref(current, binding, ty)
+                } else {
+                    prefix = prefix + "let " + binding + " = " + binding + ".clone(); "
+                    current = bind_local(current, binding, ty)
+                }
+            } else {
+                prefix = prefix + "let " + binding + " = " + binding + ".clone(); "
+                current = bind_local(current, binding, ty)
+            }
+        }
+        position += 1
+    }
+    return ArmBind { prefix: prefix, g: current }
+}
+
+fn emit_match_borrow(g: G, scrut_text: string, scrut_is_ref: bool, enum_ty: string, arms: list<Arm>) -> result<EE, error> {
+    var scrut = "&(" + scrut_text + ")"
+    if scrut_is_ref {
+        scrut = scrut_text
+    }
+    var out = "match " + scrut + " {\n"
+    var current = g
+    var result_ty = "unknown"
+    var first = true
+    for arm in arms {
+        let pattern = pattern_text(current.enums, clone(arm.pattern))
+        let outer = clone(current.env)
+        let outer_borrows = clone(current.borrows)
+        let outer_inouts = clone(current.inouts)
+        let outer_try = clone(current.try_outer)
+        let bound = bind_borrow_arm(current, arm.pattern, clone(enum_ty), arm.body)
+        let prefix = bound.prefix
+        var body = emit_expr(bound.g, arm.body)?
+        body.g.env = outer
+        body.g.borrows = outer_borrows
+        body.g.inouts = outer_inouts
+        body.g.try_outer = outer_try
+        if is_map_insert(body.g, arm.body) {
+            body.text = "{ " + body.text + "; }"
+        }
+        if len(prefix) > 0 {
+            out = out + "        " + pattern + " => { " + prefix + body.text + " },\n"
+        } else {
+            out = out + "        " + pattern + " => " + body.text + ",\n"
+        }
+        if first {
+            result_ty = body.ty
+            first = false
+        }
+        current = body.g
+    }
+    out = out + "    }"
+    return ok(EE { text: out, ty: result_ty, g: current })
+}
+
 fn emit_match(g: G, scrutinee: int, arms: list<Arm>) -> result<EE, error> {
+    var cur = g
+    if can_borrow_match(cur, scrutinee, arms) {
+        let enum_ty = place_elem_ty(cur, scrutinee)
+        let scrut_is_ref = is_borrow_param(cur, scrutinee)
+        let operand = emit_operand(cur, scrutinee)?
+        if operand.place {
+            return emit_match_borrow(operand.g, operand.text, scrut_is_ref, enum_ty, arms)
+        }
+        cur = operand.g
+    }
     // `match` trên chuỗi với nhánh toàn hằng/`_` chỉ so sánh: không cần giữ bản chép chuỗi.
-    var scrut_value = EE { text: "", ty: "", g: g }
+    var scrut_value = EE { text: "", ty: "", g: cur }
     if arms_compare_only(arms) {
         let operand = emit_operand(scrut_value.g, scrutinee)?
         scrut_value = EE { text: operand.text, ty: operand.ty, g: operand.g }
@@ -1575,6 +1749,10 @@ fn emit_match(g: G, scrutinee: int, arms: list<Arm>) -> result<EE, error> {
     var scrut = scrut_value.text
     if scrut_value.ty == "string" {
         scrut = scrut + ".as_str()"
+    }
+    // Rust đọc `match Tag::One { v: 3 } {` là thân của `match`: record/enum dựng tại chỗ phải có ngoặc.
+    if str.contains(scrut, " { ") {
+        scrut = "(" + scrut + ")"
     }
     var out = "match " + scrut + " {\n"
     var current = scrut_value.g
@@ -1878,6 +2056,9 @@ fn arg_modes(borrow g: G, name: string, borrow args: list<Arg>) -> list<string> 
             list.push(out, mode)
         }
         return out
+    }
+    if name == "clone" {
+        return same_modes("clone", len(args))
     }
     if reads_args(name) {
         return same_modes("ref", len(args))
@@ -2257,6 +2438,16 @@ fn emit_args(g: G, name: string, args: list<Arg>) -> result<ArgSet, error> {
             value = emit_mut_place(value.g, arg.value)?
         } else if mode == "ref" {
             value = emit_operand(value.g, arg.value)?
+        } else if mode == "clone" {
+            let direct_res = key != "" && (!root_is_result(value.g, key) || key == key_root(key))
+            if direct_res {
+                let place_val = emit_place_expr(value.g, arg.value)?
+                let copied = ends(place_val.text, ".clone().to_flow()")
+                value = ArgText { lets: "", text: place_val.text, ty: place_val.ty, place: !copied, g: place_val.g }
+            } else {
+                let plain = emit_expr(value.g, arg.value)?
+                value = ArgText { lets: "", text: plain.text, ty: plain.ty, place: false, g: plain.g }
+            }
         } else {
             var plain = emit_expr(value.g, arg.value)?
             if mode == "value" {
@@ -2688,7 +2879,9 @@ fn emit_registry_call(borrow set: ArgSet, borrow spec: ApiSpec) -> string {
     }
     let call = spec.rust + "(" + joined + ")"
     var result = ""
-    if spec.returns == "unit" {
+    if !spec.traced {
+        result = call
+    } else if spec.returns == "unit" {
         result = obs_wrap_hoisted(clone(spec.id), "call_unit", call)
     } else if str.contains(spec.returns, "result<") {
         result = obs_wrap_hoisted(spec.id, "call_result", call)
@@ -4252,6 +4445,14 @@ fn place_ty(borrow g: G, place: Place) -> result<string, error> {
     return ok(ty)
 }
 
+/// Hằng chuỗi của biểu thức `id`; `none()` cho mọi biểu thức khác.
+fn str_lit_text(borrow g: G, id: int) -> option<string> {
+    return match g.exprs[id].kind {
+        ExprKind.StrLit(text) => some(text),
+        _ => none(),
+    }
+}
+
 fn emit_assign(g: G, place: Place, op: string, value: int, level: int) -> result<G, error> {
     let target_ty = place_ty(g, clone(place))?
     // Rust mượn cả list khi ghi qua chỉ số: chỉ số có lời gọi hoặc đọc chính biến gốc, và vế phải của
@@ -4264,6 +4465,14 @@ fn emit_assign(g: G, place: Place, op: string, value: int, level: int) -> result
         }
     }
     if let target_id = push_str_target(g, clone(place), clone(op), value, target_ty) {
+        if let lit = str_lit_text(g, target_id) {
+            let target = place_text(g, place, hoist)?
+            let push = target.text + ".push_str(\"" + escape_str(lit) + "\");"
+            if target.lets != "" {
+                return ok(append(target.g, indent(level) + "{ " + target.lets + push + " }\n"))
+            }
+            return ok(append(target.g, indent(level) + push + "\n"))
+        }
         let key = assign_key(clone(place))
         let through_index = has_index_step(clone(place))
         let spill = hoist || (through_index && expr_mentions(g, target_id, key)) || expr_touches(g, target_id, key, "value") || keys_overlap(place_key(g, target_id), key)
@@ -4957,7 +5166,7 @@ fn emit_parallel(g: G, var: string, iter: int, limit: int, body: list<int>, leve
             serial = append(serial, pad + "        let " + name + " = __flow_cap_" + name + ";\n")
         }
         serial = append(serial, pad + "        let __flow_result: FlowResult<()> = (|| -> FlowResult<()> {\n")
-        serial = append(serial, pad + "            flow_core::runtime::enter();\n")
+        serial = append(serial, pad + "            __flow_enter();\n")
         let previous_inouts = clone(serial.inouts)
         let previous_borrows = clone(serial.borrows)
         serial.inouts = {}
@@ -5009,7 +5218,7 @@ fn emit_parallel(g: G, var: string, iter: int, limit: int, body: list<int>, leve
     } else {
         current = append(current, pad + "                let __flow_result: FlowResult<()> = (|| -> FlowResult<()> {\n")
     }
-    current = append(current, pad + "                    flow_core::runtime::enter();\n")
+    current = append(current, pad + "                    __flow_enter();\n")
     // Trong thân, `inout` bên ngoài không còn sửa được: nó là bản mượn chỉ đọc hoặc bản chép riêng của nhánh.
     let previous_inouts = clone(current.inouts)
     let previous_borrows = clone(current.borrows)
@@ -5049,7 +5258,7 @@ fn emit_job_fn(g: G, decl: JobDecl) -> result<G, error> {
     var current = append(g, keyword + "job__" + decl.name + "() -> flow_core::FlowResult<()> {\n")
     current.in_async = job_async
     current.ret = "result<unit,error>"
-    current = append(current, "    flow_core::runtime::enter();\n")
+    current = append(current, "    __flow_enter();\n")
     current.env = {}
     current = emit_stmts(current, decl.body, 1)?
     current = append(current, "    flow_core::ok(())\n}\n\n")
@@ -5131,7 +5340,7 @@ fn emit_fn(g: G, decl: FnDecl) -> result<G, error> {
     current.in_async = fn_async
     current.ret = decl.ret
     // Checkpoint vào hàm: cancel giữa thân hàm cũng dừng được.
-    current = append(current, "    flow_core::runtime::enter();\n")
+    current = append(current, "    __flow_enter();\n")
     current.env = {}
     current.inouts = {}
     current.borrows = {}
@@ -5515,6 +5724,7 @@ fn emit_project(project: Project, wasm: bool) -> result<list<RustPart>, error> {
     let enum_names = enum_name_map(clone(all_enums))
     let boxed_map = enum_boxed_map(clone(all_enums))
     let texts_map = enum_text_map(all_enums)
+    let field_tys_map = enum_field_tys_map(all_enums)
     let records_map = record_map(clone(all_records))
     let record_order = record_order_map(clone(all_records))
     let specs_map = api_specs_map()
@@ -5547,6 +5757,7 @@ fn emit_project(project: Project, wasm: bool) -> result<list<RustPart>, error> {
         enum_names: clone(enum_names),
         enum_boxed: clone(boxed_map),
         enum_texts: clone(texts_map),
+        enum_field_tys: clone(field_tys_map),
         records: clone(records_map),
         record_order: clone(record_order),
         env: {},
@@ -5591,6 +5802,7 @@ fn emit_project(project: Project, wasm: bool) -> result<list<RustPart>, error> {
             enum_names: clone(enum_names),
             enum_boxed: clone(boxed_map),
             enum_texts: clone(texts_map),
+            enum_field_tys: clone(field_tys_map),
             records: clone(records_map),
             record_order: clone(record_order),
             env: {},

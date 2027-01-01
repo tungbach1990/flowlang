@@ -1,0 +1,51 @@
+// JSON: số nguyên biên i64 (tràn báo E4005), Unicode escape (BMP + surrogate pair), stringify rồi parse/decode lại.
+use json
+
+record Nums {
+    hi: int,
+    lo: int,
+    zero: int,
+}
+
+let raw_nums = "{\"hi\":9223372036854775807,\"lo\":-9223372036854775808,\"zero\":0}"
+let n: Nums = json.decode(raw_nums)
+print(n.hi)
+print(n.lo)
+print(n.zero)
+let s_nums = json.stringify(n)
+print(s_nums)
+let n2: Nums = json.decode(s_nums)
+print(n == n2)
+
+try {
+    let bad_n: Nums = json.decode("{\"hi\":9223372036854775808,\"lo\":0,\"zero\":0}")
+    print("unexpected " + str(bad_n.hi))
+} catch e {
+    print(e.code)
+}
+
+record Msg {
+    ascii: string,
+    latin: string,
+    vi: string,
+    emoji: string,
+    esc: string,
+}
+
+let raw_msg = "{\"ascii\":\"\\u0041\\u0042\",\"latin\":\"caf\\u00e9\",\"vi\":\"Ti\\u1ebfng Vi\\u1ec7t\",\"emoji\":\"\\uD83D\\uDE00\",\"esc\":\"a\\\"b\\\\c\\nd\\te\"}"
+let m: Msg = json.decode(raw_msg)
+print(m.ascii)
+print(m.latin)
+print(m.vi)
+print(m.emoji)
+print(len(m.emoji))
+print(len(m.esc))
+
+let dumped = json.stringify(m)
+let tree = json.parse(dumped)
+let m2: Msg = json.decode(tree)
+print(m == m2)
+
+let dumped2 = json.stringify(json.parse(dumped))
+let m3: Msg = json.decode(dumped2)
+print(m == m3)

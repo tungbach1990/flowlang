@@ -1,0 +1,6 @@
+// Dùng lại map sau khi move qua phép gán lại (=) phải báo E2004.
+var a: map<string, int> = {"x": 1}
+var b: map<string, int> = {}
+b = a
+print(str(map.len(b)))
+print(str(map.len(a)))

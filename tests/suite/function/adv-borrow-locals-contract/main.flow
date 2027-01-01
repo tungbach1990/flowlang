@@ -1,0 +1,45 @@
+// Tham số lambda/match không tắt suy ra borrow của hàm trùng tên; index vế trái phép gán
+// viết lại path hàm module đúng; `requires` không nhầm tham số với hàm `inout` trùng tên.
+use sub.helper
+
+record Rec {
+    n: int,
+}
+
+enum Tag {
+    One(v: int),
+}
+
+fn total(r: Rec) -> int {
+    return r.n
+}
+
+fn step(inout x: int) {
+    x += 1
+}
+
+fn clamp(step: int) -> int
+    requires step > 0
+{
+    return step
+}
+
+fn apply(f: fn(int) -> int, x: int) -> int {
+    return f(x)
+}
+
+let mapped = list.map([1, 2], total => total + 1)
+let matched = match Tag.One(3) {
+    Tag.One(total) => total,
+}
+let rec = Rec { n: 5 }
+print(str(total(rec) + total(rec)))
+print(str(mapped[0] + matched))
+
+var x = 10
+step(inout x)
+print(str(clamp(x)))
+
+var arr = [0, 0, 0]
+arr[apply(helper.pick, 0)] = 42
+print(str(arr[1]))

@@ -1,0 +1,9 @@
+// Hàm trả trực tiếp tham số bằng return làm tham số thành owned; dùng lại sau lời gọi phải báo E2004.
+fn forward(xs: list<int>) -> list<int> {
+    return xs
+}
+
+let data = [4, 5]
+let out = forward(data)
+print(str(len(out)))
+print(str(len(data)))

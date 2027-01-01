@@ -1,0 +1,5 @@
+// E2020: hai string literal nối bằng + không được coi là literal (specs/rules.md §3).
+use pg
+
+let rows = pg.query("select 1" + " from users")?
+print(str(len(rows)))

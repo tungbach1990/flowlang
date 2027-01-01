@@ -1,0 +1,10 @@
+// E2020: pg.execute không nhận SQL ghép chuỗi từ biến.
+use pg
+
+fn drop_user(who: string) -> result<int, error> {
+    let n = pg.execute("delete from users where name = '" + who + "'")?
+    return ok(n)
+}
+
+let count = drop_user("alice")?
+print(str(count))

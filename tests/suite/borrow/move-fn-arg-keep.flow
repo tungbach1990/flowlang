@@ -1,0 +1,13 @@
+// Truyền list vào hàm giữ giá trị (đưa vào record) là move; dùng lại phải báo E2004.
+record Pack {
+    items: list<int>,
+}
+
+fn wrap(xs: list<int>) -> Pack {
+    return Pack { items: xs }
+}
+
+let nums = [1, 2, 3]
+let pack = wrap(nums)
+print(str(len(pack.items)))
+print(str(len(nums)))

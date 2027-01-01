@@ -1,0 +1,10 @@
+// Hai đối số inout trỏ cùng một biến phải bị từ chối bằng E2017 (specs/language.md §4.1).
+fn swap_int(inout a: int, inout b: int) {
+    let tmp = a
+    a = b
+    b = tmp
+}
+
+var x = 10
+swap_int(inout x, inout x)
+print(str(x))

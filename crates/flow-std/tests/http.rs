@@ -199,3 +199,155 @@ fn retries_retry_transport_errors() {
     assert_eq!(got.body, "second");
     assert_eq!(*server.hits.lock().expect("hits"), 2);
 }
+
+#[test]
+fn error_messages_redact_url_userinfo_query_and_fragment() {
+    flow_core::grants::init_grants("\"network.http\" = [\"**\"]\n\"fs.write\" = [\"**\"]");
+    let invalid = http::get(
+        "http://alice:mysecretpass@bad host:99999/x?api_key=TOPSECRET#fragsecret",
+        Duration::from_secs(1),
+        0,
+        &BTreeMap::new(),
+    )
+    .unwrap_err();
+    assert_eq!(invalid.code, "E4001");
+    for secret in ["mysecretpass", "TOPSECRET", "fragsecret"] {
+        assert!(
+            !invalid.message.contains(secret),
+            "rò '{secret}': {}",
+            invalid.message
+        );
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    drop(listener);
+    let refused = http::get(
+        &format!("http://alice:mysecretpass@{addr}/x?api_key=TOPSECRET#fragsecret"),
+        Duration::from_millis(500),
+        0,
+        &BTreeMap::new(),
+    )
+    .unwrap_err();
+    for secret in ["mysecretpass", "TOPSECRET", "fragsecret"] {
+        assert!(
+            !refused.message.contains(secret),
+            "rò '{secret}': {}",
+            refused.message
+        );
+    }
+}
+
+#[test]
+fn redirect_over_ten_in_scope_is_e4001() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    flow_core::grants::init_grants("\"network.http\" = [\"**\"]\n\"fs.write\" = [\"**\"]");
+    let base_clone = base.clone();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let mut buffer = [0u8; 4096];
+            let _ = stream.read(&mut buffer);
+            let reply = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {base_clone}/loop?token=SECRET\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let _ = stream.write_all(reply.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+
+    let err = http::get(
+        &format!("{base}/start?token=SECRET"),
+        Duration::from_secs(5),
+        0,
+        &BTreeMap::new(),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "E4001", "{}", err.message);
+    assert!(!err.message.contains("SECRET"), "{}", err.message);
+}
+
+#[test]
+fn download_part_overwrite_race_and_cleanup() {
+    let dir = std::env::temp_dir().join(format!("flow-std-http-part-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("tạo thư mục tạm");
+
+    // 1. overwrite = false với `.part` đã tồn tại → E4001 nêu tên tệp, không xoá `.part`.
+    let server = serve(|_index, _req| response(200, "OK", "application/octet-stream", "fresh"));
+    let dest1 = dir.join("one.bin").to_string_lossy().to_string();
+    let part1 = format!("{dest1}.part");
+    std::fs::write(&part1, "existing-part").expect("ghi .part có sẵn");
+
+    let err = http::download(
+        &format!("{}/one", server.base),
+        &dest1,
+        Duration::from_secs(5),
+        false,
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "E4001", "{}", err.message);
+    assert!(err.message.contains(&part1), "{}", err.message);
+    assert_eq!(
+        std::fs::read_to_string(&part1).expect(".part của người khác phải còn nguyên"),
+        "existing-part"
+    );
+
+    // 2. overwrite = true được thay `.part` cũ còn sót.
+    http::download(
+        &format!("{}/one", server.base),
+        &dest1,
+        Duration::from_secs(5),
+        true,
+    )
+    .expect("overwrite = true phải thay .part cũ");
+    assert_eq!(std::fs::read_to_string(&dest1).unwrap(), "fresh");
+    assert!(!std::path::Path::new(&part1).exists());
+
+    // 3. overwrite = false khi `dest` bất ngờ xuất hiện trong lúc tải: không đè `dest`, xoá `.part`.
+    let dest2 = dir.join("race.bin").to_string_lossy().to_string();
+    let part2 = format!("{dest2}.part");
+    let dest2_for_server = dest2.clone();
+    let race_server = serve(move |_index, _req| {
+        std::fs::write(&dest2_for_server, "appeared-mid-download").expect("tạo dest giữa chừng");
+        response(200, "OK", "application/octet-stream", "from-server")
+    });
+    let err = http::download(
+        &format!("{}/race", race_server.base),
+        &dest2,
+        Duration::from_secs(5),
+        false,
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "E4001", "{}", err.message);
+    assert_eq!(
+        std::fs::read_to_string(&dest2).unwrap(),
+        "appeared-mid-download"
+    );
+    assert!(
+        !std::path::Path::new(&part2).exists(),
+        ".part do ta tạo phải được xoá khi hoàn tất thất bại"
+    );
+
+    // 4. Lỗi giữa luồng tải phải xoá `.part` do ta tạo.
+    let dest3 = dir.join("cut.bin").to_string_lossy().to_string();
+    let part3 = format!("{dest3}.part");
+    let cut_server = serve(|_index, _req| {
+        "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\nshort".to_string()
+    });
+    let err = http::download(
+        &format!("{}/cut", cut_server.base),
+        &dest3,
+        Duration::from_secs(5),
+        false,
+    )
+    .unwrap_err();
+    assert!(!err.code.is_empty());
+    assert!(
+        !std::path::Path::new(&part3).exists(),
+        ".part do ta tạo phải được xoá khi tải đứt giữa chừng"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1,0 +1,7 @@
+// Biến shadow tên hàm top-level rồi gọi như hàm phải báo E2003.
+fn compute() -> int {
+    return 7
+}
+
+let compute = 99
+print(str(compute()))

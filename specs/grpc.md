@@ -233,7 +233,7 @@ gRPC-Web (trình duyệt) và gRPC native (qua `grpc_http1_reverse_bridge` của
 |---|---|---|---|
 | Thành công, gRPC-Web | 200 | 0 (trong trailer cuối body) | khung message + khung trailer `0x80` |
 | Thành công, gRPC native | 200 | 0 (header) | khung message |
-| Handler trả `err` | 200 | **13** INTERNAL | trailer (web) / header (native), message percent-encode |
+| Handler trả `err` | 200 | **13** INTERNAL | trailer (web) / header (native), thông điệp chung `lỗi nội bộ (<mã lỗi>)` đã percent-encode; chi tiết `error.message` chỉ ghi log phía server |
 | Body rỗng / không có khung | 200 | **3** INVALID_ARGUMENT | như trên |
 | Khung bị cắt | 200 | **3** | như trên |
 | Khung nén (`0x01`) | 200 | **12** UNIMPLEMENTED | v1 chưa nhận nén |
@@ -245,6 +245,10 @@ Quy tắc cố định:
 - Chỉ lấy **khung đầu không phải trailer** làm payload unary; frame thừa bị bỏ qua (v1 unary).
 - `grpc-message` luôn percent-encode byte ngoài ASCII in được — message tiếng Việt không làm
   hỏng trailer.
+- Khi handler trả `err`, runtime ghi `error.message` (kèm `code` và `operation` nếu có) ra log
+  phía server (`log_event`) và chỉ trả thông điệp chung kèm mã lỗi (`lỗi nội bộ (<mã lỗi>)`)
+  trong `grpc-message` cho client — không trả `error.message` thô để tránh rò thông tin nội bộ
+  (nhất quán với HTTP API trong `specs/robustness.md` §3).
 - Không nén, không `grpc-encoding`, không trailer bổ sung.
 
 Kiểm: `cargo test -p flow-std --lib grpc` (7 ca: nhận diện content-type, web success 2 khung,

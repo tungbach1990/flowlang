@@ -1,0 +1,4 @@
+// Import vòng giữa hai module phải báo E2008.
+use cyc.a
+
+print(str(a.fa(1)))

@@ -1,0 +1,51 @@
+// Enum đệ quy trực tiếp + match mở hộp tự động + đệ quy trên cây biểu thức + so sánh ==.
+enum Expr {
+    Num(val: int),
+    Neg(inner: Expr),
+    Add(left: Expr, right: Expr),
+    Mul(left: Expr, right: Expr),
+}
+
+fn eval(e: Expr) -> int {
+    return match e {
+        Expr.Num(v) => v,
+        Expr.Neg(x) => 0 - eval(x),
+        Expr.Add(l, r) => eval(l) + eval(r),
+        Expr.Mul(l, r) => eval(l) * eval(r),
+    }
+}
+
+fn depth(e: Expr) -> int {
+    return match e {
+        Expr.Num(_) => 1,
+        Expr.Neg(x) => 1 + depth(x),
+        Expr.Add(l, r) => 1 + max(depth(l), depth(r)),
+        Expr.Mul(l, r) => 1 + max(depth(l), depth(r)),
+    }
+}
+
+fn fmt(e: Expr) -> string {
+    return match e {
+        Expr.Num(v) => str(v),
+        Expr.Neg(x) => "(-" + fmt(x) + ")",
+        Expr.Add(l, r) => "(" + fmt(l) + "+" + fmt(r) + ")",
+        Expr.Mul(l, r) => "(" + fmt(l) + "*" + fmt(r) + ")",
+    }
+}
+
+let tree = Expr.Mul(
+    Expr.Add(Expr.Num(2), Expr.Num(3)),
+    Expr.Neg(Expr.Add(Expr.Num(1), Expr.Num(4)))
+)
+let same = Expr.Mul(
+    Expr.Add(Expr.Num(2), Expr.Num(3)),
+    Expr.Neg(Expr.Add(Expr.Num(1), Expr.Num(4)))
+)
+let other = Expr.Num(5)
+
+print(eval(tree))
+print(depth(tree))
+print(fmt(tree))
+print(tree == same)
+print(tree == other)
+print(tree != other)

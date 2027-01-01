@@ -1,0 +1,6 @@
+// clone(r) không move r kiểu result: dùng tiếp r sau đó vẫn hợp lệ (specs/language.md §4.4).
+let r: result<list<int>, error> = ok([10, 20])
+var first = clone(r)?
+list.push(first, 30)
+let second = r?
+print(str(len(first)) + "," + str(len(second)))

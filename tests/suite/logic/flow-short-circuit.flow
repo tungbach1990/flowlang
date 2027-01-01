@@ -1,0 +1,26 @@
+// Toán tử && và || ngắn mạch: không đánh giá vế phải khi vế trái đã quyết định kết quả.
+fn probe(label: string, val: bool) -> bool {
+    print("eval:" + label)
+    return val
+}
+
+let r1 = false && probe("never-and", true)
+print(r1)
+
+let r2 = true || probe("never-or", false)
+print(r2)
+
+let r3 = true && probe("yes-and", false)
+print(r3)
+
+let r4 = false || probe("yes-or", true)
+print(r4)
+
+let denom = 0
+print(denom != 0 && 10 / denom > 1)
+print(denom == 0 || 10 / denom > 1)
+
+let xs = [5, 10]
+let idx = 2
+print(idx < len(xs) && xs[idx] == 10)
+print(idx >= len(xs) || xs[idx] == 10)

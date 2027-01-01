@@ -1,0 +1,3 @@
+fn tag(n: int) -> string {
+    return "val=" + str(n)
+}

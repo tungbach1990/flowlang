@@ -1,0 +1,13 @@
+// Trả về (move) một field kiểu move của tham số borrow phải bị E2016 (specs/language.md §4.2, §4.3).
+record Bag {
+    items: list<int>,
+    label: string,
+}
+
+fn take_items(borrow b: Bag) -> list<int> {
+    return b.items
+}
+
+let bag = Bag { items: [1, 2], label: "a" }
+let out = take_items(bag)
+print(str(len(out)))

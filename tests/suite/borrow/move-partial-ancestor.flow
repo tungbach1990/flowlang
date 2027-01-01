@@ -1,0 +1,10 @@
+// Move cả record rồi đọc một field của nó (tổ tiên đã move) phải báo E2004.
+record Holder {
+    items: list<int>,
+    label: string,
+}
+
+let h = Holder { items: [5, 6], label: "ok" }
+let moved = h
+print(str(len(moved.items)))
+print(str(len(h.items)))

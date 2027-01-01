@@ -115,7 +115,7 @@ tự tác động nghiệp vụ; đã cancel thì thoát về finalizer, **khôn
 | Hàm trong `flow_core::runtime` | Chèn ở | Làm gì |
 |---|---|---|
 | `tick()` | đầu mỗi vòng `while`/`for`/`every` | đọc một cờ dùng chung của process; cờ tắt thì xong |
-| `enter()` | đầu thân hàm, job, nhánh `parallel` | đo stack bằng một phép so (§11 "Trần stack"), rồi `tick()` |
+| `StackCache::enter()` (`__flow_enter`), `enter()` | đầu thân hàm, job, nhánh `parallel` | đọc thanh ghi stack rồi so một lần (§11 "Trần stack"), rồi `tick()` |
 | `checkpoint()` | đường đầy đủ, hai hàm trên rẽ vào | đo stack, xét yêu cầu dừng (và hạn giờ của property test) |
 
 Cờ được bật khi có yêu cầu dừng hoặc khi chạy property test, rồi giữ nguyên tới hết process; từ đó mọi checkpoint đi đường đầy đủ.
@@ -152,7 +152,7 @@ exporter trong thời gian còn lại, trả exit code. Không rải logic shutd
 
 - Handler (`service` hoặc `http.serve`): request đó nhận 500, app chạy tiếp. Body chỉ có mã
   (`{"error":{"code":"E4020"}}`), không có thông điệp.
-- Job: thread job chết, app dừng với exit 1.
+- Job: thread job chết (vẫn đóng trace và giảm bộ đếm đang chạy để drain không treo chờ hết hạn), app dừng với exit 1. Huỷ sạch (`Cancelled` khi shutdown) không phải panic: không log lỗi, không đánh dấu service hỏng, thoát với exit 0.
 
 ## 6. `fail()`
 
@@ -226,7 +226,7 @@ thời gian còn lại.
 
 ## 9. `runtime_contract_version`
 
-- `RUNTIME_CONTRACT_VERSION: u32 = 14` (V14: `gfx::draw`/`draw_batch`/`instances`/`sprite` thêm `cast`; V13, 0.16.0: `core::ListPush`; V12, 0.15.0: `gfx::shadow`, `gfx::light` thêm `baked`; V11, 0.14.1: `gfx::sprite` thêm `sharp`; V10, 0.14.0: `web::image` thêm `own`, `gfx::material`/`camera`/`light` thêm tham số; V9, 0.13.0: `runtime::tick`/`enter`, `FromJson::read_json`, `json::ReadRecord`; V8, 0.12.0: `web::clicked`/`web::mouse_down` nhận tên nút; V7, 0.11.0: `ServiceConfig.max_ws_message`, `WsRoute.handler: WsEntry`, `flow_core::concat`/`show`, `shield_thread`, `obs::api_spans`; V6, 0.10.0: `ServiceConfig.schemas`, `Route.operation`, `ToJson::write_json`, `FromJson`, `TryExit`; V5, 0.9.1: hằng chuỗi phát `FlowString::from_static`; V4, 0.8.0: `ServiceConfig`/`BoundRoute`/`WsRoute`/`http::serve` đổi hình dạng, handler
+- `RUNTIME_CONTRACT_VERSION: u32 = 14` (V14: `runtime::StackCache`, chương trình sinh ra gọi `__flow_enter`, `gfx::draw`/`draw_batch`/`instances`/`sprite` thêm `cast`; V13, 0.16.0: `core::ListPush`; V12, 0.15.0: `gfx::shadow`, `gfx::light` thêm `baked`; V11, 0.14.1: `gfx::sprite` thêm `sharp`; V10, 0.14.0: `web::image` thêm `own`, `gfx::material`/`camera`/`light` thêm tham số; V9, 0.13.0: `runtime::tick`/`enter`, `FromJson::read_json`, `json::ReadRecord`; V8, 0.12.0: `web::clicked`/`web::mouse_down` nhận tên nút; V7, 0.11.0: `ServiceConfig.max_ws_message`, `WsRoute.handler: WsEntry`, `flow_core::concat`/`show`, `shield_thread`, `obs::api_spans`; V6, 0.10.0: `ServiceConfig.schemas`, `Route.operation`, `ToJson::write_json`, `FromJson`, `TryExit`; V5, 0.9.1: hằng chuỗi phát `FlowString::from_static`; V4, 0.8.0: `ServiceConfig`/`BoundRoute`/`WsRoute`/`http::serve` đổi hình dạng, handler
   WebSocket trả future; V3: chữ ký generated↔runtime dùng `FlowString` — B7.1; V2: handler API trả future — transport async), độc lập với version ngôn ngữ và version
   registry API.
 - V1 yêu cầu **exact match**; không tự đoán tương thích.
@@ -283,7 +283,8 @@ RSS sandbox. Một string do handler tự tạo đã tiêu RAM trước khi runt
 
 ### Trần stack
 
-Mọi hàm Flow gọi `flow_core::runtime::enter()` ở đầu; nó đo stack đã dùng của thread. Vòng lặp
+Mọi hàm Flow gọi `__flow_enter()` ở đầu; nó đo stack đã dùng của thread qua `flow_core::runtime::StackCache`, bản sao mốc stack
+đặt trong chính chương trình vì trên Windows đọc thread-local của crate khác là một lời gọi hàm. Vòng lặp
 không đo vì không làm stack sâu thêm. Thân chương trình (sync và async) chạy trên thread 32 MiB với trần 31 MiB
 (`flow_core::runtime::run_large_stack`); thread khác (handler HTTP, `parallel`, job) dùng trần
 mặc định 768 KiB (`flow_core::runtime::set_stack_budget`).

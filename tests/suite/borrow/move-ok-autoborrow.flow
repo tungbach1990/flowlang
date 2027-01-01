@@ -1,0 +1,59 @@
+// Tham số chỉ đọc được compiler mượn tự động (list, record) và borrow tường minh cho map, chuỗi hàm gọi nhau (truyền cả tham số cho hàm khác là move, specs/language.md §4.4): gọi nhiều lần hợp lệ và giá trị cập nhật đúng sau khi sửa.
+record Ledger {
+    entries: list<int>,
+    note: string,
+}
+
+fn sum_list(xs: list<int>) -> int {
+    var total = 0
+    for x in xs {
+        total += x
+    }
+    return total
+}
+
+fn count_and_get(borrow m: map<string, int>, key: string) -> int {
+    var val = 0
+    if let v = map.get(m, key) {
+        val = v
+    }
+    return map.len(m) * 10 + val
+}
+
+fn inner_total(borrow l: Ledger) -> int {
+    return sum_list(l.entries)
+}
+
+fn outer_total(borrow l: Ledger) -> int {
+    return inner_total(l) + len(l.note)
+}
+
+fn explicit_borrow(borrow l: Ledger) -> int {
+    return len(l.entries)
+}
+
+// 1. list tự mượn
+var nums = [1, 2, 3]
+let s1 = sum_list(nums)
+let s2 = sum_list(nums)
+list.push(nums, 4)
+let s3 = sum_list(nums)
+print("list:" + str(s1) + "," + str(s2) + "," + str(s3))
+
+// 2. map mượn tường minh
+var m: map<string, int> = {"a": 5}
+let m1 = count_and_get(m, "a")
+let m2 = count_and_get(m, "a")
+map.insert(m, "b", 7)
+let m3 = count_and_get(m, "b")
+print("map:" + str(m1) + "," + str(m2) + "," + str(m3))
+
+// 3. record tự mượn qua chuỗi hàm gọi nhau + borrow tường minh
+var led = Ledger { entries: [2, 3], note: "ab" }
+let r1 = outer_total(led)
+let r2 = outer_total(led)
+let eb1 = explicit_borrow(led)
+let eb2 = explicit_borrow(led)
+led.entries = [2, 3, 5]
+let r3 = outer_total(led)
+print("rec:" + str(r1) + "," + str(r2) + "," + str(r3) + "|" + str(eb1) + "," + str(eb2))

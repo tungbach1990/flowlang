@@ -1,0 +1,5 @@
+use cyc.a
+
+fn fb(n: int) -> int {
+    return a.fa(n)
+}

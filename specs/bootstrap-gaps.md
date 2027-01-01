@@ -404,3 +404,19 @@ tick()?
 → `flowc emit --ir` in `expr call tick()?` (giữ `?`); trong thân hàm cũng vậy:
 `tick(r)?` → `expr call tick(r)?`. Không còn lệch. `parse_postfix` xử lý `TokenKind.Question`
 thành `ExprKind.TryExpr` (xem `compiler-v3/compiler/parser.flow`).
+
+## Ca đỏ của `suite` đang chặn phát hành (2027-01-01)
+
+`flow-tools package` từ chối đóng gói tới khi các ca này xanh. Kỳ vọng lấy từ spec; sửa compiler/runtime, không sửa ca.
+
+| Ca | Spec | Hiện tại |
+|---|---|---|
+| `perf/{calls,dp,matmul,sieve,string-build}` | chậm hơn Rust tối đa 10% (`tests/suite/README.md`) | số đo: `docs/perf.md`, mục "Tầng `perf` của `suite`" |
+
+Tám ca `syntax`/`borrow` từng đỏ ở bảng này đã sửa trong compiler (`docs/agyadvice.md` §1, mục 1, 2, 3, 13).
+
+## Checker báo oan đã biết
+
+- Field đã move rồi được gán lại ở **cả hai** nhánh `if`/`else` vẫn bị coi là đã move (`E2004`). Tránh: gán một lần sau `if`, hoặc `clone`
+  lúc lấy field ra.
+

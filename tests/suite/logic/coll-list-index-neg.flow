@@ -1,0 +1,4 @@
+// Chỉ số âm khi truy cập list gây lỗi runtime E4001.
+let xs = [10, 20, 30]
+let i = -1
+print(xs[i])

@@ -1,0 +1,6 @@
+// Toán tử ? trên biến kiểu result<list<int>, error> sẽ move biến đó; dùng ? lần hai phải báo E2004.
+let res: result<list<int>, error> = ok([1, 2, 3])
+let first = res?
+print(str(len(first)))
+let second = res?
+print(str(len(second)))

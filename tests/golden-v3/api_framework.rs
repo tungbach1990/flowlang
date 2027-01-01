@@ -6,6 +6,9 @@ use flow_core::{FlowError, FlowResult};
 use flow_core::core::ListPush;
 use flow_core::flow_string::{ToFlow, ToRust};
 thread_local! { static __FLOW_LINE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+thread_local! { static __FLOW_STACK: flow_core::runtime::StackCache = const { flow_core::runtime::StackCache::new() }; }
+#[inline(always)]
+fn __flow_enter() { __FLOW_STACK.with(|stack| stack.enter()); }
 fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
     match result {
         Err(e) if e.code == "E4005" || e.message.contains("index out of bounds") => {
@@ -23,30 +26,30 @@ struct User {
 }
 
 fn get_user(id: i64) -> flow_core::FlowResult<flow_core::FlowString> {
-    flow_core::runtime::enter();
+    __flow_enter();
     __FLOW_LINE.with(|c| c.set(18));
     return flow_core::ok(flow_core::concat(&["user ", &*flow_core::show(&(id))]));
 }
 
 fn search(q: flow_core::FlowString, limit: i64) -> flow_core::FlowResult<flow_core::FlowString> {
-    flow_core::runtime::enter();
+    __flow_enter();
     __FLOW_LINE.with(|c| c.set(23));
     return flow_core::ok(flow_core::concat(&[&*q, ":", &*flow_core::show(&(limit))]));
 }
 
 fn profile(id: i64) -> flow_core::FlowResult<User> {
-    flow_core::runtime::enter();
+    __flow_enter();
     return flow_core::ok(User { id: id, name: flow_core::FlowString::from_static("an") });
 }
 
 fn create_user(user: &User) -> flow_core::FlowResult<flow_core::FlowString> {
-    flow_core::runtime::enter();
+    __flow_enter();
     __FLOW_LINE.with(|c| c.set(33));
     return flow_core::ok(flow_core::concat(&[&*user.name, ":", &*flow_core::show(&(user.id))]));
 }
 
 fn chat(conn: flow_std::ws::WsConn) -> flow_core::FlowResult<()> {
-    flow_core::runtime::enter();
+    __flow_enter();
     return flow_core::ok(());
 }
 

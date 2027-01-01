@@ -1,0 +1,8 @@
+// Truyền biến let bất biến vào tham số inout phải bị từ chối bằng E2017 (specs/language.md §4.1).
+fn bump(inout n: int) {
+    n += 1
+}
+
+let x = 10
+bump(inout x)
+print(str(x))
