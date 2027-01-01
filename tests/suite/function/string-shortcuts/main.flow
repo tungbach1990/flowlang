@@ -1,0 +1,9 @@
+// `len(s) > 0`, `str.trim` không có gì để cắt và `str.split` một ký tự đi đường tắt; kết quả phải như đường thường.
+let s = "é"
+let e = ""
+let n = len(s) + len(e)
+if len(s) > 0 && len(e) == 0 && len(e) != 1 { print("1") }
+if len(e) != 0 || n + len(e) == 0 || len(s) < 0 { print("sai") }
+if 0 < len(s) { print(str.trim("  x ") + "|" + str.trim(s) + "|") }
+if len(str.trim("  ")) == 0 { print(len(str.split("a  b", " "))) }
+for p in str.split(s + ",b", ",") { print(p) }

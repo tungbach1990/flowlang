@@ -247,6 +247,17 @@ impl FlowString {
         unsafe { std::str::from_utf8_unchecked(bytes) }
     }
 
+    /// `str.trim`. Không có gì để cắt thì trả bản sao O(1), không dựng chuỗi mới.
+    #[inline]
+    pub fn trimmed(&self) -> Self {
+        let whole = self.as_str();
+        let kept = whole.trim();
+        if kept.len() == whole.len() {
+            return self.clone();
+        }
+        Self::new(kept)
+    }
+
     pub fn into_string(self) -> String {
         self.as_str().to_string()
     }
@@ -738,6 +749,22 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trimmed_matches_str_trim() {
+        for text in [
+            "",
+            " ",
+            "a",
+            " a",
+            "a\t",
+            "\u{3000}é ",
+            "một chuỗi dài hơn mười bốn byte",
+            "  một chuỗi dài hơn mười bốn byte\n",
+        ] {
+            assert_eq!(FlowString::new(text).trimmed().as_str(), text.trim());
+        }
+    }
 
     #[test]
     fn short_strings_copy_and_compare_like_str() {

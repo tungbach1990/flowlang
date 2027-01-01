@@ -1290,7 +1290,7 @@ mã và cờ, nhanh nhất trong 8 lần. Ngưỡng ≤ 1,10×. "Trước" là b
 | `string-build` | 1,21× | 226 ms | 235 ms | 0,96× | 139 ms | 137 ms | 1,01× |
 | `tree` | 1,06× | 299 ms | 291 ms | 1,03× | 92 ms | 127 ms | 0,72× |
 | `bytes` | 1,09× | 71 ms | 71 ms | 1,00× | 59 ms | 66 ms | 0,90× |
-| `words` | 1,02× | 74 ms | 89 ms | 0,83× | 86 ms | 106 ms | 0,81× |
+| `words` | 1,02× | 69 ms | 90 ms | 0,77× | 86 ms (trước `str.split` nhanh) | 106 ms | 0,81× |
 | `loops` | 1,00× | 252 ms | 252 ms | 1,00× | 252 ms | 251 ms | 1,00× |
 | `map-string` | 0,81× | 121 ms | 187 ms | 0,65× | 128 ms | 156 ms | 0,82× |
 | `nbody` | 1,02× | 204 ms | 201 ms | 1,01× | 239 ms | 228 ms | 1,05× |
@@ -1307,6 +1307,8 @@ Cái gì đã giúp:
 - Nối chuỗi tại chỗ, hai `+=` liền nhau nối một lần: `string-build`.
 - Chuỗi tối đa 14 byte chép và so sánh bằng thanh ghi, không gọi `memcpy`/`memcmp`: `words`, `map-string`. Trước đó `words` đạt trên máy này (0,93×)
   nhưng trượt trên hai máy CI của GitHub (1,11× và 1,16×).
+- `str.split` theo một ký tự ASCII tìm theo byte và xin chỗ một lần; `str.trim` không có gì để cắt thì không dựng chuỗi mới; `len(s) > 0` không đếm ký tự;
+  phép so của `list.sort` được inline. `words` trên Windows: 0,83× còn 0,77×.
 - Linux: giữ khối nhỏ theo thread (`flow-core/src/alloc_cache.rs`). Trước đó `tree` là 1,41× vì chương trình Flow có nhiều thread nên `malloc` của glibc phải khoá;
   chính bản Rust chạy trên thread thứ hai cũng chậm như vậy.
 

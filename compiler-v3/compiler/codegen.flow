@@ -1278,7 +1278,35 @@ fn emit_binary(g: G, op: string, left: int, right: int) -> result<EE, error> {
     if rhs_ref && (logic || (is_compare(op) && !lhs_is_ref)) {
         rhs_text = "*" + rhs_text
     }
+    if rhs_text == "0i64" {
+        let empty = emptiness(lhs_text, op)
+        if empty != "" {
+            return ok(EE { text: empty, ty: "bool", g: rhs.g })
+        }
+    }
     return ok(EE { text: "(" + lhs_text + " " + op + " " + rhs_text + ")", ty: binary_ty(op, lhs_ty, rhs.ty), g: rhs.g })
+}
+
+/// `len(s) > 0`, `len(s) == 0`, `len(s) != 0` với `s` là string: hỏi rỗng thay vì đếm mọi ký tự. "" khi không phải dạng này.
+/// Chỉ lời gọi `len` mới kết thúc bằng đuôi này: biểu thức hai vế luôn có thêm một ngoặc đóng.
+fn emptiness(text: string, op: string) -> string {
+    let tail = ".chars().count() as i64)"
+    if !starts(text, "(") || !ends(text, tail) {
+        return ""
+    }
+    var inner = ""
+    try {
+        inner = str.substring(text, 1, len(text) - len(tail))?
+    } catch e {
+        return ""
+    }
+    if op == "==" {
+        return "(" + inner + ".is_empty())"
+    }
+    if op == ">" || op == "!=" {
+        return "(!" + inner + ".is_empty())"
+    }
+    return ""
 }
 
 fn is_compare(op: string) -> bool {
@@ -3639,7 +3667,7 @@ fn emit_call(g: G, callee: list<string>, args: list<Arg>) -> result<EE, error> {
         return ok(EE { text: text, ty: ty, g: current })
     }
     if name == "str.split" {
-        return ok(EE { text: rendered[0] + ".split(" + rendered[1] + ".as_str()).map(flow_core::FlowString::from).collect::<Vec<flow_core::FlowString>>()", ty: "list<string>", g: current })
+        return ok(EE { text: "flow_core::core::str_split(&" + rendered[0] + ", &" + rendered[1] + ")", ty: "list<string>", g: current })
     }
     if name == "str.contains" {
         return ok(EE { text: rendered[0] + ".contains(" + rendered[1] + ".as_str())", ty: "bool", g: current })
@@ -3648,7 +3676,7 @@ fn emit_call(g: G, callee: list<string>, args: list<Arg>) -> result<EE, error> {
         return ok(EE { text: "flow_core::FlowString::from(" + rendered[0] + ".replace(" + rendered[1] + ".as_str(), " + rendered[2] + ".as_str()))", ty: "string", g: current })
     }
     if name == "str.trim" {
-        return ok(EE { text: "flow_core::FlowString::from(" + rendered[0] + ".trim())", ty: "string", g: current })
+        return ok(EE { text: "flow_core::FlowString::trimmed(&" + rendered[0] + ")", ty: "string", g: current })
     }
     if name == "str.chars" {
         return ok(EE { text: "flow_core::core::str_chars(&" + rendered[0] + ").to_flow()", ty: "list<string>", g: current })

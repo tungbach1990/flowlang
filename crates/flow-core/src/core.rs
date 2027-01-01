@@ -5,6 +5,18 @@
 
 use crate::{FlowError, FlowResult};
 
+/// `str.split(text, separator)`.
+pub fn str_split(text: &str, separator: &str) -> Vec<crate::FlowString> {
+    // Một byte ASCII là trường hợp hay gặp nhất; tìm theo ký tự nhanh hơn nhiều so với bộ tìm chuỗi con.
+    if let [byte @ 0..=127] = separator.as_bytes() {
+        let pieces = text.bytes().filter(|one| one == byte).count() + 1;
+        let mut out = Vec::with_capacity(pieces);
+        out.extend(text.split(char::from(*byte)).map(crate::FlowString::from));
+        return out;
+    }
+    text.split(separator).map(crate::FlowString::from).collect()
+}
+
 /// Tách string thành từng scalar Unicode, mỗi phần tử là 1 string.
 pub fn str_chars(text: &str) -> Vec<crate::FlowString> {
     text.chars().map(crate::FlowString::from).collect()
@@ -91,6 +103,16 @@ pub use crate::encoding::{
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn str_split_matches_str_split_for_any_separator() {
+        for text in ["", "a b  c ", " ", "é b", "a, b,c"] {
+            for separator in [" ", ", ", "é", "\n", ""] {
+                let want: Vec<String> = text.split(separator).map(str::to_string).collect();
+                assert_eq!(str_split(text, separator), want, "{text:?} / {separator:?}");
+            }
+        }
+    }
 
     #[test]
     fn str_chars_splits_by_scalar() {
@@ -298,60 +320,70 @@ pub trait FlowOrd {
 }
 
 impl FlowOrd for i64 {
+    #[inline]
     fn flow_cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.cmp(other)
     }
 }
 
 impl FlowOrd for i32 {
+    #[inline]
     fn flow_cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.cmp(other)
     }
 }
 
 impl FlowOrd for u8 {
+    #[inline]
     fn flow_cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.cmp(other)
     }
 }
 
 impl FlowOrd for bool {
+    #[inline]
     fn flow_cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.cmp(other)
     }
 }
 
 impl FlowOrd for () {
+    #[inline]
     fn flow_cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.cmp(other)
     }
 }
 
 impl FlowOrd for String {
+    #[inline]
     fn flow_cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.cmp(other)
     }
 }
 
 impl FlowOrd for &str {
+    #[inline]
     fn flow_cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.cmp(other)
     }
 }
 
 impl FlowOrd for crate::FlowString {
+    #[inline]
     fn flow_cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.cmp(other)
     }
 }
 
 impl FlowOrd for std::time::Duration {
+    #[inline]
     fn flow_cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.cmp(other)
     }
 }
 
 impl FlowOrd for f64 {
+    #[inline]
     fn flow_cmp(&self, other: &Self) -> std::cmp::Ordering {
         // IEEE 754 totalOrder: tất định với cả -0.0 và NaN, không panic.
         self.total_cmp(other)
@@ -359,6 +391,7 @@ impl FlowOrd for f64 {
 }
 
 impl<T: FlowOrd> FlowOrd for Vec<T> {
+    #[inline]
     fn flow_cmp(&self, other: &Self) -> std::cmp::Ordering {
         for (a, b) in self.iter().zip(other.iter()) {
             let ord = a.flow_cmp(b);
@@ -371,6 +404,7 @@ impl<T: FlowOrd> FlowOrd for Vec<T> {
 }
 
 impl<T: FlowOrd> FlowOrd for Option<T> {
+    #[inline]
     fn flow_cmp(&self, other: &Self) -> std::cmp::Ordering {
         match (self, other) {
             (None, None) => std::cmp::Ordering::Equal,
@@ -382,6 +416,7 @@ impl<T: FlowOrd> FlowOrd for Option<T> {
 }
 
 impl<K: FlowOrd, V: FlowOrd> FlowOrd for std::collections::BTreeMap<K, V> {
+    #[inline]
     fn flow_cmp(&self, other: &Self) -> std::cmp::Ordering {
         for ((k1, v1), (k2, v2)) in self.iter().zip(other.iter()) {
             let ord = k1.flow_cmp(k2).then_with(|| v1.flow_cmp(v2));
