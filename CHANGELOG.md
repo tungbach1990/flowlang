@@ -46,7 +46,7 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 - 2026-12-25 — §5: `result` ở `for`/`if let`/`parallel`/`match`, gốc của `x[i]` và đối số generic bắt viết `?` (`E2003`) → nay tự unwrap như mọi chỗ khác.
 - 2026-12-25 — §5: `process.run("x").stdout` (field trên lời gọi trả `result`) qua `check` sạch rồi build hỏng (`E5003`) → nay tự unwrap, chạy được.
 
-## Chưa phát hành
+## 0.17.0 — 2027-01-01
 
 Làm theo `docs/agyadvice.md`. `RUNTIME_CONTRACT_VERSION` 13 → 14: build lại chương trình bằng Flow mới.
 
@@ -71,6 +71,12 @@ Sửa lỗi:
 - Hàm chỉ đọc `map`/`bytes`/enum không còn làm nơi gọi báo `E2004`.
 
 Nhanh hơn (số đo: `docs/perf.md`, mục "Tầng `perf` của `suite`"): API thuần không mở span, `match` trên enum mượn thay vì chép, kiểm stack đầu hàm rẻ hơn.
+
+- Vòng đếm chỉ tính số và đọc ghi `list` số chạy theo đoạn tối đa 65.536 lượt: một lần checkpoint và một lần kiểm biên cho cả đoạn (`specs/runtime.md` §6).
+- Chương trình không còn ghi số dòng lúc chạy; lỗi vẫn kèm đúng dòng. Riêng "đệ quy quá sâu" nay chỉ dòng khai báo hàm thay vì dòng gọi.
+- Hàm đệ quy nhỏ đo stack hai tầng một lần. `s += a` rồi `s += b` liền nhau nối một lần.
+- Linux: mỗi thread giữ lại khối nhớ nhỏ vừa trả (tối đa 4 MiB) để dùng lại, tránh khoá của `malloc`.
+- Cả 12 ca `suite perf` nay ≤ 1,10× Rust trên Windows và Linux (trước: 5 ca đỏ).
 
 ## 0.16.0 — 2027-01-01
 

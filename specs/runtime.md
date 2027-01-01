@@ -114,12 +114,21 @@ tự tác động nghiệp vụ; đã cancel thì thoát về finalizer, **khôn
 
 | Hàm trong `flow_core::runtime` | Chèn ở | Làm gì |
 |---|---|---|
-| `tick()` | đầu mỗi vòng `while`/`for`/`every` | đọc một cờ dùng chung của process; cờ tắt thì xong |
-| `StackCache::enter()` (`__flow_enter`), `enter()` | đầu thân hàm, job, nhánh `parallel` | đọc thanh ghi stack rồi so một lần (§11 "Trần stack"), rồi `tick()` |
+| `tick()` | đầu mỗi vòng `while`/`for`/`every`; **vòng nóng** thì đầu mỗi đoạn tối đa 65.536 lượt (mục dưới) | đọc một cờ dùng chung của process; cờ tắt thì xong |
+| `StackCache::enter()` (`__flow_enter`), `enter()` | đầu thân hàm, job, nhánh `parallel`; hàm đệ quy nhỏ thì cứ hai tầng một lần (§11) | đọc thanh ghi stack rồi so một lần (§11 "Trần stack"), rồi `tick()` |
 | `checkpoint()` | đường đầy đủ, hai hàm trên rẽ vào | đo stack, xét yêu cầu dừng (và hạn giờ của property test) |
 
 Cờ được bật khi có yêu cầu dừng hoặc khi chạy property test, rồi giữ nguyên tới hết process; từ đó mọi checkpoint đi đường đầy đủ.
 Vòng lặp rỗng không bao giờ xong vẫn dừng được, kể cả bản `--release` (test `signal_stops_an_endless_loop`).
+
+**Vòng nóng.** `while k < n`/`k <= n` kết thúc bằng `k += bước`, và `for k in list.range(a, b)`, mà thân chỉ có `let`, phép gán, `if`, `list.push` trên
+`int`/`float`/`bool` (được đọc ghi `list` số, gọi `len`, `float`, `min`, `max`, `abs`) thì chạy theo đoạn tối đa 65.536 lượt (`flow_core::hot::CHUNK`).
+Thân như vậy không gọi hàm nào và không chờ gì, nên một đoạn xong sau một khoảng ngắn; đó cũng là độ trễ thêm tối đa trước khi huỷ có tác dụng.
+Có lời gọi hàm hay API trong thân thì vòng vẫn checkpoint mỗi lượt.
+
+- Đầu đoạn, runtime kiểm một lần rằng mọi chỉ số `gốc + k * bước + lệch` nằm trong list. Không chứng minh được thì đoạn đó chạy từng lượt như vòng thường,
+  nên lỗi `E4001`/`E4005` vẫn ra đúng lượt, đúng dòng, sau đúng những lần ghi trước đó.
+- Kết quả không đổi so với chạy từng lượt. Test: `tests/suite/function/{hot-loops,line-in-hot-loop,overflow-in-hot-loop}`.
 
 Theo từng nhóm API blocking:
 
@@ -226,7 +235,7 @@ thời gian còn lại.
 
 ## 9. `runtime_contract_version`
 
-- `RUNTIME_CONTRACT_VERSION: u32 = 14` (V14: `runtime::StackCache`, chương trình sinh ra gọi `__flow_enter`, `gfx::draw`/`draw_batch`/`instances`/`sprite` thêm `cast`; V13, 0.16.0: `core::ListPush`; V12, 0.15.0: `gfx::shadow`, `gfx::light` thêm `baked`; V11, 0.14.1: `gfx::sprite` thêm `sharp`; V10, 0.14.0: `web::image` thêm `own`, `gfx::material`/`camera`/`light` thêm tham số; V9, 0.13.0: `runtime::tick`/`enter`, `FromJson::read_json`, `json::ReadRecord`; V8, 0.12.0: `web::clicked`/`web::mouse_down` nhận tên nút; V7, 0.11.0: `ServiceConfig.max_ws_message`, `WsRoute.handler: WsEntry`, `flow_core::concat`/`show`, `shield_thread`, `obs::api_spans`; V6, 0.10.0: `ServiceConfig.schemas`, `Route.operation`, `ToJson::write_json`, `FromJson`, `TryExit`; V5, 0.9.1: hằng chuỗi phát `FlowString::from_static`; V4, 0.8.0: `ServiceConfig`/`BoundRoute`/`WsRoute`/`http::serve` đổi hình dạng, handler
+- `RUNTIME_CONTRACT_VERSION: u32 = 14` (V14, 0.17.0: `runtime::StackCache` (`enter` trả `bool`), `stack_fault`, `LineMap`/`fault_line`, module `hot`, `FlowString::push_two`; chương trình sinh ra gọi `__flow_enter`, `gfx::draw`/`draw_batch`/`instances`/`sprite` thêm `cast`; V13, 0.16.0: `core::ListPush`; V12, 0.15.0: `gfx::shadow`, `gfx::light` thêm `baked`; V11, 0.14.1: `gfx::sprite` thêm `sharp`; V10, 0.14.0: `web::image` thêm `own`, `gfx::material`/`camera`/`light` thêm tham số; V9, 0.13.0: `runtime::tick`/`enter`, `FromJson::read_json`, `json::ReadRecord`; V8, 0.12.0: `web::clicked`/`web::mouse_down` nhận tên nút; V7, 0.11.0: `ServiceConfig.max_ws_message`, `WsRoute.handler: WsEntry`, `flow_core::concat`/`show`, `shield_thread`, `obs::api_spans`; V6, 0.10.0: `ServiceConfig.schemas`, `Route.operation`, `ToJson::write_json`, `FromJson`, `TryExit`; V5, 0.9.1: hằng chuỗi phát `FlowString::from_static`; V4, 0.8.0: `ServiceConfig`/`BoundRoute`/`WsRoute`/`http::serve` đổi hình dạng, handler
   WebSocket trả future; V3: chữ ký generated↔runtime dùng `FlowString` — B7.1; V2: handler API trả future — transport async), độc lập với version ngôn ngữ và version
   registry API.
 - V1 yêu cầu **exact match**; không tự đoán tương thích.
@@ -284,13 +293,14 @@ RSS sandbox. Một string do handler tự tạo đã tiêu RAM trước khi runt
 ### Trần stack
 
 Mọi hàm Flow gọi `__flow_enter()` ở đầu; nó đo stack đã dùng của thread qua `flow_core::runtime::StackCache`, bản sao mốc stack
-đặt trong chính chương trình vì trên Windows đọc thread-local của crate khác là một lời gọi hàm. Vòng lặp
+đặt trong chính chương trình vì trên Windows đọc thread-local của crate khác là một lời gọi hàm. Hàm gọi chính nó, thân tối đa 12
+câu, được phát hai bản gọi chéo nhau và chỉ một bản đo; một tầng không đo nhỏ hơn nhiều so với khoảng dự trữ dưới trần. Vòng lặp
 không đo vì không làm stack sâu thêm. Thân chương trình (sync và async) chạy trên thread 32 MiB với trần 31 MiB
 (`flow_core::runtime::run_large_stack`); thread khác (handler HTTP, `parallel`, job) dùng trần
 mặc định 768 KiB (`flow_core::runtime::set_stack_budget`).
 
 Vượt trần → lỗi runtime `E4005` "đệ quy quá sâu (stack đã dùng X KiB, trần Y KiB)" kèm
-`(dòng N)` như lỗi runtime khác; trong handler HTTP thành response 500, process không chết.
+`(dòng N)`, với N là dòng khai báo của hàm chạm trần; trong handler HTTP thành response 500, process không chết.
 Bản `--min-size` (`panic = "abort"`) vẫn dừng process nhưng in thông điệp `E4005` thay vì chết
 im lặng vì tràn stack. Wasm chưa đo stack (`tick`, `enter` rỗng trên wasm).
 

@@ -1,0 +1,4 @@
+[project]
+name = "overflow-in-hot-loop"
+version = "0.1.0"
+src = "."

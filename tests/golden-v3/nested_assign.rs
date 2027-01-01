@@ -8,11 +8,12 @@ use flow_core::flow_string::{ToFlow, ToRust};
 thread_local! { static __FLOW_LINE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
 thread_local! { static __FLOW_STACK: flow_core::runtime::StackCache = const { flow_core::runtime::StackCache::new() }; }
 #[inline(always)]
-fn __flow_enter() { __FLOW_STACK.with(|stack| stack.enter()); }
+#[track_caller]
+fn __flow_enter() { if __FLOW_STACK.with(|stack| stack.enter()) { flow_core::runtime::stack_fault(); } }
 fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
     match result {
         Err(e) if e.code == "E4005" || e.message.contains("index out of bounds") => {
-            let line = __FLOW_LINE.with(|c| c.get());
+            let line = __flow_fault_line();
             if line > 0 { Err(FlowError::new(e.code.as_str(), format!("{} (dòng {})", e.message, line))) } else { Err(e) }
         }
         other => other,
@@ -41,34 +42,37 @@ struct Wave {
 }
 
 fn spawn(name: flow_core::FlowString) -> Enemy {
+    //#24
     __flow_enter();
     return Enemy { pos: Vec2 { x: 0f64, y: 0f64 }, vx: 10f64, hp: 3i64, name: name.clone() };
 }
 
 fn step(wave: Wave, dt: f64) -> Wave {
+    //#28
     __flow_enter();
     let mut w: Wave = wave;
     let mut i: i64 = 0i64;
     while (i < (w.enemies.len() as i64)) {
         flow_core::runtime::tick();
-        __FLOW_LINE.with(|c| c.set(32));
+        //#32
         w.enemies[i as usize].pos.x += (w.enemies[i as usize].vx * dt);
-        __FLOW_LINE.with(|c| c.set(33));
+        //#33
         w.enemies[i as usize].pos.y -= 1f64;
-        __FLOW_LINE.with(|c| c.set(34));
+        //#34
         w.enemies[i as usize].hp -= 1i64;
-        __FLOW_LINE.with(|c| c.set(35));
+        //#35
         w.enemies[i as usize].name = flow_core::concat(&[&*w.enemies[i as usize].name, "*"]);
-        __FLOW_LINE.with(|c| c.set(36));
+        //#36
         i += 1i64;
     }
-    __FLOW_LINE.with(|c| c.set(38));
+    //#38
     w.grid[1i64 as usize][0i64 as usize] += 5i64;
-    __FLOW_LINE.with(|c| c.set(39));
+    //#39
     w.tick += 1i64;
     return w;
 }
 
+const __FLOW_LINES_0: flow_core::runtime::LineMap = (file!(), line!(), "30,24 6,4 6,4 2,1 2,1 2,1 2,1 3,2 2,1");
 fn main() {
     const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 14);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
@@ -77,9 +81,9 @@ fn main() {
     flow_core::runtime::begin_app();
     let __flow_result: FlowResult<()> = flow_core::runtime::run_large_stack(move || match std::panic::catch_unwind(
         std::panic::AssertUnwindSafe(|| -> FlowResult<()> {
-            __FLOW_LINE.with(|c| c.set(43));
+            //#43
             let mut wave: Wave = Wave { enemies: vec![spawn(flow_core::FlowString::from_static("a")), spawn(flow_core::FlowString::from_static("b"))], grid: vec![vec![0i64, 0i64], vec![0i64, 0i64]], tick: 0i64 };
-            __FLOW_LINE.with(|c| c.set(48));
+            //#48
             wave = step(wave, 0.5f64);
             for e in wave.enemies.iter() {
                 flow_core::runtime::tick();
@@ -98,4 +102,9 @@ fn main() {
     let __flow_result = __flow_result.and_then(|()| flow_core::runtime::supervise());
     flow_core::runtime::finish(flow_core::runtime::finalize(__flow_result));
 }
+
+fn __flow_fault_line() -> u32 {
+    flow_core::runtime::fault_line(&[__FLOW_LINES_0, __FLOW_LINES_1]).unwrap_or_else(|| __FLOW_LINE.with(|c| c.get()))
+}
+const __FLOW_LINES_1: flow_core::runtime::LineMap = (file!(), line!(), "25,43 2,5 4,3 3,2");
 

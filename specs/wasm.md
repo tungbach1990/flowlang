@@ -617,7 +617,7 @@ s = floor(p + 0.5);   p' = s + clamp(2 × (p - s), -0.5, 0.5)      // rồi lấ
   Hai ô liền nhau trong sprite sheet vẫn hoà vào nhau ở đúng mép như trước: chừa viền trong suốt quanh hình. `web.sprite` (lớp 2D) chưa có `sharp`.
 - Các sprite liền nhau cùng texture chung một draw call: hình nhỏ nên để trong atlas chung (`own: false`) hoặc ghép vào một sprite sheet.
 
-### 12.4b Bóng nắng (từ 0.15.0; `cast` có sau 0.16.0)
+### 12.4b Bóng nắng (từ 0.15.0; `cast` từ 0.17.0)
 
 `gfx.shadow(center, radius, strength: 0.6, size: 2048)` vẽ độ sâu của cảnh nhìn từ phía mặt trời (hướng của `gfx.light`) vào một bản đồ
 `size` × `size`, rồi lúc vẽ cảnh điểm nào bị che thì nhân màu với `1 - strength`. Gọi mỗi khung cũng được: bản đồ nhà chỉ vẽ lại khi cần.

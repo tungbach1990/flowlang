@@ -1,0 +1,6 @@
+// Lỗi nằm ở file này: dòng báo ra là dòng của file này, không phải của nơi gọi.
+
+fn pick(borrow xs: list<int>, at: int) -> int {
+    let shifted = at + 1
+    return xs[shifted]
+}

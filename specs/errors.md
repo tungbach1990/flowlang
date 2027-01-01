@@ -86,7 +86,7 @@ API nào có thể sinh mã nào.
 | E4019 | DB: kết quả vượt `max_rows` (không trả kết quả cắt cụt) | `false` |
 | E4020 | Vi phạm contract: `requires` sai (lỗi ở nơi gọi, thông báo kèm dòng gọi) hoặc `ensures` sai (lỗi ở chính hàm). Là lỗi của người viết code nên `try` không bắt được — `docs/formal.md` §3 | `false` |
 
-Lỗi index ngoài biên (`E4001`) và tràn số/chia 0/đệ quy quá sâu (`E4005`) có hậu tố `(dòng N)` — dòng Flow đang chạy trên thread chính, gồm cả điều kiện `if`/`while`/`for` (từ 0.9.1; trước đó lỗi trong điều kiện chỉ vào câu lệnh trước). Trong thread khác (`parallel`, handler) thì là dòng trước đó hoặc không có. Test: `tests/suite/function/line-of-panic`.
+Lỗi index ngoài biên (`E4001`) và tràn số/chia 0/đệ quy quá sâu (`E4005`) có hậu tố `(dòng N)` — dòng của câu lệnh Flow gây lỗi trên thread chính, tính trong file chứa nó, gồm cả điều kiện `if`/`while`/`for`. Đệ quy quá sâu thì N là dòng khai báo của hàm chạm trần. Trong thread khác (`parallel`, handler) không có dòng. Chương trình không ghi số dòng lúc chạy: nó tra ngược từ chỗ panic trong Rust đã sinh (`__FLOW_LINES`, chú thích `//#N`). Test: `tests/suite/function/{line-of-panic,line-in-module,line-in-hot-loop,line-of-deep-recursion}`.
 
 ## E5xxx — tooling
 

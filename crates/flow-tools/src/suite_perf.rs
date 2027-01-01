@@ -2,6 +2,7 @@
 //!
 //! Mỗi ca là `tests/suite/perf/<tên>/{main.flow, main.rs}`: cùng thuật toán, cùng stdout. Flow build bằng
 //! `flow build --release`; `main.rs` build bằng `rustc -O` không cờ thêm, tức mức tối ưu của `cargo build --release`.
+//! Riêng ca trong [`OVERFLOW_CHECKED`] thì bản Rust cũng kiểm tràn số như Flow.
 //!
 //! Đo thời gian cả tiến trình, chạy **xen kẽ** hai bên và lấy **nhỏ nhất**: nhiễu của máy chỉ cộng thêm thời
 //! gian, nên số nhỏ nhất gần chi phí thật hơn trung vị. Vượt ngưỡng thì đo thêm lượt rồi mới kết luận; đo thêm
@@ -26,6 +27,11 @@ const COLD_START_MS: f64 = 2000.0;
 const CLEAR_FAIL: f64 = 1.40;
 /// Ca chạy nhanh hơn mức này thì tỉ lệ chỉ là nhiễu và chi phí khởi động: ca phải tăng khối lượng.
 const MIN_RUST_MS: f64 = 50.0;
+
+/// Ca mà bản Rust build thêm `-C overflow-checks=on`. Flow luôn kiểm tràn số (`E4005`); ở `calls` riêng phép kiểm
+/// đó làm chính bản Rust chậm 1,86×, nên so với Rust không kiểm là so hai ngữ nghĩa khác nhau. Chủ dự án chốt
+/// 2027-01-01. Ca khác không được thêm vào đây để cho xanh: số đo ở `docs/perf.md` cho thấy phép kiểm gần như miễn phí.
+const OVERFLOW_CHECKED: &[&str] = &["calls"];
 
 /// Hai binary đã build của một ca.
 pub struct Pair {
@@ -56,18 +62,16 @@ pub fn build_case(binary: &Path, dir: &Path, scratch: &Path) -> Result<Pair, Str
         ],
         scratch,
     )?;
-    build(
-        &PathBuf::from("rustc"),
-        &[
-            "--edition",
-            "2021",
-            "-O",
-            &dir.join("main.rs").to_string_lossy(),
-            "-o",
-            &rust.to_string_lossy(),
-        ],
-        scratch,
-    )?;
+    let source = dir.join("main.rs").to_string_lossy().into_owned();
+    let output = rust.to_string_lossy().into_owned();
+    let mut args = vec!["--edition", "2021", "-O", &source, "-o", &output];
+    if dir
+        .file_name()
+        .is_some_and(|name| OVERFLOW_CHECKED.iter().any(|case| name == *case))
+    {
+        args.extend(["-C", "overflow-checks=on"]);
+    }
+    build(&PathBuf::from("rustc"), &args, scratch)?;
 
     Ok(Pair { flow, rust })
 }

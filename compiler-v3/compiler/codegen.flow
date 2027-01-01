@@ -59,6 +59,15 @@ record G {
     /// Khối đang phát rời khỏi thân `try`: đọc giá trị của biến trong `try_outer` là chép, vì move sẽ kéo
     /// biến vào closure dù nhánh này không chạy (rustc E0382 ở `catch` và sau khối).
     keep_outer: bool,
+    /// Hàm có `requires`: thông báo của nó nêu dòng nơi gọi, nên câu gọi nó phải ghi dòng lúc chạy.
+    requires_fns: map<string, bool>,
+    /// Đang phát thân hàm `self_from` mà lời gọi lại chính nó phải đổi thành `self_to` ("" = giữ nguyên).
+    self_from: string,
+    self_to: string,
+    /// Trong vòng nóng: id biểu thức chỉ số -> place trong cửa sổ đã mượn.
+    windows: map<string, string>,
+    /// Trong vòng nóng: list chỉ được nối và đã xin chỗ trước, mỗi lượt số lần.
+    pushers: map<string, int>,
     /// Câu `let` sắp phát chỉ đọc phần tử tại chỗ: mượn thay vì chép (`borrows_element`).
     borrow_let: bool,
 }
@@ -399,11 +408,12 @@ fn header_with(allow_non_camel: bool) -> string {
     out = out + "thread_local! { static __FLOW_LINE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }\n"
     out = out + "thread_local! { static __FLOW_STACK: flow_core::runtime::StackCache = const { flow_core::runtime::StackCache::new() }; }\n"
     out = out + "#[inline(always)]\n"
-    out = out + "fn __flow_enter() { __FLOW_STACK.with(|stack| stack.enter()); }\n"
+    out = out + "#[track_caller]\n"
+    out = out + "fn __flow_enter() { if __FLOW_STACK.with(|stack| stack.enter()) { flow_core::runtime::stack_fault(); } }\n"
     out = out + "fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {\n"
     out = out + "    match result {\n"
     out = out + "        Err(e) if e.code == \"E4005\" || e.message.contains(\"index out of bounds\") => {\n"
-    out = out + "            let line = __FLOW_LINE.with(|c| c.get());\n"
+    out = out + "            let line = __flow_fault_line();\n"
     out = out + "            if line > 0 { Err(FlowError::new(e.code.as_str(), format!(\"{} (dòng {})\", e.message, line))) } else { Err(e) }\n"
     out = out + "        }\n"
     out = out + "        other => other,\n"
@@ -1506,6 +1516,10 @@ fn emit_field_place(g: G, base: int, name: string) -> result<EE, error> {
 }
 
 fn emit_index_place(g: G, base: int, index: int) -> result<EE, error> {
+    if let text = window_place(g, index) {
+        let elem = elem_of(plain_place_ty(g, base))
+        return ok(EE { text: text, ty: elem, g: g })
+    }
     let value = unwrap_value(emit_place_expr(g, base)?)?
     let index_value = unwrap_value(emit_expr(value.g, index)?)?
     var elem = "unknown"
@@ -3501,7 +3515,11 @@ fn emit_call(g: G, callee: list<string>, args: list<Arg>) -> result<EE, error> {
         if let raw = raw_sig {
             ret = sig_ret(raw)
         }
-        var call_text = name + "(" + join_text(set.passed, ", ") + ")"
+        var target = clone(name)
+        if current.self_to != "" && name == current.self_from {
+            target = clone(current.self_to)
+        }
+        var call_text = target + "(" + join_text(set.passed, ", ") + ")"
         if in_async && list_has(current.async_fns, name) {
             call_text = "Box::pin(" + call_text + ").await"
         }
@@ -3890,8 +3908,23 @@ fn step_field(step: PlaceStep) -> string {
     }
 }
 
+/// Place của `xs[chỉ số]` trong cửa sổ mà vòng nóng đang mượn.
+fn window_place(borrow g: G, index: int) -> option<string> {
+    if map.len(g.windows) == 0 {
+        return none()
+    }
+    return map.get(g.windows, str(index))
+}
+
 /// `hoist`: tính mọi chỉ số ra biến tạm (`lets`) trước khi ghi.
 fn place_text(g: G, place: Place, hoist: bool) -> result<PlaceText, error> {
+    if len(place.steps) == 1 {
+        if let index = step_index(place.steps[0]) {
+            if let text = window_place(g, index) {
+                return ok(PlaceText { lets: "", text: text, g: g })
+            }
+        }
+    }
     var text = place.base
     // Tham số `inout` là `&mut T` trong Rust: ghi vào chính nó phải `(*a)`; ghi vào field
     // thì `a.f` đã tự deref. Gán cả place (`a = v`) chỉ hợp lệ với `*a`; ngoặc để `(*a).push_str` đúng.
@@ -3940,12 +3973,80 @@ fn emit_stmts(g: G, ids: list<int>, level: int) -> result<G, error> {
 fn emit_each(g: G, ids: list<int>, level: int) -> result<G, error> {
     var current = g
     var index = 0
+    var joined = false
     for id in ids {
         index += 1
-        current.borrow_let = borrows_element(inout current, id, ids, index)
-        current = emit_stmt(current, id, level)?
+        if joined {
+            // Câu này đã nối chung với câu trước.
+            joined = false
+        } else {
+            if index < len(ids) {
+                joined = pushes_pair(current, id, ids[index])
+            }
+            if joined {
+                current = emit_push_pair(current, id, ids[index], level)?
+            } else {
+                current.borrow_let = borrows_element(inout current, id, ids, index)
+                current = emit_stmt(current, id, level)?
+            }
+        }
     }
     return ok(current)
+}
+
+/// `x += a` rồi `x += b` trên cùng biến `string`, hai vế phải chỉ là hằng chuỗi hoặc chuỗi đọc tại chỗ: nối một lượt
+/// thì độ dài của `x` chỉ phải đọc ghi một lần (`FlowString::push_two`).
+fn pushes_pair(borrow g: G, first: int, second: int) -> bool {
+    let name = pushed_name(g, first)
+    return name != "" && name == pushed_name(g, second)
+}
+
+fn pushed_name(borrow g: G, id: int) -> string {
+    return match g.stmt_nodes[id].kind {
+        StmtKind.Assign(place, op, value) => pushed_to(g, place, op, value),
+        _ => "",
+    }
+}
+
+fn pushed_to(borrow g: G, place: Place, op: string, value: int) -> string {
+    if op != "+=" || len(place.steps) != 0 || map.get(g.env, place.base) != some("string") {
+        return ""
+    }
+    if str_lit_text(g, value) != none() {
+        return place.base
+    }
+    let key = place_key(g, value)
+    let plain = key != "" && key_root(key) != place.base && place_elem_ty(g, value) == "string"
+    if plain && !has_call(g, value) && !expr_mentions(g, value, place.base) {
+        return place.base
+    }
+    return ""
+}
+
+fn emit_push_pair(g: G, first: int, second: int, level: int) -> result<G, error> {
+    let pad = indent(level)
+    let target = match g.stmt_nodes[first].kind {
+        StmtKind.Assign(place, _, _) => place,
+        _ => Place { base: "", steps: [] },
+    }
+    let text = place_text(g, target, false)?
+    var current = append(text.g, pad + text.text + ".push_two(\n")
+    for id in [first, second] {
+        let value = match current.stmt_nodes[id].kind {
+            StmtKind.Assign(_, _, right) => right,
+            _ => -1,
+        }
+        if may_fail(current, value) {
+            current = append(current, pad + "    " + mark_line(current.stmt_nodes[id].line) + "\n")
+        }
+        if let lit = str_lit_text(current, value) {
+            current = append(current, pad + "    \"" + escape_str(lit) + "\",\n")
+        } else {
+            let part = emit_operand(current, value)?
+            current = append(part.g, pad + "    &" + part.text + ",\n")
+        }
+    }
+    return ok(append(current, pad + ");\n"))
 }
 
 /// Kiểu mà một bản chép tốn theo kích thước dữ liệu: record, list, map.
@@ -4051,9 +4152,85 @@ fn emit_stmt(g: G, id: int, level: int) -> result<G, error> {
     let line = node.line
     var next = g
     if line > 0 && stmt_may_fail(next, node.kind) {
-        next = append(next, indent(level) + set_line(line) + "\n")
+        if stmt_calls_out(next, node.kind) {
+            next = append(next, indent(level) + set_line(line) + "\n")
+        } else {
+            next = append(next, indent(level) + mark_line(line) + "\n")
+        }
     }
     return emit_stmt_inner(next, id, level)
+}
+
+/// Chú thích cho [`line_table`]: câu lệnh ngay dưới thuộc dòng Flow này. Lúc chạy không tốn gì.
+fn mark_line(line: int) -> string {
+    return "//#" + str(line)
+}
+
+/// Câu lệnh có lời gọi mà panic bên trong không mang vị trí của code sinh ra (API, callback), hoặc hàm có
+/// `requires`: phải ghi dòng lúc chạy. Phần còn lại tra được từ vị trí panic.
+fn stmt_calls_out(borrow g: G, kind: StmtKind) -> bool {
+    return match kind {
+        StmtKind.Let(_, _, _, value) => calls_out(g, value),
+        StmtKind.Assign(place, _, value) => calls_out(g, value) || place_calls_out(g, place),
+        StmtKind.If(cond, _, _) => calls_out(g, cond),
+        StmtKind.IfLet(_, scrutinee, _, _) => calls_out(g, scrutinee),
+        StmtKind.For(_, iter, _) => calls_out(g, iter),
+        StmtKind.Parallel(_, _, _, _) => true,
+        StmtKind.Return(value) => calls_out(g, value),
+        StmtKind.ExprStmt(value) => calls_out(g, value),
+        _ => false,
+    }
+}
+
+fn place_calls_out(borrow g: G, place: Place) -> bool {
+    for step in place.steps {
+        if let index = step_index(step) {
+            if calls_out(g, index) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+fn calls_out(borrow g: G, id: int) -> bool {
+    if id < 0 {
+        return false
+    }
+    let own = match g.exprs[id].kind {
+        ExprKind.Call(callee, args) => call_out(g, join_path(callee), len(args)),
+        _ => false,
+    }
+    if own {
+        return true
+    }
+    for kid in expr_kids(g, id) {
+        if calls_out(g, kid.id) {
+            return true
+        }
+    }
+    return false
+}
+
+fn call_out(borrow g: G, name: string, args: int) -> bool {
+    if map.has(g.env, name) {
+        return true
+    }
+    if map.has(g.fns, name) {
+        return map.has(g.requires_fns, name)
+    }
+    // `list.range` trong `for` chỉ là hai đầu của vòng đếm.
+    return !cannot_fail(g, name) && !(name == "list.range" && args == 2)
+}
+
+fn mark_requires(borrow fns: list<FnDecl>, inout out: map<string, bool>) {
+    for decl in fns {
+        for clause in decl.contracts {
+            if clause.kind == "requires" {
+                map.insert(out, decl.name, true)
+            }
+        }
+    }
 }
 
 fn set_line(line: int) -> string {
@@ -4068,6 +4245,7 @@ fn stmt_may_fail(borrow g: G, kind: StmtKind) -> bool {
         StmtKind.Assign(place, op, value) => assign_may_fail(g, place, op, value),
         StmtKind.If(cond, _, _) => may_fail(g, cond),
         StmtKind.IfLet(_, scrutinee, _, _) => may_fail(g, scrutinee),
+        StmtKind.While(cond, _) => may_fail(g, cond),
         StmtKind.For(_, iter, _) => may_fail(g, iter),
         StmtKind.Parallel(_, iter, _, _) => may_fail(g, iter),
         StmtKind.Return(value) => may_fail(g, value),
@@ -4142,6 +4320,20 @@ fn cannot_fail(borrow g: G, name: string) -> bool {
         "ok" => true,
         "err" => true,
         "len" => true,
+        "float" => true,
+        "min" => true,
+        "max" => true,
+        "bytes.new" => true,
+        "bytes.len" => true,
+        "bytes.equal" => true,
+        "bytes.slice" => true,
+        "bytes.push" => true,
+        "bytes.push_u16" => true,
+        "bytes.push_u32" => true,
+        "bytes.push_f32" => true,
+        "bytes.u16" => true,
+        "bytes.u32" => true,
+        "bytes.f32" => true,
         "str" => true,
         "map.get" => true,
         "map.has" => true,
@@ -4455,6 +4647,18 @@ fn str_lit_text(borrow g: G, id: int) -> option<string> {
 
 fn emit_assign(g: G, place: Place, op: string, value: int, level: int) -> result<G, error> {
     let target_ty = place_ty(g, clone(place))?
+    let cell = assigned_cell(g, place, "=")
+    if cell != "" {
+        let new = unwrap_value(emit_expr(g, value)?)?
+        var text = new.text
+        if op == "+=" {
+            text = cell + ".get() + " + text
+        }
+        if op == "-=" {
+            text = cell + ".get() - " + text
+        }
+        return ok(append(new.g, indent(level) + cell + ".set(" + text + ");\n"))
+    }
     // Rust mượn cả list khi ghi qua chỉ số: chỉ số có lời gọi hoặc đọc chính biến gốc, và vế phải của
     // `push_str` đọc biến gốc, phải tính ra biến tạm trước.
     let hoist = assign_needs_let(g, clone(place))
@@ -4545,6 +4749,12 @@ fn has_call_to_fn(borrow g: G, id: int) -> bool {
 }
 
 fn emit_if(g: G, cond: int, then: list<int>, otherwise: list<int>, level: int) -> result<G, error> {
+    if map.len(g.windows) > 0 {
+        let target = same_cell(cell_target(g, then), cell_target(g, otherwise))
+        if target != "" {
+            return emit_cell_if(g, target, cond, then, otherwise, level)
+        }
+    }
     // Điều kiện cần **bool**: là `result<bool, …>` thì chèn `?` (seed desugar ở mọi vị trí).
     let cond_value = unwrap_value(emit_expr(g, cond)?)?
     var current = append(cond_value.g, indent(level) + "if " + cond_value.text + " {\n")
@@ -4597,7 +4807,13 @@ fn emit_if_let(g: G, name: string, scrutinee: int, then: list<int>, otherwise: l
 
 fn emit_while(g: G, cond: int, body: list<int>, level: int) -> result<G, error> {
     let line = g.exprs[cond].line
-    let tagged = line > 0 && may_fail(g, cond)
+    let tagged = line > 0 && calls_out(g, cond)
+    if !tagged {
+        let plan = hot_while(g, cond, body)
+        if plan.fit {
+            return emit_hot_while(g, plan, cond, body, level)
+        }
+    }
     let cond_value = unwrap_value(emit_expr(g, cond)?)?
     var cond_text = cond_value.text
     if tagged {
@@ -4609,6 +4825,837 @@ fn emit_while(g: G, cond: int, body: list<int>, level: int) -> result<G, error> 
     current = emit_loop_body(current, body, level + 1)?
     current = append(current, indent(level) + "}\n")
     return ok(current)
+}
+
+// ---------------------------------------------------------------- vòng lặp nóng (flow_core::hot)
+//
+// Vòng đếm mà thân chỉ tính trên số và đọc/ghi list số: checkpoint và kiểm biên từng lượt tốn hơn chính phép
+// tính, nên phát thành từng đoạn (specs/runtime.md §6). Mỗi đoạn mượn trước đúng cửa sổ các list cần dùng; mượn
+// không được thì chạy từng lượt như vòng thường, nhờ vậy lỗi không đổi.
+
+/// Chỉ số viết được thành `gốc + k * bước + lệch`, với `k` là biến đếm.
+record Affine {
+    fit: bool,
+    /// Số lần biến đếm xuất hiện (0 hoặc 1).
+    counts: int,
+    /// "" = bước 1; ngoài ra là số nhân không đổi, dạng Rust.
+    stride: string,
+    /// Gốc: tổng các tích, mỗi tích là "(a, b)" trong Rust.
+    terms: list<string>,
+    offset: int,
+}
+
+/// Một chỗ đọc/ghi list số trong thân vòng.
+record HotSite {
+    /// Id của biểu thức chỉ số.
+    index: int,
+    /// Place của list, dạng `place_key`.
+    key: string,
+    /// List dưới dạng đối số `&[T]` / `&mut [T]` của `flow_core::hot`.
+    source: string,
+    written: bool,
+    form: Affine,
+}
+
+record HotLoop {
+    counter: string,
+    /// Tên đổi trong thân: "let" (khai trong thân), "set" (gán cả biến), "push", "item" (chỉ gán phần tử).
+    varying: map<string, string>,
+    /// List còn được dùng ngoài dạng `xs[chỉ số]`.
+    other: map<string, bool>,
+    /// List được đọc hoặc gán phần tử ít nhất một lần trong thân (kể cả `len`).
+    read: map<string, bool>,
+    sites: list<HotSite>,
+}
+
+/// Cửa sổ cần mượn cho một đoạn và chỗ dùng chúng.
+record HotPlan {
+    fit: bool,
+    step: string,
+    /// Giá trị lớn nhất biến đếm được nhận ("" khi là vòng `for`, nơi phát tự điền).
+    last: string,
+    /// Các list được ghi: `let __flow_c0 = flow_core::hot::cells(…);`, …
+    cells: list<string>,
+    /// List chỉ được nối, mỗi lượt số lần cố định: tên -> số lần.
+    pushed: map<string, int>,
+    /// Lời gọi `flow_core::hot::…` theo thứ tự `__flow_w0`, `__flow_w1`, …
+    windows: list<string>,
+    /// Id biểu thức chỉ số -> place Rust trong cửa sổ.
+    places: map<string, string>,
+}
+
+fn no_plan() -> HotPlan {
+    return HotPlan { fit: false, step: "", last: "", cells: [], pushed: {}, windows: [], places: {} }
+}
+
+fn scalar_ty(ty: string) -> bool {
+    return ty == "int" || ty == "float" || ty == "bool"
+}
+
+fn single_name(borrow g: G, id: int) -> string {
+    return match g.exprs[id].kind {
+        ExprKind.Path(parts) => only_part(parts),
+        _ => "",
+    }
+}
+
+fn only_part(parts: list<string>) -> string {
+    if len(parts) == 1 {
+        return parts[0]
+    }
+    return ""
+}
+
+/// Ghi lại tên đổi trong thân; `false` khi có câu lệnh ngoài `let`, gán, `if` và `list.push`.
+fn hot_changes(borrow g: G, borrow ids: list<int>, inout out: map<string, string>) -> bool {
+    for id in ids {
+        let fine = match g.stmt_nodes[id].kind {
+            StmtKind.Let(_, name, _, _) => mark_change(name, "let", inout out),
+            StmtKind.Assign(place, _, _) => mark_assign(place, inout out),
+            StmtKind.If(_, then, otherwise) => hot_changes(g, then, inout out) && hot_changes(g, otherwise, inout out),
+            StmtKind.ExprStmt(value) => mark_push(g, value, inout out),
+            _ => false,
+        }
+        if !fine {
+            return false
+        }
+    }
+    return true
+}
+
+fn mark_change(name: string, how: string, inout out: map<string, string>) -> bool {
+    if how != "item" || !map.has(out, name) {
+        map.insert(out, name, how)
+    }
+    return true
+}
+
+fn mark_assign(place: Place, inout out: map<string, string>) -> bool {
+    if len(place.steps) == 1 && step_index(place.steps[0]) != none() {
+        return mark_change(place.base, "item", inout out)
+    }
+    return mark_change(place.base, "set", inout out)
+}
+
+/// Id của list và của giá trị trong `list.push(xs, v)`; rỗng nếu là lời gọi khác.
+fn push_parts(borrow g: G, id: int) -> list<int> {
+    return match g.exprs[id].kind {
+        ExprKind.Call(callee, args) => push_args(callee, args),
+        _ => [],
+    }
+}
+
+fn push_args(callee: list<string>, args: list<Arg>) -> list<int> {
+    if join_path(callee) != "list.push" || len(args) != 2 || args[0].name != "" || args[1].name != "" {
+        return []
+    }
+    return [args[0].value, args[1].value]
+}
+
+fn mark_push(borrow g: G, id: int, inout out: map<string, string>) -> bool {
+    let parts = push_parts(g, id)
+    if len(parts) != 2 {
+        return false
+    }
+    let key = place_key(g, parts[0])
+    if key == "" || ends(key, "[") {
+        return false
+    }
+    return mark_change(key_root(key), "push", inout out)
+}
+
+/// Mọi giá trị trong khối là số/bool và mỗi lượt tốn thời gian chặn được; ghi lại các chỗ dùng list.
+fn hot_block(borrow g: G, borrow ids: list<int>, inout hot: HotLoop) -> bool {
+    for id in ids {
+        let fine = match g.stmt_nodes[id].kind {
+            StmtKind.Let(_, _, declared, value) => (declared == "" || scalar_ty(declared)) && hot_scalar(g, value, inout hot),
+            StmtKind.Assign(place, _, value) => hot_scalar(g, value, inout hot) && hot_target(g, place, inout hot),
+            StmtKind.If(cond, then, otherwise) => hot_scalar(g, cond, inout hot) && hot_block(g, then, inout hot) && hot_block(g, otherwise, inout hot),
+            StmtKind.ExprStmt(value) => hot_push(g, value, inout hot),
+            _ => false,
+        }
+        if !fine {
+            return false
+        }
+    }
+    return true
+}
+
+fn hot_push(borrow g: G, id: int, inout hot: HotLoop) -> bool {
+    let parts = push_parts(g, id)
+    if len(parts) != 2 {
+        return false
+    }
+    map.insert(hot.other, key_root(place_key(g, parts[0])), true)
+    return scalar_ty(elem_of(plain_place_ty(g, parts[0]))) && hot_scalar(g, parts[1], inout hot)
+}
+
+fn hot_target(borrow g: G, place: Place, inout hot: HotLoop) -> bool {
+    if map.get(hot.varying, place.base) == some("let") {
+        return len(place.steps) == 0
+    }
+    var ty = "unknown"
+    try {
+        ty = place_ty(g, place)?
+    } catch e {
+        ty = "unknown"
+    }
+    if !scalar_ty(ty) {
+        return false
+    }
+    if len(place.steps) > 0 {
+        map.insert(hot.read, place.base, true)
+    }
+    var plain = len(place.steps) == 1
+    for step in place.steps {
+        if let index = step_index(step) {
+            if !hot_scalar(g, index, inout hot) {
+                return false
+            }
+            if plain {
+                add_site(g, index, place.base, place.base, true, inout hot)
+            }
+        } else {
+            plain = false
+        }
+    }
+    if !plain && len(place.steps) > 0 {
+        map.insert(hot.other, place.base, true)
+    }
+    return true
+}
+
+fn hot_scalar(borrow g: G, id: int, inout hot: HotLoop) -> bool {
+    return match g.exprs[id].kind {
+        ExprKind.IntLit(_) => true,
+        ExprKind.FloatLit(_) => true,
+        ExprKind.BoolLit(_) => true,
+        ExprKind.Path(parts) => hot_path(g, parts, hot),
+        ExprKind.Binary(_, left, right) => hot_scalar(g, left, inout hot) && hot_scalar(g, right, inout hot),
+        ExprKind.Unary(_, inner) => hot_scalar(g, inner, inout hot),
+        ExprKind.Field(base, _) => scalar_ty(place_elem_ty(g, id)) && hot_place(g, base, inout hot),
+        ExprKind.Index(base, index) => scalar_ty(place_elem_ty(g, id)) && hot_index(g, base, index, inout hot),
+        ExprKind.Call(callee, args) => hot_call(g, join_path(callee), args, inout hot),
+        _ => false,
+    }
+}
+
+fn hot_path(borrow g: G, parts: list<string>, borrow hot: HotLoop) -> bool {
+    if parts[0] == hot.counter || map.get(hot.varying, parts[0]) == some("let") {
+        return len(parts) == 1
+    }
+    return scalar_ty(plain_path_ty(g, parts))
+}
+
+/// Place đi qua được mà không tốn theo kích thước dữ liệu.
+fn hot_place(borrow g: G, id: int, inout hot: HotLoop) -> bool {
+    return match g.exprs[id].kind {
+        ExprKind.Path(parts) => parts[0] != hot.counter && map.get(hot.varying, parts[0]) != some("let"),
+        ExprKind.Field(base, _) => hot_place(g, base, inout hot),
+        ExprKind.Index(base, index) => hot_place(g, base, inout hot) && hot_scalar(g, index, inout hot),
+        _ => false,
+    }
+}
+
+fn hot_index(borrow g: G, base: int, index: int, inout hot: HotLoop) -> bool {
+    if !hot_place(g, base, inout hot) || !hot_scalar(g, index, inout hot) {
+        return false
+    }
+    let key = place_key(g, base)
+    map.insert(hot.read, key_root(key), true)
+    if key != "" && !ends(key, "[") {
+        let name = single_name(g, base)
+        if name != "" {
+            add_site(g, index, key, name, false, inout hot)
+        } else if !map.has(hot.varying, key_root(key)) && !map.has(g.inouts, key_root(key)) {
+            add_site(g, index, key, "", false, inout hot)
+        } else {
+            map.insert(hot.other, key_root(key), true)
+        }
+    }
+    return true
+}
+
+/// Hàm dựng sẵn có chi phí không đổi trên số. `len` chỉ nhận list và map: độ dài chuỗi phải đếm từng ký tự.
+fn hot_call(borrow g: G, name: string, args: list<Arg>, inout hot: HotLoop) -> bool {
+    if map.has(g.fns, name) || map.has(g.env, name) {
+        return false
+    }
+    if name == "len" && len(args) == 1 {
+        let key = place_key(g, args[0].value)
+        let ty = plain_place_ty(g, args[0].value)
+        if key == "" || ends(key, "[") || map.get(hot.varying, key_root(key)) == some("let") {
+            return false
+        }
+        map.insert(hot.other, key_root(key), true)
+        map.insert(hot.read, key_root(key), true)
+        return starts(ty, "list<") || starts(ty, "map<")
+    }
+    if name != "float" && name != "min" && name != "max" && name != "abs" {
+        return false
+    }
+    for arg in args {
+        if arg.name != "" || !hot_scalar(g, arg.value, inout hot) {
+            return false
+        }
+    }
+    return true
+}
+
+/// `name` rỗng: list là field của record chỉ đọc, `key` là place của nó.
+fn add_site(borrow g: G, index: int, key: string, name: string, written: bool, inout hot: HotLoop) {
+    let root = key_root(key)
+    let form = affine(g, index, hot)
+    if !form.fit || form.counts != 1 {
+        map.insert(hot.other, root, true)
+        return
+    }
+    var source = name
+    if name == "" {
+        source = "&" + key
+    } else if !map.has(g.borrows, name) && !map.has(g.inouts, name) {
+        source = "&" + name
+        if map.has(hot.varying, name) {
+            source = "&mut " + name
+        }
+    }
+    list.push(hot.sites, HotSite { index: index, key: key, source: source, written: written, form: form })
+}
+
+fn unfit() -> Affine {
+    return Affine { fit: false, counts: 0, stride: "", terms: [], offset: 0 }
+}
+
+fn affine(borrow g: G, id: int, borrow hot: HotLoop) -> Affine {
+    let name = single_name(g, id)
+    if name == hot.counter {
+        return Affine { fit: true, counts: 1, stride: "", terms: [], offset: 0 }
+    }
+    if name != "" {
+        let text = fixed_int(g, name, hot)
+        return Affine { fit: text != "", counts: 0, stride: "", terms: ["(" + text + ", 1i64)"], offset: 0 }
+    }
+    return match g.exprs[id].kind {
+        ExprKind.IntLit(text) => affine_literal(text),
+        ExprKind.Binary(op, left, right) => affine_pair(g, op, left, right, hot),
+        _ => unfit(),
+    }
+}
+
+/// Lệch lớn hơn mức này thì không phải chỉ số thật; chặn ở đây để cộng dồn không tràn.
+fn affine_literal(text: string) -> Affine {
+    var value = -1
+    try {
+        value = int(text)?
+    } catch e {
+        value = -1
+    }
+    return Affine { fit: value >= 0 && value <= 1000000000, counts: 0, stride: "", terms: [], offset: value }
+}
+
+/// Biến `int` không đổi trong vòng, dạng giá trị Rust; "" nếu không phải.
+fn fixed_int(borrow g: G, name: string, borrow hot: HotLoop) -> string {
+    if name == "" || name == hot.counter || map.has(hot.varying, name) || map.get(g.env, name) != some("int") {
+        return ""
+    }
+    if map.has(g.borrows, name) || map.has(g.inouts, name) {
+        return "*" + name
+    }
+    return name
+}
+
+/// Thừa số không đổi: biến như `fixed_int` hoặc hằng số.
+fn fixed_factor(borrow g: G, id: int, borrow hot: HotLoop) -> string {
+    return match g.exprs[id].kind {
+        ExprKind.IntLit(text) => text + "i64",
+        _ => fixed_int(g, single_name(g, id), hot),
+    }
+}
+
+fn affine_pair(borrow g: G, op: string, left: int, right: int, borrow hot: HotLoop) -> Affine {
+    if op == "*" {
+        let a = fixed_factor(g, left, hot)
+        let b = fixed_factor(g, right, hot)
+        if a != "" && b != "" {
+            return Affine { fit: true, counts: 0, stride: "", terms: ["(" + a + ", " + b + ")"], offset: 0 }
+        }
+        if a != "" && single_name(g, right) == hot.counter {
+            return Affine { fit: true, counts: 1, stride: a, terms: [], offset: 0 }
+        }
+        if b != "" && single_name(g, left) == hot.counter {
+            return Affine { fit: true, counts: 1, stride: b, terms: [], offset: 0 }
+        }
+        return unfit()
+    }
+    if op != "+" && op != "-" {
+        return unfit()
+    }
+    var out = affine(g, left, hot)
+    let add = affine(g, right, hot)
+    if !out.fit || !add.fit || out.counts + add.counts > 1 {
+        return unfit()
+    }
+    if op == "-" {
+        if add.counts > 0 || len(add.terms) > 0 {
+            return unfit()
+        }
+        out.offset -= add.offset
+        return out
+    }
+    out.counts += add.counts
+    out.stride = out.stride + add.stride
+    for term in add.terms {
+        list.push(out.terms, term)
+    }
+    out.offset += add.offset
+    return out
+}
+
+/// Lập các cửa sổ cần mượn: mỗi chỗ (list, gốc, lệch) khác nhau một cửa sổ dài đúng số lượt, chỉ số là
+/// `__flow_u`. `at` là giá trị biến đếm lúc vào đoạn.
+fn hot_windows(borrow g: G, borrow hot: HotLoop, borrow body: list<int>, at: string, step: string) -> HotPlan {
+    var plan = no_plan()
+    plan.fit = true
+    plan.step = clone(step)
+    plan.pushed = steady_pushes(g, hot, body)
+    var calls: map<string, string> = {}
+    var written: list<string> = []
+    for site in hot.sites {
+        let root = key_root(site.key)
+        let mutated = map.has(hot.varying, root)
+        // List bị đổi độ dài, hoặc còn được đọc cách khác trong lúc mượn để ghi, thì không mượn trước được.
+        if !(mutated && (map.has(hot.other, root) || map.get(hot.varying, root) != some("item"))) {
+            var source = clone(site.source)
+            if mutated {
+                var cell = list_at(written, site.key)
+                if cell < 0 {
+                    cell = len(written)
+                    list.push(written, site.key)
+                    list.push(plan.cells, "let __flow_c" + str(cell) + " = flow_core::hot::cells(" + source + ");")
+                }
+                source = "__flow_c" + str(cell)
+            }
+            let call = window_call(site, source, at, step)
+            var place = ""
+            if let known = map.get(calls, call) {
+                place = known
+            } else {
+                place = "__flow_w" + str(len(plan.windows))
+                map.insert(calls, call, place)
+                list.push(plan.windows, call)
+            }
+            if spaced(site, step) {
+                place = place + ".at(__flow_u)"
+                if !mutated {
+                    place = "(*" + place + ")"
+                }
+            } else {
+                place = place + "[__flow_u]"
+            }
+            if mutated && !site.written {
+                place = place + ".get()"
+            }
+            map.insert(plan.places, str(site.index), place)
+        }
+    }
+    return plan
+}
+
+/// List mà thân chỉ nối, bằng các câu `list.push` không nằm trong `if`.
+fn steady_pushes(borrow g: G, borrow hot: HotLoop, borrow body: list<int>) -> map<string, int> {
+    var out: map<string, int> = {}
+    for id in body {
+        let name = pushed_list(g, id)
+        if name != "" && !map.has(hot.read, name) && map.get(hot.varying, name) == some("push") {
+            var count = 1
+            if let known = map.get(out, name) {
+                count = known + 1
+            }
+            map.insert(out, name, count)
+        }
+    }
+    for id in body {
+        match g.stmt_nodes[id].kind {
+            StmtKind.If(_, then, otherwise) => drop_pushed(g, then, otherwise, inout out),
+            _ => (),
+        }
+    }
+    return out
+}
+
+/// Tên list trong câu `list.push(tên, v)`; "" nếu là câu khác hoặc list là field.
+fn pushed_list(borrow g: G, id: int) -> string {
+    let parts = match g.stmt_nodes[id].kind {
+        StmtKind.ExprStmt(value) => push_parts(g, value),
+        _ => [],
+    }
+    if len(parts) != 2 {
+        return ""
+    }
+    return single_name(g, parts[0])
+}
+
+fn drop_pushed(borrow g: G, then: list<int>, otherwise: list<int>, inout out: map<string, int>) {
+    for id in list.concat(then, otherwise) {
+        let name = pushed_list(g, id)
+        if name != "" {
+            map.remove(out, name)
+        }
+        match g.stmt_nodes[id].kind {
+            StmtKind.If(_, inner, rest) => drop_pushed(g, inner, rest, inout out),
+            _ => (),
+        }
+    }
+}
+
+/// `list.push` vào list đã xin chỗ trước cho cả đoạn.
+fn emit_steady_push(g: G, name: string, value: int, level: int) -> result<G, error> {
+    let parts = push_parts(g, value)
+    let item = unwrap_value(emit_expr(g, parts[1])?)?
+    return ok(append(item.g, indent(level) + "__flow_p_" + name + ".push(" + item.text + ");\n"))
+}
+
+/// Các phần tử của từng lượt không nằm liền nhau.
+fn spaced(site: HotSite, step: string) -> bool {
+    return step != "1i64" || site.form.stride != ""
+}
+
+fn list_at(borrow items: list<string>, item: string) -> int {
+    var i = 0
+    while i < len(items) {
+        if items[i] == item {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+fn window_call(site: HotSite, source: string, at: string, step: string) -> string {
+    let list_and_base = "(" + source + ", &[" + join_text(site.form.terms, ", ") + "], "
+    if spaced(site, step) {
+        var stride = clone(site.form.stride)
+        if stride == "" {
+            stride = "1i64"
+        }
+        return "flow_core::hot::strided" + list_and_base + at + ", __flow_n, " + step + ", " + stride + ", " + str(site.form.offset) + "i64)"
+    }
+    var first = clone(at)
+    if site.form.offset != 0 {
+        // Bão hoà: sai lệch ở biên kiểu chỉ làm `window` từ chối đoạn đó.
+        first = first + ".saturating_add(" + str(site.form.offset) + "i64)"
+    }
+    return "flow_core::hot::window" + list_and_base + first + ", __flow_n)"
+}
+
+/// Kế hoạch cho `while k < n { …; k += bước }`.
+fn hot_while(borrow g: G, cond: int, borrow body: list<int>) -> HotPlan {
+    let bounds = match g.exprs[cond].kind {
+        ExprKind.Binary(op, left, right) => bound_pair(op, left, right),
+        _ => [],
+    }
+    if len(bounds) != 3 || len(body) < 2 {
+        return no_plan()
+    }
+    let counter = single_name(g, bounds[0])
+    if counter == "" || map.get(g.env, counter) != some("int") || map.has(g.inouts, counter) || map.has(g.borrows, counter) {
+        return no_plan()
+    }
+    var rest = clone(body)
+    let tail = list.pop(rest)
+    var hot = HotLoop { counter: counter, varying: {}, other: {}, read: {}, sites: [] }
+    if !hot_changes(g, rest, inout hot.varying) || map.has(hot.varying, counter) {
+        return no_plan()
+    }
+    var step = ""
+    if let id = tail {
+        step = match g.stmt_nodes[id].kind {
+            StmtKind.Assign(place, op, value) => counter_step(g, place, op, value, hot),
+            _ => "",
+        }
+    }
+    let last = hot_last(g, bounds[1], bounds[2], hot)
+    if step == "" || last == "" || !hot_block(g, rest, inout hot) {
+        return no_plan()
+    }
+    var plan = hot_windows(g, hot, rest, clone(counter), step)
+    plan.last = last
+    return plan
+}
+
+/// `[biến đếm, cận, 1 nếu gồm cả cận]`.
+fn bound_pair(op: string, left: int, right: int) -> list<int> {
+    if op == "<" {
+        return [left, right, 0]
+    }
+    if op == "<=" {
+        return [left, right, 1]
+    }
+    return []
+}
+
+fn counter_step(borrow g: G, place: Place, op: string, value: int, borrow hot: HotLoop) -> string {
+    if place.base != hot.counter || len(place.steps) != 0 {
+        return ""
+    }
+    if op == "+=" {
+        return fixed_factor(g, value, hot)
+    }
+    if op != "=" {
+        return ""
+    }
+    return match g.exprs[value].kind {
+        ExprKind.Binary(sign, left, right) => added_step(g, sign, left, right, hot),
+        _ => "",
+    }
+}
+
+fn added_step(borrow g: G, sign: string, left: int, right: int, borrow hot: HotLoop) -> string {
+    if sign != "+" || single_name(g, left) != hot.counter {
+        return ""
+    }
+    return fixed_factor(g, right, hot)
+}
+
+/// Giá trị lớn nhất biến đếm được nhận: cận là biến, hằng, `a * b`, `a + 1`, … không đổi, hoặc `len(xs)` với `xs`
+/// không đổi độ dài trong thân. Vòng `while` vừa tính cận này trong điều kiện nên tính lại không thể lỗi.
+fn hot_last(borrow g: G, bound: int, inclusive: int, borrow hot: HotLoop) -> string {
+    let text = hot_bound(g, bound, hot)
+    if text == "" || inclusive == 1 {
+        return text
+    }
+    return "(" + text + " - 1i64)"
+}
+
+fn hot_bound(borrow g: G, id: int, borrow hot: HotLoop) -> string {
+    let plain = fixed_factor(g, id, hot)
+    if plain != "" {
+        return plain
+    }
+    return match g.exprs[id].kind {
+        ExprKind.Binary(op, left, right) => bound_op(op, hot_bound(g, left, hot), hot_bound(g, right, hot)),
+        ExprKind.Call(callee, args) => bound_len(g, callee, args, hot),
+        _ => "",
+    }
+}
+
+fn bound_op(op: string, left: string, right: string) -> string {
+    if left == "" || right == "" || (op != "+" && op != "-" && op != "*") {
+        return ""
+    }
+    return "(" + left + " " + op + " " + right + ")"
+}
+
+fn bound_len(borrow g: G, callee: list<string>, args: list<Arg>, borrow hot: HotLoop) -> string {
+    if join_path(callee) != "len" || len(args) != 1 {
+        return ""
+    }
+    let name = single_name(g, args[0].value)
+    if name == "" || !starts(plain_place_ty(g, args[0].value), "list<") {
+        return ""
+    }
+    if let how = map.get(hot.varying, name) {
+        if how != "item" {
+            return ""
+        }
+    }
+    return "(" + name + ".len() as i64)"
+}
+
+/// Kế hoạch cho `for k in list.range(a, b)`.
+fn hot_range(borrow g: G, name: string, borrow body: list<int>) -> HotPlan {
+    var hot = HotLoop { counter: name, varying: {}, other: {}, read: {}, sites: [] }
+    if len(body) == 0 || !hot_changes(g, body, inout hot.varying) || map.has(hot.varying, name) || !hot_block(g, body, inout hot) {
+        return no_plan()
+    }
+    return hot_windows(g, hot, body, "__flow_at", "1i64")
+}
+
+/// Mở đoạn: `if let Some(__flow_last) = …` rồi mượn các cửa sổ.
+fn open_chunk(g: G, borrow plan: HotPlan, at: string, last: string, level: int) -> G {
+    let pad = indent(level)
+    let chunk = "flow_core::hot::chunk(" + at + ", " + last + ", " + plan.step + ")"
+    var current = g
+    if len(plan.windows) == 0 {
+        current = append(current, pad + "if let Some(__flow_last) = " + chunk + " {\n")
+    } else {
+        current = append(current, pad + "if let (true, Some(__flow_last)) = (__flow_hot, " + chunk + ") {\n")
+    }
+    current = append(current, pad + "    let __flow_n = flow_core::hot::count(" + at + ", __flow_last, " + plan.step + ");\n")
+    for line in plan.cells {
+        current = append(current, pad + "    " + line + "\n")
+    }
+    if len(plan.windows) == 0 {
+        return open_pushers(append(current, pad + "    {\n"), plan, pad)
+    }
+    var names: list<string> = []
+    for i in list.range(0, len(plan.windows)) {
+        list.push(names, "Some(__flow_w" + str(i) + "),")
+    }
+    return open_pushers(append(current, pad + "    if let (" + join_text(names, " ") + ") = (" + join_text(plan.windows, ", ") + ",) {\n"), plan, pad)
+}
+
+fn open_pushers(g: G, borrow plan: HotPlan, pad: string) -> G {
+    var current = g
+    for name in map.keys(plan.pushed) {
+        var source = "&mut " + name
+        if map.has(current.inouts, name) {
+            source = clone(name)
+        }
+        var room = "__flow_n"
+        if let count = map.get(plan.pushed, name) {
+            if count > 1 {
+                room = room + " * " + str(count)
+            }
+        }
+        current = append(current, pad + "        let mut __flow_p_" + name + " = flow_core::hot::Pusher::new(" + source + ", " + room + ");\n")
+    }
+    return current
+}
+
+/// Thân của đoạn: `__flow_u` chạy `0..__flow_n`, biến đếm tính lại từ nó.
+fn open_rounds(g: G, name: string, at: string, step: string, pad: string) -> G {
+    return append(g, pad + "for __flow_u in 0..__flow_n {\n" + pad + "    let " + name + ": i64 = flow_core::hot::step_to(" + at + ", __flow_u, " + step + ");\n")
+}
+
+/// Đưa biến đếm tới sau đoạn.
+fn leave_rounds(g: G, at: string, step: string, pad: string) -> G {
+    return append(g, pad + "}\n" + pad + at + " = flow_core::hot::step_to(" + at + ", __flow_n, " + step + ");\n")
+}
+
+fn close_chunk(g: G, borrow plan: HotPlan, level: int) -> G {
+    let pad = indent(level)
+    var current = append(g, pad + "        continue;\n" + pad + "    }\n")
+    if len(plan.windows) > 0 {
+        current = append(current, pad + "    __flow_hot = false;\n")
+    }
+    return append(current, pad + "}\n")
+}
+
+fn hot_flag(borrow plan: HotPlan, level: int) -> string {
+    if len(plan.windows) == 0 {
+        return ""
+    }
+    return indent(level) + "let mut __flow_hot = true;\n"
+}
+
+fn emit_hot_while(g: G, plan: HotPlan, cond: int, body: list<int>, level: int) -> result<G, error> {
+    let cond_value = unwrap_value(emit_expr(g, cond)?)?
+    let counter = hot_counter(cond_value.g, cond)
+    let pad = indent(level)
+    var current = append(cond_value.g, hot_flag(plan, level) + pad + "while " + cond_value.text + " {\n" + pad + "    flow_core::runtime::tick();\n")
+    current = open_chunk(current, plan, clone(counter), clone(plan.last), level + 1)
+    current.windows = clone(plan.places)
+    current.pushers = clone(plan.pushed)
+    // Câu tăng biến đếm ở cuối thân gộp thành một phép gán sau đoạn.
+    var rest = clone(body)
+    let _ = list.pop(rest)
+    current = open_rounds(current, clone(counter), clone(counter), clone(plan.step), pad + "            ")
+    current = emit_loop_body(current, rest, level + 4)?
+    current = leave_rounds(current, counter, clone(plan.step), pad + "            ")
+    current.windows = {}
+    current.pushers = {}
+    current = close_chunk(current, plan, level + 1)
+    current = emit_loop_body(current, body, level + 1)?
+    return ok(append(current, pad + "}\n"))
+}
+
+fn hot_counter(borrow g: G, cond: int) -> string {
+    return match g.exprs[cond].kind {
+        ExprKind.Binary(_, left, _) => single_name(g, left),
+        _ => "",
+    }
+}
+
+/// `start`/`end` là Rust của hai đầu, tính đúng một lần như vòng `for` thường.
+fn emit_hot_range(g: G, plan: HotPlan, name: string, start: string, end: string, body: list<int>, level: int) -> result<G, error> {
+    let pad = indent(level)
+    var current = append(g, pad + "{\n" + pad + "    let mut __flow_at: i64 = " + start + ";\n" + pad + "    let __flow_end: i64 = " + end + ";\n")
+    current = append(current, hot_flag(plan, level + 1) + pad + "    while __flow_at < __flow_end {\n" + pad + "        flow_core::runtime::tick();\n")
+    current = open_chunk(current, plan, "__flow_at", "(__flow_end - 1i64)", level + 2)
+    current.loops += 1
+    current = open_rounds(current, clone(name), "__flow_at", clone(plan.step), pad + "                ")
+    current.windows = clone(plan.places)
+    current.pushers = clone(plan.pushed)
+    current = emit_scope(current, name, "int", false, clone(body), level + 5)?
+    current.windows = {}
+    current.pushers = {}
+    current = leave_rounds(current, "__flow_at", clone(plan.step), pad + "                ")
+    current = close_chunk(current, plan, level + 2)
+    current = append(current, pad + "        let " + name + ": i64 = __flow_at;\n" + pad + "        {\n")
+    current = emit_scope(current, name, "int", false, body, level + 3)?
+    current.loops -= 1
+    return ok(append(current, pad + "        }\n" + pad + "        __flow_at += 1i64;\n" + pad + "    }\n" + pad + "}\n"))
+}
+
+/// Mọi nhánh của khối chỉ gán cho đúng một phần tử trong cửa sổ: trả phần tử đó, không thì "".
+fn cell_target(borrow g: G, borrow ids: list<int>) -> string {
+    if len(ids) != 1 {
+        return ""
+    }
+    return match g.stmt_nodes[ids[0]].kind {
+        StmtKind.Assign(place, op, _) => assigned_cell(g, place, op),
+        StmtKind.If(_, then, otherwise) => same_cell(cell_target(g, then), cell_target(g, otherwise)),
+        _ => "",
+    }
+}
+
+fn assigned_cell(borrow g: G, place: Place, op: string) -> string {
+    if op != "=" || len(place.steps) != 1 {
+        return ""
+    }
+    if let index = step_index(place.steps[0]) {
+        if let text = window_place(g, index) {
+            return text
+        }
+    }
+    return ""
+}
+
+fn same_cell(left: string, right: string) -> string {
+    if left == right {
+        return left
+    }
+    return ""
+}
+
+/// `if c { xs[i] = a } else { xs[i] = b }` trong vòng nóng phát thành một phép ghi `xs[i] = if c { a } else { b }`:
+/// LLVM chọn được giá trị mà không rẽ nhánh. Chỉ làm khi phần tử đã nằm trong cửa sổ, tức phép ghi không thể lỗi.
+fn emit_cell_if(g: G, target: string, cond: int, then: list<int>, otherwise: list<int>, level: int) -> result<G, error> {
+    let current = append(g, indent(level) + target + ".set(")
+    let chosen = emit_choice(current, cond, then, otherwise, level)?
+    return ok(append(chosen, ");\n"))
+}
+
+fn emit_choice(g: G, cond: int, then: list<int>, otherwise: list<int>, level: int) -> result<G, error> {
+    let cond_value = unwrap_value(emit_expr(g, cond)?)?
+    let pad = indent(level)
+    var current = append(cond_value.g, "if " + cond_value.text + " {\n")
+    current = emit_chosen(current, then[0], level + 1)?
+    current = append(current, pad + "} else {\n")
+    current = emit_chosen(current, otherwise[0], level + 1)?
+    return ok(append(current, pad + "}"))
+}
+
+fn emit_chosen(g: G, id: int, level: int) -> result<G, error> {
+    let node = g.stmt_nodes[id]
+    let pad = indent(level)
+    let current = append(g, pad + mark_line(node.line) + "\n" + pad)
+    return match node.kind {
+        StmtKind.If(cond, then, otherwise) => choice_line(current, cond, then, otherwise, level),
+        StmtKind.Assign(_, _, value) => value_line(current, value),
+        _ => err("vòng nóng: nhánh không phải phép gán (dòng " + str(node.line) + ")"),
+    }
+}
+
+fn choice_line(g: G, cond: int, then: list<int>, otherwise: list<int>, level: int) -> result<G, error> {
+    let current = emit_choice(g, cond, then, otherwise, level)?
+    return ok(append(current, "\n"))
+}
+
+fn value_line(g: G, value: int) -> result<G, error> {
+    let emitted = unwrap_value(emit_expr(g, value)?)?
+    return ok(append(emitted.g, emitted.text + "\n"))
 }
 
 record RangeArgs {
@@ -4642,6 +5689,10 @@ fn emit_for(g: G, name: string, iter: int, body: list<int>, level: int) -> resul
         let start_val = unwrap_value(emit_expr(current, range.start)?)?
         let end_val = unwrap_value(emit_expr(start_val.g, range.end)?)?
         current = end_val.g
+        let plan = hot_range(current, name, body)
+        if plan.fit {
+            return emit_hot_range(current, plan, name, start_val.text, end_val.text, body, level)
+        }
         elem = "int"
         source = "(" + start_val.text + ")..(" + end_val.text + ")"
     } else {
@@ -4771,6 +5822,15 @@ fn emit_expr_stmt(g: G, value: int, level: int) -> result<G, error> {
             let failing = emit_expr(g, value)?
             let text = leave_text(failing.g, failing.text)
             return ok(append(failing.g, indent(level) + text + "\n"))
+        }
+    }
+    if map.len(g.pushers) > 0 {
+        let parts = push_parts(g, value)
+        if len(parts) == 2 {
+            let name = single_name(g, parts[0])
+            if map.has(g.pushers, name) {
+                return emit_steady_push(g, name, value, level)
+            }
         }
     }
     let emitted = emit_expr(g, value)?
@@ -5258,7 +6318,7 @@ fn emit_job_fn(g: G, decl: JobDecl) -> result<G, error> {
     var current = append(g, keyword + "job__" + decl.name + "() -> flow_core::FlowResult<()> {\n")
     current.in_async = job_async
     current.ret = "result<unit,error>"
-    current = append(current, "    __flow_enter();\n")
+    current = append(current, "    " + mark_line(decl.line) + "\n    __flow_enter();\n")
     current.env = {}
     current = emit_stmts(current, decl.body, 1)?
     current = append(current, "    flow_core::ok(())\n}\n\n")
@@ -5303,7 +6363,46 @@ fn emit_job_dispatch(g: G, jobs: list<JobDecl>) -> result<G, error> {
     current = append(current, "            }\n")
     return ok(current)
 }
+/// Hàm nhỏ tự gọi lại được phát hai bản gọi chéo nhau, chỉ bản mang tên gốc đo stack: cứ hai tầng đo một lần.
+/// Phần stack chừa lại (1 MiB) lớn hơn nhiều một khung không đo.
 fn emit_fn(g: G, decl: FnDecl) -> result<G, error> {
+    if !splits_recursion(g, decl) {
+        return emit_fn_as(g, decl, "", "")
+    }
+    let twin = "__flow_next_" + decl.name
+    let current = emit_fn_as(g, clone(decl), "", twin)?
+    return emit_fn_as(current, decl, twin, decl.name)
+}
+
+/// Số câu lệnh tối đa của hàm được phát hai bản: thân dài thì phép đo stack không còn đáng kể.
+fn splits_recursion(borrow g: G, borrow decl: FnDecl) -> bool {
+    if g.wasm || len(decl.contracts) > 0 || list_has(g.async_fns, decl.name) || count_stmts(g, decl.body) > 12 {
+        return false
+    }
+    var names: map<string, bool> = {}
+    body_names(g.exprs, g.stmt_nodes, decl.body, inout names)
+    return map.has(names, decl.name)
+}
+
+fn count_stmts(borrow g: G, borrow ids: list<int>) -> int {
+    var total = len(ids)
+    for id in ids {
+        total += match g.stmt_nodes[id].kind {
+            StmtKind.If(_, then, otherwise) => count_stmts(g, then) + count_stmts(g, otherwise),
+            StmtKind.IfLet(_, _, then, otherwise) => count_stmts(g, then) + count_stmts(g, otherwise),
+            StmtKind.While(_, body) => count_stmts(g, body),
+            StmtKind.For(_, _, body) => count_stmts(g, body),
+            StmtKind.Every(_, body) => count_stmts(g, body),
+            StmtKind.Parallel(_, _, _, body) => count_stmts(g, body),
+            StmtKind.Try(body, _, catch_body) => count_stmts(g, body) + count_stmts(g, catch_body),
+            _ => 0,
+        }
+    }
+    return total
+}
+
+/// `shown`: tên Rust khi khác tên Flow (bản không đo stack); `self_to`: tên mà lời gọi lại chính nó dùng.
+fn emit_fn_as(g: G, decl: FnDecl, shown: string, self_to: string) -> result<G, error> {
     var params = ""
     var first = true
     for param in decl.params {
@@ -5336,11 +6435,22 @@ fn emit_fn(g: G, decl: FnDecl) -> result<G, error> {
     if fn_async {
         keyword = "async fn "
     }
-    var current = append(g, keyword + decl.name + "(" + params + ")" + ret_part + " {\n")
+    var rust_name = clone(shown)
+    if shown == "" {
+        rust_name = clone(decl.name)
+    }
+    var current = append(g, keyword + rust_name + "(" + params + ")" + ret_part + " {\n")
     current.in_async = fn_async
     current.ret = decl.ret
     // Checkpoint vào hàm: cancel giữa thân hàm cũng dừng được.
-    current = append(current, "    __flow_enter();\n")
+    if decl.line > 0 {
+        current = append(current, "    " + mark_line(decl.line) + "\n")
+    }
+    if shown == "" {
+        current = append(current, "    __flow_enter();\n")
+    }
+    current.self_from = clone(decl.name)
+    current.self_to = self_to
     current.env = {}
     current.inouts = {}
     current.borrows = {}
@@ -5355,6 +6465,8 @@ fn emit_fn(g: G, decl: FnDecl) -> result<G, error> {
     }
     current = emit_stmts(current, decl.body, 1)?
     current = append(current, "}\n\n")
+    current.self_from = ""
+    current.self_to = ""
     current.in_async = previous_async
     current.inouts = previous_inouts
     current.borrows = previous_borrows
@@ -5417,7 +6529,7 @@ fn property_target(borrow program: Program, borrow decl: FnDecl) -> string {
     for text in contract.fn_texts(program, decl) {
         list.push(texts, "\"" + escape_str(text) + "\"")
     }
-    return "                flow_core::property::Target { name: \"" + contract.shown_fn(clone(decl.name)) + "\", ints: &[" + join_text(ints, ", ") + "], texts: &[" + join_text(texts, ", ") + "], run: __flow_case_" + decl.name + ", line: || __FLOW_LINE.with(|c| c.get()) },\n"
+    return "                flow_core::property::Target { name: \"" + contract.shown_fn(clone(decl.name)) + "\", ints: &[" + join_text(ints, ", ") + "], texts: &[" + join_text(texts, ", ") + "], run: __flow_case_" + decl.name + ", line: __flow_fault_line },\n"
 }
 
 fn setting_value(settings: list<Setting>, key: string) -> string {
@@ -5692,6 +6804,66 @@ record RustPart {
     text: string,
 }
 
+/// Đặt bảng dòng ngay sau phần `text` (`flow_core::runtime::LineMap`). Bảng tính ngược từ chính dòng đặt nó nên
+/// đúng cả khi phần này được tách ra file riêng. Mỗi câu lệnh đã ghi dòng lúc chạy cũng có mặt, để nó không bị
+/// tính vào câu đứng trên.
+fn with_lines(text: string, number: int) -> string {
+    let lines = str.split(text, "\n")
+    let total = len(lines) - 1
+    let store = "__FLOW_LINE.with(|c| c.set("
+    var pairs: list<string> = []
+    var row = 0
+    var flow = 0
+    for index in list.range(0, total) {
+        let code = str.trim(lines[index])
+        var shown = ""
+        if str.starts_with(code, "//#") {
+            shown = str.replace(code, "//#", "")
+        } else if str.starts_with(code, store) {
+            shown = str.replace(str.replace(code, store, ""), "));", "")
+        }
+        if let line = decimal(shown) {
+            if len(pairs) == 0 {
+                list.push(pairs, str(total - index) + "," + str(line))
+            } else {
+                list.push(pairs, str(index - row) + "," + str(line - flow))
+            }
+            row = index
+            flow = line
+        }
+    }
+    return text + "const " + lines_name(number) + ": flow_core::runtime::LineMap = (file!(), line!(), \"" + str.join(pairs, " ") + "\");\n"
+}
+
+fn lines_name(number: int) -> string {
+    return "__FLOW_LINES_" + str(number)
+}
+
+fn decimal(text: string) -> option<int> {
+    if text == "" {
+        return none()
+    }
+    var value = -1
+    try {
+        value = int(text)?
+    } catch e {
+        value = -1
+    }
+    if value < 0 {
+        return none()
+    }
+    return some(value)
+}
+
+/// Dòng Flow của panic vừa bắt: tra từ vị trí panic, không được thì dùng dòng ghi trước lời gọi gần nhất.
+fn fault_line_fn(count: int) -> string {
+    var names: list<string> = []
+    for number in list.range(0, count) {
+        list.push(names, lines_name(number))
+    }
+    return "\nfn __flow_fault_line() -> u32 {\n    flow_core::runtime::fault_line(&[" + join_text(names, ", ") + "]).unwrap_or_else(|| __FLOW_LINE.with(|c| c.get()))\n}\n"
+}
+
 /// Cả chương trình trong một chuỗi: đúng thứ tự `emit_project` trả về, không thêm bớt byte nào.
 fn joined(borrow parts: list<RustPart>) -> string {
     var texts: list<string> = []
@@ -5729,6 +6901,11 @@ fn emit_project(project: Project, wasm: bool) -> result<list<RustPart>, error> {
     let record_order = record_order_map(clone(all_records))
     let specs_map = api_specs_map()
     let opaque_rust = opaque_rust_map()
+    var requires_fns: map<string, bool> = {}
+    mark_requires(entry.fns, inout requires_fns)
+    for unit in units {
+        mark_requires(unit.program.fns, inout requires_fns)
+    }
 
     var has_pkg_types = false
     for unit in clone(units) {
@@ -5778,6 +6955,11 @@ fn emit_project(project: Project, wasm: bool) -> result<list<RustPart>, error> {
         try_outer: {},
         keep_outer: false,
         borrow_let: false,
+        requires_fns: clone(requires_fns),
+        self_from: "",
+        self_to: "",
+        windows: {},
+        pushers: {},
     }
     var targets = ""
     for decl in entry.fns {
@@ -5823,6 +7005,11 @@ fn emit_project(project: Project, wasm: bool) -> result<list<RustPart>, error> {
             try_outer: {},
             keep_outer: false,
             borrow_let: false,
+            requires_fns: clone(requires_fns),
+            self_from: "",
+            self_to: "",
+            windows: {},
+            pushers: {},
         }
         for decl in unit.program.fns {
             unit_g = emit_fn(unit_g, clone(decl))?
@@ -6011,13 +7198,20 @@ fn emit_project(project: Project, wasm: bool) -> result<list<RustPart>, error> {
     if json_code != "" {
         g = append(g, "\n" + json_code)
     }
-    list.push(parts, RustPart { module: "", text: g.out })
     if wasm {
+        // Trên wasm panic là trap, không có nơi bắt lại để tra dòng: bỏ bảng cho nhẹ module.
+        list.push(parts, RustPart { module: "", text: g.out + fault_line_fn(0) })
         for part in parts {
             wasm_supported(part.text)?
         }
+        return ok(parts)
     }
-    return ok(parts)
+    list.push(parts, RustPart { module: "", text: g.out + fault_line_fn(len(parts) + 1) })
+    var lined: list<RustPart> = []
+    for part in parts {
+        list.push(lined, RustPart { module: part.module, text: with_lines(part.text, len(lined)) })
+    }
+    return ok(lined)
 }
 
 /// API cần socket TCP không có trong trình duyệt (specs/wasm.md §2).

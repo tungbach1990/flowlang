@@ -1,0 +1,134 @@
+// Vòng đếm chỉ tính số và đọc/ghi list được chạy theo đoạn (specs/runtime.md §6). Kết quả phải như chạy từng lượt.
+fn show(borrow xs: list<int>) -> string {
+    var out = ""
+    for x in xs {
+        out += str(x)
+        out += " "
+    }
+    return out
+}
+
+fn prefix(inout xs: list<int>) {
+    for i in list.range(1, len(xs)) {
+        xs[i] = xs[i] + xs[i - 1]
+    }
+}
+
+fn shift(inout xs: list<int>, by: int) {
+    var i = 0
+    while i + by < len(xs) {
+        xs[i] = xs[i + by]
+        i += 1
+    }
+}
+
+fn mark_every(inout xs: list<bool>, step: int) -> int {
+    var k = step
+    var seen = 0
+    while k < len(xs) {
+        if !xs[k] {
+            seen += 1
+        }
+        xs[k] = true
+        k += step
+    }
+    return seen
+}
+
+fn column(borrow m: list<int>, width: int, c: int) -> int {
+    var sum = 0
+    for r in list.range(0, len(m) / width) {
+        sum += m[r * width + c]
+    }
+    return sum
+}
+
+fn squares(inout out: list<int>, n: int) {
+    for i in list.range(0, n) {
+        list.push(out, i * i)
+    }
+}
+
+var xs = [1, 2, 3, 4, 5]
+prefix(inout xs)
+print(show(xs))
+shift(inout xs, 2)
+print(show(xs))
+
+// Dài hơn nhiều đoạn 65.536 lượt.
+var marks: list<bool> = []
+var i = 0
+while i < 200001 {
+    list.push(marks, false)
+    i += 1
+}
+print(str(len(marks)) + " " + str(i))
+print(mark_every(inout marks, 7))
+print(mark_every(inout marks, 11))
+print(mark_every(inout marks, 300000))
+
+print(column([1, 2, 3, 4, 5, 6], 3, 1))
+
+var sq = [-1]
+squares(inout sq, 5)
+squares(inout sq, 0)
+squares(inout sq, -3)
+print(show(sq))
+
+// Nhiều lần nối mỗi lượt, và nối có điều kiện.
+var pairs: list<int> = []
+var odd: list<int> = []
+for k in list.range(3, 7) {
+    list.push(pairs, k)
+    list.push(pairs, -k)
+    if k % 2 == 1 {
+        list.push(odd, k)
+    }
+}
+print(show(pairs))
+print(show(odd))
+
+// List vừa nối vừa đọc.
+var fib = [1, 1]
+for k in list.range(2, 12) {
+    list.push(fib, fib[k - 1] + fib[k - 2])
+}
+print(show(fib))
+
+// Biến đếm còn dùng sau vòng; cận gồm cả cuối; bước là biến; vòng không chạy lượt nào.
+var k = 1
+let step = 4
+var total = 0
+while k <= 21 {
+    total += k
+    k = k + step
+}
+print(str(k) + " " + str(total))
+while k < 3 {
+    k += 1
+}
+print(k)
+
+// Đếm tới sát trần int mà không tràn.
+var top = 9223372036854775800
+var rounds = 0
+while top < 9223372036854775807 {
+    rounds += 1
+    top += 1
+}
+print(str(top) + " " + str(rounds))
+
+var text = ""
+for n in list.range(0, 4) {
+    text += str(n)
+    text += ","
+}
+print(text)
+
+// Vừa nối vừa sửa phần tử của cùng một list.
+var both = [0]
+for n in list.range(0, 4) {
+    list.push(both, n)
+    both[0] += 10
+}
+print(show(both))

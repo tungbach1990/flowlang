@@ -8,11 +8,12 @@ use flow_core::flow_string::{ToFlow, ToRust};
 thread_local! { static __FLOW_LINE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
 thread_local! { static __FLOW_STACK: flow_core::runtime::StackCache = const { flow_core::runtime::StackCache::new() }; }
 #[inline(always)]
-fn __flow_enter() { __FLOW_STACK.with(|stack| stack.enter()); }
+#[track_caller]
+fn __flow_enter() { if __FLOW_STACK.with(|stack| stack.enter()) { flow_core::runtime::stack_fault(); } }
 fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
     match result {
         Err(e) if e.code == "E4005" || e.message.contains("index out of bounds") => {
-            let line = __FLOW_LINE.with(|c| c.get());
+            let line = __flow_fault_line();
             if line > 0 { Err(FlowError::new(e.code.as_str(), format!("{} (dòng {})", e.message, line))) } else { Err(e) }
         }
         other => other,
@@ -40,19 +41,22 @@ struct World {
 }
 
 fn cell(cells: &Vec<i64>, at: i64) -> i64 {
+    //#23
     __flow_enter();
-    __FLOW_LINE.with(|c| c.set(24));
+    //#24
     return cells[at as usize];
 }
 
 fn hurt(mob: &mut Mob, by: i64) -> i64 {
+    //#27
     __flow_enter();
-    __FLOW_LINE.with(|c| c.set(28));
+    //#28
     mob.hp -= by;
     mob.name.push_str("*");
     return mob.hp;
 }
 
+const __FLOW_LINES_0: flow_core::runtime::LineMap = (file!(), line!(), "15,23 2,1 5,3 2,1");
 fn main() {
     const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 14);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
@@ -66,30 +70,30 @@ fn main() {
             let mut a: i64 = 0i64;
             while (a < (w.areas.len() as i64)) {
                 flow_core::runtime::tick();
-                __FLOW_LINE.with(|c| c.set(44));
+                //#44
                 w.tick += cell(&w.areas[a as usize].cells, 1i64);
-                __FLOW_LINE.with(|c| c.set(45));
+                //#45
                 for x in w.areas[a as usize].cells.iter().cloned() {
                     flow_core::runtime::tick();
-                    __FLOW_LINE.with(|c| c.set(46));
+                    //#46
                     w.tick += x;
                 }
-                __FLOW_LINE.with(|c| c.set(48));
+                //#48
                 if flow_core::core::map_has(&w.areas[a as usize].index, &key) {
-                    __FLOW_LINE.with(|c| c.set(49));
+                    //#49
                     if let Some(m) = w.areas[a as usize].index.get(&key).cloned() {
                         __FLOW_LINE.with(|c| c.set(50));
                         { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::concat(&[&*flow_core::show(&(({ let __flow_v1 = w.areas[a as usize].cells[0i64 as usize]; hurt(&mut w.areas[a as usize].mobs[m as usize], __flow_v1) }))), " ", &*w.areas[a as usize].mobs[m as usize].name]))); flow_core::obs::end(__flow_span); };
                     }
                 }
-                __FLOW_LINE.with(|c| c.set(53));
+                //#53
                 a += 1i64;
             }
-            __FLOW_LINE.with(|c| c.set(56));
+            //#56
             w.areas[0i64 as usize].mobs[0i64 as usize].path.flow_push(w.tick);
             __FLOW_LINE.with(|c| c.set(57));
             flow_core::core::list_truncate(&mut w.areas[0i64 as usize].mobs[0i64 as usize].path, 5i64)?;
-            __FLOW_LINE.with(|c| c.set(58));
+            //#58
             if let Some(last) = flow_core::core::list_pop(&mut w.areas[0i64 as usize].mobs[0i64 as usize].path) {
                 __FLOW_LINE.with(|c| c.set(59));
                 { let __flow_span = flow_core::obs::span("print"); flow_core::io::print_line(&format!("{}", flow_core::concat(&[&*flow_core::show(&(last)), " ", &*flow_core::show(&((w.areas[0i64 as usize].mobs[0i64 as usize].path.len() as i64)))]))); flow_core::obs::end(__flow_span); };
@@ -104,4 +108,9 @@ fn main() {
     let __flow_result = __flow_result.and_then(|()| flow_core::runtime::supervise());
     flow_core::runtime::finish(flow_core::runtime::finalize(__flow_result));
 }
+
+fn __flow_fault_line() -> u32 {
+    flow_core::runtime::fault_line(&[__FLOW_LINES_0, __FLOW_LINES_1]).unwrap_or_else(|| __FLOW_LINE.with(|c| c.get()))
+}
+const __FLOW_LINES_1: flow_core::runtime::LineMap = (file!(), line!(), "42,44 2,1 3,1 3,2 2,1 2,1 4,3 3,3 2,1 2,1 2,1");
 

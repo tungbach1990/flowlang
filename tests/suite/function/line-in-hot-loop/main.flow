@@ -1,0 +1,13 @@
+// Chỉ số ra ngoài biên giữa vòng nóng: những lượt trước đó đã chạy, lỗi chỉ đúng dòng.
+var xs: list<int> = []
+for i in list.range(0, 70000) {
+    list.push(xs, i)
+}
+var sum = 0
+var k = 0
+while k <= 70000 {
+    sum += 1
+    sum += xs[k]
+    k += 1
+}
+print(sum)

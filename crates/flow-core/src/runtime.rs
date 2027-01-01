@@ -777,7 +777,8 @@ impl Runtime {
         // Panic hook im lặng: `from_panic` là nơi duy nhất biến panic thành
         // `error` (một dòng, đã sanitize). Tránh in hai lần và tránh panic
         // payload của `fail()` lọt ra stderr thô.
-        std::panic::set_hook(Box::new(|_info| {}));
+        // Hook chỉ nhớ chỗ panic để [`fault_line`] tra ra dòng Flow.
+        std::panic::set_hook(Box::new(remember_fault));
         spawn_watchdog(self);
         spawn_coordinator(self);
         install_signal_handler(self);
@@ -1028,9 +1029,22 @@ pub(crate) fn mark_stack_top() {
     STACK.with(|stack| stack.top.set(stack.top.get().max(here)));
 }
 
+/// Stack đã dùng và trần, khi đã vượt trần.
+#[derive(Clone, Copy)]
+struct Exhausted {
+    used: usize,
+    budget: usize,
+}
+
 /// Stack đã dùng (tính tới địa chỉ `here`) so với trần; vượt thì panic `E4005` (runtime đổi thành lỗi có mã,
 /// không chết process).
 fn check_stack(here: usize) {
+    if let Some(over) = stack_over(here) {
+        stack_exhausted(over);
+    }
+}
+
+fn stack_over(here: usize) -> Option<Exhausted> {
     let (used, budget) = STACK.with(|stack| {
         let top = stack.top.get();
         if here > top {
@@ -1041,18 +1055,19 @@ fn check_stack(here: usize) {
     if used > budget {
         // Property test đặt trần giả bằng 0 để đi vào đây ở mỗi checkpoint và tự kiểm hạn giờ; nhờ vậy
         // chương trình thường không tốn thêm phép so nào (docs/formal.md §4).
-        let Some(budget) = crate::property::checkpoint_budget(budget) else {
-            return;
-        };
+        let budget = crate::property::checkpoint_budget(budget)?;
         if used > budget {
-            stack_exhausted(used, budget);
+            return Some(Exhausted { used, budget });
         }
     }
+    None
 }
 
 #[cold]
 #[inline(never)]
-fn stack_exhausted(used: usize, budget: usize) -> ! {
+#[track_caller]
+fn stack_exhausted(over: Exhausted) -> ! {
+    let Exhausted { used, budget } = over;
     // Đặt lại đỉnh để lần đo sau (sau khi unwind) không báo nhầm.
     STACK.with(|stack| stack.top.set(0));
     panic!(
@@ -1116,27 +1131,101 @@ impl StackCache {
         }
     }
 
+    /// `true`: đã vượt trần, nơi gọi phải gọi [`stack_fault`]. Không panic ngay ở đây vì hàm này chạy trong
+    /// closure của `LocalKey::with`, ở đó vị trí panic không còn là hàm Flow đang vào.
     #[inline(always)]
-    pub fn enter(&self) {
+    pub fn enter(&self) -> bool {
         let here = frame_address();
-        if self.top.get().wrapping_sub(here) > self.budget.get() {
-            self.refill(here);
-        }
+        let over = self.top.get().wrapping_sub(here) > self.budget.get() && self.refill(here);
         tick();
+        over
     }
 
     #[cold]
     #[inline(never)]
-    fn refill(&self, here: usize) {
+    fn refill(&self, here: usize) -> bool {
         // `stack_exhausted` xoá đỉnh gốc. Trả lại đỉnh đã biết trước khi đo, nếu không khung đang ở sâu này
         // thành đỉnh mới và lần đệ quy quá sâu thứ hai tràn stack thật.
         STACK.with(|stack| stack.top.set(stack.top.get().max(self.top.get())));
-        check_stack(here);
+        let over = stack_over(here);
         STACK.with(|stack| {
             self.top.set(stack.top.get());
             self.budget.set(stack.budget.get());
         });
+        OVER.with(|slot| slot.set(over));
+        over.is_some()
     }
+}
+
+thread_local! {
+    /// Số đo của lần vượt trần mà [`StackCache::enter`] vừa báo.
+    static OVER: std::cell::Cell<Option<Exhausted>> = const { std::cell::Cell::new(None) };
+}
+
+/// Panic `E4005` cho lần vượt trần mà [`StackCache::enter`] vừa báo; vị trí là nơi gọi, tức hàm Flow đang vào.
+#[cold]
+#[inline(never)]
+#[track_caller]
+pub fn stack_fault() {
+    if let Some(over) = OVER.with(std::cell::Cell::take) {
+        stack_exhausted(over);
+    }
+}
+
+// ---------------------------------------------------------------- dòng Flow của một panic
+
+/// Bảng dòng của một phần code sinh ra: `(file!(), line!(), bảng)`. `line!()` là dòng đặt bảng, ngay sau phần đó,
+/// nên bảng không phụ thuộc phần này nằm ở file nào hay bắt đầu từ dòng mấy.
+///
+/// Bảng là các cặp `dòng_rust,dòng_flow` cách nhau bằng dấu cách. Cặp đầu: số dòng tính ngược từ `line!()` và dòng
+/// Flow; mỗi cặp sau: chênh so với cặp trước. Dòng Rust thuộc cặp gần nhất phía trên nó.
+pub type LineMap = (&'static str, u32, &'static str);
+
+thread_local! {
+    /// Nơi panic gần nhất trên thread này: file và dòng trong mã Rust.
+    static FAULT: std::cell::RefCell<Option<(String, u32)>> = const { std::cell::RefCell::new(None) };
+}
+
+fn remember_fault(info: &std::panic::PanicHookInfo<'_>) {
+    let place = info.location().map(|at| (at.file().to_string(), at.line()));
+    // Thread đang tắt thì thread-local có thể đã huỷ: khi đó không còn ai hỏi dòng nữa.
+    let _ = FAULT.try_with(|slot| {
+        if let Ok(mut slot) = slot.try_borrow_mut() {
+            *slot = place;
+        }
+    });
+}
+
+/// Dòng Flow của panic vừa bắt trên thread này, hỏi được một lần. `None`: panic không phát ra từ code sinh ra
+/// (ví dụ từ trong một API), khi đó dùng dòng của câu lệnh đã ghi trước lời gọi.
+pub fn fault_line(maps: &[LineMap]) -> Option<u32> {
+    let (file, line) = FAULT.with(|slot| slot.borrow_mut().take())?;
+    maps.iter()
+        .filter(|map| map.0 == file && line < map.1)
+        // Nhiều phần trong một file: phần chứa `line` là phần có dòng kết thúc gần nhất phía dưới.
+        .min_by_key(|map| map.1)
+        .and_then(|map| line_in(map, line))
+}
+
+fn line_in(map: &LineMap, line: u32) -> Option<u32> {
+    let mut pairs = map.2.split(' ').filter_map(|pair| {
+        let (rust, flow) = pair.split_once(',')?;
+        Some((rust.parse::<i64>().ok()?, flow.parse::<i64>().ok()?))
+    });
+    let (back, mut flow) = pairs.next()?;
+    let mut rust = i64::from(map.1) - back;
+    let wanted = i64::from(line);
+    if wanted < rust {
+        return None;
+    }
+    for (down, step) in pairs {
+        if rust + down > wanted {
+            break;
+        }
+        rust += down;
+        flow += step;
+    }
+    u32::try_from(flow).ok().filter(|flow| *flow > 0)
 }
 
 #[cold]
@@ -1440,6 +1529,8 @@ pub fn log_panic(place: &str, payload: &(dyn std::any::Any + Send)) -> FlowError
         return FlowError::new(leading_code(&fatal.message), fatal.message.clone());
     }
     let error = panic_error(payload);
+    // Lỗi này đã báo xong ở đây; lần hỏi dòng sau là của panic khác.
+    FAULT.with(|slot| slot.borrow_mut().take());
     let mut fields = std::collections::BTreeMap::new();
     fields.insert("code".to_string(), error.code.clone());
     fields.insert("operation".to_string(), place.to_string());
@@ -2158,7 +2249,9 @@ mod tests {
         fn recurse(cache: &StackCache, levels: u32) -> u32 {
             let pad = [levels; 256];
             std::hint::black_box(&pad);
-            cache.enter();
+            if cache.enter() {
+                stack_fault();
+            }
             let below = if levels == 0 {
                 0
             } else {
@@ -2183,6 +2276,31 @@ mod tests {
             .expect("tạo thread")
             .join()
             .expect("thread đệ quy không được panic");
+    }
+
+    #[test]
+    fn fault_line_finds_the_part_and_the_nearest_statement_above() {
+        // Phần thứ nhất: bảng ở dòng 20, câu lệnh ở 10, 12, 15; phần thứ hai: bảng ở 40, câu lệnh ở 30.
+        let maps: &[LineMap] = &[
+            ("main.rs", 20, "10,5 2,1 3,-2"),
+            ("main.rs", 40, "10,90"),
+            ("m_a.rs", 9, ""),
+        ];
+        let ask = |file: &str, line: u32| {
+            FAULT.with(|slot| *slot.borrow_mut() = Some((file.to_string(), line)));
+            fault_line(maps)
+        };
+        assert_eq!(ask("main.rs", 9), None, "trước câu lệnh đầu tiên");
+        assert_eq!(ask("main.rs", 10), Some(5));
+        assert_eq!(ask("main.rs", 11), Some(5));
+        assert_eq!(ask("main.rs", 12), Some(6));
+        assert_eq!(ask("main.rs", 19), Some(4));
+        assert_eq!(ask("main.rs", 25), None, "khoảng giữa hai phần");
+        assert_eq!(ask("main.rs", 33), Some(90));
+        assert_eq!(ask("main.rs", 41), None, "sau mọi bảng");
+        assert_eq!(ask("m_a.rs", 3), None, "bảng rỗng");
+        assert_eq!(ask("other.rs", 12), None);
+        assert_eq!(fault_line(maps), None, "hỏi một lần là hết");
     }
 
     #[test]

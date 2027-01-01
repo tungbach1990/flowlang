@@ -39,25 +39,42 @@ pub fn push(data: &mut Vec<u8>, value: i64) -> FlowResult<()> {
     Ok(())
 }
 
-/// Thêm một số nguyên little-endian `width` byte (2 hoặc 4); ngoài khoảng không dấu → `E4005`.
-fn push_int(data: &mut Vec<u8>, number: i64, width: usize, name: &str) -> FlowResult<()> {
-    let max = (1i64 << (width * 8)) - 1;
-    if !(0..=max).contains(&number) {
-        return Err(FlowError::new(
-            "E4005",
-            format!("bytes.{name} cần số trong 0..{max}, thấy {number}"),
-        ));
+/// Thêm `N` byte little-endian của một số nguyên không dấu; ngoài khoảng → `E4005`.
+#[inline]
+fn push_int<const N: usize>(
+    data: &mut Vec<u8>,
+    bytes: Option<[u8; N]>,
+    number: i64,
+    name: &str,
+) -> FlowResult<()> {
+    match bytes {
+        Some(bytes) => {
+            data.extend_from_slice(&bytes);
+            Ok(())
+        }
+        None => Err(out_of_range(number, N, name)),
     }
-    data.extend_from_slice(&number.to_le_bytes()[..width]);
-    Ok(())
 }
 
+#[cold]
+fn out_of_range(number: i64, width: usize, name: &str) -> FlowError {
+    let max = (1i64 << (width * 8)) - 1;
+    FlowError::new(
+        "E4005",
+        format!("bytes.{name} cần số trong 0..{max}, thấy {number}"),
+    )
+}
+
+#[inline]
 pub fn push_u16(data: &mut Vec<u8>, number: i64) -> FlowResult<()> {
-    push_int(data, number, 2, "push_u16")
+    let bytes = u16::try_from(number).ok().map(u16::to_le_bytes);
+    push_int(data, bytes, number, "push_u16")
 }
 
+#[inline]
 pub fn push_u32(data: &mut Vec<u8>, number: i64) -> FlowResult<()> {
-    push_int(data, number, 4, "push_u32")
+    let bytes = u32::try_from(number).ok().map(u32::to_le_bytes);
+    push_int(data, bytes, number, "push_u32")
 }
 
 /// Thêm một `f32` little-endian. Số hữu hạn mà vượt cỡ `f32` → `E4005`, không lặng lẽ thành vô cực.
@@ -74,30 +91,36 @@ pub fn push_f32(data: &mut Vec<u8>, number: f64) -> FlowResult<()> {
 }
 
 /// `N` byte từ vị trí `at`; thiếu byte → `E4005`.
+#[inline]
 fn read<const N: usize>(data: &[u8], at: i64, name: &str) -> FlowResult<[u8; N]> {
-    usize::try_from(at)
+    let part = usize::try_from(at)
         .ok()
-        .and_then(|start| data.get(start..start.checked_add(N)?))
-        .and_then(|part| part.try_into().ok())
-        .ok_or_else(|| {
-            FlowError::new(
-                "E4005",
-                format!(
-                    "bytes.{name} cần {N} byte tại {at}, buffer dài {}",
-                    data.len()
-                ),
-            )
-        })
+        .and_then(|start| data.get(start..)?.first_chunk::<N>());
+    match part {
+        Some(part) => Ok(*part),
+        None => Err(too_short(data.len(), at, N, name)),
+    }
 }
 
+#[cold]
+fn too_short(size: usize, at: i64, width: usize, name: &str) -> FlowError {
+    FlowError::new(
+        "E4005",
+        format!("bytes.{name} cần {width} byte tại {at}, buffer dài {size}"),
+    )
+}
+
+#[inline]
 pub fn u16(data: &[u8], at: i64) -> FlowResult<i64> {
     Ok(i64::from(u16::from_le_bytes(read(data, at, "u16")?)))
 }
 
+#[inline]
 pub fn u32(data: &[u8], at: i64) -> FlowResult<i64> {
     Ok(i64::from(u32::from_le_bytes(read(data, at, "u32")?)))
 }
 
+#[inline]
 pub fn f32(data: &[u8], at: i64) -> FlowResult<f64> {
     Ok(f64::from(f32::from_le_bytes(read(data, at, "f32")?)))
 }

@@ -96,7 +96,18 @@ impl StackCache {
     }
 
     #[inline(always)]
-    pub fn enter(&self) {}
+    pub fn enter(&self) -> bool {
+        false
+    }
+}
+
+pub fn stack_fault() {}
+
+/// Như bản native; wasm panic thành trap nên không có nơi nào bắt lại để hỏi dòng.
+pub type LineMap = (&'static str, u32, &'static str);
+
+pub fn fault_line(_maps: &[LineMap]) -> Option<u32> {
+    None
 }
 
 /// Wasm không có thread stack lớn: chạy thẳng `f` (trần stack chưa đo trên wasm, `specs/runtime.md`).

@@ -8,11 +8,12 @@ use flow_core::flow_string::{ToFlow, ToRust};
 thread_local! { static __FLOW_LINE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
 thread_local! { static __FLOW_STACK: flow_core::runtime::StackCache = const { flow_core::runtime::StackCache::new() }; }
 #[inline(always)]
-fn __flow_enter() { __FLOW_STACK.with(|stack| stack.enter()); }
+#[track_caller]
+fn __flow_enter() { if __FLOW_STACK.with(|stack| stack.enter()) { flow_core::runtime::stack_fault(); } }
 fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
     match result {
         Err(e) if e.code == "E4005" || e.message.contains("index out of bounds") => {
-            let line = __FLOW_LINE.with(|c| c.get());
+            let line = __flow_fault_line();
             if line > 0 { Err(FlowError::new(e.code.as_str(), format!("{} (dòng {})", e.message, line))) } else { Err(e) }
         }
         other => other,
@@ -20,23 +21,44 @@ fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
 }
 
 fn fact(n: i64) -> i64 {
+    //#3
     __flow_enter();
     if (n <= 1i64) {
         return 1i64;
     }
-    __FLOW_LINE.with(|c| c.set(7));
+    //#7
+    return (n * __flow_next_fact((n - 1i64)));
+}
+
+fn __flow_next_fact(n: i64) -> i64 {
+    //#3
+    if (n <= 1i64) {
+        return 1i64;
+    }
+    //#7
     return (n * fact((n - 1i64)));
 }
 
 fn fib(n: i64) -> i64 {
+    //#10
     __flow_enter();
     if (n < 2i64) {
         return n;
     }
-    __FLOW_LINE.with(|c| c.set(14));
+    //#14
+    return (__flow_next_fib((n - 1i64)) + __flow_next_fib((n - 2i64)));
+}
+
+fn __flow_next_fib(n: i64) -> i64 {
+    //#10
+    if (n < 2i64) {
+        return n;
+    }
+    //#14
     return (fib((n - 1i64)) + fib((n - 2i64)));
 }
 
+const __FLOW_LINES_0: flow_core::runtime::LineMap = (file!(), line!(), "37,3 5,4 5,-4 4,4 5,3 5,4 5,-4 4,4");
 fn main() {
     const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 14);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
@@ -59,4 +81,9 @@ fn main() {
     let __flow_result = __flow_result.and_then(|()| flow_core::runtime::supervise());
     flow_core::runtime::finish(flow_core::runtime::finalize(__flow_result));
 }
+
+fn __flow_fault_line() -> u32 {
+    flow_core::runtime::fault_line(&[__FLOW_LINES_0, __FLOW_LINES_1]).unwrap_or_else(|| __FLOW_LINE.with(|c| c.get()))
+}
+const __FLOW_LINES_1: flow_core::runtime::LineMap = (file!(), line!(), "18,17 2,1");
 

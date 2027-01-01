@@ -1,0 +1,8 @@
+use lib.deep
+
+let xs = [1, 2, 3]
+let a = 1
+let b = 2
+let c = 3
+let d = 4
+print(deep.pick(xs, a + b))

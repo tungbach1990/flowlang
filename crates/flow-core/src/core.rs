@@ -26,6 +26,7 @@ pub fn bytes_to_string(value: &[u8]) -> FlowResult<String> {
     crate::bytes::to_string(value)
 }
 
+#[inline]
 pub fn bytes_len(value: &[u8]) -> i64 {
     crate::bytes::len(value)
 }
@@ -34,26 +35,32 @@ pub fn bytes_push(value: &mut Vec<u8>, byte: i64) -> FlowResult<()> {
     crate::bytes::push(value, byte)
 }
 
+#[inline]
 pub fn bytes_push_u16(value: &mut Vec<u8>, number: i64) -> FlowResult<()> {
     crate::bytes::push_u16(value, number)
 }
 
+#[inline]
 pub fn bytes_push_u32(value: &mut Vec<u8>, number: i64) -> FlowResult<()> {
     crate::bytes::push_u32(value, number)
 }
 
+#[inline]
 pub fn bytes_push_f32(value: &mut Vec<u8>, number: f64) -> FlowResult<()> {
     crate::bytes::push_f32(value, number)
 }
 
+#[inline]
 pub fn bytes_u16(value: &[u8], at: i64) -> FlowResult<i64> {
     crate::bytes::u16(value, at)
 }
 
+#[inline]
 pub fn bytes_u32(value: &[u8], at: i64) -> FlowResult<i64> {
     crate::bytes::u32(value, at)
 }
 
+#[inline]
 pub fn bytes_f32(value: &[u8], at: i64) -> FlowResult<f64> {
     crate::bytes::f32(value, at)
 }

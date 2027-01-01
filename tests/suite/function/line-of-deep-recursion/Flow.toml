@@ -1,0 +1,4 @@
+[project]
+name = "line-of-deep-recursion"
+version = "0.1.0"
+src = "."

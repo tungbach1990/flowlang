@@ -8,6 +8,8 @@
 use std::fmt;
 
 pub mod alloc;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod alloc_cache;
 pub mod bytes;
 pub mod core;
 pub mod cpu;
@@ -16,6 +18,7 @@ pub mod flow_string;
 mod flow_string_arc;
 pub use flow_string::{concat, show, FlowString};
 pub mod grants;
+pub mod hot;
 pub mod io;
 pub mod io_target;
 #[cfg(not(target_arch = "wasm32"))]

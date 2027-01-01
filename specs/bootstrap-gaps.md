@@ -405,15 +405,10 @@ tick()?
 `tick(r)?` → `expr call tick(r)?`. Không còn lệch. `parse_postfix` xử lý `TokenKind.Question`
 thành `ExprKind.TryExpr` (xem `compiler-v3/compiler/parser.flow`).
 
-## Ca đỏ của `suite` đang chặn phát hành (2027-01-01)
+## Giới hạn của vòng nóng (0.17.0)
 
-`flow-tools package` từ chối đóng gói tới khi các ca này xanh. Kỳ vọng lấy từ spec; sửa compiler/runtime, không sửa ca.
-
-| Ca | Spec | Hiện tại |
-|---|---|---|
-| `perf/{calls,dp,matmul,sieve,string-build}` | chậm hơn Rust tối đa 10% (`tests/suite/README.md`) | số đo: `docs/perf.md`, mục "Tầng `perf` của `suite`" |
-
-Tám ca `syntax`/`borrow` từng đỏ ở bảng này đã sửa trong compiler (`docs/agyadvice.md` §1, mục 1, 2, 3, 13).
+Không có ca `suite` nào đỏ. Vòng ngoài các dạng ở `specs/runtime.md` §6 "Vòng nóng" vẫn checkpoint và kiểm biên từng lượt, nên chậm hơn Rust: thân có gọi hàm,
+`while` lồng trong thân (chỉ vòng trong cùng được đổi), `break`/`continue`/`return`, list `string`/record, biến đếm giảm dần. Mức chậm của các dạng này **chưa đo**.
 
 ## Checker báo oan đã biết
 

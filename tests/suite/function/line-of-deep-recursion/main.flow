@@ -1,0 +1,6 @@
+// Hàm đệ quy nhỏ được phát hai bản; trần stack vẫn phải chặn và chỉ dòng khai báo của hàm.
+fn down(n: int) -> int {
+    let next = n + 1
+    return down(next) + 1
+}
+print(down(0))

@@ -8,11 +8,12 @@ use flow_core::flow_string::{ToFlow, ToRust};
 thread_local! { static __FLOW_LINE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
 thread_local! { static __FLOW_STACK: flow_core::runtime::StackCache = const { flow_core::runtime::StackCache::new() }; }
 #[inline(always)]
-fn __flow_enter() { __FLOW_STACK.with(|stack| stack.enter()); }
+#[track_caller]
+fn __flow_enter() { if __FLOW_STACK.with(|stack| stack.enter()) { flow_core::runtime::stack_fault(); } }
 fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
     match result {
         Err(e) if e.code == "E4005" || e.message.contains("index out of bounds") => {
-            let line = __FLOW_LINE.with(|c| c.get());
+            let line = __flow_fault_line();
             if line > 0 { Err(FlowError::new(e.code.as_str(), format!("{} (dòng {})", e.message, line))) } else { Err(e) }
         }
         other => other,
@@ -26,33 +27,39 @@ struct User {
 }
 
 fn get_user(id: i64) -> flow_core::FlowResult<flow_core::FlowString> {
+    //#17
     __flow_enter();
-    __FLOW_LINE.with(|c| c.set(18));
+    //#18
     return flow_core::ok(flow_core::concat(&["user ", &*flow_core::show(&(id))]));
 }
 
 fn search(q: flow_core::FlowString, limit: i64) -> flow_core::FlowResult<flow_core::FlowString> {
+    //#22
     __flow_enter();
-    __FLOW_LINE.with(|c| c.set(23));
+    //#23
     return flow_core::ok(flow_core::concat(&[&*q, ":", &*flow_core::show(&(limit))]));
 }
 
 fn profile(id: i64) -> flow_core::FlowResult<User> {
+    //#27
     __flow_enter();
     return flow_core::ok(User { id: id, name: flow_core::FlowString::from_static("an") });
 }
 
 fn create_user(user: &User) -> flow_core::FlowResult<flow_core::FlowString> {
+    //#32
     __flow_enter();
-    __FLOW_LINE.with(|c| c.set(33));
+    //#33
     return flow_core::ok(flow_core::concat(&[&*user.name, ":", &*flow_core::show(&(user.id))]));
 }
 
 fn chat(conn: flow_std::ws::WsConn) -> flow_core::FlowResult<()> {
+    //#37
     __flow_enter();
     return flow_core::ok(());
 }
 
+const __FLOW_LINES_0: flow_core::runtime::LineMap = (file!(), line!(), "32,17 2,1 5,4 2,1 5,4 6,5 2,1 5,4");
 
 fn __flow_api_services() -> Vec<flow_std::api::ServiceConfig> {
     vec![
@@ -175,4 +182,9 @@ impl flow_std::json::FromJson for User {
 
 flow_std::read_record!(User { "id" => id, "name" => name });
 
+
+fn __flow_fault_line() -> u32 {
+    flow_core::runtime::fault_line(&[__FLOW_LINES_0, __FLOW_LINES_1]).unwrap_or_else(|| __FLOW_LINE.with(|c| c.get()))
+}
+const __FLOW_LINES_1: flow_core::runtime::LineMap = (file!(), line!(), "");
 

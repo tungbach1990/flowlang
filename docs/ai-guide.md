@@ -1370,7 +1370,7 @@ Cột "Đo được": i7-14700K, Windows 11 x64, `--release` với gói 0.10.0 (
 | tên biến/hàm/field trùng từ khoá Rust (`where`, `type`, `pub`, `box`, …), bắt đầu `__flow_`, hoặc binding/tên hàm `Some`/`None`/`Ok`/`Err` | `E1001` | đổi tên; segment lời gọi như `desktop.move` thì hợp lệ; `Some`/`None`/`Ok`/`Err` trùng variant prelude Rust do codegen phát |
 | int literal vượt i64 | `E2003` | dùng string hoặc float |
 | `none()` không annotate rồi in qua `if let` | build hỏng (rustc `E0282`/`E0277` — kiểu `unknown` rò ra codegen) | annotate: `let o: option<int> = none()` |
-| đệ quy sâu | `E4005` "đệ quy quá sâu" (dòng N); trong handler HTTP trần thấp hơn (768 KiB) | dùng vòng lặp |
+| đệ quy sâu | `E4005` "đệ quy quá sâu" (dòng N là dòng khai báo hàm); trong handler HTTP trần thấp hơn (768 KiB) | dùng vòng lặp |
 | tưởng `try/catch` bắt được `fail("x")` | chương trình dừng (exit 1, `E4001: x`), catch **không** chạy | `fail` là **fatal** (spec §5); muốn bắt được thì trả `err("x")` rồi dùng `?`/`try` |
 | `let v = try { … } catch e { … }` | `E1003: map cần key string` (kèm gợi ý) | `try`/`match`/`if` **không phải biểu thức** — gán trong từng nhánh hoặc dùng biến ngoài |
 | `let v = f()` với `f` trả `result<T, error>` rồi muốn xem lỗi | `v` có kiểu `T` (đã tự unwrap, lỗi được propagate) | muốn xem lỗi thì `try { let v = f() } catch e { print(e.message) }` (`match` không nhận `ok(x)`/`err(e)`) |
@@ -1393,7 +1393,7 @@ Cột "Đo được": i7-14700K, Windows 11 x64, `--release` với gói 0.10.0 (
 | điều kiện contract gọi `print`, `fs.*`, `now()`, hàm có `inout`, hoặc dùng `result`/`old` sai chỗ | `E2024` | điều kiện chỉ gọi hàm thuần; cần dữ liệu ngoài thì truyền vào bằng tham số |
 | callback của `shared.*` gọi `log`, `now()`, mạng, file hay `shared.*` khác | `E2025` | tính bên ngoài rồi truyền qua tham số thứ ba; ghi log sau khi `shared.update` trả về |
 | chương trình dừng với "vi phạm requires/ensures" | `E4020` | `requires`: sửa **nơi gọi** (dòng ghi ở cuối thông báo); `ensures`: sửa thân hàm. Không xoá contract, không bọc `try` |
-| `xs[10]` ngoài biên / tràn số / chia 0 lúc chạy | `E4001` / `E4005` kèm `(dòng N)` | `N` là dòng Flow đang chạy trên thread chính, gồm cả điều kiện `if`/`while`/`for`; trong thread khác (`parallel`, handler) thì là dòng trước đó hoặc không có |
+| `xs[10]` ngoài biên / tràn số / chia 0 lúc chạy | `E4001` / `E4005` kèm `(dòng N)` | `N` là dòng của câu lệnh gây lỗi, trong file chứa nó; trong thread khác (`parallel`, handler) không có dòng |
 | bỏ phần tử cuối, cắt ngắn list tại chỗ | `list.pop(xs)`, `list.truncate(xs, n)?` | `pop` trả `option<T>`; `truncate` với `n` âm là `E4005`, `n` lớn hơn độ dài thì không đổi; `xs` phải là `var` |
 | hàm đọc một phần của dữ liệu lớn trong list | `fn cell(borrow cells: list<int>, i: int) -> int`; gọi `cell(w.maps[m].cells, i)` | không chép gì; đừng viết `clone(w.maps[m].cells)` |
 | kiểm map có key, xoá key | `map.has(m, k)`, `map.remove(m, k)` | remove trả `option<T>`, xoá tại chỗ nên `m` phải là `var` |
@@ -1615,7 +1615,7 @@ giờ, đường dẫn tuyệt đối, hay thứ tự phụ thuộc `parallel`.
 
 ## 10. Sử dụng Flow từ CLI đến build
 
-Trạng thái tài liệu hiện tại (v0.16.0): **21 module, 294 API, 19 capability, 76 mã lỗi**, 35 demo, 29 example.
+Trạng thái tài liệu hiện tại (v0.17.0): **21 module, 294 API, 19 capability, 76 mã lỗi**, 35 demo, 29 example.
 Phiên bản và bốn số đầu do `flow-tools check-m0` kiểm.
 
 ### 10.1 Bản đồ tài liệu
@@ -1785,7 +1785,8 @@ Xem bản đang dùng: `flow --version`. API không có trong bản đó thì `f
 
 | Bản | Mới | Đọc | Phải sửa code cũ? |
 |---|---|---|---|
-| sau 0.16.0 (chưa phát hành) | `cast` ở `gfx.draw`, `gfx.draw_batch`, `gfx.sprite` (mặc định `false`) và `gfx.instances` (mặc định `true`): vật động và nhân vật đổ bóng nắng | §5.11c | không |
+| 0.17.0 | Vòng đếm trên `list` số, đệ quy nhỏ, `+=` chuỗi chạy nhanh ngang Rust (`docs/perf.md`). Code cũ sai kín nay bị chặn: số dính chữ, escape lạ, `move` tham số `inout` | `CHANGELOG.md` | có thể: xem mã lỗi `E1004`, `E2003`, `E2004` khi `flow check` |
+| 0.17.0 | `cast` ở `gfx.draw`, `gfx.draw_batch`, `gfx.sprite` (mặc định `false`) và `gfx.instances` (mặc định `true`): vật động và nhân vật đổ bóng nắng | §5.11c | không |
 | 0.16.0 | `[package_permissions]`: giới hạn quyền từng package. Build lại chương trình lớn sau khi sửa nhanh hơn nhiều lần | §10.4 | không |
 | 0.15.0 | `gfx.shadow`: bóng nắng của nhà và cây. `gfx.light(..., baked:)`: bỏ hoặc giữ bóng vẽ sẵn trong lightmap | §5.11c | không; không gọi `gfx.shadow` thì hình như cũ |
 | 0.14.1 | `gfx.sprite(..., sharp: true)`: hình điểm ảnh phóng to vẫn nét | §5.11b | không |

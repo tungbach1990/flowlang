@@ -51,6 +51,8 @@ Nhãn kiểm chứng:
 
 ## 2. Hiệu năng: đưa tầng `perf` về ≤ 1,10×
 
+**Xong ở 0.17.0**: cả 12 ca đạt trên Windows và Linux. Việc 1, 2, 4, 5, 6 đã làm; việc 3 không cần (phép kiểm tràn được giữ); việc 7 chưa làm.
+
 Số đo tách nguyên nhân: `docs/perf.md`, mục "Tầng `perf` của `suite`".
 
 | # | Việc | Lợi ích đo được | Chi tiết |
@@ -63,9 +65,8 @@ Số đo tách nguyên nhân: `docs/perf.md`, mục "Tầng `perf` của `suite`
 | 6 | Nối chuỗi: ghi thẳng hằng `","` thay vì dựng `FlowString`, gộp các `+=` liền nhau | **chưa đo**. Riêng `#[inline]` không giúp (1,32×); `lto = "thin"` được 1,20× nhưng build chậm hơn | 03 §3; 06 §1 |
 | 7 | Span: chỉ đo CPU của thread khi có nơi đọc số đó | chưa đo | 05 §2, §3 |
 
-**Cần chủ dự án quyết:** chỉ còn `calls`. Đo lại bằng Rust 1.101 thì kiểm tràn số gần như miễn phí ở `matmul`, `dp`, `sieve`, nhưng làm chính bản Rust của
-`calls` chậm đi 1,86×. Muốn ca này xanh thì hoặc đối chứng nó với `-C overflow-checks=on`, hoặc bỏ kiểm tràn (đổi ngữ nghĩa). Gate hiện giữ `rustc -O`
-thường, đúng yêu cầu "so với Rust thông thường".
+**Đã chốt (2027-01-01):** `calls` so với Rust có `-C overflow-checks=on`, vì riêng phép kiểm tràn đã làm bản Rust của ca này chậm 1,86×; khi chốt còn 1,24×, bản 0.17.0 đạt 0,87×. Ở
+`matmul`, `dp`, `sieve` phép kiểm gần như miễn phí nên vẫn so với `rustc -O` thường. Ngữ nghĩa kiểm tràn của Flow giữ nguyên.
 
 ## 3. Làm Flow dễ viết hơn
 

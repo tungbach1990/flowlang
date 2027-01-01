@@ -80,37 +80,55 @@ impl Block {
         }
     }
 
-    fn push(&mut self, tail: &[u8]) {
+    /// Nối `tail` rồi `next` tại chỗ nếu là chủ duy nhất và còn chỗ cho cả hai; `false` là chưa làm gì, gọi
+    /// [`Block::push_grow`]. Hai đoạn một lượt vì độ dài nằm trong bộ nhớ: mỗi lần ghi rồi đọc lại nó là một
+    /// lần chờ, lâu hơn cả phép chép vài byte.
+    #[inline(always)]
+    fn push_in_place(&mut self, tail: &[u8], next: &[u8]) -> bool {
+        let head = self.head();
+        let (len, room) = (head.len as usize, head.cap.wrapping_sub(head.len) as usize);
+        // Acquire: thấy mọi lần đọc của chủ cũ vừa thả xong (như `Arc::get_mut`).
+        if tail.len() > room
+            || next.len() > room - tail.len()
+            || head.refs.load(Ordering::Acquire) != 1
+        {
+            return false;
+        }
+        // SAFETY: chủ duy nhất và còn `room` ≥ `tail.len() + next.len()` byte sau `len`; hai đoạn nguồn là mượn
+        // riêng nên không chồng lên khối này.
+        unsafe {
+            let raw = self.0.as_ptr();
+            let end = raw.cast::<u8>().add(HEAD + len);
+            std::ptr::copy_nonoverlapping(tail.as_ptr(), end, tail.len());
+            std::ptr::copy_nonoverlapping(next.as_ptr(), end.add(tail.len()), next.len());
+            (*raw).len = (len + tail.len() + next.len()) as u32;
+        }
+        true
+    }
+
+    /// Phần ít gặp của phép nối: khối đang dùng chung thì chép ra khối riêng, hết chỗ thì nới gấp đôi.
+    #[cold]
+    #[inline(never)]
+    fn push_grow(&mut self, tail: &[u8]) {
         let (len, cap) = (self.head().len as usize, self.head().cap as usize);
         let need = len + tail.len();
-        // Acquire: thấy mọi lần đọc của chủ cũ vừa thả xong (như `Arc::get_mut`).
         if self.head().refs.load(Ordering::Acquire) != 1 {
             *self = Self::with(self.bytes(), tail, need.max(2 * len));
             return;
         }
-        if need > cap {
-            let grown = need.max(2 * cap);
-            let layout = Self::layout(grown);
-            // SAFETY: chủ duy nhất; khối được xin với `layout(cap)`; `tail` là mượn riêng nên không nằm trong khối này.
-            unsafe {
-                let raw = realloc(self.0.as_ptr().cast(), Self::layout(cap), layout.size());
-                let Some(at) = NonNull::new(raw.cast::<Head>()) else {
-                    handle_alloc_error(layout)
-                };
-                self.0 = at;
-                (*at.as_ptr()).cap = grown as u32;
-            }
-        }
-        // SAFETY: chủ duy nhất và đủ chỗ cho `need` byte.
+        let grown = need.max(2 * cap);
+        let layout = Self::layout(grown);
+        // SAFETY: chủ duy nhất; khối được xin với `layout(cap)`; `tail` là mượn riêng nên không nằm trong khối này.
         unsafe {
-            let raw = self.0.as_ptr();
-            std::ptr::copy_nonoverlapping(
-                tail.as_ptr(),
-                raw.cast::<u8>().add(HEAD + len),
-                tail.len(),
-            );
-            (*raw).len = need as u32;
+            let raw = realloc(self.0.as_ptr().cast(), Self::layout(cap), layout.size());
+            let Some(at) = NonNull::new(raw.cast::<Head>()) else {
+                handle_alloc_error(layout)
+            };
+            self.0 = at;
+            (*at.as_ptr()).cap = grown as u32;
         }
+        let done = self.push_in_place(tail, &[]);
+        debug_assert!(done);
     }
 }
 
@@ -202,9 +220,33 @@ impl FlowString {
         Arc::from(self.as_str())
     }
 
+    /// Đường hay gặp (khối riêng còn chỗ) chép thẳng tại nơi gọi; còn lại rẽ vào `push_slow`.
+    #[inline]
     pub fn push_str(&mut self, text: &str) {
+        if let Repr::Heap(block) = &mut self.0 {
+            if block.push_in_place(text.as_bytes(), &[]) {
+                return;
+            }
+        }
+        self.push_slow(text);
+    }
+
+    /// `x += a` rồi `x += b` liền nhau.
+    #[inline]
+    pub fn push_two(&mut self, first: &str, second: &str) {
+        if let Repr::Heap(block) = &mut self.0 {
+            if block.push_in_place(first.as_bytes(), second.as_bytes()) {
+                return;
+            }
+        }
+        self.push_slow(first);
+        self.push_slow(second);
+    }
+
+    #[inline(never)]
+    fn push_slow(&mut self, text: &str) {
         match &mut self.0 {
-            Repr::Heap(block) => block.push(text.as_bytes()),
+            Repr::Heap(block) => block.push_grow(text.as_bytes()),
             Repr::Static(..) => {
                 let head = self.as_str();
                 let need = head.len() + text.len();
@@ -333,12 +375,14 @@ impl Default for FlowString {
 impl Deref for FlowString {
     type Target = str;
 
+    #[inline]
     fn deref(&self) -> &str {
         self.as_str()
     }
 }
 
 impl AsRef<str> for FlowString {
+    #[inline]
     fn as_ref(&self) -> &str {
         self.as_str()
     }

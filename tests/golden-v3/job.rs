@@ -8,18 +8,21 @@ use flow_core::flow_string::{ToFlow, ToRust};
 thread_local! { static __FLOW_LINE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
 thread_local! { static __FLOW_STACK: flow_core::runtime::StackCache = const { flow_core::runtime::StackCache::new() }; }
 #[inline(always)]
-fn __flow_enter() { __FLOW_STACK.with(|stack| stack.enter()); }
+#[track_caller]
+fn __flow_enter() { if __FLOW_STACK.with(|stack| stack.enter()) { flow_core::runtime::stack_fault(); } }
 fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
     match result {
         Err(e) if e.code == "E4005" || e.message.contains("index out of bounds") => {
-            let line = __FLOW_LINE.with(|c| c.get());
+            let line = __flow_fault_line();
             if line > 0 { Err(FlowError::new(e.code.as_str(), format!("{} (dòng {})", e.message, line))) } else { Err(e) }
         }
         other => other,
     }
 }
 
+const __FLOW_LINES_0: flow_core::runtime::LineMap = (file!(), line!(), "");
 async fn job__health() -> flow_core::FlowResult<()> {
+    //#14
     __flow_enter();
     __FLOW_LINE.with(|c| c.set(15));
     let r: flow_std::http::HttpResponse = flow_core::obs::call_result_async("http.get", async { flow_core::runtime::cancellable(async { flow_std::http::get_async(&flow_core::FlowString::from_static("https://example.com/health"), std::time::Duration::from_millis(2000u64), 0i64, &(std::collections::BTreeMap::<String, String>::new()).to_rust()).await }).await }).await?;
@@ -29,6 +32,7 @@ async fn job__health() -> flow_core::FlowResult<()> {
 }
 
 fn job__nightly() -> flow_core::FlowResult<()> {
+    //#19
     __flow_enter();
     __FLOW_LINE.with(|c| c.set(20));
     flow_core::obs::call_unit("log.info", || flow_core::log_event("info", &flow_core::FlowString::from_static("chạy lúc 02:00 UTC"), &(std::collections::BTreeMap::<String, String>::new()).to_rust()));
@@ -76,4 +80,9 @@ fn main() {
     let __flow_result = __flow_result.and_then(|()| flow_core::runtime::supervise());
     flow_core::runtime::finish(flow_core::runtime::finalize(__flow_result));
 }
+
+fn __flow_fault_line() -> u32 {
+    flow_core::runtime::fault_line(&[__FLOW_LINES_0, __FLOW_LINES_1]).unwrap_or_else(|| __FLOW_LINE.with(|c| c.get()))
+}
+const __FLOW_LINES_1: flow_core::runtime::LineMap = (file!(), line!(), "62,14 2,1 2,1 6,3 2,1 31,-10");
 

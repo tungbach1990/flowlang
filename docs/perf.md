@@ -1276,7 +1276,41 @@ So với 0.13.0, cùng chương trình, canvas 784×505, CPU cả khung:
 
 Phần chậm thêm là xét từng ma trận có lật gương không. Bản sao đứng yên thì dùng `gfx.instances`: không chép lại ma trận mỗi khung.
 
-## Tầng `perf` của `suite` (2027-01-01, sau khi làm theo `docs/agyadvice.md`)
+## Tầng `perf` của `suite` ở 0.17.0: cả 12 ca đạt (2027-01-01)
+
+Máy: i7-14700K, Rust 1.101. Windows 11 x64: `cargo run -p flow-tools -- suite perf`. Linux: cùng máy, Docker (ảnh Debian, glibc), ghim 4 P-core, cùng
+mã và cờ, nhanh nhất trong 8 lần. Ngưỡng ≤ 1,10×. "Trước" là bảng ở mục dưới (Windows).
+
+| Ca | Trước | Flow (Windows) | Rust (Windows) | Windows | Flow (Linux) | Rust (Linux) | Linux |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `calls` (Rust kiểm tràn số) | 1,24× | 155 ms | 180 ms | 0,86× | 148 ms | 171 ms | 0,87× |
+| `dp` | 1,32× | 251 ms | 274 ms | 0,92× | 254 ms | 275 ms | 0,92× |
+| `matmul` | 1,64× | 98 ms | 101 ms | 0,96× | 95 ms | 191 ms | 0,50× |
+| `sieve` | 1,30× | 227 ms | 234 ms | 0,97× | 244 ms | 232 ms | 1,05× |
+| `string-build` | 1,21× | 226 ms | 235 ms | 0,96× | 139 ms | 137 ms | 1,01× |
+| `tree` | 1,06× | 299 ms | 291 ms | 1,03× | 92 ms | 127 ms | 0,72× |
+| `bytes` | 1,09× | 71 ms | 71 ms | 1,00× | 59 ms | 66 ms | 0,90× |
+| `words` | 1,02× | 91 ms | 90 ms | 1,02× | 100 ms | 107 ms | 0,93× |
+| `loops` | 1,00× | 252 ms | 252 ms | 1,00× | 252 ms | 251 ms | 1,00× |
+| `map-string` | 0,81× | 163 ms | 196 ms | 0,83× | 180 ms | 202 ms | 0,89× |
+| `nbody` | 1,02× | 204 ms | 201 ms | 1,01× | 239 ms | 228 ms | 1,05× |
+| `sort-records` | 0,99× | 121 ms | 121 ms | 1,00× | 167 ms | 169 ms | 0,99× |
+
+So với Rust **không** kiểm tràn số, `calls` còn chậm **1,58×** (154 ms so với 97 ms, Windows). Các ca khác luôn so với `rustc -O` thường.
+
+Cái gì đã giúp:
+
+- Vòng nóng chạy theo đoạn, kiểm biên và checkpoint một lần mỗi đoạn (`specs/runtime.md` §6): `dp`, `matmul`, `sieve`.
+- Số dòng tra từ chỗ panic thay vì ghi vào thread-local ở mỗi câu lệnh: mọi ca, rõ nhất ở `sieve`.
+- `list.push` ở vòng nóng xin chỗ trước cho cả đoạn. Riêng trên Linux, `sieve` từ 1,31× còn 0,98–1,05×: lời gọi cấp phát trong vòng buộc LLVM cất con trỏ ra stack.
+- Hàm đệ quy nhỏ đo stack hai tầng một lần: `calls`.
+- Nối chuỗi tại chỗ, hai `+=` liền nhau nối một lần: `string-build`.
+- Linux: giữ khối nhỏ theo thread (`flow-core/src/alloc_cache.rs`). Trước đó `tree` là 1,41× vì chương trình Flow có nhiều thread nên `malloc` của glibc phải khoá;
+  chính bản Rust chạy trên thread thứ hai cũng chậm như vậy.
+
+Cùng một file mà đổi cách xếp mã máy thì `matmul`, `dp` lệch tới ±10%; số trên Linux giữa hai lần đo lệch tới 7% (`sieve` 0,98× và 1,05×).
+
+## Tầng `perf` của `suite` trước 0.17.0 (2027-01-01, sau khi làm theo `docs/agyadvice.md`)
 
 Máy: i7-14700K, Windows x64, Rust 1.101. Lệnh: `cargo run -p flow-tools -- suite perf`. Flow `--release` so với `rustc -O`, lần nhanh nhất mỗi
 bên, cả tiến trình. Ngưỡng phát hành: ≤ 1,10×. Cột "Trước" là bản 0.16.0, ca `tree` và `bytes` đo một lần.
@@ -1295,6 +1329,7 @@ bên, cả tiến trình. Ngưỡng phát hành: ≤ 1,10×. Cột "Trước" l�
 | `dp` | 1,30× | 362 ms | 275 ms | **1,32×** |
 | `matmul` | 1,58× | 167 ms | 102 ms | **1,64×** |
 | `calls` | 3,20× | 226 ms | 98 ms | **2,30×** |
+| `calls`, Rust kiểm tràn số (cách gate đo) | chưa đo | 224 ms | 180 ms | **1,24×** |
 
 Cái gì đã giúp: `match` mượn enum (`tree`), API `pure` không mở span (`bytes`), nối thẳng hằng chuỗi (`string-build`), `StackCache` (`calls`, đo liền trước
 đó là 3,90×).
@@ -1310,9 +1345,10 @@ Tách nguyên nhân phần còn lại: sửa tay `main.rs` sinh ra, cùng cờ, 
 | `sieve` | 1,07× | 1,22× | 1,08× | 1,00× | 1,03× |
 | `string-build` | 0,98× | 1,20× | 1,25× | 1,25× | 1,22× |
 
-- Kiểm tràn số gần như miễn phí, trừ ở `calls`: Rust bật kiểm tràn cũng chậm đi 1,86×, nên `calls` không thể xuống 1,10× khi còn `E4005`.
+- Kiểm tràn số gần như miễn phí, trừ ở `calls`: Rust bật kiểm tràn cũng chậm đi 1,86×, nên gate so riêng ca này với Rust
+  có `-C overflow-checks=on` (`tests/suite/README.md`).
 - `sieve`: gần hết phần chênh là `__FLOW_LINE`.
 - `matmul`, `string-build`: bỏ cả ba thứ vẫn chậm. Nguyên nhân chính **chưa rõ**; với `matmul`, nhận `&[f64]` thay cho `&Vec<f64>` được 1,45× → 1,31×.
 - Số dao động vài phần trăm giữa các lần. Thử nghiệm phải dùng đúng bản Rust trong `rust-toolchain.toml`: cùng file `dp`, Rust 1.90 chạy 405 ms còn 1.101 chạy 290 ms.
 
-Hướng sửa: `docs/agyadvice.md` §0.
+Đã sửa ở 0.17.0: mục trên.

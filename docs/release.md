@@ -81,7 +81,7 @@ Build web + serve + theo dõi file + `Page.reload` qua CDP (đo: build 0,86–1,
 
 ## 3. Phiên bản & artifact
 
-- `flow --version` = **0.16.0** (version workspace trong `Cargo.toml`).
+- `flow --version` = **0.17.0** (version workspace trong `Cargo.toml`).
 - Toolchain: xem `rust-toolchain.toml` (pin, không dùng latest).
 - Artifact: `release/flow` trong target dir của cargo (mặc định `target/release/flow`,
   đổi được bằng `build.target-dir` trong `.cargo/config.toml`).
@@ -306,6 +306,16 @@ Gồm việc của `learngo.md` và đợt sửa theo [neon-review.md](neon-revi
 - **Giới hạn**: property test là thử nhiều ca, không phải chứng minh; `flow verify` (SMT) chưa làm (`formal.md` §8). Khoá lạ trong
   khối `service` (gõ sai tên) vẫn bị bỏ qua im lặng. Mã nguồn và gói Windows ở
   <https://github.com/tungbach1990/flowlang>; chưa có gói cho Linux.
+
+## Flow v0.17.0 — nhanh ngang Rust ở vòng lặp số, bóng nắng của vật động
+
+- **Nhanh hơn**: 12 chương trình đo của `suite perf` đều không chậm hơn Rust quá 10%, trên cả Windows và Linux. Ca `calls` so với Rust có bật kiểm tràn số;
+  so với Rust không kiểm tràn thì còn chậm 1,6×. Số đo: `docs/perf.md`.
+- **`cast`** ở `gfx.draw`, `gfx.draw_batch`, `gfx.sprite`, `gfx.instances`: vật động và nhân vật đổ bóng nắng.
+- **Có thể phải sửa mã nguồn**: số dính chữ và escape lạ là `E1004`; `move` tham số `inout` hay đưa một giá trị vào hai tham số owned là `E2003`/`E2004`. Trước
+  đây các chỗ này chạy sai hoặc build hỏng. Danh sách đủ: `CHANGELOG.md`.
+- Số dòng trong lỗi đệ quy quá sâu nay là dòng khai báo hàm.
+- `RUNTIME_CONTRACT_VERSION` 13 → 14: build lại chương trình bằng Flow mới.
 
 ## Flow v0.16.0 — build lại nhanh hơn, giới hạn quyền từng package
 

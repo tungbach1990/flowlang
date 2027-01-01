@@ -8,11 +8,12 @@ use flow_core::flow_string::{ToFlow, ToRust};
 thread_local! { static __FLOW_LINE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
 thread_local! { static __FLOW_STACK: flow_core::runtime::StackCache = const { flow_core::runtime::StackCache::new() }; }
 #[inline(always)]
-fn __flow_enter() { __FLOW_STACK.with(|stack| stack.enter()); }
+#[track_caller]
+fn __flow_enter() { if __FLOW_STACK.with(|stack| stack.enter()) { flow_core::runtime::stack_fault(); } }
 fn __flow_line_tag(result: FlowResult<()>) -> FlowResult<()> {
     match result {
         Err(e) if e.code == "E4005" || e.message.contains("index out of bounds") => {
-            let line = __FLOW_LINE.with(|c| c.get());
+            let line = __flow_fault_line();
             if line > 0 { Err(FlowError::new(e.code.as_str(), format!("{} (dòng {})", e.message, line))) } else { Err(e) }
         }
         other => other,
@@ -27,8 +28,9 @@ enum Token {
 }
 
 fn describe(t: &Token) -> flow_core::FlowString {
+    //#9
     __flow_enter();
-    __FLOW_LINE.with(|c| c.set(10));
+    //#10
     return match t {
         Token::Ident { value: v } => { let v = v.clone(); flow_core::concat(&["ident:", &*v]) },
         Token::Number { value: n } => { let n = *n; flow_core::concat(&["number:", &*flow_core::show(&(n))]) },
@@ -36,6 +38,7 @@ fn describe(t: &Token) -> flow_core::FlowString {
     };
 }
 
+const __FLOW_LINES_0: flow_core::runtime::LineMap = (file!(), line!(), "10,9 2,1");
 fn main() {
     const _: () = assert!(flow_core::runtime::RUNTIME_CONTRACT_VERSION == 14);
     flow_core::runtime::init(env!("CARGO_PKG_NAME"));
@@ -60,4 +63,9 @@ fn main() {
     let __flow_result = __flow_result.and_then(|()| flow_core::runtime::supervise());
     flow_core::runtime::finish(flow_core::runtime::finalize(__flow_result));
 }
+
+fn __flow_fault_line() -> u32 {
+    flow_core::runtime::fault_line(&[__FLOW_LINES_0, __FLOW_LINES_1]).unwrap_or_else(|| __FLOW_LINE.with(|c| c.get()))
+}
+const __FLOW_LINES_1: flow_core::runtime::LineMap = (file!(), line!(), "20,17 2,1 2,1");
 

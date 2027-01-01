@@ -1,7 +1,7 @@
 # Bộ test của Flow (`flow-tools suite`)
 
 Một lệnh, mười tầng. `flow-tools package` tự chạy **tất cả** trước khi đóng gói và từ chối đóng gói khi có một ca đỏ.
-CI chạy mọi tầng trừ `perf` (máy CI dùng chung, số đo không tin được).
+Job test của CI bỏ tầng `perf` (máy dùng chung, số đo dao động); job `linux-package` thì chạy đủ, vì nó gọi `flow-tools package`.
 
 ```bash
 cargo run -q -p flow-tools -- suite                  # mọi tầng, dừng phát hành nếu đỏ
@@ -21,7 +21,7 @@ cargo run -q -p flow-tools -- suite selfbuild        # chỉ chuỗi tự build
 | **security** | `tests/suite/security/` | như unit/function | capability thiếu/vượt phạm vi, path traversal, SQL ghép chuỗi, bí mật trong URL. Phần Rust: `crates/flow-core/tests/security_core.rs`, `crates/flow-std/tests/security_std.rs` |
 | **migration** | `tests/suite/migration/<phiên bản>/<tên>/` | `main.flow` (+ `Flow.toml`) + `main.out` | chương trình viết cho bản cũ (0.2.0, 0.3.0, 0.3.2) — **phải còn chạy y như xưa** |
 | **rust** | `crates/{flow-core,flow-std,flow-cli}` | `cargo test` | test của runtime và CLI. Không gồm `flow-tools`: nó đang chạy nên Windows không cho ghi đè |
-| **perf** | `tests/suite/perf/<tên>/` | `main.flow` + `main.rs` | Flow `--release` không chậm hơn `rustc -O` quá **10%** |
+| **perf** | `tests/suite/perf/<tên>/` | `main.flow` + `main.rs` | Flow `--release` không chậm hơn `rustc -O` quá **10%** (`calls`: thêm `-C overflow-checks=on`) |
 | **selfbuild** | (mã trong `flow-tools`) | `probe.flow` | seed → flowc1 → flowc2 → flowc3 → **flowc4**; `flowc3` và `flowc4` phải phát Rust giống **từng byte** cho source compiler, `flowc3 --version` khớp version crate, `flowc4` build + chạy được `probe.flow` |
 
 `selfbuild` chạy đầu tiên vì nó dựng lại `flowc3`: các tầng sau thử compiler của mã hiện tại. `package --skip-build` thử đúng
@@ -32,6 +32,8 @@ file sắp đóng gói. Các ca chạy song song (tối đa 8); `perf` build son
 - Hai bên cùng thuật toán, cùng cấu trúc dữ liệu, stdout giống hệt; `main.rs` chỉ dùng `std`, viết như lập trình viên Rust bình thường.
 - Đo cả tiến trình, chạy xen kẽ, lấy lần nhanh nhất mỗi bên, 3 đến 12 cặp. Rust phải chạy từ 50 ms trở lên.
 - Ngưỡng ở `MAX_RATIO` (`crates/flow-tools/src/suite_perf.rs`). Không nâng ngưỡng để code xanh.
+- Riêng `calls` so với Rust **có kiểm tràn số** (`OVERFLOW_CHECKED`, chủ dự án chốt 2027-01-01): Flow luôn kiểm tràn (`E4005`), và ở ca này riêng
+  phép kiểm đó làm chính bản Rust chậm 1,86×. Các ca khác vẫn so với `rustc -O` thường; không thêm ca vào danh sách để cho xanh.
 - Chạy khi máy rảnh: `flow-tools suite perf`.
 
 ## Quy tắc

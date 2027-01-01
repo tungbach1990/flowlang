@@ -1,0 +1,4 @@
+[project]
+name = "hot-loops"
+version = "0.1.0"
+src = "."

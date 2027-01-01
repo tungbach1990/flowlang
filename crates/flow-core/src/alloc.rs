@@ -11,7 +11,16 @@
 //! khởi tạo hằng ⇒ gọi trong allocator là đệ quy tới tràn stack. Ở đó dùng thẳng ô TLS của Win32.
 
 #[cfg(feature = "alloc-stats")]
-use std::alloc::{GlobalAlloc, Layout, System};
+use std::alloc::{GlobalAlloc, Layout};
+
+/// Nơi cấp phát thật bên dưới phần đếm.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+use crate::alloc_cache::Cached as Base;
+#[cfg(all(
+    feature = "alloc-stats",
+    not(all(target_os = "linux", target_env = "gnu"))
+))]
+use std::alloc::System as Base;
 
 #[cfg(not(feature = "alloc-stats"))]
 /// Không bật `alloc-stats`: span vẫn hợp lệ nhưng `alloc_bytes`/`alloc_count` = 0.
@@ -126,12 +135,12 @@ pub fn freed() -> u64 {
 #[cfg(feature = "alloc-stats")]
 struct Counting;
 
-// SAFETY: mọi hàm chuyển tiếp nguyên vẹn xuống `System`; phần đếm (`counters::add`)
+// SAFETY: mọi hàm chuyển tiếp nguyên vẹn xuống `Base`; phần đếm (`counters::add`)
 // chỉ ghi vào ô của thread hiện tại, không cấp phát, không giữ lock, không panic.
 #[cfg(feature = "alloc-stats")]
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let pointer = unsafe { System.alloc(layout) };
+        let pointer = unsafe { Base.alloc(layout) };
         if !pointer.is_null() {
             let size = layout.size() as u64;
             counters::add(BYTES, size);
@@ -142,11 +151,11 @@ unsafe impl GlobalAlloc for Counting {
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
         counters::add(FREED, layout.size() as u64);
-        unsafe { System.dealloc(pointer, layout) }
+        unsafe { Base.dealloc(pointer, layout) }
     }
 
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let moved = unsafe { System.realloc(pointer, layout, new_size) };
+        let moved = unsafe { Base.realloc(pointer, layout, new_size) };
         if !moved.is_null() {
             let delta = new_size.saturating_sub(layout.size()) as u64;
             counters::add(BYTES, delta);
@@ -156,7 +165,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        let pointer = unsafe { System.alloc_zeroed(layout) };
+        let pointer = unsafe { Base.alloc_zeroed(layout) };
         if !pointer.is_null() {
             let size = layout.size() as u64;
             counters::add(BYTES, size);
@@ -169,6 +178,10 @@ unsafe impl GlobalAlloc for Counting {
 #[cfg(feature = "alloc-stats")]
 #[global_allocator]
 static GLOBAL: Counting = Counting;
+
+#[cfg(all(not(feature = "alloc-stats"), target_os = "linux", target_env = "gnu"))]
+#[global_allocator]
+static GLOBAL: Base = Base;
 
 #[cfg(all(test, feature = "alloc-stats"))]
 mod tests {
