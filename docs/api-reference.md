@@ -12,7 +12,7 @@ Tổng: **294 API** trong **21 module**.
 - `string` và `enum` là **value semantics** (tự clone khi đọc); `list`/`map`/`record` là **move** — dùng lại sau khi move là `E2004`.
 - Mọi thao tác ra ngoài (file, mạng, tiến trình, cửa sổ) phải khai capability trong `[permissions]` của `Flow.toml`, nếu không là `E3001` lúc build / `E3002` lúc chạy.
 - Glob trong `[permissions]` luôn viết bằng `/` (`out/**`), kể cả trên Windows.
-- Không có `&`/`&mut`/lifetime và không có generic do người dùng định nghĩa; lambda chỉ xuất hiện trong `list.map`/`list.filter`/`list.sort_by`.
+- Không có `&`/`&mut`/lifetime và không có generic do người dùng định nghĩa; lambda là đối số của `list.map`/`list.filter`/`list.sort_by` hoặc giá trị kiểu `fn(T) -> U`.
 - `datetime` là mili giây Unix **UTC**; `time.*` cũng UTC.
 - `job <tên> every <dur>` chạy định kỳ trong tiến trình; `flow run --job <tên>` chạy đúng một lần rồi thoát (dùng cho cron/systemd timer).
 - Trên Linux, `desktop.*`/`vision.*` cần X server + `wmctrl`/`xdotool`; thiếu công cụ là `E2015` nêu tên gói (xem `specs/platform.md`).

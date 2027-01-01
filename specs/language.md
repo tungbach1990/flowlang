@@ -55,6 +55,8 @@ script `.flow` → binary native. Một chức năng chỉ có một cách chu�
 
 ## 4. Câu lệnh
 
+- Mỗi câu lệnh viết một dòng, không có `;` (E1001). Xuống dòng **không** ngắt biểu thức: dòng sau bắt đầu bằng toán tử
+  hai ngôi, `.`, `[` hay `(` thì nối tiếp dòng trước, nên `let b = a` rồi dòng dưới `-1` là `a - 1`.
 - `let` bất biến, `var` cho phép gán lại. Gán vào `let` → E2002.
 - **Tên khai báo** (biến, hàm, tham số, record/field, enum/variant) không được trùng **từ khoá
   Rust** — codegen phát thẳng tên thành định danh Rust, nên `let where = 1` chỉ chết ở `rustc`

@@ -1,0 +1,21 @@
+// Xuống dòng không ngắt biểu thức (`specs/language.md` §4): dòng bắt đầu bằng toán tử, `[`, `.` hay `(` nối tiếp dòng trên.
+record P { n: int }
+
+let a = 5
+let b = a
+-1
+print(b)
+let c = a
+* 2
+print(c)
+let xs = [7, 8]
+let d = xs
+[1]
+print(d)
+let p = P { n: 3 }
+let e = p
+.n
+print(e)
+let f = len
+(xs)
+print(f)

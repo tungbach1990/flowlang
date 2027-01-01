@@ -1,0 +1,3 @@
+// `;` không có trong Flow: báo đúng chỗ kèm cách viết.
+let a = 5;
+print(a)

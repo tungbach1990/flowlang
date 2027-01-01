@@ -46,6 +46,17 @@ checker trả hiện nay. "(không ghi ngày)": spec cũ chỉ ghi "trước đ�
 - 2026-12-25 — §5: `result` ở `for`/`if let`/`parallel`/`match`, gốc của `x[i]` và đối số generic bắt viết `?` (`E2003`) → nay tự unwrap như mọi chỗ khác.
 - 2026-12-25 — §5: `process.run("x").stdout` (field trên lời gọi trả `result`) qua `check` sạch rồi build hỏng (`E5003`) → nay tự unwrap, chạy được.
 
+## Chưa phát hành
+
+Sửa tài liệu cho khớp compiler (hành vi chương trình không đổi):
+
+- `docs/ai-guide.md`: `list.push`/`map.insert` nhận place ở mọi độ sâu; chia cho hằng 0 build được rồi dừng với `E4005`; `json.stringify` nhận record,
+  `option` và enum không dữ liệu; `match` trên `bool` đủ `true`/`false` là được.
+- `specs/types.md`: tràn số của biểu thức hằng là `E4005` lúc chạy; `str`/`print` không nhận enum; lambda là giá trị được ở chỗ có kiểu `fn(T) -> U`;
+  `==` so được enum có dữ liệu. `docs/api-reference.md` sửa theo về lambda.
+- `specs/language.md` §4 ghi luật xuống dòng: dòng sau bắt đầu bằng toán tử hai ngôi, `.`, `[` hay `(` thì nối tiếp dòng trước.
+- Thông báo của compiler: gặp `;` không còn nói "câu lệnh kết thúc bằng xuống dòng"; `match` trên `bool` thiếu nhánh không còn đòi `_`; `flow ai context` cũng vậy.
+
 ## 0.17.0 — 2027-01-01
 
 Làm theo `docs/agyadvice.md`. `RUNTIME_CONTRACT_VERSION` 13 → 14: build lại chương trình bằng Flow mới.

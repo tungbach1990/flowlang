@@ -1528,7 +1528,7 @@ fn ai_context_string(modules: list<string>) -> string {
     out = out + "- let = bất biến; var = gán lại được\n"
     out = out + "- result tự propagate: `?` tuỳ chọn, `try/catch` để bắt\n"
     out = out + "- option dùng `if let` (option không có `?`)\n"
-    out = out + "- enum + match phải exhaustive; match trên scalar cần `_`\n"
+    out = out + "- enum + match phải exhaustive; match trên string/int/float cần `_`, bool cần đủ true/false\n"
     out = out + "- API phẳng, named args: fs.find(root, glob, limit: 10)\n"
     out = out + "- list.map/filter/sort_by nhận lambda: x => ...\n"
     out = out + "- record/field chỉ đọc trừ khi biến là var\n"

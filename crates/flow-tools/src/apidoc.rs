@@ -117,7 +117,7 @@ pub fn render(root: &Path) -> Result<String, String> {
     out.push_str(
         "- Glob trong `[permissions]` luôn viết bằng `/` (`out/**`), kể cả trên Windows.\n",
     );
-    out.push_str("- Không có `&`/`&mut`/lifetime và không có generic do người dùng định nghĩa; lambda chỉ xuất hiện trong `list.map`/`list.filter`/`list.sort_by`.\n");
+    out.push_str("- Không có `&`/`&mut`/lifetime và không có generic do người dùng định nghĩa; lambda là đối số của `list.map`/`list.filter`/`list.sort_by` hoặc giá trị kiểu `fn(T) -> U`.\n");
     out.push_str("- `datetime` là mili giây Unix **UTC**; `time.*` cũng UTC.\n");
     out.push_str("- `job <tên> every <dur>` chạy định kỳ trong tiến trình; `flow run --job <tên>` chạy đúng một lần rồi thoát (dùng cho cron/systemd timer).\n");
     out.push_str("- Trên Linux, `desktop.*`/`vision.*` cần X server + `wmctrl`/`xdotool`; thiếu công cụ là `E2015` nêu tên gói (xem `specs/platform.md`).\n\n");

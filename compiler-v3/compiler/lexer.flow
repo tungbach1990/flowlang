@@ -119,7 +119,7 @@ fn punct_one(one: string) -> option<Punct> {
 
 fn char_hint(c: string) -> string {
     return match c {
-        ";" => " — câu lệnh Flow kết thúc bằng xuống dòng",
+        ";" => " — Flow không dùng `;`, mỗi câu lệnh viết một dòng",
         "'" => " — chuỗi dùng nháy kép",
         "#" => " — chú thích dùng `//`",
         "?" => "",

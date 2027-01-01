@@ -4,7 +4,7 @@
 
 | Kiểu | Giá trị | Ghi chú |
 |---|---|---|
-| `int` | i64 | tràn là lỗi runtime **E4005**, không wrap ngầm; chia cho 0 và `i64::MIN / -1` cũng là E4005. Tràn của **biểu thức hằng** bị từ chối lúc build (rustc phát hiện, báo `E5003`) |
+| `int` | i64 | tràn là lỗi runtime **E4005**, không wrap ngầm; chia cho 0 và `i64::MIN / -1` cũng là E4005. Biểu thức hằng (`7 / 0`, `9223372036854775807 + 1`) cũng vậy: build được, chạy tới đó mới báo E4005 |
 | `float` | f64 | không so sánh `==` trên float trong test; vẫn cho phép trong code |
 | `bool` | `true`/`false` | |
 | `string` | UTF-8 bất biến | escape: `\"`, `\\`, `\n`, `\t`; không có `s[i]`, dùng `str.char_at` |
@@ -129,7 +129,8 @@ Không có ép kiểu ngầm giữa số:
 - `int(x)` với `x: datetime` là mili giây Unix (đo thời gian: `int(now())`).
 - `float(x)` với `x: int`; với string parse, trả `result`.
 - `str(x)` và `print(x)` nhận **printable**: `int`, `float`, `bool`, `string`,
-  `duration`, `datetime`, `JsonValue`, variant enum không có dữ liệu. Đây là
+  `duration`, `datetime`, `JsonValue`, `error`. Enum (kể cả variant không có dữ
+  liệu), record và container → E2003. Đây là
   ngoại lệ duy nhất của luật "không ép kiểu ngầm", và nó được khai báo bằng
   `coerce` trong registry, không phải đặc quyền của compiler.
 - `int/float/bool/str` nhận thêm `JsonValue` (coerce `json`), lỗi lúc chạy
@@ -149,15 +150,16 @@ Không có ép kiểu ngầm giữa số:
 
 1. Mọi biến phải có kiểu xác định sau khi suy luận; không suy được → E2003.
 2. Không có union trong source, không có `any`.
-3. `match` trên `enum` phải exhaustive (E2005); trên scalar (`string`, `int`,
-   `bool`) bắt buộc có nhánh `_`. Arm là biểu thức, không phải khối lệnh.
+3. `match` trên `enum` phải exhaustive (E2005); trên `string`, `int`,
+   `float` bắt buộc có nhánh `_`; trên `bool` cần đủ `true` và `false`, hoặc `_`. Arm là biểu thức, không phải khối lệnh.
    `option` xử lý bằng `if let`; `result` bằng `?`/`try/catch`. Không có
    pattern `ok(...)`/`err(...)`/`some(...)`/`none(...)` trong v0.1.
 4. Gọi API sai số lượng/kiểu tham số → E2003; thiếu tham số bắt buộc → E2003.
-5. Lambda chỉ dùng làm đối số của `list.map`, `list.filter`, `list.sort_by`.
+5. Lambda là đối số của `list.map`, `list.filter`, `list.sort_by`, hoặc là giá trị ở
+   chỗ có kiểu `fn(T) -> U` (`specs/language.md` §4.1d).
 6. Sử dụng biến đã move → E2004 (phạm vi `list`/`map`/`record`, xem §4).
-7. `==`/`!=` cho scalar, `string`, và variant enum **không có dữ liệu**; so
-   sánh enum có dữ liệu → E2003 (dùng `match`). So sánh string theo thứ tự
+7. `==`/`!=` cho scalar, `string`, record và enum, kể cả enum có dữ liệu (so cả
+   dữ liệu); `<`/`>` trên record/enum → E2003. Luật đủ: `specs/language.md` §4. So sánh string theo thứ tự
    byte/Unicode scalar.
 8. `some(x)`/`none()` tạo option; `ok(x)`/`err(msg)` tạo result. Không có
    constructor nào khác cho các kiểu này.

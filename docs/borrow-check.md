@@ -496,7 +496,7 @@ Số đo: không có (chưa chạy được), nên không ghi vào `docs/perf.md
 ### 4.7 Lượt 33: hai giới hạn codegen chặn đường (đã ghi thành tài liệu)
 
 Khi viết walker chỉ-đọc (không sửa AST) tôi gặp hai giới hạn **của codegen**, không phải của thuật
-toán. Cả hai đều là thông tin dùng được cho bất kỳ ai viết Flow:
+toán. **Nay không còn:** API sửa tại chỗ nhận place ở mọi độ sâu (`specs/language.md` §4); bảng dưới là hành vi lúc đó.
 
 | Viết | Kết quả | Ghi chú |
 |---|---|---|

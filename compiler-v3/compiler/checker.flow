@@ -2776,8 +2776,8 @@ fn check_match(st: St, scrutinee: int, arms: list<Arm>) -> result<ExprResult, er
                 has_wild = true
             }
         }
-        let small_domain = value.ty == "bool" || starts(clone(value.ty), "option")
-        if !has_wild && !(small_domain && len(arms) >= 2) {
+        let small_domain = starts(clone(value.ty), "option")
+        if !has_wild && value.ty != "bool" && !(small_domain && len(arms) >= 2) {
             return err("E2005: match trên " + value.ty + " phải có nhánh '_' (giá trị không liệt kê hết được)")
         }
         if value.ty == "bool" && !has_wild {

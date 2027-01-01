@@ -99,7 +99,7 @@ tên `record`/`enum` bạn khai (enum được đệ quy trực tiếp — xem �
    `option` không tự unwrap — dùng `if let`.
 4. **`if let x = <option>`** để lấy giá trị trong `option`; không bind khi `none`.
 5. **`match` phải exhaustive.** Với `enum`: liệt kê đủ variant. Với `string`/
-   `int`/`bool`: bắt buộc có nhánh `_`. Mỗi nhánh là **một biểu thức**; nhiều
+   `int`/`float`: bắt buộc có nhánh `_`. Với `bool`: đủ `true` và `false`, hoặc `_`. Mỗi nhánh là **một biểu thức**; nhiều
    bước thì tách hàm.
 6. **Không có ngoại lệ ẩn.** Lỗi chỉ đến từ `result` và `fail()`.
 7. **`fail("...")`** dừng chương trình (exit 1). Dùng cho lỗi người dùng không
@@ -110,17 +110,16 @@ tên `record`/`enum` bạn khai (enum được đệ quy trực tiếp — xem �
 10. **Mỗi file phải tự `use` từng module *người dùng* mà nó gọi**, đặt ở đầu file, trước mọi statement.
     21 module dựng sẵn (`fs`, `json`, `http`, `os`, `process`, `log`… — danh sách ở §0)
     gọi được **không cần** `use`.
-11. **`list.push`/`map.insert` chỉ nhận place đơn giản** (một biến). Viết `list.push(xs[i], v)`,
-    `list.push(r.items, v)` hay `list.push(f[i].p, v)` sẽ ra `B3: place không hỗ trợ ở đây`.
-    Tách ra biến rồi gán lại:
+11. **`list.push`/`map.insert` sửa thẳng tại chỗ, sâu bao nhiêu tầng cũng được**, miễn gốc là `var` (`let` hay tham số
+    thường → `E2002`). Không cần tách ra biến rồi gán lại:
     ```flow
-    record R { items: list<int> }
+    record R { items: list<int>, tags: map<string, int> }
 
-    var r = R { items: [1] }
-    var items = clone(r.items)
-    list.push(items, 2)
-    r = R { items: items }
-    print(str(len(r.items)))
+    var rs = [R { items: [1], tags: {} }]
+    let i = 0
+    list.push(rs[i].items, 2)
+    map.insert(rs[i].tags, "a", 1)
+    print(str(len(rs[i].items)))
     ```
 12. **Code chưa kiểm chứng là code chưa xong.** Hàm tính toán phải có `requires`/`ensures`; `flow test` phải xanh.
     Compiler không ép luật này, bạn phải tự giữ. Cách làm: §7.
@@ -1374,7 +1373,7 @@ Cột "Đo được": i7-14700K, Windows 11 x64, `--release` với gói 0.10.0 (
 | tưởng `try/catch` bắt được `fail("x")` | chương trình dừng (exit 1, `E4001: x`), catch **không** chạy | `fail` là **fatal** (spec §5); muốn bắt được thì trả `err("x")` rồi dùng `?`/`try` |
 | `let v = try { … } catch e { … }` | `E1003: map cần key string` (kèm gợi ý) | `try`/`match`/`if` **không phải biểu thức** — gán trong từng nhánh hoặc dùng biến ngoài |
 | `let v = f()` với `f` trả `result<T, error>` rồi muốn xem lỗi | `v` có kiểu `T` (đã tự unwrap, lỗi được propagate) | muốn xem lỗi thì `try { let v = f() } catch e { print(e.message) }` (`match` không nhận `ok(x)`/`err(e)`) |
-| chia/chia lấy dư cho **hằng 0** | build hỏng (`E5003`, rustc bắt lúc biên dịch) | kiểm `n != 0` trước, hoặc dùng biến để không bị hằng-hoá |
+| chia/chia lấy dư cho 0, tràn số, kể cả khi viết bằng hằng (`7 / 0`) | check và build sạch, chạy tới đó thì dừng với `E4005`; `try` không bắt được | kiểm `n != 0` và miền giá trị trước khi tính |
 | viết GUI trên Linux | `E2015` | GUI chỉ Windows; kiểm bằng `--gui` trên Windows |
 | gọi API không có trong registry | `E2015` | đọc `registry/*.toml`; không đoán tên |
 | record tự chứa, hoặc chu trình kiểu (enum chéo, record chéo, enum↔record, `option<Self>`) | `E2015` | enum tự trỏ **trực tiếp** được phép (Box) — `enum Tree { Leaf, Node(left: Tree) }`; gián tiếp dùng `list<Self>`/`map<string, Self>`; record dùng `list<Self>` + arena |
@@ -1402,7 +1401,7 @@ Cột "Đo được": i7-14700K, Windows 11 x64, `--release` với gói 0.10.0 (
 | copy/paste giữa chương trình | `clipboard.put(text)?`, `clipboard.get()?` | cần capability `clipboard.read`/`clipboard.write`; Linux cần `xclip` |
 | viết tên trần (`Plan`) cho kiểu của package khác | `E2003` | viết `mod.Plan` (biến thể `mod.Enum.Variant`); tên trần chỉ tìm trong cùng app/package |
 | dùng `pub` trong app | `E2019` | bỏ `pub`; app không có người gọi ngoài, `pub` chỉ dùng trong package |
-| `json.stringify(record)` (hoặc `enum`/`option`/`duration`) | `E2003` | dựng `map<string, …>` rồi truyền vào `json.stringify` |
+| `json.stringify` trên `bytes`/`duration`/`datetime`/enum có dữ liệu, hoặc record/list chứa chúng | `E2003` | đổi phần đó sang `string`/`int` trước; record, `option`, enum không dữ liệu thì ghi thẳng được |
 | gọi `mod.f()` mà file đó chưa `use` module | `E2001` (kèm gợi ý) | thêm `use <pkg>.<mod>` hoặc `use <thư-mục>.<mod>` ở đầu chính file đó |
 
 Bảy chỗ đã làm AI viết sai khi đo thật (2026-12-05, 50 đề, xem `docs/ai-eval.md`):
