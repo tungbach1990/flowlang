@@ -319,7 +319,7 @@ dispatch = "registry"
 [[api]]
 id = "core.time.parse"
 rust = "flow_core::core::time_parse"
-description = "Parse chuỗi theo strftime thành datetime (ms Unix UTC); sai định dạng là E4003"
+description = "Parse chuỗi theo strftime thành datetime (ms Unix UTC); định dạng chỉ có ngày thì hiểu là 00:00 UTC; sai định dạng là E4003"
 capabilities = []
 destructive = false
 params = [

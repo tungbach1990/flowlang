@@ -25,19 +25,48 @@ pub fn format(millis: i64, fmt: &str) -> String {
 #[cfg(feature = "time")]
 pub fn parse(text: &str, fmt: &str) -> FlowResult<i64> {
     use chrono::{DateTime, NaiveDateTime};
+    let trimmed = text.trim();
     // Có `%z`/`%Z` thì parse kèm múi giờ; không thì hiểu là UTC.
     if fmt.contains("%z") || fmt.contains("%Z") || fmt.contains("%+") {
-        if let Ok(at) = DateTime::parse_from_str(text.trim(), fmt) {
+        if let Ok(at) = DateTime::parse_from_str(trimmed, fmt) {
             return Ok(at.timestamp_millis());
         }
     }
-    match NaiveDateTime::parse_from_str(text.trim(), fmt) {
-        Ok(at) => Ok(at.and_utc().timestamp_millis()),
-        Err(_) => Err(FlowError::new(
-            "E4003",
-            format!("time.parse: {text:?} không khớp định dạng {fmt:?}"),
-        )),
+    if let Ok(at) = NaiveDateTime::parse_from_str(trimmed, fmt) {
+        return Ok(at.and_utc().timestamp_millis());
     }
+    if let Some(ms) = parse_date_only(trimmed, fmt) {
+        return Ok(ms);
+    }
+    Err(FlowError::new(
+        "E4003",
+        format!("time.parse: {text:?} không khớp định dạng {fmt:?}"),
+    ))
+}
+
+/// Định dạng chỉ có ngày → 00:00 UTC. Có bất kỳ trường giờ nào thì trả `None`: thiếu phút hay dư `%p` là lỗi của người
+/// viết, không được lặng lẽ thành nửa đêm (`NaiveDate::parse_from_str` bỏ qua các trường đó nên không dùng).
+#[cfg(feature = "time")]
+fn parse_date_only(text: &str, fmt: &str) -> Option<i64> {
+    use chrono::format::{parse, Parsed, StrftimeItems};
+    let mut parsed = Parsed::new();
+    parse(&mut parsed, text, StrftimeItems::new(fmt)).ok()?;
+    let has_time = parsed.hour_div_12().is_some()
+        || parsed.hour_mod_12().is_some()
+        || parsed.minute().is_some()
+        || parsed.second().is_some()
+        || parsed.nanosecond().is_some()
+        || parsed.timestamp().is_some()
+        || parsed.offset().is_some();
+    if has_time {
+        return None;
+    }
+    let date = parsed.to_naive_date().ok()?;
+    Some(
+        date.and_time(chrono::NaiveTime::MIN)
+            .and_utc()
+            .timestamp_millis(),
+    )
 }
 
 #[cfg(test)]
@@ -71,5 +100,43 @@ mod tests {
     fn parse_rejects_bad_input_with_e4003() {
         let error = parse("không phải ngày", "%Y-%m-%d").unwrap_err();
         assert_eq!(error.code, "E4003");
+    }
+
+    #[test]
+    fn date_only_format_is_midnight_utc() {
+        for (text, fmt) in [
+            ("2026-12-06", "%Y-%m-%d"),
+            (" 2026-12-06 ", "%Y-%m-%d"),
+            ("06/12/2026", "%d/%m/%Y"),
+            ("2026-340", "%Y-%j"),
+        ] {
+            assert_eq!(
+                parse(text, fmt).expect(fmt),
+                1_796_515_200_000,
+                "{text} {fmt}"
+            );
+        }
+        assert_eq!(parse("1969-12-31", "%Y-%m-%d").expect("parse"), -86_400_000);
+    }
+
+    #[test]
+    fn partial_time_or_partial_date_stays_e4003() {
+        for (text, fmt) in [
+            ("2026-12-06 09", "%Y-%m-%d %H"),
+            ("2026-12-06 PM", "%Y-%m-%d %p"),
+            ("2026-12-06 +0700", "%Y-%m-%d %z"),
+            ("2026-12-06 09:30", "%Y-%m-%d"),
+            ("2026-02-30", "%Y-%m-%d"),
+            ("2026-12", "%Y-%m"),
+            ("09:30", "%H:%M"),
+            ("", "%Y-%m-%d"),
+            ("2026-12-06", "%Q"),
+        ] {
+            assert_eq!(
+                parse(text, fmt).expect_err(fmt).code,
+                "E4003",
+                "{text} {fmt}"
+            );
+        }
     }
 }

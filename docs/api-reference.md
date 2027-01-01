@@ -239,7 +239,7 @@ Danh sách key theo thứ tự tăng dần
 
 ### `core.time.parse(text: string, format: string) -> result<datetime, error>`
 
-Parse chuỗi theo strftime thành datetime (ms Unix UTC); sai định dạng là E4003
+Parse chuỗi theo strftime thành datetime (ms Unix UTC); định dạng chỉ có ngày thì hiểu là 00:00 UTC; sai định dạng là E4003
 
 - capability: không cần · lỗi: `E4003` · trả `result` ⇒ phải dùng `?` hoặc `try/catch`
 

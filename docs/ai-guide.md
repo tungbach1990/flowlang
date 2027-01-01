@@ -1384,7 +1384,7 @@ Cột "Đo được": i7-14700K, Windows 11 x64, `--release` với gói 0.10.0 (
 | move `r.f` rồi dùng cả `r` | `E2004` | dùng `r.g` thì được, dùng cả `r` thì không — như Rust |
 | cần tạo thư mục trước khi ghi file | `fs.mkdir(path, parents: true)?` | idempotent: đã có thì bỏ qua, không lỗi |
 | chờ một khoảng tính lúc chạy | `sleep(time.ms(n))`, `hub.next(time.ms(due - int(now())))` | `duration` không nhân, cộng được với `int`; số âm là 0; chiều ngược lại `int(d)` |
-| đặt tên file/báo cáo theo ngày | `time.format(now(), "%Y-%m-%d")` | `datetime` là ms Unix **UTC**; `time.parse` để đọc lại |
+| đặt tên file/báo cáo theo ngày | `time.format(now(), "%Y-%m-%d")` | `datetime` là ms Unix **UTC**; `time.parse` để đọc lại, định dạng chỉ có ngày là 00:00 UTC |
 | đặt tên biến/hàm/field trùng từ khoá Rust (`where`, `impl`, `type`, `pub`, `box`, `move`, …) hoặc bắt đầu `__flow_` | **không được** — `E1001` | đổi tên (`data`, `kind`, `visible`, …); segment của lời gọi như `desktop.move` thì hợp lệ |
 | đặt tên hàm `main` (người dùng) | **không được** — `E2006` (trùng `fn main()` codegen sinh) | đổi tên, ví dụ `run` |
 | ghép đường dẫn | `path.join(["out", ngày, "x.json"])` | dùng separator của nền đang chạy; đừng cộng `"/"` |

@@ -9,7 +9,7 @@
 | `bool` | `true`/`false` | |
 | `string` | UTF-8 bất biến | escape: `\"`, `\\`, `\n`, `\t`; không có `s[i]`, dùng `str.char_at` |
 | `duration` | i64 nanos | literal: `100ms`, `5s`, `30m`, `2h`, `7d`; không có literal trần |
-| `datetime` | i64 millis UTC | chỉ tạo bằng `now()` trong v0.1 |
+| `datetime` | i64 millis UTC | tạo bằng `now()` hoặc `time.parse(text, format)?`; định dạng chỉ có ngày là 00:00 UTC, có `%H` mà thiếu `%M` là E4003 |
 | `bytes` | dãy byte tuỳ ý (move) | API `bytes.*`: `new`, `from_string`, `to_string`, `len`, `push`, `concat`, `slice`, `equal`, `to_text`. `string` là UTF-8 **hợp lệ** nên payload nhị phân phải dùng `bytes` |
 
 ## 2. Kiểu dựng sẵn

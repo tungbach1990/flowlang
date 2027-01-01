@@ -53,6 +53,7 @@ Sửa lỗi:
 - `web.text` không còn cắt mất dấu tiếng Việt (`RỒI` từng hiện thành `ROI`), nặng nhất ở chữ hoa. Ô chứa chữ trong atlas chỉ cao bằng cỡ chữ, nên phần
   dấu nằm trên mép ô bị bỏ và còn vẽ lẫn sang chữ bên cạnh. Nay ô nới theo nét thật; chữ không dấu giữ nguyên chỗ.
 - `web.text` vẽ được chữ ở dạng tổ hợp (chữ cái kèm dấu rời); trước đây dấu rời biến mất. Build lại bản web để có hai sửa đổi này.
+- `time.parse` nhận định dạng chỉ có ngày: `time.parse("2026-12-06", "%Y-%m-%d")` là 00:00 UTC; trước đây check sạch rồi dừng với `E4003` lúc chạy. Định dạng có `%H` mà thiếu `%M` vẫn là `E4003`.
 
 Sửa tài liệu cho khớp compiler (hành vi chương trình không đổi):
 

@@ -1000,7 +1000,7 @@ fn all() -> list<ApiInfo> {
             id: "core.time.parse",
             module: "core",
             signature: "core.time.parse(text: string, format: string) -> result<datetime, error>",
-            description: "Parse chuỗi theo strftime thành datetime (ms Unix UTC); sai định dạng là E4003",
+            description: "Parse chuỗi theo strftime thành datetime (ms Unix UTC); định dạng chỉ có ngày thì hiểu là 00:00 UTC; sai định dạng là E4003",
             capabilities: [],
             errors: ["E4003"],
             destructive: false,

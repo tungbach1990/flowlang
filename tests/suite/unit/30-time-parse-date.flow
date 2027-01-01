@@ -1,0 +1,22 @@
+// time.parse với định dạng chỉ có ngày: hiểu là 00:00 UTC. Có trường giờ mà thiếu phần còn lại thì vẫn lỗi E4003.
+let day = time.parse("2026-12-06", "%Y-%m-%d")?
+print(time.format(day, "%Y-%m-%d %H:%M:%S"))
+let full = time.parse("2026-12-06 00:00:00", "%Y-%m-%d %H:%M:%S")?
+print(str(day == full))
+print(time.format(time.parse("06/12/2026", "%d/%m/%Y")?, "%Y-%m-%d"))
+
+fn tried(text: string, format: string) -> string {
+    var shown = "ok"
+    try {
+        let _ = time.parse(text, format)?
+    } catch e {
+        shown = "lỗi"
+    }
+    return shown
+}
+
+print(tried("2026-12-06 09", "%Y-%m-%d %H"))
+print(tried("2026-02-30", "%Y-%m-%d"))
+print(tried("2026-12-06 09:30", "%Y-%m-%d"))
+print(tried("2026-12", "%Y-%m"))
+print(tried("09:30", "%H:%M"))
